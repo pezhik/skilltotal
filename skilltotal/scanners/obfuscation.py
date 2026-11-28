@@ -845,6 +845,32 @@ def _decoded_reaches_spawn(f: IndexedFile) -> tuple[tuple[int, int], tuple[int, 
     return flow.runs_written_file()
 
 
+_JS_BARE_NAME = re.compile(r"[A-Za-z_$][\w$]{0,60}")
+# Anything that could put decrypted bytes on disk for a later read to pick up.
+_JS_WRITES_FILE = re.compile(
+    r"(?:write|append|copyFile|rename|createWriteStream)\w{0,40}\s{0,20}\("
+)
+
+
+def _runs_file_as_read(f: IndexedFile, sink: re.Match[str]) -> bool:
+    """True if the code this sink runs is a name bound once, to a file read from disk right
+    there (`const source = fs.readFileSync(p, 'utf8'); vm.runInNewContext(source, sandbox)`), in a
+    file that writes nothing: a test harness loading a script of the package into a sandbox. What
+    runs is on disk in the clear, so a decryption nearby is not what hides it. A decrypted value
+    that gets to the sink (into its context or its code) is still found by the name flow."""
+    text = f.text
+    args = text[sink.end() : _balanced_end(text, sink.end())]
+    code = args.partition(",")[0].strip()
+    if "Function" in sink.group() and code != args.strip():
+        return False  # `new Function(a, b, body)`: the code is the last argument
+    if not _JS_BARE_NAME.fullmatch(code) or code not in assigned_once(text, f.suffix):
+        return False
+    bound = re.search(rf"\b(?:const|let|var)\s+{re.escape(code)}\s*=", text)
+    if bound is None or not _JS_READ_FILE_ARG.match(text, bound.end()):
+        return False
+    return not _JS_WRITES_FILE.search(text)
+
+
 def _decrypted_reaches_sink(f: IndexedFile) -> tuple[tuple[int, int], tuple[int, int]] | None:
     """The decryption and the dynamic-code sink of one file when they belong together.
 
@@ -859,6 +885,8 @@ def _decrypted_reaches_sink(f: IndexedFile) -> tuple[tuple[int, int], tuple[int,
     if f.suffix in _PY_SUFFIXES:
         return decrypts[0], sinks[0].span()
     for sink in sinks:
+        if _runs_file_as_read(f, sink):
+            continue
         for decrypt in decrypts:
             if abs(sink.start() - decrypt[0]) < _FLOW_REACH:
                 return decrypt, sink.span()

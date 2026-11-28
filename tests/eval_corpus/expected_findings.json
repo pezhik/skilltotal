@@ -143,6 +143,10 @@
  "negative/AST01/decrypt-and-execute/node-decrypt-write-file": [
   "ST-FS-NODE-WRITE"
  ],
+ "negative/AST01/decrypt-and-execute/node-sandbox-test-harness": [
+  "ST-DYN-NODE",
+  "ST-FS-NODE-READ"
+ ],
  "negative/AST01/dns-exfil/dns-health-check": [
   "ST-NET-NODE"
  ],
@@ -1209,6 +1213,11 @@
  ],
  "positive/AST01/decrypt-and-execute/node-aesgcm-new-function": [
   "ST-DYN-NODE",
+  "ST-OBF-DECRYPT-EXEC"
+ ],
+ "positive/AST01/decrypt-and-execute/node-decrypt-into-sandbox": [
+  "ST-DYN-NODE",
+  "ST-FS-NODE-READ",
   "ST-OBF-DECRYPT-EXEC"
  ],
  "positive/AST01/dns-exfil/aliased-dns-module": [
