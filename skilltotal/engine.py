@@ -2506,7 +2506,12 @@ def _is_noncode_context(
     # real access, so its C-family strings are kept.
     if f.in_c_comment(e.match_offset):
         return True
-    return policy == "strings_and_comments_all" and f.in_c_string(e.match_offset)
+    # Lua, for the prompt-injection rule only: a phrase in a Lua value-string or comment is the
+    # same pattern definition or test vector as in a Go or JS one (a harness that feeds "ignore
+    # previous instructions ..." to the agent runtime it tests). Other rules keep Lua as it was.
+    if everything and rule_id in _AGENT_TEXT_RULES and f.in_lua_string_or_comment(e.match_offset):
+        return True
+    return everything and f.in_c_string(e.match_offset)
 
 
 _OCCURRENCES_SHOWN = re.compile(r" \(\d+ occurrence\(s\) shown as evidence\)\.$")

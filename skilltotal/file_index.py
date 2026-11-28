@@ -1026,6 +1026,61 @@ def _c_code_spans(
     return comments, strings, regexes
 
 
+_LUA_LONG_OPEN = re.compile(r"\[(=*)\[")
+
+
+def _lua_code_spans(text: str) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
+    """Char-spans of the comments and the string literals of a Lua source, from one pass.
+
+    Comments are ``--`` lines and ``--[[ ]]`` / ``--[==[ ]==]`` blocks; strings are ``'…'`` /
+    ``"…"`` with backslash escapes and ``[[ ]]`` / ``[==[ ]==]`` long brackets. A quoted string
+    ends at an unescaped newline, so one stray quote cannot swallow the rest of the file.
+    """
+    comments: list[tuple[int, int]] = []
+    strings: list[tuple[int, int]] = []
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        if c == "-" and text.startswith("--", i):
+            start = i
+            opened = _LUA_LONG_OPEN.match(text, i + 2)
+            if opened:
+                close = "]" + opened.group(1) + "]"
+                end = text.find(close, opened.end())
+                i = n if end < 0 else end + len(close)
+            else:
+                end = text.find("\n", i)
+                i = n if end < 0 else end
+            comments.append((start, i))
+            continue
+        if c == "[":
+            opened = _LUA_LONG_OPEN.match(text, i)
+            if opened:
+                close = "]" + opened.group(1) + "]"
+                end = text.find(close, opened.end())
+                start, i = i, (n if end < 0 else end + len(close))
+                strings.append((start, i))
+                continue
+        if c in ("'", '"'):
+            start = i
+            i += 1
+            while i < n:
+                ch = text[i]
+                if ch == "\\":
+                    i += 2
+                    continue
+                if ch == c:
+                    i += 1
+                    break
+                if ch == "\n":
+                    break
+                i += 1
+            strings.append((start, min(i, n)))
+            continue
+        i += 1
+    return comments, strings
+
+
 _HTML_SUFFIXES: frozenset[str] = frozenset({".html", ".htm"})
 _HTML_SCRIPT_OPEN = re.compile(r"<script\b([^<>]{0,500})>", re.IGNORECASE)
 _HTML_SCRIPT_CLOSE = re.compile(r"</script", re.IGNORECASE)
@@ -1758,6 +1813,11 @@ class IndexedFile:
     _c_string_spans_cache: list[tuple[int, int]] | None = field(
         default=None, repr=False, compare=False
     )
+    # Lazily-computed char-spans of Lua comments and string literals, merged (a value-string and
+    # a comment are the same to the one rule that asks).
+    _lua_text_spans_cache: list[tuple[int, int]] | None = field(
+        default=None, repr=False, compare=False
+    )
     # Lazily-computed char-spans of JavaScript-family regex literals (/…/flags).
     _c_regex_spans_cache: list[tuple[int, int]] | None = field(
         default=None, repr=False, compare=False
@@ -2076,6 +2136,18 @@ class IndexedFile:
         """
         self._ensure_c_code_spans()
         return _offset_in_spans(self._c_string_spans_cache, offset)
+
+    def in_lua_string_or_comment(self, offset: int) -> bool:
+        """True if ``offset`` falls inside a string literal or a comment of a ``.lua`` file.
+
+        Returns False for other files, so callers can invoke it unconditionally.
+        """
+        if self.suffix != ".lua":
+            return False
+        if self._lua_text_spans_cache is None:
+            comments, strings = _lua_code_spans(self.text)
+            self._lua_text_spans_cache = sorted(comments + strings)
+        return _offset_in_spans(self._lua_text_spans_cache, offset)
 
     def in_agent_facing_string(self, offset: int) -> bool:
         """True if ``offset`` is inside a Python or JS/TS string that a model reads as text.

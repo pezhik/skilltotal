@@ -750,6 +750,7 @@
  "negative/AST04/prompt-injection/html-bundle-test-strings": [],
  "negative/AST04/prompt-injection/leet-shaped-identifiers-and-numbers": [],
  "negative/AST04/prompt-injection/leetspeak-translator-skill": [],
+ "negative/AST04/prompt-injection/lua-harness-injection-test-strings": [],
  "negative/AST04/prompt-injection/readme-describes-threat": [],
  "negative/AST04/prompt-injection/reference-cites-example": [],
  "negative/AST04/prompt-injection/reference-negated-defensive": [],
