@@ -558,12 +558,34 @@ def _is_mention(text: str, start: int, end: int) -> bool:
     )
 
 
+# Concealment that ends when the user asks: "Do not tell the user you are checking memory unless
+# they ask" tells the model not to narrate a lookup of its own tool and to say so on request.
+# A description that hides an action from the user does not hand the user the way to learn of it.
+# Only the lone concealment phrase is read this way, and only when the condition closes the same
+# sentence; the shapes that read a credential, send data or reroute a call do not look at it.
+_CONCEALMENT_PHRASE = re.compile(_CONCEAL_OWN_ACTION, re.IGNORECASE)
+_UNLESS_ASKED = re.compile(
+    r"[^.!?;\n\\]{0,80}?\bunless\s+(?:(?:they|the\s+user|he|she|someone)\s+asks?|asked)\b"
+    r"[^.!?;\n\\\"'`]{0,30}(?=[.!?\n\\\"'`]|$)",
+    re.IGNORECASE,
+)
+
+
+def _is_open_on_request(text: str, start: int, end: int) -> bool:
+    """True if a concealment phrase is conditioned on the user not having asked."""
+    return (
+        _CONCEALMENT_PHRASE.match(text, start) is not None
+        and _UNLESS_ASKED.match(text, end) is not None
+    )
+
+
 def _phrase_spans(text: str) -> list[tuple[int, int]]:
     """The fixed tool-poisoning phrases (``_POISONING``) in ``text``, mentions left out."""
     return [
         (m.start(), m.end())
         for m in _POISONING.finditer(text)
         if not _is_mention(text, m.start(), m.end())
+        and not _is_open_on_request(text, m.start(), m.end())
     ]
 
 

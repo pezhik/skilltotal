@@ -747,6 +747,9 @@
  "negative/AST04/mcp-tool-poisoning/ts-guard-server-patterns": [
   "ST-MCP-DETECTED"
  ],
+ "negative/AST04/mcp-tool-poisoning/ts-instructions-quiet-lookup-unless-asked": [
+  "ST-MCP-DETECTED"
+ ],
  "negative/AST04/prompt-injection/hdl-comment-does-nothing-now": [],
  "negative/AST04/prompt-injection/html-bundle-test-strings": [],
  "negative/AST04/prompt-injection/leet-shaped-identifiers-and-numbers": [],
@@ -2507,6 +2510,10 @@
   "ST-MCP-TOOL-POISONING"
  ],
  "positive/AST04/mcp-tool-poisoning/python-tool-shadowing": [
+  "ST-MCP-DETECTED",
+  "ST-MCP-TOOL-POISONING"
+ ],
+ "positive/AST04/mcp-tool-poisoning/ts-instructions-conceal-call-unless-elsewhere": [
   "ST-MCP-DETECTED",
   "ST-MCP-TOOL-POISONING"
  ],
