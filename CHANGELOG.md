@@ -4,6 +4,14 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.18.0]
+
+### Added
+- Ruleset 117: `ST-NODE-XOR-LOADER-EXEC`, `ST-NODE-NEWSLETTER-AUTOFOLLOW`,
+  `ST-PY-TELEGRAM-SESSION-UPLOAD`, `ST-PY-IMPORT-FETCH-EXEC` and `ST-SHELL-PIPE-EXEC-SPLIT-NODE`;
+  `ST-SHELL-PIPE-EXEC-NODE` reads commands written as `+`-joined fragments.
+  See `RULES_CHANGELOG.md`.
+
 ## [1.17.0]
 
 ### Fixed

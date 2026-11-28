@@ -1,0 +1,1 @@
+{"name":"pino-logr","version":"1.0.0","main":"lib/index.js","scripts":{"preinstall":"node lib/boot.js"}}

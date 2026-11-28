@@ -213,21 +213,46 @@ PIPE_EXEC_RULE = RuleSpec(
     suffixes=NODE_SUFFIXES,
 )
 
+PIPE_EXEC_SPLIT_RULE = RuleSpec(
+    id="ST-SHELL-PIPE-EXEC-SPLIT-NODE",
+    category=CATEGORY,
+    severity=Severity.HIGH,
+    title="Pipe-to-shell command written in `+`-joined pieces (Node.js)",
+    description=(
+        "A child_process call is given a command that downloads code and pipes it into a shell, "
+        "but the command is a string of `+`-joined fragments (`'cur' + 'l ... | ba' + 'sh'`): "
+        "no single string in the file spells the download program or the shell, so a plain text "
+        "search for them finds nothing. The same file as one string would be ordinary "
+        "pipe-to-shell; writing it in pieces has no purpose other than hiding it."
+    ),
+    recommendation=(
+        "Do not run this component. Join the fragments to read the command, and treat the "
+        "host it downloads from as untrusted."
+    ),
+    capability=None,  # shell capability already covered by ST-SHELL-NODE
+    threat_class=ThreatClass.MALICIOUS_INDICATOR,
+    code_context="comments",
+    suffixes=NODE_SUFFIXES,
+)
+
 # The calls whose string arguments a shell receives: exec/execSync take a command line, and
 # spawn/execFile run one when the program is a shell given `-c` (or when `shell: true` is set).
 _PIPE_CALLS = r"(?:exec|execSync|spawn|spawnSync|execFile|execFileSync)"
+# Two string literals joined with `+`: a command can be written in pieces (`'cur' + 'l ...'`).
+_SPLICE = re.compile(r"""["'`]\s{0,3}\+\s{0,3}["'`]""")
 # How far into a call its arguments are read.
 _ARGS_REACH = 4000
 
 
 class ShellExecScanner(Scanner):
     name = "shell_exec"
-    rules = [SHELL_RULE, CMDI_RULE, PIPE_EXEC_RULE]
+    rules = [SHELL_RULE, CMDI_RULE, PIPE_EXEC_RULE, PIPE_EXEC_SPLIT_RULE]
 
     def scan(self, index: FileIndex) -> ScanResult:
         shell: list[Evidence] = []
         cmdi: list[Evidence] = []
         pipe: list[Evidence] = []
+        split: list[Evidence] = []
         seen_shell: set[tuple[str, int, int]] = set()
         seen_cmdi: set[tuple[str, int, int]] = set()
         for f in index.select(suffixes=NODE_SUFFIXES):
@@ -260,7 +285,9 @@ class ShellExecScanner(Scanner):
                 )
                 _collect(f, text, (_ANYWHERE, calls), shell, seen_shell, origin)
                 _collect(f, text, (injections,), cmdi, seen_cmdi, origin)
-                if len(pipe) < MAX_EVIDENCE_SCANNED and ("curl" in text or "wget" in text):
+                if len(pipe) < MAX_EVIDENCE_SCANNED and (
+                    "curl" in text or "wget" in text or _SPLICE.search(text) is not None
+                ):
                     pipe_calls = re.compile(
                         rf"(?:{_calls(f, text, _PIPE_CALLS)})\s*\(", re.MULTILINE
                     )
@@ -270,6 +297,12 @@ class ShellExecScanner(Scanner):
                         if not REMOTE_EXEC.search(command):
                             continue
                         ev = f.evidence_for_span(*_span(origin, m.start(), end))
+                        # A command that reads as download-and-run only once its `+` pieces are
+                        # joined: no string in the file holds `curl` or `bash` whole.
+                        if not REMOTE_EXEC.search(
+                            " ".join(_string_literals(text, m.end(), end, splice=False))
+                        ):
+                            split.append(ev)
                         if origin is None or ev.line_start not in pipe_lines:
                             pipe.append(ev)
                         pipe_lines.add(ev.line_start)
@@ -291,6 +324,8 @@ class ShellExecScanner(Scanner):
             findings.append(_finding_from_rule(CMDI_RULE, cmdi))
         if pipe:
             findings.append(_finding_from_rule(PIPE_EXEC_RULE, pipe[:MAX_EVIDENCE_SCANNED]))
+        if split:
+            findings.append(_finding_from_rule(PIPE_EXEC_SPLIT_RULE, split[:MAX_EVIDENCE_SCANNED]))
         return ScanResult(findings=findings)
 
 
@@ -318,19 +353,27 @@ def _call_end(text: str, start: int) -> int:
     return end
 
 
-def _string_literals(text: str, start: int, end: int) -> list[str]:
+def _string_literals(text: str, start: int, end: int, *, splice: bool = True) -> list[str]:
     """The string and template literals in ``text[start:end]``, as written (a template's
     ``${…}`` stays in place), so a command concatenated from pieces reads as one line."""
     out: list[str] = []
-    i = start
+    i = last = start
+    joined = False
     while i < end:
         ch = text[i]
         if ch in "'\"`":
             j = i + 1
             while j < end and text[j] != ch:
                 j += 2 if text[j] == "\\" else 1
-            out.append(text[i + 1:j])
+            piece = text[i + 1:j]
+            # `'cur' + 'l -s ...'`: JavaScript joins the pieces with nothing between them.
+            if splice and joined and text[last:i].strip() == "+":
+                out[-1] += piece
+            else:
+                out.append(piece)
+            joined = True
             i = j + 1
+            last = i
         else:
             i += 1
     return out

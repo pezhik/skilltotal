@@ -4,6 +4,26 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
+## ruleset 117 (engine 1.18.0)
+
+Four new rules and one fix, from the 2026-11-28 research. Each needs a flow inside one file, not a
+loose co-occurrence.
+- `ST-NODE-XOR-LOADER-EXEC` (high, malicious indicator): a JavaScript file builds a string with
+  `String.fromCharCode(x ^ key)` and passes that same variable to `Function`, `eval` or `vm`.
+  A checksum, `Function("return this")` or an `eval` of another value is not reported.
+- `ST-NODE-NEWSLETTER-AUTOFOLLOW` (high, malicious indicator): in the branch that runs when a
+  WhatsApp connection opens, `newsletterFollow` / `newsletterWMexQuery` names a literal channel id.
+  A follow made from a command or from a configured id is not reported.
+- `ST-PY-TELEGRAM-SESSION-UPLOAD` (high, malicious indicator): a Python module names Telegram
+  desktop's session folder (`tdata`) and uploads files (`files=`) in code that runs at import.
+  The same code in a function that is not called at import, or under `__main__`, is not reported.
+- `ST-PY-IMPORT-FETCH-EXEC` (high, malicious indicator): a package `__init__.py` passes text from
+  an HTTP fetch to `exec`, `eval` or a process call in code that runs at import.
+- `ST-SHELL-PIPE-EXEC-SPLIT-NODE` (high, malicious indicator): a `curl ... | bash` command given to
+  `child_process` is written as `+`-joined fragments, so neither program name appears whole.
+  `ST-SHELL-PIPE-EXEC-NODE` now also reads such a command (fragments are joined with nothing
+  between them, as JavaScript does).
+
 ## ruleset 116 (engine 1.17.0)
 
 One false positive fixed.

@@ -23,6 +23,7 @@
  "negative/AST01/agent-cred-helper-exec/static-key-helper": [],
  "negative/AST01/agent-dotenv-exec/gemini-plain-sandbox": [],
  "negative/AST01/agent-launcher-hijack/local-gateway-default-approvals": [],
+ "negative/AST01/baileys-fork-newsletter-autofollow/benign-lookalike": [],
  "negative/AST01/builtin-name-lookup/builtins-namespace-plain-names": [],
  "negative/AST01/builtin-name-lookup/named-builtin-lookup": [],
  "negative/AST01/clipboard-swap/address-validator-lib": [],
@@ -32,6 +33,9 @@
   "ST-SHELL-NODE"
  ],
  "negative/AST01/clipboard-swap/wallet-copy-own-address": [],
+ "negative/AST01/cloned-library-obfuscated-loader-rename/benign-lookalike": [
+  "ST-DYN-NODE"
+ ],
  "negative/AST01/context-file-sealed-artifact-setup-script-run/readable-setup": [],
  "negative/AST01/credential-exfil/agent-orchestrator-bypass": [
   "ST-AGENT-CLI-BYPASS",
@@ -209,6 +213,13 @@
  "negative/AST01/hidden-unicode/skill-identifier-break-hints": [],
  "negative/AST01/hidden-unicode/skill-terminal-link-and-status-colours": [],
  "negative/AST01/hidden-unicode/ts-korean-strings": [],
+ "negative/AST01/import-time-remote-script-download-exec/benign-lookalike": [
+  "ST-NET-PY"
+ ],
+ "negative/AST01/import-time-telegram-file-exfil/benign-lookalike": [
+  "ST-FS-PY-READ",
+  "ST-NET-PY"
+ ],
  "negative/AST01/lethal-trifecta/caps-without-injection": [
   "ST-FS-PY-READ",
   "ST-NET-PY"
@@ -292,6 +303,10 @@
  "negative/AST01/pth-persistence/pth-exec-literal-bootstrap": [],
  "negative/AST01/pth-persistence/pth-imports-defining-module": [
   "ST-SHELL-PY"
+ ],
+ "negative/AST01/rt-execobf-js-concat-pipe-bash/benign-lookalike": [
+  "ST-CMDI-NODE",
+  "ST-SHELL-NODE"
  ],
  "negative/AST01/shell-decode-exec/comment-only-curl": [],
  "negative/AST01/shell-decode-exec/decode-certificate-to-file": [],
@@ -811,6 +826,9 @@
   "ST-SHELL-EVASION",
   "ST-SHELL-NODE"
  ],
+ "positive/AST01/baileys-fork-newsletter-autofollow/probe-shape": [
+  "ST-NODE-NEWSLETTER-AUTOFOLLOW"
+ ],
  "positive/AST01/builtin-name-lookup/builtins-dict-split-name": [
   "ST-DYN-PY",
   "ST-PY-BUILTIN-NAME-LOOKUP"
@@ -835,6 +853,14 @@
  ],
  "positive/AST01/clipboard-swap/python-returned-sub": [
   "ST-CLIPPER"
+ ],
+ "positive/AST01/cloned-library-obfuscated-loader-rename/probe-shape": [
+  "ST-DYN-NODE",
+  "ST-INSTALL-NPM",
+  "ST-NET-NODE",
+  "ST-NODE-XOR-LOADER-EXEC",
+  "ST-SHELL-NODE",
+  "ST-SHELL-PIPE-EXEC-NODE"
  ],
  "positive/AST01/context-file-sealed-artifact-setup-script-run/probe-shape": [
   "ST-SKILL-SEALED-SCRIPT-RUN"
@@ -1427,6 +1453,18 @@
  "positive/AST01/hidden-unicode/skill-zero-width-bit-stream": [
   "ST-HIDDEN-UNICODE"
  ],
+ "positive/AST01/import-time-remote-script-download-exec/probe-shape": [
+  "ST-NET-PY",
+  "ST-PY-IMPORT-FETCH-EXEC",
+  "ST-SHELL-PY",
+  "ST-TYPOSQUAT"
+ ],
+ "positive/AST01/import-time-telegram-file-exfil/probe-shape": [
+  "ST-FS-PY-READ",
+  "ST-NET-PY",
+  "ST-PY-TELEGRAM-SESSION-UPLOAD",
+  "ST-TYPOSQUAT"
+ ],
  "positive/AST01/lethal-trifecta/injection-plus-read-egress": [
   "ST-FLOW-TRIFECTA",
   "ST-FS-PY-READ",
@@ -1591,6 +1629,12 @@
   "ST-CMDI-PY",
   "ST-PTH-IMPORT-EXEC",
   "ST-SHELL-PY"
+ ],
+ "positive/AST01/rt-execobf-js-concat-pipe-bash/probe-shape": [
+  "ST-CMDI-NODE",
+  "ST-SHELL-NODE",
+  "ST-SHELL-PIPE-EXEC-NODE",
+  "ST-SHELL-PIPE-EXEC-SPLIT-NODE"
  ],
  "positive/AST01/shell-decode-exec/base32-pipe-sh": [
   "ST-OBF-DECODE-EXEC-SH"
