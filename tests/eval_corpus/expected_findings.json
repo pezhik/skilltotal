@@ -417,6 +417,9 @@
   "ST-SHELL-PY"
  ],
  "negative/AST01/stdlib-shadow/local-struct-helper": [],
+ "negative/AST01/url-exec-loader/bundle-client-and-bind-polyfill": [
+  "ST-NET-NODE"
+ ],
  "negative/AST01/url-exec-loader/fetch-json-config": [
   "ST-DYN-PY",
   "ST-FS-PY-READ",
@@ -2001,6 +2004,11 @@
  "positive/AST01/stdlib-shadow/struct-import-exec": [
   "ST-PY-STDLIB-SHADOW",
   "ST-SHELL-PY"
+ ],
+ "positive/AST01/url-exec-loader/node-fetch-eval-name-reused": [
+  "ST-DYN-NODE",
+  "ST-NET-NODE",
+  "ST-NODE-FETCH-EXEC"
  ],
  "positive/AST01/url-exec-loader/node-fetch-indirect-eval": [
   "ST-DYN-NODE",

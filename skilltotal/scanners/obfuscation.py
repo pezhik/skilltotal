@@ -760,6 +760,174 @@ def _closes_before(code: str, brace: int, before: int) -> bool:
     return False
 
 
+_BRACKET = re.compile(r"[()\[\]{}]")
+_JS_LEXICAL = re.compile(r"(?<![\w$.])(?:let|const)\s{1,20}([A-Za-z_$][\w$]{0,60})")
+_JS_NEXT_DECLARATOR = re.compile(r"\s{0,20}([A-Za-z_$][\w$]{0,60})")
+_JS_FUNCTION_PARAMS = re.compile(
+    r"(?<![\w$.])function\s{0,20}\*?\s{0,20}(?:[A-Za-z_$][\w$]{0,60})?\s{0,20}\("
+)
+_JS_PARAM = re.compile(r"\s{0,20}(?:\.\.\.)?\s{0,20}([A-Za-z_$][\w$]{0,60})\s{0,20}(?=[,)=])")
+_JS_ARROW_BODY = re.compile(r"\s{0,20}=>\s{0,20}\{")
+_JS_PLAIN_BODY = re.compile(r"\s{0,20}\{")
+_JS_ONE_PARAM_ARROW = re.compile(r"(?<![\w$.])([A-Za-z_$][\w$]{0,60})\s{0,20}=>\s{0,20}\{")
+# Text the lexer behind the code view does not read as JavaScript does: markup (a JSX tag, which
+# opens after anything but an operand; `i++<n` and `a<<b` are comparisons and shifts) and an
+# HTML-like comment.
+_JS_NOT_PLAIN_CODE = re.compile(
+    r"(?:^|(?<![\w$)\]\"'`<\s])(?<!\+\+)(?<!--))\s{0,20}<[A-Za-z_$]|</|/>|<!--|-->"
+)
+_MAX_DECLARATION_CHARS = 2000
+
+
+class _Shadows:
+    """The names each ``{ ... }`` of a file declares for itself: ``let`` / ``const`` written
+    directly in a block, and the parameters of a ``function`` or an arrow function for its body.
+
+    Inside such a block the name is that block's own variable. A bundle gives hundreds of
+    unrelated functions the same one-letter names, and a value followed by name alone walked
+    from an HTTP client's response through them to a polyfill's ``Function(...)`` 16,000
+    characters on.
+
+    A name must never be taken for re-declared where it is not (that would hide a real flow), so
+    only what JavaScript itself scopes is read: never ``var``, a ``for (let ...)`` head, a method's
+    parameters, a destructuring pattern or an arrow after a ``:`` (a TypeScript return type). The
+    brackets are paired on ``code``, the file's code view (strings, comments and regex literals
+    blanked), which is as right as its lexer. So the table answers "no" wherever that lexer may
+    have misread: in a file with markup or unusual line ends, and when a ``/`` (a division, or a
+    regex literal it took for one or the other way round; ``regexes`` are the ones it found)
+    stands between the value and the read.
+    """
+
+    def __init__(self, code: str, regexes: Sequence[tuple[int, int]] = ()) -> None:
+        self.code = code
+        self.opens: list[int] = []
+        self.closes: list[int] = []
+        self.parent: list[int] = []
+        self.at: dict[int, int] = {}  # offset of an opening bracket -> its index
+        # block -> name -> where the block declares it; and every such place.
+        self.declared: dict[int, dict[str, int]] = {}
+        self.sites: set[int] = set()
+        self.slashes: list[int] = []
+        if _JS_NOT_PLAIN_CODE.search(code):
+            return
+        self.slashes = sorted(
+            {m.start() for m in re.finditer("/", code)} | {start for start, _ in regexes}
+        )
+        stack: list[int] = []
+        for m in _BRACKET.finditer(code):
+            if m.group() in "([{":
+                self.at[m.start()] = len(self.opens)
+                self.parent.append(stack[-1] if stack else -1)
+                self.opens.append(m.start())
+                self.closes.append(len(code))
+                stack.append(len(self.opens) - 1)
+            elif stack:
+                self.closes[stack.pop()] = m.start()
+        for m in _JS_LEXICAL.finditer(code):
+            block = self._around(m.start())
+            if block >= 0 and code[self.opens[block]] == "{":
+                self._declarators(block, m)
+        for m in _JS_FUNCTION_PARAMS.finditer(code):
+            params = self.at.get(m.end() - 1)
+            if params is not None:
+                self._parameters(params, _JS_PLAIN_BODY)
+        # After a `:` the brackets or the name may be a TypeScript return type (`(x): (t) => {`),
+        # which declares nothing; an arrow that is an object's property is left unread with it.
+        for m in _JS_ARROW_BODY.finditer(code):
+            if m.start() and code[m.start() - 1] == ")":
+                params = self._around(m.start() - 1)
+                if (params >= 0 and self.closes[params] == m.start() - 1
+                        and code[self.opens[params]] == "("
+                        and not self._after_colon(self.opens[params])):
+                    self._parameters(params, _JS_ARROW_BODY)
+        for m in _JS_ONE_PARAM_ARROW.finditer(code):
+            body = self.at.get(m.end() - 1)
+            if body is not None and not self._after_colon(m.start()):
+                self._declare(body, m.group(1), m.start(1))
+
+    def _declare(self, block: int, name: str, at: int) -> None:
+        self.declared.setdefault(block, {})[name] = at
+        self.sites.add(at)
+
+    def _after_colon(self, pos: int) -> bool:
+        return self.code[max(0, pos - 40) : pos].rstrip()[-1:] == ":"
+
+    def _around(self, pos: int) -> int:
+        """The index of the innermost bracket pair holding ``pos``, or -1 at the top level."""
+        i = bisect.bisect_right(self.opens, pos) - 1
+        while i >= 0 and self.closes[i] < pos:
+            i = self.parent[i]
+        return i
+
+    def _declarators(self, block: int, first: re.Match[str]) -> None:
+        """``let a = f(x), b`` on one line: the first name, then each after a top-level comma.
+        A line break ends it, since the next line may be another statement."""
+        self._declare(block, first.group(1), first.start(1))
+        code, depth = self.code, 0
+        for i in range(first.end(), min(len(code), first.end() + _MAX_DECLARATION_CHARS)):
+            ch = code[i]
+            if ch in "([{":
+                depth += 1
+            elif ch in ")]}":
+                depth -= 1
+                if depth < 0:
+                    return
+            elif ch in ";\n":
+                return
+            elif ch == "," and depth == 0:
+                following = _JS_NEXT_DECLARATOR.match(code, i + 1)
+                if following is not None:
+                    self._declare(block, following.group(1), following.start(1))
+
+    def _parameters(self, params: int, body_opens: re.Pattern[str]) -> None:
+        """Record the plain names of the parameter list ``params`` for the body after it."""
+        code, close = self.code, self.closes[params]
+        opened = body_opens.match(code, close + 1)
+        body = self.at.get(opened.end() - 1) if opened else None
+        if body is None or close - self.opens[params] > _MAX_DECLARATION_CHARS:
+            return
+        depth, i = 0, self.opens[params] + 1
+        expect = True  # at the start of a parameter
+        while i < close:
+            ch = code[i]
+            if expect and depth == 0:
+                name = _JS_PARAM.match(code, i)
+                if name is not None:
+                    self._declare(body, name.group(1), name.start(1))
+                expect = False
+            if ch in "([{":
+                depth += 1
+            elif ch in ")]}":
+                depth -= 1
+            elif ch == "," and depth == 0:
+                expect = True
+            i += 1
+
+    def _clear(self, start: int, end: int) -> bool:
+        """True if no ``/`` stands in ``code[start:end]``."""
+        k = bisect.bisect_left(self.slashes, start)
+        return k == len(self.slashes) or self.slashes[k] >= end
+
+    def redeclared(self, name: str, held_at: int, use: int) -> bool:
+        """True if ``name`` read at ``use`` is not the variable given the value at ``held_at``:
+        the place is itself a later declaration of the name, or a block around it that does not
+        hold ``held_at`` declares the name (a block's ``let``, a function's parameter)."""
+        if not self.opens or use <= held_at:
+            return False
+        if use in self.sites:
+            return self._clear(held_at, use)
+        base = name.partition(".")[0]  # `t.next` in a block with its own `t`
+        block = self._around(use)
+        while block >= 0:
+            if self.opens[block] <= held_at <= self.closes[block]:
+                return False
+            at = self.declared.get(block, {}).get(base)
+            if at is not None:
+                return self._clear(held_at, max(use, at))
+            block = self.parent[block]
+        return False
+
+
 @dataclass
 class _DecodeFlow:
     """Where the decoded values of one file go. ``names`` maps a name that holds one to the offset
@@ -778,6 +946,7 @@ class _DecodeFlow:
     # was declared in: in a bundle one module's `var s = ...` and another module's `s` are two
     # variables (see ``_out_of_scope``).
     code_view: Callable[[], str] | None = None
+    shadows: _Shadows | None = None
 
     def __post_init__(self) -> None:
         self.declared: dict[str, tuple[str, int]] = {}
@@ -880,7 +1049,18 @@ class _DecodeFlow:
         uses = re.compile(rf"(?<![\w$.]){re.escape(name)}(?![\w$])").finditer(
             text, max(since, 0) if self.reach is not None else 0, stop
         )
-        return [use.start() for use in islice(uses, _MAX_NAME_USES) if use.start() > since]
+        return [
+            use.start() for use in islice(uses, _MAX_NAME_USES)
+            if use.start() > since and not self._redeclared(name, since, use.start())
+        ]
+
+    def _redeclared(self, name: str, since: int, use: int) -> bool:
+        """True if the ``name`` read at ``use`` is another variable than the one given the value
+        at ``since`` (a function's name, held from -1, is not looked at)."""
+        return (
+            self.shadows is not None and since >= 0
+            and self.shadows.redeclared(name, since, use)
+        )
 
     def hold(self, name: str, since: int, origin: tuple[int, int]) -> None:
         """Record that ``name`` holds the value of ``origin`` from ``since`` on (a binding the
@@ -907,6 +1087,7 @@ class _DecodeFlow:
                 if (
                     since < before and self._in_reach(since, origin, before)
                     and not self._out_of_scope(declared, before)
+                    and not self._redeclared(name, since, before)
                 ):
                     return origin
         return None

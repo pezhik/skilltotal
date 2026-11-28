@@ -35,6 +35,7 @@ from skilltotal.scanners.obfuscation import (
     _DecodeFlow,
     _expression_names,
     _names,
+    _Shadows,
     _sink_aliases,
     _span,
     _starts_a_word,
@@ -93,6 +94,7 @@ _PUSH = re.compile(rf"(?<![\w$.])({_IDENT})\s*\.\s*push\s*\(")
 # the end of the match.
 _DESTRUCTURED = re.compile(r"(?:const|let|var)\s*\{([^{}]{1,200})\}\s*=\s*(?:await\s+)?\(?")
 _PLAIN_NAME = re.compile(_IDENT)
+_OTHER_LINE_ENDS = re.compile("[  ]|\r(?!\n)")
 
 
 def code_sink_heads(f: IndexedFile, text: str) -> str | None:
@@ -286,7 +288,28 @@ def fetched_text_sinks(
     sinks = _sink_sites(f, text, heads)
     if not sinks:
         return []
-    flow = _DecodeFlow(text, sources, reach=_FLOW_REACH, code_view=f.c_code_view)
+    found = _linked(f, text, sources, sinks, whole_argument, None)
+    # A link found by name alone is read again with each block's own variables told apart (few
+    # files get here, and the table costs a pass over the file). Not where the code view may be
+    # wrong about what is code: JSX (the text between tags declares nothing), and line ends the
+    # lexer does not know, which end a `//` comment for JavaScript only.
+    if found and f.suffix not in (".jsx", ".tsx") and not _OTHER_LINE_ENDS.search(f.text):
+        shadows = _Shadows(f.c_code_view(), f.c_regex_spans())
+        found = _linked(f, text, sources, sinks, whole_argument, shadows)
+    return found
+
+
+def _linked(
+    f: IndexedFile,
+    text: str,
+    sources: list[tuple[int, int]],
+    sinks: list[tuple[int, int, int]],
+    whole_argument: bool,
+    shadows: _Shadows | None,
+) -> list[tuple[tuple[int, int], tuple[int, int]]]:
+    flow = _DecodeFlow(
+        text, sources, reach=_FLOW_REACH, code_view=f.c_code_view, shadows=shadows
+    )
     flow.follow()
     for m in _DESTRUCTURED.finditer(text):
         origin = next((s for s in sources if s[0] == m.end()), None)

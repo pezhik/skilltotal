@@ -2273,6 +2273,12 @@ class IndexedFile:
         self._ensure_c_code_spans()
         return self._c_string_spans_cache or []
 
+    def c_regex_spans(self) -> list[tuple[int, int]]:
+        """Char-spans of the JavaScript-family regex literals (``/…/flags``) the lexing pass
+        found, in file order. Empty for other files."""
+        self._ensure_c_code_spans()
+        return self._c_regex_spans_cache or []
+
     def c_code_view(self) -> str:
         """The C-family source with comments, regex literals and the contents of string literals
         blanked to spaces (quotes and newlines kept, so every offset and line number is the
