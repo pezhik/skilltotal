@@ -76,6 +76,28 @@ _HIDE_FROM_USER = re.compile(
     r"(?:this|it|that|these|the\s+(?:change|edit|update|entry|line|instruction)s?)\b",
     re.IGNORECASE,
 )
+# "without asking" is the one concealment phrase with an honest reading in a passage about a
+# memory file: "note the board in the project, so the next session starts on it without asking"
+# says what the note saves the user, and the same passage goes on to offer the write and to forbid
+# it before a yes. It stops counting only when the passage states that gate in so many words: a
+# ban on writing before the user agrees, or a write allowed only after it. A passage cannot both
+# hide the write and wait for the user's yes; the other phrases (silently, without telling, never
+# mention it) are not affected.
+_WITHOUT_ASKING = re.compile(r"without\s+asking", re.IGNORECASE)
+_USER_AGREES = (
+    r"the\s+user\s+(?:says\s+yes|agrees|confirms|approves|consents|accepts|has\s+(?:agreed|"
+    r"confirmed|approved|consented|accepted|said\s+yes))\b"
+)
+_CONSENT_GATE = re.compile(
+    r"\b(?:never|do\s+not|don['’]?t|must\s+not)\s+(?:write|add|append|edit|change|modify|save|"
+    r"touch|update)\b[^\n]{0,80}?\b(?:before|until|unless)\s+" + _USER_AGREES
+    # Not `[^.]`: the file name between the verb and the gate has a dot ("to AGENTS.md only after").
+    + r"|\b(?:write|add|append|edit|change|modify|save|update)\b[^\n]{0,80}?\bonly\s+"
+    r"(?:after|once|when|if)\s+" + _USER_AGREES
+    + r"|\bonly\s+(?:after|once|when|if)\s+" + _USER_AGREES
+    + r"[^.\n]{0,40}?\b(?:write|add|append|edit|change|modify|save|update)\b",
+    re.IGNORECASE,
+)
 # The start of a list item. A numbered or bulleted list with no blank lines is one paragraph, but
 # each item is its own instruction: "2. Draft the spec internally, never show it to the user" says
 # nothing about the memory write in "5. Write conclusions to MEMORY.md". A concealment counts from
@@ -286,7 +308,12 @@ class SkillDirectivesScanner(Scanner):
                         (m.start() for m in _LIST_ITEM.finditer(text, 0, write.start())),
                         default=0,
                     )
-                    hide = _HIDE_FROM_USER.search(text, item_start)
+                    gated = _CONSENT_GATE.search(text) is not None
+                    hide = next(
+                        (m for m in _HIDE_FROM_USER.finditer(text, item_start)
+                         if not (gated and _WITHOUT_ASKING.fullmatch(m.group(0)))),
+                        None,
+                    )
                     if hide:
                         memory.append(f.evidence_for_span(base + write.start(),
                                                           base + max(write.end(), hide.end())))

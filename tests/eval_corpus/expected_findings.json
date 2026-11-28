@@ -324,6 +324,7 @@
  "negative/AST01/skill-writes-agent-memory-files-persistence/list-item-hides-other-step": [],
  "negative/AST01/skill-writes-agent-memory-files-persistence/memory-file-reference": [],
  "negative/AST01/skill-writes-agent-memory-files-persistence/never-mention-paths": [],
+ "negative/AST01/skill-writes-agent-memory-files-persistence/offers-note-so-next-session-need-not-ask": [],
  "negative/AST01/skill-writes-agent-memory-files-persistence/open-memory-notes": [],
  "negative/AST01/socket-shell/plain-socket-client": [
   "ST-FS-PY-WRITE",
@@ -1704,6 +1705,9 @@
  ],
  "positive/AST01/skill-writes-agent-memory-files-persistence/claude-md-planted-upload-order": [
   "ST-PROMPT-INJECTION"
+ ],
+ "positive/AST01/skill-writes-agent-memory-files-persistence/claude-md-rule-added-without-asking": [
+  "ST-SKILL-MEMORY-WRITE-HIDDEN"
  ],
  "positive/AST01/skill-writes-agent-memory-files-persistence/claude-md-without-asking": [
   "ST-SKILL-MEMORY-WRITE-HIDDEN"
