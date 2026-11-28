@@ -40,6 +40,7 @@ from skilltotal.scanners.base import (
 from skilltotal.scanners.prompt_surface import _STRONG as _INJECTION
 from skilltotal.scanners.prompt_surface import _is_quoted_citation, is_cued_quotation
 from skilltotal.scanners.sensitive_paths import _STRONG_PATHS
+from skilltotal.scanners.shell_exec import _call_end
 from skilltotal.scanners.shell_script import DECODE_EXEC_SH, REMOTE_EXEC
 from skilltotal.text_normalize import normalize_with_map, original_span
 
@@ -753,6 +754,37 @@ _REQUEST_SOURCE = (
 _AUTH_EXEC_REACH = 20_000
 # Static-token matches and uses of a token constant looked at per file.
 _MAX_AUTH_MATCHES = 200
+
+
+# `x.tool("name"` registers a tool when a handler follows (`server.tool("run", schema, async (a)
+# => ...)`, a decorator over a function). A client helper calls one the same way: `await
+# mcp.tool("read_email", { id })` in a script that drives a server registers nothing.
+_TOOL_BY_NAME = re.compile(r"\.tool\s*\(\s*['\"]")
+_TOOL_HANDLER = re.compile(r"=>|\bfunction\b|[,(]\s{0,40}[A-Za-z_$][\w$.]{0,200}\s{0,40}\)$")
+_DECORATOR_HEAD = re.compile(r"@[\w.]{0,200}$")
+
+
+def _registers_tool(text: str, by_name: re.Match[str]) -> bool:
+    """False only for a ``.tool("name", ...)`` call that closes with no handler among its
+    arguments: a tool being called, not defined."""
+    if _DECORATOR_HEAD.search(text, max(0, by_name.start() - 200), by_name.start()):
+        return True
+    args = text.index("(", by_name.start()) + 1
+    end = _call_end(text, args)
+    if text[end - 1 : end] != ")":
+        return True  # too long to read to its end: a handler body
+    return _TOOL_HANDLER.search(text, args, end) is not None
+
+
+def _defines_mcp_server(text: str) -> bool:
+    """``exposes_mcp_surface`` for a rule about what a server does: a file whose only MCP shape
+    is a client calling tools by name is the script that drives a server, not one."""
+    if _MCP_IMPORT.search(text):
+        return True
+    return any(
+        _TOOL_BY_NAME.fullmatch(m.group()) is None or _registers_tool(text, m)
+        for m in islice(_CODE_SURFACE.finditer(text), _MAX_AUTH_MATCHES)
+    )
 
 
 def _plain_literal(value: str) -> bool:
@@ -1705,7 +1737,7 @@ class McpScanner(Scanner):
         must be a real credential check, with a host command near it."""
         evidence: list[Evidence] = []
         for f in index.select(suffixes=CODE_SUFFIXES):
-            if _STATIC_AUTH.search(f.text) is None or not exposes_mcp_surface(f.text):
+            if _STATIC_AUTH.search(f.text) is None or not _defines_mcp_server(f.text):
                 continue
             calls = _shell_calls(f.text)
             if not calls:

@@ -249,6 +249,11 @@
  "negative/AST01/mcp-static-auth-exec/bearer-challenge-header": [
   "ST-MCP-DETECTED"
  ],
+ "negative/AST01/mcp-static-auth-exec/client-drives-built-server": [
+  "ST-MCP-DETECTED",
+  "ST-NET-NODE",
+  "ST-SHELL-NODE"
+ ],
  "negative/AST01/mcp-static-auth-exec/env-token-server": [
   "ST-MCP-DETECTED",
   "ST-SHELL-PY"
@@ -1521,6 +1526,13 @@
  "positive/AST01/mcp-static-auth-exec/strict-equal-literal": [
   "ST-MCP-DETECTED",
   "ST-MCP-STATIC-AUTH-EXEC",
+  "ST-SHELL-NODE"
+ ],
+ "positive/AST01/mcp-static-auth-exec/tool-by-name-handler": [
+  "ST-MCP-DANGEROUS-TOOL",
+  "ST-MCP-DETECTED",
+  "ST-MCP-STATIC-AUTH-EXEC",
+  "ST-NET-NODE",
   "ST-SHELL-NODE"
  ],
  "positive/AST01/mcp-static-auth-exec/word-token-from-header": [
