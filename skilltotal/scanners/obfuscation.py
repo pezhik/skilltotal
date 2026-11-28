@@ -517,6 +517,11 @@ _JS_QUOTED = re.compile(r"'(?:[^'\\\n]|\\.)*'|\"(?:[^\"\\\n]|\\.)*\"")
 _JS_TEMPLATE = re.compile(r"`[^`]{0,2000}`")
 _JS_TEMPLATE_VALUE = re.compile(r"\$\{([^}]*)\}")
 _JS_WRITE_FILE = re.compile(r"\bwriteFile(?:Sync)?\s*\(")
+# A function declared under that name (`writeFile(path, text) { ... }` in an object or class of a
+# bundled library, `function writeFile(path, text)`): the brackets hold its parameters, and it
+# writes nothing there. A call cannot be followed by `{` on the same line.
+_JS_DECLARED_BODY = re.compile(r"[ \t]{0,20}\{")
+_JS_FUNCTION_WORD = re.compile(r"\bfunction\s{0,20}\*?\s{0,20}$")
 _JS_LAUNCH = re.compile(r"\b(?:spawn|spawnSync|execFile|execFileSync|exec|execSync|fork)\s*\(")
 # A decoded file is run when it is the program, or the script an interpreter is given (flags may
 # come first). A fixed script that gets it as input (`spawn("python3", ["convert.py", tmp])`) does
@@ -759,6 +764,10 @@ class _DecodeFlow:
         written: dict[str, tuple[int, tuple[int, int]]] = {}
         for call in _JS_WRITE_FILE.finditer(text):
             close = _balanced_end(text, call.end())
+            if _JS_DECLARED_BODY.match(text, close + 1) or _JS_FUNCTION_WORD.search(
+                text, max(0, call.start() - 40), call.start()
+            ):
+                continue
             target, comma, _ = text[call.end() : close].partition(",")
             content = call.end() + len(target) + len(comma)
             origin = self.decoded_in(content, close, call.start()) if comma else None

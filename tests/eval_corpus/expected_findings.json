@@ -413,6 +413,11 @@
   "ST-FS-NODE-READ",
   "ST-SHELL-NODE"
  ],
+ "negative/AST02/decode-spawn/bundle-declares-write-file": [
+  "ST-FS-NODE-READ",
+  "ST-FS-NODE-WRITE",
+  "ST-SHELL-NODE"
+ ],
  "negative/AST02/decode-spawn/cli-token-git": [
   "ST-SHELL-NODE"
  ],
