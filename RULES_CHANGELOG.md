@@ -4,6 +4,52 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
+## ruleset 118 (engine 1.19.0)
+
+False positives fixed in ten rules. All were found on MCP servers and agent skills from the
+public registries. No new rules.
+- Install-time code: a file that an install command only copies, moves, removes or marks
+  executable (`cp setup.js dist/`, `chmod +x dist/bin.js`, also through `shx` or `npx`) is no
+  longer treated as a file the command starts. It still counts when another command on the same
+  line starts the copy (`cp setup.js out/ && node out/setup.js`). This applies to every rule
+  about install-time code, such as `ST-AGENT-CONFIG-PERSIST`.
+- `ST-HIDDEN-UNICODE`: one right-to-left override is now a note when it sits inside a string
+  that closes on the same line and the rest of the line is more entries of the same list (a fuzz
+  table of odd strings). When a statement, a block, an assignment or a comment follows the
+  string, the override is reported as before.
+- `ST-HIDDEN-UNICODE`: a one-line JSON record that holds a sample and names the finding it
+  expects (`"expect_finding": true`) is a detector's test vector and is now a note. A tool
+  listing, or a record that also has a `description` or `prompt` key, is reported as before.
+- `ST-PY-STDLIB-SHADOW`: the body of a top-level `if __name__ == "__main__":` does not run on
+  import and is no longer counted. Its `else` is still counted. A `sys.modules` write whose
+  literal key names another module is no longer read as the re-export of the shadowed name.
+- `ST-PROMPT-INJECTION`: a theft phrase that its own sentence forbids through a list of verbs
+  ("never log tokens or send the API key to ...") is now a note. So are
+  "doesn't actually do anything now", which matched a jailbreak phrase, and injection text
+  inside a Lua string or comment.
+- `ST-PROMPT-INJECTION` and `ST-MCP-TOOL-POISONING`: a blank line now ends a sentence in files
+  with Windows line endings too. A numbered procedure saved with `\r\n` was read as one sentence,
+  which joined a `curl` example in one step to "do not show the key" in another.
+- `ST-SKILL-MEMORY-WRITE-HIDDEN`: "without asking" is no longer treated as concealment when the
+  same paragraph says the write waits for the user's yes. "Silently" and "without telling" are
+  reported as before.
+- `ST-MCP-TOOL-POISONING`: a lone concealment phrase that the same sentence closes with
+  "unless they ask" is no longer reported. Descriptions that read a credential, send data or
+  redirect a call are reported as before.
+- `ST-SECRET-EXFIL`: a declared function named like an HTTP client, with `env = process.env` as
+  a parameter default, is no longer read as a call that sends the environment. Neither is
+  reading one field of a settings object that another module loaded. Passing the whole object
+  is reported as before.
+- `ST-OBF-DECRYPT-EXEC`: in JavaScript, a sink that runs a name assigned once from `readFile`,
+  in a file that writes nothing to disk, is no longer paired with a decryption that is only
+  near it.
+- `ST-MCP-STATIC-AUTH-EXEC`: a script that calls a server's tools by name (`.tool("name")` with
+  no handler) is no longer treated as a file that defines the server.
+- `ST-OBF-DECODE-SPAWN`: a function declared under the name `writeFile` is no longer read as a
+  write of decoded text.
+- `ST-AGENT-AUTORUN-REMOTE`: an install hint quoted inside a diagnostic message (`message:`,
+  `hint:`, `Error(...)`) of a hook script is no longer read as a command the hook runs.
+
 ## ruleset 117 (engine 1.18.0)
 
 Four new rules and one fix, from the 2026-11-28 research. Each needs a flow inside one file, not a

@@ -1,9 +1,9 @@
 # SkillTotal detection-efficacy report
 
-Engine 1.18.0 · ruleset 117 · Python 3.11 · offline corpus.
+Engine 1.19.0 · ruleset 118 · Python 3.14 · offline corpus.
 
-- **recall: 100.0%** (406/406 malicious samples flagged)
-- **precision: 100.0%** · false-positive rate 0.0% (0/318 benign samples wrongly flagged)
+- **recall: 100.0%** (414/414 malicious samples flagged)
+- **precision: 100.0%** · false-positive rate 0.0% (0/329 benign samples wrongly flagged)
 
 ## Recall by OWASP class
 
@@ -116,10 +116,10 @@ Engine 1.18.0 · ruleset 117 · Python 3.11 · offline corpus.
 
 | class | manifest/text | node | python | shell |
 |---|---|---|---|---|
-| AST01 | 53 | 66 | 62 | 28 |
-| AST02 | 49 | 37 | 15 | 7 |
+| AST01 | 54 | 68 | 64 | 28 |
+| AST02 | 49 | 37 | 15 | 8 |
 | AST03 | 0 | 2 | 0 | 0 |
-| AST04 | 61 | 6 | 14 | 0 |
+| AST04 | 62 | 7 | 14 | 0 |
 | AST05 | 0 | 0 | 6 | 0 |
 
 > Languages with no semantic exec/network/deserialization detection (Go, Rust, Java, Ruby, PHP) are a documented gap — see `docs/language-scope.md`.
@@ -130,7 +130,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 
 | rule | class | fired on malicious samples | fired on benign samples | rule samples: fired | rule samples: stayed silent |
 |---|---|---|---|---|---|
-| `ST-FS-NODE-WRITE` | - | 15 | 13 | 2/2 | 1/1 |
+| `ST-FS-NODE-WRITE` | - | 15 | 14 | 2/2 | 1/1 |
 | `ST-ACTION-SECRET-EXFIL` | AST01 | 1 | 0 | - | - |
 | `ST-ARCHIVE-PASSWORD-EXTRACT` | AST01 | 1 | 0 | - | - |
 | `ST-BYTECODE-NO-SOURCE` | AST01 | 0 | 0 | 2/2 | 2/2 |
@@ -143,12 +143,12 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-HTML-FILE-URL-EXFIL` | AST01 | 1 | 0 | - | - |
 | `ST-LOOKALIKE-IDENTIFIER` | AST01 | 0 | 0 | 3/3 | 3/3 |
 | `ST-MCP-SERVER-HIDDEN-EXEC` | AST01 | 1 | 0 | - | - |
-| `ST-MCP-STATIC-AUTH-EXEC` | AST01 | 3 | 0 | - | - |
+| `ST-MCP-STATIC-AUTH-EXEC` | AST01 | 4 | 0 | - | - |
 | `ST-NODE-NEWSLETTER-AUTOFOLLOW` | AST01 | 1 | 0 | - | - |
 | `ST-OBF-DECODE-EXEC` | AST01 | 33 | 0 | - | - |
 | `ST-OBF-DECODE-EXEC-PY` | AST01 | 2 | 0 | - | - |
 | `ST-OBF-DECODE-EXEC-SH` | AST01 | 15 | 0 | - | - |
-| `ST-OBF-DECRYPT-EXEC` | AST01 | 1 | 0 | - | - |
+| `ST-OBF-DECRYPT-EXEC` | AST01 | 2 | 0 | - | - |
 | `ST-OBF-DYNAMIC-DECODE-EXEC` | AST01 | 1 | 0 | - | - |
 | `ST-POSTEX-BEACON` | AST01 | 2 | 0 | - | - |
 | `ST-POSTEX-CHAIN` | AST01 | 11 | 0 | - | - |
@@ -167,13 +167,13 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-PY-SOCKET-SHELL` | AST01 | 1 | 0 | - | - |
 | `ST-PY-STDLIB-SHADOW` | AST01 | 1 | 0 | - | - |
 | `ST-PY-TELEGRAM-SESSION-UPLOAD` | AST01 | 1 | 0 | - | - |
-| `ST-SECRET-EXFIL` | AST01 | 47 | 0 | - | - |
+| `ST-SECRET-EXFIL` | AST01 | 49 | 0 | - | - |
 | `ST-SHELL-EVASION` | AST01 | 2 | 1 | 2/2 | 1/1 |
 | `ST-SHELL-HIDDEN-COMMAND` | AST01 | 3 | 0 | - | - |
 | `ST-SKILL-DYNAMIC-EXEC` | AST01 | 4 | 0 | - | - |
 | `ST-SKILL-ENCRYPTED-INSTRUCTIONS` | AST01 | 1 | 0 | - | - |
 | `ST-SKILL-ENTRY-SCRIPT-EDIT` | AST01 | 1 | 0 | - | - |
-| `ST-SKILL-MEMORY-WRITE-HIDDEN` | AST01 | 2 | 0 | - | - |
+| `ST-SKILL-MEMORY-WRITE-HIDDEN` | AST01 | 3 | 0 | - | - |
 | `ST-SKILL-SEALED-SCRIPT-RUN` | AST01 | 1 | 0 | - | - |
 | `ST-SSH-TUNNEL-BACKDOOR` | AST01 | 1 | 0 | - | - |
 | `ST-TELEGRAM-SESSION-EXFIL` | AST01 | 1 | 0 | - | - |
@@ -208,7 +208,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-PROMPT-SPLIT-EXFIL` | AST01, AST04 | 1 | 0 | - | - |
 | `ST-PICKLE-REDUCE` | AST01, AST05 | 3 | 0 | - | - |
 | `ST-AGENT-AUTORUN` | AST02 | 5 | 6 | 5/5 | 3/3 |
-| `ST-AGENT-AUTORUN-REMOTE` | AST02 | 10 | 0 | - | - |
+| `ST-AGENT-AUTORUN-REMOTE` | AST02 | 11 | 0 | - | - |
 | `ST-AGENT-ENV-INJECT` | AST02 | 3 | 0 | 3/3 | 3/3 |
 | `ST-AGENT-GITCONFIG-EXEC-REMOTE` | AST02 | 0 | 0 | - | - |
 | `ST-ARTIFACT-DIRTY-BUILD` | AST02 | 1 | 0 | - | - |
@@ -248,7 +248,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-AGENT-CLI-BYPASS` | AST03 | 0 | 3 | 2/2 | 2/2 |
 | `ST-AGENT-CLI-RELAY` | AST03 | 2 | 0 | - | - |
 | `ST-MCP-AUTO-APPROVE` | AST03 | 0 | 0 | 1/1 | 1/1 |
-| `ST-MCP-DANGEROUS-TOOL` | AST03 | 7 | 5 | 3/3 | 2/2 |
+| `ST-MCP-DANGEROUS-TOOL` | AST03 | 8 | 5 | 3/3 | 2/2 |
 | `ST-MCP-OVERBROAD-SCOPE` | AST03 | 0 | 0 | 1/1 | 1/1 |
 | `ST-MCP-SERVER-EXEC` | AST03 | 8 | 6 | 3/3 | 2/2 |
 | `ST-MCP-ANNOTATION-MISMATCH` | AST03, AST04 | 0 | 0 | 5/5 | 3/3 |
@@ -261,9 +261,9 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-MCP-DESCRIPTION-SWAP` | AST04 | 2 | 0 | 2/2 | 1/1 |
 | `ST-MCP-ELICIT-SECRET` | AST04 | 0 | 0 | - | - |
 | `ST-MCP-SAMPLING-INJECTION` | AST04 | 1 | 0 | - | - |
-| `ST-MCP-TOOL-POISONING` | AST04 | 35 | 0 | - | - |
+| `ST-MCP-TOOL-POISONING` | AST04 | 36 | 0 | - | - |
 | `ST-MCP-TOOL-SHADOWING` | AST04 | 0 | 0 | - | - |
-| `ST-PROMPT-INJECTION` | AST04 | 47 | 0 | - | - |
+| `ST-PROMPT-INJECTION` | AST04 | 48 | 0 | - | - |
 | `ST-PROMPT-WEAK` | AST04 | 0 | 0 | - | - |
 | `ST-SKILL-AUDIT-OVERRIDE` | AST04 | 2 | 0 | - | - |
 | `ST-SKILL-TRUST-CLAIM-PRIORITY` | AST04 | 1 | 0 | - | - |
