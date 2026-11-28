@@ -53,6 +53,7 @@ from __future__ import annotations
 
 import ast
 import re
+import sys
 from bisect import bisect_right
 
 from skilltotal.autorun import AutorunCommand, autorun_commands
@@ -413,6 +414,11 @@ _JS_ASSIGN = re.compile(
 _LOCAL_URL = re.compile(
     r"""^\s*['"`]https?://(?:localhost|127\.\d+\.\d+\.\d+|\[::1\]|0\.0\.0\.0)(?:[:/'"`]|$)"""
 )
+# A function the file declares under a client's name (`function request(path, {env = process.env}
+# = {})`, a method `request(path, env = process.env) {`): the parentheses hold its parameters, and
+# a default there is what the function falls back to, not something it sends.
+_JS_FUNCTION_KEYWORD = re.compile(r"\bfunction\s{0,20}\*?\s{0,20}$")
+_JS_BODY_OPENS = re.compile(r"[ \t]{0,20}\{")
 _ARGS_LIMIT = 4000
 # Bounds for a crafted file (a real one has a handful of each).
 _MAX_ENV_USES = 200
@@ -469,6 +475,15 @@ def _call_args(text: str, open_at: int) -> int | None:
                 return i
         i += 1
     return None
+
+
+def _declares_function(text: str, name_at: int, close: int) -> bool:
+    """True when the name at ``name_at`` followed by ``( ... )`` up to ``close`` declares a
+    function, not calls one: the ``function`` keyword stands before it, or its body opens on the
+    same line after the ``)`` (a call cannot be followed by ``{`` without a line break)."""
+    if _JS_FUNCTION_KEYWORD.search(text, max(0, name_at - 60), name_at):
+        return True
+    return bool(_JS_BODY_OPENS.match(text, close + 1))
 
 
 def _same_statement(seg: str) -> bool:
@@ -802,6 +817,8 @@ def _js_env_sends(f: IndexedFile) -> tuple[list[Evidence], bool]:
             close = _call_args(text, open_at)
             if close is None:
                 continue
+            if pattern is _JS_SINK and _declares_function(text, m.start(), close):
+                continue
             args = text[open_at + 1 : close]
             if _LOCAL_URL.match(args):
                 continue
@@ -927,11 +944,74 @@ def _py_env_dumps(f: IndexedFile) -> list[Evidence]:
             chains[id(scope)] = [scope] + ([] if scope is tree else chain(scope_of(scope)))
         return chains[id(scope)]
 
+    # Names bound to what another module's loader made of the environment (`settings =
+    # load_settings(dict(os.environ))`), per function. One field read from such an object
+    # (`settings.base_url`) is one configured value; the object passed on whole still carries
+    # the environment. A name also assigned anything else in the same function is not one: only a
+    # call that takes the name itself (`settings = replace(settings, port=1)`) keeps it.
+    relative = {
+        alias.asname or alias.name
+        for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.level
+        for alias in n.names
+    }
+
+    def loader_call(value: ast.AST) -> bool:
+        if isinstance(value, ast.Await):
+            value = value.value
+        if not isinstance(value, ast.Call):
+            return False
+        func = value.func
+        if isinstance(func, ast.Name) and func.id in relative:
+            return True
+        dotted = imports.dotted(func) or ""
+        head = dotted.split(".")[0]
+        base = func
+        while isinstance(base, ast.Attribute):
+            base = base.value
+        imported = isinstance(base, ast.Name) and (
+            base.id in imports.names or base.id in imports.modules
+        )
+        return imported and head not in sys.stdlib_module_names and head not in _PY_NET_MODULES
+
+    def rebuilt_from(value: ast.AST, name: str) -> bool:
+        return isinstance(value, ast.Call) and any(
+            isinstance(a, ast.Name) and a.id == name for a in value.args
+        )
+
+    loaded: dict[tuple[int, str], bool] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign, ast.NamedExpr)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            names = [t.id for t in targets if isinstance(t, ast.Name)]
+            names += [
+                e.id for t in targets if isinstance(t, (ast.Tuple, ast.List))
+                for e in ast.walk(t) if isinstance(e, ast.Name)
+            ]
+            simple = len(targets) == 1 and isinstance(targets[0], ast.Name)
+            for name in names:
+                key = (id(scope_of(node)), name)
+                if simple and node.value is not None and loader_call(node.value):
+                    loaded.setdefault(key, True)
+                elif not (simple and node.value is not None and rebuilt_from(node.value, name)):
+                    loaded[key] = False
+        elif isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension, ast.withitem)):
+            target = node.target if not isinstance(node, ast.withitem) else node.optional_vars
+            for e in ast.walk(target) if target is not None else ():
+                if isinstance(e, ast.Name):
+                    loaded[(id(scope_of(node)), e.id)] = False
+
     def one_variable(node: ast.Name) -> bool:
         parent = parents.get(id(node))
         if isinstance(parent, ast.Subscript) and parent.value is node:
             return True  # env["X"] on a name assigned the environment
-        return isinstance(parent, ast.Attribute) and parent.attr in _PY_ENV_MEMBER
+        if not isinstance(parent, ast.Attribute):
+            return False
+        if parent.attr in _PY_ENV_MEMBER:
+            return True
+        above = parents.get(id(parent))
+        if isinstance(above, ast.Call) and above.func is parent:
+            return False  # a method call (`payload.copy()`, `env.items()`) still carries it
+        return loaded.get((id(scope_of(node)), node.id), False)  # `settings.base_url`
 
     # The file's own functions, by name: what one returns is known, so the environment handed to
     # one (`token = resolve_token(os.environ)`) is followed only into a result that carries it.

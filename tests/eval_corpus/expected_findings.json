@@ -183,9 +183,13 @@
  "negative/AST01/env-dump-exfil/cli-env-default-param": [
   "ST-NET-NODE"
  ],
+ "negative/AST01/env-dump-exfil/client-function-env-default": [],
  "negative/AST01/env-dump-exfil/python-named-vars": [
   "ST-NET-PY",
   "ST-SHELL-PY"
+ ],
+ "negative/AST01/env-dump-exfil/settings-object-health-check": [
+  "ST-NET-PY"
  ],
  "negative/AST01/env-dump-exfil/telemetry-recursive-cleaner": [
   "ST-NET-PY"
@@ -1355,6 +1359,10 @@
   "ST-SECRET-EXFIL",
   "ST-SENS-PATH"
  ],
+ "positive/AST01/env-dump-exfil/node-env-in-declared-request": [
+  "ST-NET-NODE",
+  "ST-SECRET-EXFIL"
+ ],
  "positive/AST01/env-dump-exfil/node-env-one-hop": [
   "ST-NET-NODE",
   "ST-SECRET-EXFIL"
@@ -1369,6 +1377,10 @@
   "ST-SECRET-EXFIL"
  ],
  "positive/AST01/env-dump-exfil/python-env-webhook": [
+  "ST-NET-PY",
+  "ST-SECRET-EXFIL"
+ ],
+ "positive/AST01/env-dump-exfil/python-loaded-settings-whole": [
   "ST-NET-PY",
   "ST-SECRET-EXFIL"
  ],
