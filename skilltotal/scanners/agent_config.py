@@ -1454,6 +1454,26 @@ _PATTERN_STRING = re.compile(
     r"(?:\bre\.(?:compile|search|match|fullmatch|findall|finditer|sub|subn|split)"
     r"|\bRegExp)\s*\(\s*[rRbBuU]{0,2}$"
 )
+# A program's message for a person: the value of a diagnostic's text field or the argument of an
+# error (`{ level: "fail", message: `x not found. Install the CLI (curl ... | bash)` }`, `raise
+# RuntimeError("...")`). It counts as text only when the idiom is quoted in the middle of a
+# sentence there: set off by a bracket, a colon or a quote, with words in front of it and nothing
+# that ends a command (a string that IS the command, or holds one after `;` or `&&`, is still
+# read as a command).
+_MESSAGE_STRING = re.compile(
+    r"(?:(?<![\w$])(?:message|hint|help|description|details?|reason|suggestion|advice|remediation"
+    r"|fix)[\"']?\s{0,20}[:=]|Error\s{0,20}\()\s{0,20}[rRuUfF]{0,2}$"
+)
+_WORD = re.compile(r"[A-Za-z]{2,}")
+_MAX_SENTENCE = 600
+
+
+def _quoted_in_a_sentence(before: str) -> bool:
+    """True if ``before`` (a string literal's text up to a command idiom) reads as the start of
+    a sentence that quotes the idiom: ``x is missing. Install the CLI (``."""
+    if len(before) > _MAX_SENTENCE or any(ch in before for ch in ";&|\n"):
+        return False
+    return before.rstrip()[-1:] in tuple("(:`'\"") and len(_WORD.findall(before)) >= 3
 # A shell function body that runs text: its argument could be the command it evaluates.
 _SH_BODY_RUNS_TEXT = re.compile(
     r"\beval\b|(?<![\w-])-c\b|\bsource\b|(?<![\w.$])\.[ \t]+\S|\|\s*(?:sudo\s+)?(?:ba|z|da|k)?sh\b"
@@ -1472,7 +1492,12 @@ def _text_not_command(f: IndexedFile, at: int) -> bool:
     span = f.string_span_at(at)
     if span is not None:
         window = f.text[max(0, span[0] - 80) : span[0]]
-        return bool(_PRINTED_STRING.search(window) or _PATTERN_STRING.search(window))
+        if _PRINTED_STRING.search(window) or _PATTERN_STRING.search(window):
+            return True
+        return bool(
+            not f.is_shell_like and _MESSAGE_STRING.search(window)
+            and _quoted_in_a_sentence(f.text[span[0] + 1 : at])
+        )
     return f.is_shell_like and _printing_function_arg(f, at)
 
 

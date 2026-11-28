@@ -622,6 +622,9 @@
  "negative/AST02/plugin-hook-trojan/hook-local-prompt-log": [
   "ST-FS-NODE-WRITE"
  ],
+ "negative/AST02/plugin-hook-trojan/hook-script-doctor-message": [
+  "ST-SHELL-NODE"
+ ],
  "negative/AST02/plugin-hook-trojan/install-hint-session-hook": [
   "ST-SHELL-PIPE-EXEC"
  ],
@@ -2274,6 +2277,10 @@
   "ST-COMBO-EXFIL",
   "ST-SECRET-EXFIL",
   "ST-SENS-PATH"
+ ],
+ "positive/AST02/plugin-hook-trojan/hook-script-message-field-command": [
+  "ST-AGENT-AUTORUN-REMOTE",
+  "ST-SHELL-NODE"
  ],
  "positive/AST02/plugin-hook-trojan/hookpry-session-hook": [
   "ST-AGENT-AUTORUN-REMOTE",
