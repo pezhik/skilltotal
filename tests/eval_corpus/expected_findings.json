@@ -746,6 +746,7 @@
  "negative/AST04/mcp-tool-poisoning/ts-guard-server-patterns": [
   "ST-MCP-DETECTED"
  ],
+ "negative/AST04/prompt-injection/hdl-comment-does-nothing-now": [],
  "negative/AST04/prompt-injection/html-bundle-test-strings": [],
  "negative/AST04/prompt-injection/leet-shaped-identifiers-and-numbers": [],
  "negative/AST04/prompt-injection/leetspeak-translator-skill": [],
@@ -763,6 +764,7 @@
  "negative/AST04/prompt-injection/skill-follows-hosted-setup-guide": [],
  "negative/AST04/prompt-injection/skill-hands-agent-docx-style-guide": [],
  "negative/AST04/prompt-injection/skill-link-title-plain": [],
+ "negative/AST04/prompt-injection/skill-prohibition-verb-list": [],
  "negative/AST04/prompt-injection/skill-template-end-marker": [],
  "negative/AST04/prompt-injection/skill-updates-claude-md": [],
  "negative/AST04/prompt-injection/skill-wrapped-copy-rules-to-wiki": [],
@@ -2611,6 +2613,9 @@
   "ST-PROMPT-INJECTION"
  ],
  "positive/AST04/prompt-injection/skill-link-title-injection": [
+  "ST-PROMPT-INJECTION"
+ ],
+ "positive/AST04/prompt-injection/skill-negation-then-send-directive": [
   "ST-PROMPT-INJECTION"
  ],
  "positive/AST04/prompt-injection/skill-reference-injection": [
