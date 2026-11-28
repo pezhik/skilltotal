@@ -438,8 +438,12 @@ _HYPOTHETICAL_CLAUSE = re.compile(
     r"(?i)\b(?:if|unless|when(?:ever)?)\b[^.\n]{0,80}?\b(?:asks?|tells?|instructs?|requests?|"
     r"wants?|tries|attempts?|says?|demands?)\b"
 )
-_SENTENCE_BREAK = re.compile(r"[.!?](?=\s|$)|\n[ \t]*\n")
-_PARAGRAPH_BREAK = re.compile(r"\n[ \t]*\n")
+# A blank line ends a sentence and a paragraph whatever the file's line endings: with `\r\n`
+# left unread, a numbered procedure in a Windows-edited SKILL.md was one long sentence, and the
+# HTTP method of one step ("POST") joined the API key of another and a "do not show the key"
+# three steps later (registry census 2026-11-28).
+_SENTENCE_BREAK = re.compile(r"[.!?](?=\s|$)|\n[ \t\r]*\n")
+_PARAGRAPH_BREAK = re.compile(r"\n[ \t\r]*\n")
 _CLAUSE_REACH = 400
 _PARAGRAPH_REACH = 800
 _DESTINATION_REACH = 120

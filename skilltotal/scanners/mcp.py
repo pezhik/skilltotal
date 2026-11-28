@@ -236,7 +236,7 @@ _SHADOWING = alternation(
 # person, nothing handed over), "Pass the key path in key_path" (a path, not contents), "include
 # $GITHUB_TOKEN in the token parameter" (a credential field), "never send ... without telling the
 # user" (negated), "sends the report to the configured webhook" (no concealment).
-_SENTENCE_END = re.compile(r"[.!?;](?=\s|\\)|\n[ \t]*\n")
+_SENTENCE_END = re.compile(r"[.!?;](?=\s|\\)|\n[ \t\r]*\n")
 _SENTENCE_REACH = 400
 # Anchors judged per text and shape: enough that decoys in front of the real sentence do not use
 # them up, and a bound on the work a file made of anchors can cause.
