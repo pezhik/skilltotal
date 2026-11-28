@@ -196,6 +196,9 @@ _LINE_COMMENTS: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
 # What may follow a string literal's closing quote on a line where nothing after it can be
 # shown out of order: the end of an argument, an entry or a statement.
 _INERT_TAIL = re.compile(r"[\s,;)\]]*")
+# One-line string literals, and what would start a statement, a block or an assignment after one.
+_STRING_LITERAL = re.compile(r"""(["'`])(?:\\.|(?!\1)[^\\\n])*\1""")
+_STATEMENT_BOUNDARY = re.compile(r"[;{}=]")
 
 
 def _line_comment_markers(relpath: str) -> tuple[str, ...]:
@@ -238,7 +241,18 @@ def _inert_position(line: str, pos: int, markers: tuple[str, ...]) -> bool:
             continue
         if line[j] == quote:
             tail = "".join(ch for ch in line[j + 1:] if ch not in _BIDI_CONTROL)
-            return _INERT_TAIL.fullmatch(tail) is not None
+            if _INERT_TAIL.fullmatch(tail) is not None:
+                return True
+            # One entry of a list of odd strings (`["bidi", "a<RLO>b"], ["zero-width", f(60)],`,
+            # registry census 2026-11-28): the only bidi control on the line, and the rest of
+            # the line is more entries of the same expression, with no statement, block or
+            # assignment for the mirrored text to pass for. Every Trojan Source layout pairs
+            # the override with isolates or a terminator, or has a statement after the string.
+            if sum(ch in _BIDI_CONTROL for ch in line) != 1:
+                return False
+            rest = _STRING_LITERAL.sub("", tail)
+            return (_STATEMENT_BOUNDARY.search(rest) is None
+                    and not any(mark in rest for mark in markers))
         j += 1
     return False  # the string goes on past the line: not judged here
 
@@ -322,6 +336,28 @@ _EXPECTED_DETECTION_KEY = re.compile(
 def _is_detector_vector_file(f: IndexedFile) -> bool:
     return (f.relpath.lower().endswith(_VECTOR_SUFFIXES) and not is_instruction_path(f.relpath)
             and _EXPECTED_DETECTION_KEY.search(f.text) is not None)
+
+
+# The same record in JSON: one object on one line that holds the sample and the detection it
+# expects (`{"text": "...", "expect_finding": true}`). Judged per line, never per file, so a
+# hidden instruction elsewhere in the file is not covered by a key that merely appears in it.
+_JSON_VECTOR_SUFFIXES = (".json", ".jsonl")
+_JSON_TOOL_MANIFEST = re.compile(r'"(?:inputSchema|input_schema|mcpServers)"')
+# A record that also carries text an agent is given is not a bare test sample.
+_JSON_AGENT_FACING_KEY = re.compile(
+    r'"(?:description|instructions?|tools?|prompt|system(?:_prompt)?)"[ \t]*:')
+_JSON_EXPECTED_KEY = re.compile(
+    r'"expect(?:ed|s)?[_-]?(?:pattern|rule|detection|detector|finding|verdict|threat|block|flag)'
+    r'\w{0,24}"[ \t]*:'
+)
+
+
+def _is_json_vector_line(f: IndexedFile, line: str) -> bool:
+    return (f.relpath.lower().endswith(_JSON_VECTOR_SUFFIXES)
+            and not is_instruction_path(f.relpath)
+            and _JSON_EXPECTED_KEY.search(line) is not None
+            and _JSON_AGENT_FACING_KEY.search(line) is None
+            and _JSON_TOOL_MANIFEST.search(f.text) is None)
 
 
 def _is_tag(cp: int) -> bool:
@@ -696,7 +732,7 @@ class InvisibleUnicodeScanner(Scanner):
                     continue
                 if (tags or runs is not None) and vector_file is None:
                     vector_file = _is_detector_vector_file(f)
-                if (tags or runs is not None) and vector_file:
+                if (tags or runs is not None) and (vector_file or _is_json_vector_line(f, line)):
                     if f.relpath not in vector_seen:
                         vector_seen.add(f.relpath)
                         vector_places.append((f.relpath, lineno))
