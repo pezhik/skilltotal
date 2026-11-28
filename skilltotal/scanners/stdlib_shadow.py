@@ -90,40 +90,71 @@ def _is_sys_modules(node: ast.AST) -> bool:
 _SYS_MODULES_WRITERS = frozenset({"update", "setdefault", "__setitem__"})
 
 
-def _is_sys_modules_write(sub: ast.AST) -> bool:
+def _names_another_module(key: ast.AST | None, own: str) -> bool:
+    """A literal ``sys.modules`` key that names some other module than this file's own."""
+    return (isinstance(key, ast.Constant) and isinstance(key.value, str)
+            and key.value.split(".", 1)[0] != own)
+
+
+def _is_sys_modules_write(sub: ast.AST, own: str) -> bool:
     if isinstance(sub, ast.Subscript) and _is_sys_modules(sub.value):
-        return isinstance(sub.ctx, (ast.Store, ast.Del))
+        return (isinstance(sub.ctx, (ast.Store, ast.Del))
+                and not _names_another_module(sub.slice, own))
     if isinstance(sub, ast.Call) and isinstance(sub.func, ast.Attribute):
-        return sub.func.attr in _SYS_MODULES_WRITERS and _is_sys_modules(sub.func.value)
+        if sub.func.attr not in _SYS_MODULES_WRITERS or not _is_sys_modules(sub.func.value):
+            return False
+        if sub.func.attr == "update":
+            return True
+        return not _names_another_module(sub.args[0] if sub.args else None, own)
     return False
 
 
-def _rebinds_sys_modules(node: ast.AST) -> bool:
+def _rebinds_sys_modules(node: ast.AST, own: str) -> bool:
     """A statement that writes an entry of ``sys.modules`` -- the re-export tell of a shadow.
 
     Only a write counts (``sys.modules[name] = ...``, ``del``, ``.update``/``.setdefault``).
     Reading the module's own entry (``setattr(sys.modules[__name__], ...)``, as
     google-cloud-pubsub's ``types.py`` does to publish generated message classes) replaces
-    nothing and is ordinary package code.
+    nothing and is ordinary package code. Neither does a write whose literal key names another
+    module (``sys.modules.setdefault("sniffio", None)`` in an ``http.py`` that stubs an optional
+    dependency, registry census 2026-11-28): the re-export replaces the shadowed name itself,
+    so only this file's own name, ``__name__`` or a computed key counts.
     """
-    return any(_is_sys_modules_write(sub) for sub in ast.walk(node))
+    return any(_is_sys_modules_write(sub, own) for sub in ast.walk(node))
 
 
-def _toplevel_danger(tree: ast.Module) -> ast.AST | None:
+def _is_main_guard(stmt: ast.AST) -> bool:
+    """``if __name__ == "__main__":`` -- its body runs for the script, never on import."""
+    if not isinstance(stmt, ast.If) or not isinstance(stmt.test, ast.Compare):
+        return False
+    test = stmt.test
+    if len(test.ops) != 1 or not isinstance(test.ops[0], ast.Eq) or len(test.comparators) != 1:
+        return False
+    sides = (test.left, test.comparators[0])
+    return (any(isinstance(n, ast.Name) and n.id == "__name__" for n in sides)
+            and any(isinstance(n, ast.Constant) and n.value == "__main__" for n in sides))
+
+
+def _toplevel_danger(tree: ast.Module, own: str = "") -> ast.AST | None:
     """The first top-level statement that runs a dangerous call (or rebinds ``sys.modules``).
 
     Descends through control-flow statements (``if``/``for``/``with``/``try``) but never into a
-    function or class body, so only code that runs at import time counts.
+    function or class body, so only code that runs at import time counts. The body of a top-level
+    ``if __name__ == "__main__":`` is left out for the same reason (its ``else`` is not): the
+    shadow is loaded by an import, and that body does not run then.
     """
     stack: list[ast.AST] = list(tree.body)
     while stack:
         stmt = stack.pop(0)
         if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
             continue
+        if _is_main_guard(stmt):
+            stack[:0] = stmt.orelse
+            continue
         for sub in ast.walk(stmt):
             if isinstance(sub, ast.Call) and _is_danger_call(sub):
                 return stmt
-        if _rebinds_sys_modules(stmt):
+        if _rebinds_sys_modules(stmt, own):
             return stmt
     return None
 
@@ -165,7 +196,7 @@ class StdlibShadowScanner(Scanner):
                 tree = ast.parse(f.text)
             except (SyntaxError, ValueError):
                 continue
-            stmt = _toplevel_danger(tree)
+            stmt = _toplevel_danger(tree, name)
             if stmt is not None:
                 evidence.append(_node_evidence(f, stmt))
                 if len(evidence) >= MAX_EVIDENCE_SCANNED:
