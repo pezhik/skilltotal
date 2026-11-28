@@ -841,19 +841,86 @@ def _install_command_words(package: Path, command: str) -> list[str]:
         names = set()
     words: list[str] = []
     seen: set[str] = set()
-    for word in re.split(r"[\s;&|<>()]+", command):
-        word = word.strip("\"'`")
-        if not word or word.startswith("-") or word in seen:
+    copies: list[tuple[list[str], str]] = []
+    for simple in _SIMPLE_COMMAND_BREAK.split(command):
+        tokens = [w.strip("\"'`") for w in re.split(r"[\s<>()]+", simple)]
+        tokens = [w for w in tokens if w]
+        tool = _file_tool(tokens)
+        if tool:
+            # What a file tool is given is moved or marked, not started. A copy is remembered:
+            # its sources count again when another command of the line names the copy.
+            operands = [w for w in tokens[tokens.index(tool) + 1:] if not w.startswith(("-", "+"))]
+            if tool in _COPY_TOOLS and len(operands) >= 2:
+                copies.append((operands[:-1], operands[-1]))
             continue
-        seen.add(word)
-        if not any(c in word for c in "/\\."):
-            folded = word.casefold()
-            if folded not in names and not any(folded + s in names for s in _MODULE_SUFFIXES):
+        for word in tokens:
+            if word.startswith("-") or word in seen:
                 continue
-        words.append(word)
-        if len(words) >= _MAX_INSTALL_WORDS:
-            break
+            seen.add(word)
+            if not any(c in word for c in "/\\."):
+                folded = word.casefold()
+                if folded not in names and not any(folded + s in names for s in _MODULE_SUFFIXES):
+                    continue
+            words.append(word)
+            if len(words) >= _MAX_INSTALL_WORDS:
+                return words
+    for sources, dest in copies:
+        for source in sources:
+            if source not in seen and _copy_is_named(source, dest, seen):
+                seen.add(source)
+                words.append(source)
+                if len(words) >= _MAX_INSTALL_WORDS:
+                    return words
     return words
+
+
+# `a && b; c | d`: the simple commands of a script line.
+_SIMPLE_COMMAND_BREAK = re.compile(r"&&|\|\||[;|&\n]")
+# Programs that move, mark or remove the files they are given and never start one. An install
+# command that only copies a file into the build output does not run it (registry census
+# 2026-11-28: `shx cp setup.js dist/` and `chmod +x dist/bin.js` in a build script made the copied
+# file, and everything it loads, read as code that runs at install).
+_COPY_TOOLS = frozenset({"cp", "mv", "copy", "move", "cpx", "cpy", "ncp", "copyfiles"})
+_FILE_TOOLS = _COPY_TOOLS | frozenset({"chmod", "chown", "mkdir", "mkdirp", "rm", "rmdir", "del",
+                                       "rimraf", "touch", "ls", "dir"})
+# Wrappers that run the tool named after them (`shx cp`, `npx rimraf`).
+_TOOL_WRAPPERS = frozenset({"shx", "npx", "pnpx", "bunx", "sudo", "command", "exec"})
+
+
+def _file_tool(tokens: list[str]) -> str:
+    """The file tool a simple command runs, or ``""``: the first word that is not an environment
+    assignment or a wrapper, by its base name."""
+    for token in tokens[:6]:
+        name = token.replace("\\", "/").rsplit("/", 1)[-1].casefold()
+        name = name.removesuffix(".exe").removesuffix(".cmd")
+        if "=" in token and not token.startswith(("-", "/", ".")):
+            continue  # FOO=bar cmd
+        if name in _TOOL_WRAPPERS:
+            continue
+        return token if name in _FILE_TOOLS else ""
+    return ""
+
+
+def _copy_is_named(source: str, dest: str, named: set[str]) -> bool:
+    """True when a word of another command names the copy of ``source`` at ``dest``: the
+    destination itself, the source's name inside it, or a pattern over the destination folder
+    (`cp payload.js out/ && node out/payload.js`, `cp a.js b.js && node b.js`,
+    `cp x.js dist/ && node dist/*.js`)."""
+    def norm(path: str) -> str:
+        path = path.replace("\\", "/")
+        while path.startswith("./"):
+            path = path[2:]
+        return path.rstrip("/").casefold()
+
+    folder = norm(dest)
+    inside = f"{folder}/{norm(source).rsplit('/', 1)[-1]}"
+    for word in named:
+        word = norm(word)
+        if word in (folder, inside):
+            return True
+        if any(c in word for c in "*?[{") and word.startswith(folder + "/"):
+            return True
+    return False
 
 
 # An install command names a file or two; this only bounds a padded one.
