@@ -198,11 +198,11 @@ def _decoded_copies(text: str, decoded: list[re.Match[str]]) -> list[re.Match[st
         r"(?:const|let|var)\s+([A-Za-z_$][\w$]{0,60})\s*=\s*(?:" + _names(names) + r")(?![\w$])"
         + _JS_COPY_TAIL
     )
+    copies = [m for m in copy.finditer(text) if _starts_a_word(text, m.start(), "_$")]
+    if not copies:
+        return []  # most files copy no decoded value: skip the pass over every assignment
     once = assigned_once(text, ".js")
-    return [
-        m for m in copy.finditer(text)
-        if _starts_a_word(text, m.start(), "_$") and m.group(1) in once
-    ]
+    return [m for m in copies if m.group(1) in once]
 
 
 def _decoded_then_executed(index: FileIndex) -> list[Evidence]:
