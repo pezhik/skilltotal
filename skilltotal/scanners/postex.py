@@ -298,7 +298,9 @@ _SIGNALS: tuple[_Signal, ...] = (
         rf"|\bnet(?:\.exe)?{_SEP}user{_SEP}{_LITERAL_NAME}{_SEP}{_LITERAL_NAME}{_SEP}/add\b"
         rf"|\bnet(?:\.exe)?{_SEP}localgroup{_SEP}administrators{_SEP}{_LITERAL_NAME}{_SEP}/add\b"
         rf"|\bdscl{_SEP}\.{_SEP}-create{_SEP}/Users/{_LITERAL_NAME}(?:[\"'`\s,]|$)"
-        rf"|\bsysadminctl\b[^\n]{{0,40}}?-addUser{_SEP}{_LITERAL_NAME}(?:[\"'`\s,]|$)",
+        # `-addUser [lindex $argv 0]` in an expect script is a parameter, not a name: the bracket
+        # is Tcl's command substitution (registry census 2026-11-28).
+        rf"|\bsysadminctl\b[^\n]{{0,40}}?-addUser{_SEP}(?<!\[){_LITERAL_NAME}(?:[\"'`\s,]|$)",
         _I | re.MULTILINE),
         keywords=("systemsetup", "kickstart", "openssh.server", "sshd", "fdenytsconnections",
                   "net", "dscl", "sysadminctl")),
@@ -489,6 +491,13 @@ def _first_in_code(f: IndexedFile, pattern: re.Pattern[str], start: int = 0,
 # Anchors (and recon facts) looked at per file and signal: a file padded with thousands of
 # `LaunchAgents` mentions does not get thousands of checks.
 _MAX_ANCHORS = 2000
+# `echo "some text" >>` ahead of an autostart place in the same string: that string is a command
+# with its own text to write there. A lone variable (`echo "$PAYLOAD" >>`) is not its own text:
+# the value may be the download command held in the string next to it.
+_OWN_REDIRECT = _c(
+    r"\b(?:echo|printf)\s+(?:-\w+\s+)?\\{0,2}[\"'](?!\\{0,2}\$\{?\w+\}?(?:\\n)?\\{0,2}[\"'])"
+    r"[^\"'\n]*[A-Za-z]{2}[^\"'\n]*[\"']\s*>>?\s*[\"'\\]{0,2}[~$/\w]"
+)
 
 
 class _FileScan:
@@ -512,6 +521,28 @@ class _FileScan:
             if not _in_comment(self.f, starts[k]):
                 return True
             k += 1
+        return False
+
+    def registered_at(self, pattern: re.Pattern[str], anchor: int, lo: int, hi: int) -> bool:
+        """True if an autostart place (``pattern``) within ``[lo, hi)`` can be where the quoted
+        command at ``anchor`` is registered. A place does not count when it sits in ANOTHER string
+        literal that is a whole command writing its own text there: in a server-setup script kept
+        as a list of shell lines, `"curl -fsSL https://get.example/setup | bash"` runs once and
+        the next element `'echo "export PATH=..." >> /root/.bashrc'` appends a PATH line, so the
+        download is in no autostart entry (registry census 2026-11-28)."""
+        f = self.f
+        own = f.string_span_at(anchor)
+        self.near(pattern, lo, hi)  # fills the cache
+        starts = self._near[pattern]
+        k = bisect.bisect_left(starts, lo)
+        while k < len(starts) and starts[k] < hi:
+            place = starts[k]
+            k += 1
+            if _in_comment(f, place):
+                continue
+            span = f.string_span_at(place)
+            if span is None or span == own or not _OWN_REDIRECT.search(f.text, span[0], place):
+                return True
         return False
 
     def required(self, pattern: re.Pattern[str]) -> re.Match[str] | None:
@@ -600,6 +631,10 @@ def _signal_evidence(scan: _FileScan, signal: _Signal) -> list[Evidence]:
         lo = max(0, start - signal.window)
         hi = min(len(f.text), end + signal.window)
         if not all(scan.near(near, lo, hi) for near in signal.near):
+            continue
+        if signal.quoted and not all(
+            scan.registered_at(near, start, lo, hi) for near in signal.near
+        ):
             continue
         if signal.unless_near is not None and scan.near(
             signal.unless_near, max(0, start - _UNLESS_WINDOW), end + _UNLESS_WINDOW
