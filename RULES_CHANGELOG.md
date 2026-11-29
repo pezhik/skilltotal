@@ -50,10 +50,10 @@ public registries. No new rules.
 - `ST-AGENT-AUTORUN-REMOTE`: an install hint quoted inside a diagnostic message (`message:`,
   `hint:`, `Error(...)`) of a hook script is no longer read as a command the hook runs.
 - `ST-POSTEX-STAGER`: a download piped into a shell is no longer read as the command of an
-  autostart entry when the shell profile beside it is written by a different string with its own
+  autostart entry when a different string writes to the nearby shell profile and appends its own
   text (`echo "export PATH=..." >> ~/.bashrc`). A server setup script kept as a list of shell
-  lines matched this way. A download written into the profile is reported as before, and so is
-  one held in a variable that the next line appends.
+  lines matched this way. A download written into the profile is still reported. So is one held
+  in a variable that the next line appends.
 - `ST-POSTEX-REMOTE-ACCESS`: in an expect script, `sysadminctl -addUser [lindex $argv 0]` takes
   the account name from an argument and is no longer read as an account the code names itself.
 
