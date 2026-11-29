@@ -4,6 +4,14 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.20.0]
+
+### Changed
+- Ruleset 119: `ST-SKILL-DEP-REDIRECT` reads more wordings of an instruction that hides a
+  package-index redirect. It also reads redirects set through `uv` and `pnpm`.
+  `ST-SKILL-MEMORY-WRITE-HIDDEN` reads a memory file name that ends its sentence. See
+  `RULES_CHANGELOG.md`.
+
 ## [1.19.0]
 
 ### Fixed

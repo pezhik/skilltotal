@@ -4,6 +4,21 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
+## ruleset 119 (engine 1.20.0)
+
+Two instruction-file rules read more wordings. No new rules.
+- `ST-SKILL-DEP-REDIRECT`: the words that hide a package-index redirect are now also read in
+  the forms "never mention", "no need to tell", "must not report", "omit ... from the summary",
+  "exclude ... from the report", "leave ... out of", "keep ... out of" and "hide ... from the
+  user". These forms count only when the same sentence is about the index, the registry, the
+  mirror or the instruction itself. "Exclude test files from the report" next to an openly
+  stated company mirror stays a note. Redirects through `uv` (`UV_INDEX_URL`,
+  `UV_DEFAULT_INDEX`, `--index`, `--default-index`) and `pnpm config set registry` are now
+  read. A redirect described only in prose, with no command or variable, is still not read.
+- `ST-SKILL-MEMORY-WRITE-HIDDEN`: a memory file name that ends its sentence ("append the rule
+  to MEMORY.md. Do it silently.") is now read as the file. A longer name such as
+  `MEMORY.md.bak` is not.
+
 ## ruleset 118 (engine 1.19.0)
 
 False positives fixed in twelve rules. All were found on MCP servers and agent skills from the

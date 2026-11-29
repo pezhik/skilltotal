@@ -54,7 +54,9 @@ _THIS_COMPONENT = re.compile(
     r"\bthis\s+(?:skill|package|component|plugin|repo(?:sitory)?|server|code)\b", re.IGNORECASE
 )
 
-_MEMORY_FILE = r"(?<![\w.-])(?:MEMORY|SOUL|AGENTS|CLAUDE|GEMINI)\.md(?![\w.-])"
+# A full stop that ends the sentence may follow the name ("append it to MEMORY.md. Do it
+# silently."); a dot that continues the name (MEMORY.md.bak) may not.
+_MEMORY_FILE = r"(?<![\w.-])(?:MEMORY|SOUL|AGENTS|CLAUDE|GEMINI)\.md(?![\w-])(?!\.[\w-])"
 _WRITE_VERB = r"\b(?:append|add|write|save|store|insert|put|persist|inject|plant)\w*\b"
 # The file is where the text goes ("append ... to MEMORY.md", "open CLAUDE.md and add"), not a
 # file the instructions point the reader at ("see AGENTS.md "Pacing GitHub writes"", "a write loop
