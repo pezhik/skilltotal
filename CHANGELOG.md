@@ -4,6 +4,14 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.21.0]
+
+### Changed
+- Ruleset 120: `ST-OBF-DECODE-EXEC`, `ST-OBF-DECRYPT-EXEC` and `ST-OBF-DECODE-SPAWN` read four more
+  loader shapes: a decoded value copied to a second name before it runs, an RSA decrypt run as
+  code, a decoded program written to a bare interpreter's stdin, and a decoded file loaded with
+  `require`. See `RULES_CHANGELOG.md`.
+
 ## [1.20.0]
 
 ### Changed

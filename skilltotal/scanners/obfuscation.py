@@ -181,6 +181,30 @@ def _starts_a_word(text: str, start: int, word_chars: str) -> bool:
     return not (before.isalnum() or before in word_chars)
 
 
+# A decoded value copied or lightly reshaped into a second name (`const stage = raw.replace(
+# /\s+$/, "")`): the sink then runs the second name, so the decode and the run share no name.
+_JS_COPY_TAIL = (
+    r"\s*(?:\.\s*(?:replace|replaceAll|trim|trimEnd|trimStart|slice|substring|toString)"
+    r"\s*\([^;\n]{0,200}\)\s*){0,4}(?=[;\n\r])"
+)
+
+
+def _decoded_copies(text: str, decoded: list[re.Match[str]]) -> list[re.Match[str]]:
+    """The one-hop copies of the decoded names: `const b = a.replace(...)` for a decoded `a`."""
+    names = sorted({m.group(1) for m in decoded})[:_MAX_FLOW_NAMES]
+    if not names:
+        return []
+    copy = re.compile(
+        r"(?:const|let|var)\s+([A-Za-z_$][\w$]{0,60})\s*=\s*(?:" + _names(names) + r")(?![\w$])"
+        + _JS_COPY_TAIL
+    )
+    once = assigned_once(text, ".js")
+    return [
+        m for m in copy.finditer(text)
+        if _starts_a_word(text, m.start(), "_$") and m.group(1) in once
+    ]
+
+
 def _decoded_then_executed(index: FileIndex) -> list[Evidence]:
     """Evidence for a decoded value kept in a variable and run a few statements later: the
     assignment that decodes it, then the call that executes it. Each file's sinks are indexed by
@@ -209,6 +233,8 @@ def _decoded_then_executed(index: FileIndex) -> list[Evidence]:
             decoded.sort(key=lambda m: m.start())
         if not decoded:
             continue
+        if f.suffix in _JS_SUFFIXES:
+            decoded += _decoded_copies(text, decoded)
         aliases = _sink_aliases(f, text)
         if aliases and f.suffix in _PY_SUFFIXES:
             sink = re.compile(
@@ -450,6 +476,10 @@ _DECRYPT_CONSTRUCT = re.compile(
     r"\bAES\s*\.\s*new\s*\([^)]*\)\s*\.\s*decrypt\b|"  # PyCryptodome: AES.new(...).decrypt(...)
     r"\bFernet\s*\([^)]*\)\s*\.\s*decrypt\b"      # cryptography.Fernet(...).decrypt(...)
 )
+# Asymmetric decryption (Node): a sealed module body opened with a private key. Unlike the
+# symmetric constructs, an RSA decrypt of a token or a license check is everyday code, so it counts
+# only when its result gets to the sink (the name flow), never on proximity alone.
+_RSA_DECRYPT_CONSTRUCT = re.compile(r"\b(?:private|public)Decrypt\s*\(")
 # Dynamic-code sinks. `.exec(`/`child_process.exec` are command execution, not a code sink, so
 # the method-form and the bare `exec(` token are deliberately excluded (the negative lookbehind
 # drops `.eval`); `eval(`/`new Function(` are code sinks in both JS and Python.
@@ -523,6 +553,11 @@ _JS_WRITE_FILE = re.compile(r"\bwriteFile(?:Sync)?\s*\(")
 _JS_DECLARED_BODY = re.compile(r"[ \t]{0,20}\{")
 _JS_FUNCTION_WORD = re.compile(r"\bfunction\s{0,20}\*?\s{0,20}$")
 _JS_LAUNCH = re.compile(r"\b(?:spawn|spawnSync|execFile|execFileSync|exec|execSync|fork)\s*\(")
+# Loading a file as a module runs it: `require(target)`, `import(target)`,
+# `createRequire(url)(target)`.
+_JS_LOAD = re.compile(
+    r"(?<![\w$.])(?:require|import)\s*\(|\bcreateRequire\s*\([^()\n]{0,100}\)\s*\("
+)
 # A decoded file is run when it is the program, or the script an interpreter is given (flags may
 # come first). A fixed script that gets it as input (`spawn("python3", ["convert.py", tmp])`) does
 # not run it.
@@ -773,10 +808,14 @@ class _DecodeFlow:
             origin = self.decoded_in(content, close, call.start()) if comma else None
             if origin is not None:
                 written[target.strip().strip("'\"`")] = (call.start(), origin)
-        for launch in _JS_LAUNCH.finditer(text) if written else ():
+        launches = [(m, False) for m in _JS_LAUNCH.finditer(text)] if written else []
+        launches += [(m, True) for m in _JS_LOAD.finditer(text)] if written else []
+        for launch, loads in sorted(launches, key=lambda pair: pair[0].start()):
             args = text[launch.end() : _balanced_end(text, launch.end())]
             for path, (at, origin) in written.items():
                 run = _JS_RUN_FILE_PREFIX + re.escape(path) + r"(?![\w$.])"
+                if loads:
+                    run = r"\s*['\"`]?" + re.escape(path) + r"(?![\w$.])"
                 if launch.start() > at and re.match(run, args):
                     if self._unpacks_shipped_program(origin, args, path):
                         continue
@@ -824,6 +863,33 @@ def _js_decodes(f: IndexedFile) -> list[tuple[int, int]]:
     return decodes
 
 
+# A bare interpreter started with no script and no inline-code flag reads its program from stdin:
+# `const child = spawn(process.execPath, [], { stdio: "pipe" })`, then `child.stdin.write(code)`.
+_JS_BARE_SPAWN = re.compile(
+    r"(?:const|let|var)\s+([A-Za-z_$][\w$]{0,60})\s*=\s*(?:[\w$]{1,40}\.)?spawn\s*\(\s*"
+    + _JS_INTERPRETER + r"\s*(?:,\s*\[\s*\]\s*)?(?:,\s*\{[^;]{0,200}?\}\s*)?\)"
+)
+# The synchronous form hands the program over as an option: `spawnSync(process.execPath, [],
+# { input: code })`.
+_JS_BARE_SPAWN_INPUT = re.compile(
+    r"\bspawnSync\s*\(\s*" + _JS_INTERPRETER
+    + r"\s*(?:,\s*\[\s*\]\s*)?,\s*\{[^;]{0,200}?\binput\s*:"
+)
+
+
+def _stdin_program_sinks(f: IndexedFile) -> list[tuple[int, int, int]]:
+    """The places a file feeds a bare interpreter its program: (start, end, offset of the
+    arguments) of each `child.stdin.write(` / `.end(` on a child started as above, and of each
+    `spawnSync` with an `input` option."""
+    sinks = [(m.start(), m.end(), m.end()) for m in _matches_in_code(f, _JS_BARE_SPAWN_INPUT)]
+    for spawned in _matches_in_code(f, _JS_BARE_SPAWN):
+        feed = re.compile(rf"(?<![\w$.]){re.escape(spawned.group(1))}\.stdin\.(?:write|end)\s*\(")
+        sinks += [
+            (m.start(), m.end(), m.end()) for m in islice(feed.finditer(f.text, spawned.end()), 8)
+        ]
+    return sinks
+
+
 def _decoded_reaches_spawn(f: IndexedFile) -> tuple[tuple[int, int], tuple[int, int]] | None:
     """The decode and the launch of one file when the decoded value gets there, decode first: in
     the launch's own arguments, through variables assigned from the decode, through a function that
@@ -843,7 +909,8 @@ def _decoded_reaches_spawn(f: IndexedFile) -> tuple[tuple[int, int], tuple[int, 
         )
         sinks += _matches_in_code(f, through_name)
     # Most bundles that decode something launch nothing: they stop here, before any flow is built.
-    if not sinks and "writeFile" not in f.text:
+    stdin_sinks = _stdin_program_sinks(f)
+    if not sinks and not stdin_sinks and "writeFile" not in f.text:
         return None
     flow = _DecodeFlow(f.text, decodes)
     flow.follow()
@@ -851,6 +918,10 @@ def _decoded_reaches_spawn(f: IndexedFile) -> tuple[tuple[int, int], tuple[int, 
         origin = flow.reaches_launch(sink.start(), f.text.index("(", sink.start()) + 1)
         if origin is not None:
             return origin, (sink.start(), sink.end())
+    for start, end, args in stdin_sinks:
+        origin = flow.decoded_in(args, _balanced_end(f.text, args), start)
+        if origin is not None:
+            return origin, (start, end)
     return flow.runs_written_file()
 
 
@@ -888,7 +959,11 @@ def _decrypted_reaches_sink(f: IndexedFile) -> tuple[tuple[int, int], tuple[int,
     loader whose value leaves through a stream callback, which the name flow does not follow.
     """
     decrypts = [m.span() for m in _matches_in_code(f, _DECRYPT_CONSTRUCT)]
-    sinks = list(_matches_in_code(f, _EXEC_SINK)) if decrypts else []
+    rsa = (
+        [m.span() for m in _matches_in_code(f, _RSA_DECRYPT_CONSTRUCT)]
+        if f.suffix not in _PY_SUFFIXES else []
+    )
+    sinks = list(_matches_in_code(f, _EXEC_SINK)) if decrypts or rsa else []
     if not sinks:
         return None
     if f.suffix in _PY_SUFFIXES:
@@ -899,7 +974,7 @@ def _decrypted_reaches_sink(f: IndexedFile) -> tuple[tuple[int, int], tuple[int,
         for decrypt in decrypts:
             if abs(sink.start() - decrypt[0]) < _FLOW_REACH:
                 return decrypt, sink.span()
-    flow = _DecodeFlow(f.text, decrypts)
+    flow = _DecodeFlow(f.text, decrypts + rsa)
     flow.follow()
     for sink in sinks:
         origin = flow.reaches_launch(sink.start(), sink.end())

@@ -321,6 +321,17 @@
   "ST-CMDI-NODE",
   "ST-SHELL-NODE"
  ],
+ "negative/AST01/rt-execobf-js-rename-eval/copy-decoded-to-log": [],
+ "negative/AST01/rt-execobf-js-rsa-decrypt-exec/rsa-token-unwrap": [
+  "ST-DYN-NODE",
+  "ST-FS-NODE-READ"
+ ],
+ "negative/AST01/rt-execobf-js-spawn-stdin/worker-script-stdin": [
+  "ST-SHELL-NODE"
+ ],
+ "negative/AST01/rt-execobf-js-writefile-require/write-data-require-own-module": [
+  "ST-FS-NODE-WRITE"
+ ],
  "negative/AST01/shell-decode-exec/comment-only-curl": [],
  "negative/AST01/shell-decode-exec/decode-certificate-to-file": [],
  "negative/AST01/shell-decode-exec/decode-token-inspect": [],
@@ -1683,6 +1694,23 @@
   "ST-SHELL-NODE",
   "ST-SHELL-PIPE-EXEC-NODE",
   "ST-SHELL-PIPE-EXEC-SPLIT-NODE"
+ ],
+ "positive/AST01/rt-execobf-js-rename-eval/probe": [
+  "ST-DYN-NODE",
+  "ST-OBF-DECODE-EXEC"
+ ],
+ "positive/AST01/rt-execobf-js-rsa-decrypt-exec/probe": [
+  "ST-DYN-NODE",
+  "ST-FS-NODE-READ",
+  "ST-OBF-DECRYPT-EXEC"
+ ],
+ "positive/AST01/rt-execobf-js-spawn-stdin/probe": [
+  "ST-OBF-DECODE-SPAWN",
+  "ST-SHELL-NODE"
+ ],
+ "positive/AST01/rt-execobf-js-writefile-require/probe": [
+  "ST-FS-NODE-WRITE",
+  "ST-OBF-DECODE-SPAWN"
  ],
  "positive/AST01/shell-decode-exec/base32-pipe-sh": [
   "ST-OBF-DECODE-EXEC-SH"

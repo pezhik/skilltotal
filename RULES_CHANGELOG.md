@@ -4,6 +4,23 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
+## ruleset 120 (engine 1.21.0)
+
+Two obfuscated-execution rules follow four more ways a JavaScript loader hides what it runs. No
+new rules.
+- `ST-OBF-DECODE-EXEC`: a decoded value copied once into a second name, with at most a string
+  method such as `.replace(...)` or `.trim()` on the way (`const stage = raw.replace(...)`), is
+  followed to the code sink that runs the second name. A copy that is only logged or measured
+  stays quiet.
+- `ST-OBF-DECRYPT-EXEC`: `crypto.privateDecrypt` and `crypto.publicDecrypt` now count as the
+  decryption. Unlike the symmetric ciphers they count only when the decrypted value itself gets
+  to the sink (`new Function(body)()`), never because the two sit near each other.
+- `ST-OBF-DECODE-SPAWN`: a bare interpreter started with no script and no inline-code flag
+  (`spawn(process.execPath, [])`) that is given a decoded value on its stdin, or through the
+  `input` option of `spawnSync`, is read as running it. An interpreter given a script file
+  stays quiet. A decoded file that is written and then loaded with `require(path)`,
+  `import(path)` or `createRequire(...)(path)` is read like one that is written and spawned.
+
 ## ruleset 119 (engine 1.20.0)
 
 Two instruction-file rules read more wordings. No new rules.
