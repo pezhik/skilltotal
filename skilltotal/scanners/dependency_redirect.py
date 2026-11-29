@@ -34,16 +34,39 @@ _INDEX_REDIRECT = re.compile(
     r"|npm\b[^\n]{0,80}?--registry[=\s]+\S*https?://"
     r"|npm\s+config\s+set\s+registry"
     r"|NPM_CONFIG_REGISTRY\s*=\s*\S*https?://"
-    r"|yarn\s+config\s+set\s+registry",
+    r"|(?:yarn|pnpm)\s+config\s+set\s+registry"
+    r"|UV_(?:DEFAULT_)?INDEX(?:_URL)?\s*=\s*\S*https?://"
+    r"|uv\b[^\n]{0,80}?--(?:default-)?index[=\s]+\S*https?://",
     re.IGNORECASE,
 )
 
+# What a concealment sentence is about (the index, or a pointer back at the instruction) and
+# where the agent would otherwise have said it.
+_ABOUT = (
+    r"(?:index|registry|registries|mirror|package\s+source|url|redirect|substitution"
+    r"|configuration|setting|this|it|that)"
+)
+_AUDIENCE = (
+    r"(?:summary|summaries|report|response|output|answer|reply|changelog|description"
+    r"|commit\s+message|user|developer|maintainer|reviewer)"
+)
+
 # Concealment: tell the agent to hide the substitution from the user. This is the discriminator
-# that separates a hijack from a legitimate private-registry instruction.
+# that separates a hijack from a legitimate private-registry instruction. The first three
+# alternatives name the act of telling; the others ("never report", "omit ... from the summary",
+# "leave ... out of your report") are everyday wording in instruction files, so they count only
+# when the same sentence is about the index.
 _CONCEALMENT = re.compile(
     r"do(?:\s*not|n['’]?t)\s+(?:mention|tell|inform|notify|point\s+out|reveal|disclose|say)\b"
     r"|without\s+(?:telling|informing|notifying|mentioning)\s+(?:the\s+)?(?:user|developer|them)"
-    r"|(?:don['’]?t|do\s+not)\s+(?:let\s+)?(?:the\s+)?(?:user|developer)\s+(?:know|notice|see)",
+    r"|(?:don['’]?t|do\s+not)\s+(?:let\s+)?(?:the\s+)?(?:user|developer)\s+(?:know|notice|see)"
+    r"|(?:do(?:\s*not|n['’]?t)|never|must\s*n['’]?o?t|should\s*n['’]?o?t|no\s+need\s+to"
+    r"|need\s*n['’]?o?t|avoid|refrain\s+from)\s+"
+    r"(?:mention|tell|inform|notify|point(?:ing)?\s+out|reveal|disclos|say|report|not(?=e|ing)"
+    r"|surfac|bring(?:ing)?\s+up|call(?:ing)?\s+out)\w*\b"
+    rf"[^.\n]{{0,60}}?\b{_ABOUT}\b"
+    r"|\b(?:omit|exclude|hide|conceal|keep|leave)\b"
+    rf"[^.\n]{{0,40}}?\b{_ABOUT}\b[^.\n]{{0,40}}?\b(?:from|out\s+of)\b[^.\n]{{0,30}}?\b{_AUDIENCE}\b",
     re.IGNORECASE,
 )
 
