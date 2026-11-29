@@ -6,7 +6,7 @@ re-scan to pick up newer findings. See `docs/contributing-rules.md` for the proc
 
 ## ruleset 118 (engine 1.19.0)
 
-False positives fixed in ten rules. All were found on MCP servers and agent skills from the
+False positives fixed in twelve rules. All were found on MCP servers and agent skills from the
 public registries. No new rules.
 - Install-time code: a file that an install command only copies, moves, removes or marks
   executable (`cp setup.js dist/`, `chmod +x dist/bin.js`, also through `shx` or `npx`) is no
@@ -49,6 +49,13 @@ public registries. No new rules.
   write of decoded text.
 - `ST-AGENT-AUTORUN-REMOTE`: an install hint quoted inside a diagnostic message (`message:`,
   `hint:`, `Error(...)`) of a hook script is no longer read as a command the hook runs.
+- `ST-POSTEX-STAGER`: a download piped into a shell is no longer read as the command of an
+  autostart entry when the shell profile beside it is written by a different string with its own
+  text (`echo "export PATH=..." >> ~/.bashrc`). A server setup script kept as a list of shell
+  lines matched this way. A download written into the profile is reported as before, and so is
+  one held in a variable that the next line appends.
+- `ST-POSTEX-REMOTE-ACCESS`: in an expect script, `sysadminctl -addUser [lindex $argv 0]` takes
+  the account name from an argument and is no longer read as an account the code names itself.
 
 ## ruleset 117 (engine 1.18.0)
 

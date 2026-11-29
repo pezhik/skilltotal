@@ -7,7 +7,7 @@ All notable changes to the SkillTotal engine. Format loosely follows
 ## [1.19.0]
 
 ### Fixed
-- Ruleset 118 fixes false positives in ten rules, found on MCP servers and agent skills from
+- Ruleset 118 fixes false positives in twelve rules, found on MCP servers and agent skills from
   the public registries. A file that an install command only copies, moves or marks executable
   is no longer read as code that runs at install. See `RULES_CHANGELOG.md`.
 
