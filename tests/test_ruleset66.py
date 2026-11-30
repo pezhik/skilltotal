@@ -505,9 +505,10 @@ def test_new_context_checks_do_not_backtrack(tmp_path: Path, name: str, text: st
     import time
 
     _write(tmp_path, {name: text})
-    start = time.perf_counter()
+    # CPU time: the scan runs in this process, and a wall clock also counts the other workers.
+    start = time.process_time()
     _report(tmp_path)
-    assert time.perf_counter() - start < 5.0
+    assert time.process_time() - start < 5.0
 
 
 # --- JS/TS comment-only matches are not behavior -------------------------------------------------

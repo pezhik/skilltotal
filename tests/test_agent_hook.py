@@ -2356,9 +2356,10 @@ def test_parentheses_that_are_not_arithmetic_do_not_stall_the_hook():
     import time as clock
 
     for command in ["a" + "(" * 32_000, "a" + "(('" * 12_000, "a" + "(" * 32_000 + "))"]:
-        started = clock.monotonic()
+        # CPU time: on a machine busy with other test workers the wall clock passed 2 s here.
+        started = clock.process_time()
         parse_installs(command, "bash")
-        assert clock.monotonic() - started < 2, command[:20]
+        assert clock.process_time() - started < 2, command[:20]
     for command in ["npm i evil-pkg; a" + "(" * 32_000, "a" + "(" * 1000 + "\nnpm i evil-pkg"]:
         assert [i.unverifiable for i in parse_installs(command, "bash")] == [
             "a command SkillTotal could not read"]
