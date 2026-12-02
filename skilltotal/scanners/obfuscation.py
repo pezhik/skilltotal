@@ -205,6 +205,27 @@ def _decoded_copies(text: str, decoded: list[re.Match[str]]) -> list[re.Match[st
     return [m for m in copies if m.group(1) in once]
 
 
+_PY_COPY_METHODS = r"(?:decode|strip|lstrip|rstrip|replace|splitlines|split|encode)"
+
+
+def _py_decoded_copies(text: str, decoded: list[re.Match[str]]) -> list[re.Match[str]]:
+    """The one-hop copies of the decoded names in Python: `code = "\\n".join(l for l in
+    raw.splitlines() if l.strip())` for a decoded `raw`, so the sink runs a name the decode never
+    bound. Only a string method called on the decoded name counts as reshaping it."""
+    names = sorted({m.group(1) for m in decoded})[:_MAX_FLOW_NAMES]
+    if not names:
+        return []
+    copy = re.compile(
+        r"(?m)^[ \t]*([A-Za-z_]\w{0,60})[ \t]*=[ \t]*[^\n]{0,200}?(?<![\w.])"
+        + "(?:" + _names(names) + r")\s{0,3}\.\s{0,3}" + _PY_COPY_METHODS + r"\s{0,3}\("
+    )
+    copies = list(copy.finditer(text))
+    if not copies:
+        return []
+    once = assigned_once(text, ".py")
+    return [m for m in copies if m.group(1) in once]
+
+
 def _decoded_then_executed(index: FileIndex) -> list[Evidence]:
     """Evidence for a decoded value kept in a variable and run a few statements later: the
     assignment that decodes it, then the call that executes it. Each file's sinks are indexed by
@@ -235,6 +256,8 @@ def _decoded_then_executed(index: FileIndex) -> list[Evidence]:
             continue
         if f.suffix in _JS_SUFFIXES:
             decoded += _decoded_copies(text, decoded)
+        else:
+            decoded += _py_decoded_copies(text, decoded)
         aliases = _sink_aliases(f, text)
         if aliases and f.suffix in _PY_SUFFIXES:
             sink = re.compile(
@@ -474,8 +497,12 @@ _DECRYPT_CONSTRUCT = re.compile(
     r"\bcreateDecipher(?:iv)?\s*\(|"              # Node: crypto.createDecipheriv(...)
     r"\bsubtle\s*\.\s*decrypt\s*\(|"              # WebCrypto: crypto.subtle.decrypt(...)
     r"\bAES\s*\.\s*new\s*\([^)]*\)\s*\.\s*decrypt\b|"  # PyCryptodome: AES.new(...).decrypt(...)
-    r"\bFernet\s*\([^)]*\)\s*\.\s*decrypt\b"      # cryptography.Fernet(...).decrypt(...)
+    r"\bFernet\s*\([^)]*\)\s*\.\s*decrypt\b|"     # cryptography.Fernet(...).decrypt(...)
+    r"\.\s*decryptor\s*\(\s*\)"                  # cryptography.hazmat Cipher(...).decryptor()
 )
+# Python's own `exec(` is a code sink; in JavaScript a bare `exec(` is command execution. An
+# `exec` of a string literal runs text that is in the file, not text that was decrypted.
+_PY_EXEC_SINK = re.compile(r"""(?<![\w.])exec\s*\(\s*(?![rbuRBU]{0,2}["'])""")
 # Asymmetric decryption (Node): a sealed module body opened with a private key. Unlike the
 # symmetric constructs, an RSA decrypt of a token or a license check is everyday code, so it counts
 # only when its result gets to the sink (the name flow), never on proximity alone.
@@ -964,6 +991,8 @@ def _decrypted_reaches_sink(f: IndexedFile) -> tuple[tuple[int, int], tuple[int,
         if f.suffix not in _PY_SUFFIXES else []
     )
     sinks = list(_matches_in_code(f, _EXEC_SINK)) if decrypts or rsa else []
+    if decrypts and f.suffix in _PY_SUFFIXES:
+        sinks += _matches_in_code(f, _PY_EXEC_SINK)
     if not sinks:
         return None
     if f.suffix in _PY_SUFFIXES:

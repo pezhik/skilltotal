@@ -4,6 +4,22 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
+## ruleset 121 (engine 1.22.0)
+
+Two new `setup.py` rules and two Python loader shapes for the obfuscated-execution rules.
+- `ST-PY-SETUP-DETACHED-HTTP-SHELL` (high, malicious indicator): a `setup.py` holds an HTTP server
+  that binds all interfaces, passes a query-string value to a shell, and is started detached
+  (`start_new_session=True`, `nohup`, `setsid`). A detached helper that only serves files, or a
+  server bound to loopback without a shell, is not reported.
+- `ST-PY-SETUP-XINFERENCE-REGISTRY` (high, malicious indicator): a `setup.py` names the
+  `/model_registrations/` API of an Xinference server on port 9997 of the local machine and
+  carries `transformers_launcher` or a base64 encode call. A client module that calls that API,
+  or a `setup.py` that only encodes a description, is not reported.
+- `ST-OBF-DECRYPT-EXEC` now counts a `cryptography` `Cipher(...).decryptor()` as a decryption and
+  a Python `exec(` of a value (not of a string literal) as the sink, in the same file.
+- `ST-OBF-DECODE-EXEC` follows a Python decoded value through one string-method copy
+  (`code = "\n".join(l for l in raw.splitlines() ...)`) to the `exec` that runs the copy.
+
 ## ruleset 120 (engine 1.21.0)
 
 Two obfuscated-execution rules follow four more ways a JavaScript loader hides what it runs. No

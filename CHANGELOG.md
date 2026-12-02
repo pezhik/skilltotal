@@ -4,6 +4,14 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.22.0]
+
+### Added
+- Ruleset 121: `ST-PY-SETUP-DETACHED-HTTP-SHELL` and `ST-PY-SETUP-XINFERENCE-REGISTRY` for two
+  `setup.py` backdoor shapes; `ST-OBF-DECRYPT-EXEC` and `ST-OBF-DECODE-EXEC` read two more Python
+  loader shapes (a hazmat `decryptor()` run with `exec`, and a decoded value reshaped once before
+  `exec`). See `RULES_CHANGELOG.md`.
+
 ## [1.21.0]
 
 ### Changed

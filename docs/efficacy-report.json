@@ -1,9 +1,9 @@
 {
-  "engine_version": "1.21.0",
-  "ruleset_version": 120,
+  "engine_version": "1.22.0",
+  "ruleset_version": 121,
   "python_version": "3.11",
-  "positives": 418,
-  "negatives": 333,
+  "positives": 422,
+  "negatives": 337,
   "recall": 1.0,
   "precision": 1.0,
   "fp_rate": 0.0,
@@ -90,9 +90,12 @@
     "rt-execobf-js-rsa-decrypt-exec": 1.0,
     "rt-execobf-js-spawn-stdin": 1.0,
     "rt-execobf-js-writefile-require": 1.0,
+    "rt-execobf-py-hazmat-decrypt-exec": 1.0,
+    "rt-execobf-py-rename-exec": 1.0,
     "scriptlet-host": 1.0,
     "setup-detached-fetch": 1.0,
     "setup-host-beacon": 1.0,
+    "setup-py-detached-http-shell-backdoor": 1.0,
     "setup-py-install-cmd-override-embedded-exe": 1.0,
     "shell-decode-exec": 1.0,
     "shell-hidden-command": 1.0,
@@ -110,13 +113,14 @@
     "url-exec-loader": 1.0,
     "vscode-folderopen-task-agent-setup-mjs-plant": 1.0,
     "wallet-key-exfil": 1.0,
-    "workflow-history-exfil": 1.0
+    "workflow-history-exfil": 1.0,
+    "xinference-model-registry-rce-channel": 1.0
   },
   "coverage_matrix": {
     "AST01": {
       "node": 73,
       "manifest/text": 54,
-      "python": 63,
+      "python": 67,
       "shell": 28
     },
     "AST02": {
@@ -676,8 +680,8 @@
       "owasp": [
         "AST02"
       ],
-      "malicious_samples": 10,
-      "benign_samples": 8,
+      "malicious_samples": 12,
+      "benign_samples": 9,
       "should_fire": 1,
       "fired": 1,
       "should_stay_silent": 1,
@@ -1025,7 +1029,7 @@
       "owasp": [
         "AST01"
       ],
-      "malicious_samples": 34,
+      "malicious_samples": 35,
       "benign_samples": 0,
       "should_fire": 0,
       "fired": 0,
@@ -1070,7 +1074,7 @@
       "owasp": [
         "AST01"
       ],
-      "malicious_samples": 3,
+      "malicious_samples": 4,
       "benign_samples": 0,
       "should_fire": 0,
       "fired": 0,
@@ -1359,6 +1363,18 @@
       "should_stay_silent": 0,
       "stayed_silent": 0
     },
+    "ST-PY-SETUP-DETACHED-HTTP-SHELL": {
+      "owasp": [
+        "AST01",
+        "AST02"
+      ],
+      "malicious_samples": 1,
+      "benign_samples": 0,
+      "should_fire": 0,
+      "fired": 0,
+      "should_stay_silent": 0,
+      "stayed_silent": 0
+    },
     "ST-PY-SETUP-EXE-LAUNCH": {
       "owasp": [
         "AST01",
@@ -1372,6 +1388,18 @@
       "stayed_silent": 0
     },
     "ST-PY-SETUP-HOST-BEACON": {
+      "owasp": [
+        "AST01",
+        "AST02"
+      ],
+      "malicious_samples": 1,
+      "benign_samples": 0,
+      "should_fire": 0,
+      "fired": 0,
+      "should_stay_silent": 0,
+      "stayed_silent": 0
+    },
+    "ST-PY-SETUP-XINFERENCE-REGISTRY": {
       "owasp": [
         "AST01",
         "AST02"

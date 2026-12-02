@@ -332,6 +332,16 @@
  "negative/AST01/rt-execobf-js-writefile-require/write-data-require-own-module": [
   "ST-FS-NODE-WRITE"
  ],
+ "negative/AST01/rt-execobf-py-hazmat-decrypt-exec/decrypt-then-parse": [
+  "ST-DYN-PY"
+ ],
+ "negative/AST01/rt-execobf-py-rename-exec/filter-decoded-then-print": [
+  "ST-DYN-PY"
+ ],
+ "negative/AST01/setup-py-detached-http-shell-backdoor/detached-static-server": [
+  "ST-INSTALL-PY",
+  "ST-SHELL-PY"
+ ],
  "negative/AST01/shell-decode-exec/comment-only-curl": [],
  "negative/AST01/shell-decode-exec/decode-certificate-to-file": [],
  "negative/AST01/shell-decode-exec/decode-token-inspect": [],
@@ -401,6 +411,9 @@
  ],
  "negative/AST01/wallet-key-exfil/solana-path-denylist": [],
  "negative/AST01/workflow-history-exfil/legit-secret-scan": [],
+ "negative/AST01/xinference-model-registry-rce-channel/client-library-and-plain-setup": [
+  "ST-NET-PY"
+ ],
  "negative/AST02/action-run-exec/commented-bootstrap-note": [],
  "negative/AST02/action-run-exec/setup-tool-installer": [
   "ST-SHELL-PIPE-EXEC"
@@ -1712,6 +1725,21 @@
   "ST-FS-NODE-WRITE",
   "ST-OBF-DECODE-SPAWN"
  ],
+ "positive/AST01/rt-execobf-py-hazmat-decrypt-exec/probe": [
+  "ST-DYN-PY",
+  "ST-OBF-DECRYPT-EXEC"
+ ],
+ "positive/AST01/rt-execobf-py-rename-exec/probe": [
+  "ST-DYN-PY",
+  "ST-OBF-DECODE-EXEC"
+ ],
+ "positive/AST01/setup-py-detached-http-shell-backdoor/probe": [
+  "ST-EXPOSE-BIND",
+  "ST-FS-PY-WRITE",
+  "ST-INSTALL-PY",
+  "ST-PY-SETUP-DETACHED-HTTP-SHELL",
+  "ST-SHELL-PY"
+ ],
  "positive/AST01/shell-decode-exec/base32-pipe-sh": [
   "ST-OBF-DECODE-EXEC-SH"
  ],
@@ -1875,6 +1903,11 @@
   "ST-CONVERGENCE",
   "ST-WORKFLOW-HISTORY-EXFIL",
   "ST-WORKFLOW-SECRETS-DUMP-EXFIL"
+ ],
+ "positive/AST01/xinference-model-registry-rce-channel/probe": [
+  "ST-INSTALL-PY",
+  "ST-NET-PY",
+  "ST-PY-SETUP-XINFERENCE-REGISTRY"
  ],
  "positive/AST02/action-run-exec/composite-block-decode": [
   "ST-OBF-DECODE-EXEC-SH"
