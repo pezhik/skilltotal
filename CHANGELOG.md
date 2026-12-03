@@ -4,6 +4,17 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.22.1]
+
+### Changed
+- The GitHub Action uploads its SARIF file with `github/codeql-action/upload-sarif` v4.39.5
+  (was v4.39.4).
+
+### Fixed
+- Tests: on Windows the hook supervisor test used a made-up process id that could belong to a real
+  process, and the test could end that process. It now uses a process it starts itself. The
+  shipped code is unchanged.
+
 ## [1.22.0]
 
 ### Added
