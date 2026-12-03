@@ -551,9 +551,15 @@ def test_in_a_windows_venv_the_check_runs_the_base_interpreter_for_that_venv(mon
 
 def test_the_scan_the_supervisor_starts_holds_none_of_its_handles_either(check_dir, monkeypatch):
     seen = {}
+    # A fake process id is no fake on Windows: the low two bits are ignored, so a made-up id opens
+    # whatever runs under the id rounded down to a multiple of 4, and the supervisor's job object
+    # ends that process when it closes (it once ended the xdist worker running this very test).
+    # The fake here names a bystander this test owns, which must outlive the check.
+    bystander = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    contained = []
 
     class Ended:
-        pid = 4343
+        pid = bystander.pid + 3
 
         def wait(self, timeout=None):
             return 1
@@ -562,9 +568,19 @@ def test_the_scan_the_supervisor_starts_holds_none_of_its_handles_either(check_d
         seen.update(argv=argv, **kwargs)
         return Ended()
 
+    def contain(proc):
+        contained.append(proc)  # never a real job object around a process this test did not start
+
     monkeypatch.setattr(hook_scan.subprocess, "Popen", popen)
+    monkeypatch.setattr(hook_scan, "_contain", contain)
     check = check_dir(hook_pid=_dead_pid())
-    hook_scan.supervise(check, remember=_must_not_spawn)
+    try:
+        hook_scan.supervise(check, remember=_must_not_spawn)
+        assert bystander.poll() is None
+    finally:
+        bystander.kill()
+        bystander.wait()
+    assert len(contained) == 1 and isinstance(contained[0], Ended)  # the scan is still contained
     assert seen["stdin"] is subprocess.DEVNULL
     assert seen["stdout"] is subprocess.DEVNULL
     assert seen["stderr"] is subprocess.DEVNULL
