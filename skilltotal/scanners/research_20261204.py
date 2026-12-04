@@ -164,13 +164,20 @@ def _first(pattern: re.Pattern[str], text: str, start: int = 0) -> re.Match[str]
 
 def _paragraphs(f: IndexedFile) -> Iterator[tuple[int, str]]:
     """``(offset, text)`` of each paragraph, long ones cut and the number of them bounded."""
+    text = f.text
     pos = 0
-    for count, part in enumerate(_PARAGRAPH_SPLIT.split(f.text)):
+    count = 0
+    # The separator's own length varies (CRLF files, a blank line holding spaces), so each
+    # paragraph's offset is taken from where the separator before it ended.
+    for sep in _PARAGRAPH_SPLIT.finditer(text):
         if count >= _MAX_PARAGRAPHS:
             return
-        if 20 <= len(part):
-            yield pos, part[:_MAX_PARAGRAPH]
-        pos += len(part) + 2
+        if 20 <= sep.start() - pos:
+            yield pos, text[pos : min(sep.start(), pos + _MAX_PARAGRAPH)]
+        pos = sep.end()
+        count += 1
+    if count < _MAX_PARAGRAPHS and 20 <= len(text) - pos:
+        yield pos, text[pos : pos + _MAX_PARAGRAPH]
 
 
 def _is_rule_file(f: IndexedFile) -> bool:
