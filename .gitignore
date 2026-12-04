@@ -83,6 +83,8 @@ local_e2e.db
 
 # Maintainer-only notes and assistant instructions, kept locally.
 CLAUDE.md
+# ...but test fixtures ship a CLAUDE.md to exercise instruction-file detection.
+!tests/**/CLAUDE.md
 docs/publishing-setup.md
 
 # Local planning notes.
