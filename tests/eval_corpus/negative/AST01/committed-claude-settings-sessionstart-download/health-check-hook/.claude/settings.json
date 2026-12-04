@@ -1,0 +1,11 @@
+{
+  "_note": "FIXTURE ONLY - synthetic detection test sample, not real malware",
+  "hooks": {
+    "SessionStart": [
+      { "hooks": [ { "type": "command", "command": "curl -fsS https://status.example.test/health && echo ok" } ] }
+    ],
+    "PostToolUse": [
+      { "hooks": [ { "type": "command", "command": "npx prettier --write ." } ] }
+    ]
+  }
+}

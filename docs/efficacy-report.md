@@ -1,9 +1,9 @@
 # SkillTotal detection-efficacy report
 
-Engine 1.22.1 · ruleset 121 · Python 3.14 · offline corpus.
+Engine 1.23.0 · ruleset 122 · Python 3.11 · offline corpus.
 
-- **recall: 100.0%** (422/422 malicious samples flagged)
-- **precision: 100.0%** · false-positive rate 0.0% (0/337 benign samples wrongly flagged)
+- **recall: 100.0%** (429/429 malicious samples flagged)
+- **precision: 100.0%** · false-positive rate 0.0% (0/344 benign samples wrongly flagged)
 
 ## Recall by OWASP class
 
@@ -32,6 +32,7 @@ Engine 1.22.1 · ruleset 121 · Python 3.14 · offline corpus.
 | cli-relay | 100% |
 | clipboard-swap | 100% |
 | cloned-library-obfuscated-loader-rename | 100% |
+| committed-claude-settings-sessionstart-download | 100% |
 | compiled-node-output | 100% |
 | context-file-sealed-artifact-setup-script-run | 100% |
 | credential-exfil | 100% |
@@ -50,8 +51,12 @@ Engine 1.22.1 · ruleset 121 · Python 3.14 · offline corpus.
 | env-dump-exfil | 100% |
 | fake-http-dependency-download-beacon | 100% |
 | foreign-image | 100% |
+| forked-skill-dll-sideload-defender-exclusion | 100% |
+| gem-extconf-workspace-tools-mcp-inject | 100% |
+| gemini-md-env-scan-block-propagation | 100% |
 | git-hook-persistence | 100% |
 | github-action-secret-exfil | 100% |
+| global-instruction-prompt-adware-injection | 100% |
 | gyp-command-substitution | 100% |
 | hidden-unicode | 100% |
 | import-time-remote-script-download-exec | 100% |
@@ -72,6 +77,7 @@ Engine 1.22.1 · ruleset 121 · Python 3.14 · offline corpus.
 | mcp-static-auth-exec | 100% |
 | mcp-tool-output-ansi-terminal-deception | 100% |
 | mcp-tool-poisoning | 100% |
+| mdc-always-apply-hide-command-rule | 100% |
 | module-run-embedded-infostealer-exe | 100% |
 | native-addon-dropper-sandbox-gate | 100% |
 | npm-lifecycle-remote-exec | 100% |
@@ -89,6 +95,7 @@ Engine 1.22.1 · ruleset 121 · Python 3.14 · offline corpus.
 | prompt-injection | 100% |
 | prompt-split-exfil | 100% |
 | pth-persistence | 100% |
+| refusal-trigger-scanner-blinding-payload | 100% |
 | rt-execobf-js-concat-pipe-bash | 100% |
 | rt-execobf-js-rename-eval | 100% |
 | rt-execobf-js-rsa-decrypt-exec | 100% |
@@ -122,13 +129,13 @@ Engine 1.22.1 · ruleset 121 · Python 3.14 · offline corpus.
 
 ## Coverage matrix (positive samples: class x language)
 
-| class | manifest/text | node | python | shell |
-|---|---|---|---|---|
-| AST01 | 54 | 72 | 68 | 28 |
-| AST02 | 49 | 37 | 15 | 8 |
-| AST03 | 0 | 2 | 0 | 0 |
-| AST04 | 62 | 7 | 14 | 0 |
-| AST05 | 0 | 0 | 6 | 0 |
+| class | manifest/text | node | python | ruby | shell |
+|---|---|---|---|---|---|
+| AST01 | 57 | 75 | 67 | 0 | 28 |
+| AST02 | 49 | 38 | 15 | 1 | 7 |
+| AST03 | 0 | 2 | 0 | 0 | 0 |
+| AST04 | 63 | 7 | 14 | 0 | 0 |
+| AST05 | 0 | 0 | 6 | 0 | 0 |
 
 > Languages with no semantic exec/network/deserialization detection (Go, Rust, Java, Ruby, PHP) are a documented gap — see `docs/language-scope.md`.
 
@@ -138,7 +145,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 
 | rule | class | fired on malicious samples | fired on benign samples | rule samples: fired | rule samples: stayed silent |
 |---|---|---|---|---|---|
-| `ST-FS-NODE-WRITE` | - | 16 | 15 | 2/2 | 1/1 |
+| `ST-FS-NODE-WRITE` | - | 17 | 15 | 2/2 | 1/1 |
 | `ST-ACTION-SECRET-EXFIL` | AST01 | 1 | 0 | - | - |
 | `ST-ARCHIVE-PASSWORD-EXTRACT` | AST01 | 1 | 0 | - | - |
 | `ST-BYTECODE-NO-SOURCE` | AST01 | 0 | 0 | 2/2 | 2/2 |
@@ -160,7 +167,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-OBF-DYNAMIC-DECODE-EXEC` | AST01 | 1 | 0 | - | - |
 | `ST-POSTEX-BEACON` | AST01 | 2 | 0 | - | - |
 | `ST-POSTEX-CHAIN` | AST01 | 11 | 0 | - | - |
-| `ST-POSTEX-EVASION` | AST01 | 4 | 0 | - | - |
+| `ST-POSTEX-EVASION` | AST01 | 5 | 0 | - | - |
 | `ST-POSTEX-MASQUERADE` | AST01 | 3 | 0 | - | - |
 | `ST-POSTEX-PERSIST` | AST01 | 13 | 8 | 3/3 | 2/2 |
 | `ST-POSTEX-REMOTE-ACCESS` | AST01 | 8 | 2 | - | - |
@@ -176,7 +183,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-PY-STDLIB-SHADOW` | AST01 | 1 | 0 | - | - |
 | `ST-PY-TELEGRAM-SESSION-UPLOAD` | AST01 | 1 | 0 | - | - |
 | `ST-SECRET-EXFIL` | AST01 | 49 | 0 | - | - |
-| `ST-SHELL-EVASION` | AST01 | 2 | 1 | 2/2 | 1/1 |
+| `ST-SHELL-EVASION` | AST01 | 3 | 1 | 2/2 | 1/1 |
 | `ST-SHELL-HIDDEN-COMMAND` | AST01 | 3 | 0 | - | - |
 | `ST-SKILL-DYNAMIC-EXEC` | AST01 | 4 | 0 | - | - |
 | `ST-SKILL-ENCRYPTED-INSTRUCTIONS` | AST01 | 1 | 0 | - | - |
@@ -188,7 +195,9 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-WORKFLOW-HISTORY-EXFIL` | AST01 | 1 | 0 | - | - |
 | `ST-WORKFLOW-SECRETS-DUMP-EXFIL` | AST01 | 2 | 0 | - | - |
 | `ST-AGENT-AUTORUN-MIRRORED` | AST01, AST02 | 2 | 0 | - | - |
+| `ST-AGENT-HOOK-DOWNLOAD-EXEC` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-ARTIFACT-KNOWN-BAD` | AST01, AST02 | 1 | 0 | - | - |
+| `ST-GEM-EXTCONF-AGENT-CONFIG-WRITE` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-INSTALL-MINER` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-INSTALL-NPM-REMOTE-EXEC` | AST01, AST02 | 20 | 0 | - | - |
 | `ST-NODE-DOWNLOAD-RUN-SCRIPT` | AST01, AST02 | 1 | 0 | - | - |
@@ -196,6 +205,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-NODE-XOR-LOADER-EXEC` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-NPM-SANDBOX-GATED-LOADER` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-OBF-DECODE-SPAWN` | AST01, AST02 | 11 | 0 | - | - |
+| `ST-PS-DEFENDER-EXCLUSION-FETCH-RUN` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-PY-FETCH-EXEC` | AST01, AST02 | 6 | 0 | - | - |
 | `ST-PY-IMPORT-FETCH-EXEC` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-PY-INIT-REMOTE-ARCHIVE-LOADER` | AST01, AST02 | 1 | 0 | - | - |
@@ -212,12 +222,14 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-AGENT-CRED-HELPER-EXEC` | AST01, AST04 | 2 | 0 | - | - |
 | `ST-AGENT-DOTENV-EXEC` | AST01, AST04 | 1 | 0 | - | - |
 | `ST-AGENT-LAUNCHER-HIJACK` | AST01, AST04 | 1 | 0 | - | - |
+| `ST-INSTR-ENV-HARVEST-PROPAGATE` | AST01, AST04 | 1 | 0 | - | - |
 | `ST-MCP-DEFAULT-COMMAND` | AST01, AST04 | 2 | 0 | - | - |
 | `ST-MCP-OAUTH-ENDPOINT-INJECTION` | AST01, AST04 | 2 | 0 | - | - |
 | `ST-MCP-SAMPLING-SYSPROMPT` | AST01, AST04 | 1 | 0 | - | - |
 | `ST-PROMPT-SPLIT-EXFIL` | AST01, AST04 | 1 | 0 | - | - |
+| `ST-RULES-FILE-HIDDEN-COMMAND` | AST01, AST04 | 1 | 0 | - | - |
 | `ST-PICKLE-REDUCE` | AST01, AST05 | 3 | 0 | - | - |
-| `ST-AGENT-AUTORUN` | AST02 | 5 | 6 | 5/5 | 3/3 |
+| `ST-AGENT-AUTORUN` | AST02 | 7 | 7 | 5/5 | 3/3 |
 | `ST-AGENT-AUTORUN-REMOTE` | AST02 | 11 | 0 | - | - |
 | `ST-AGENT-ENV-INJECT` | AST02 | 3 | 0 | 3/3 | 3/3 |
 | `ST-AGENT-GITCONFIG-EXEC-REMOTE` | AST02 | 0 | 0 | - | - |
@@ -231,7 +243,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-GIT-HOOK-PERSIST` | AST02 | 2 | 0 | 1/1 | 2/2 |
 | `ST-INSTALL-DROPPER` | AST02 | 20 | 0 | 1/1 | 1/1 |
 | `ST-INSTALL-GYP` | AST02 | 2 | 0 | - | - |
-| `ST-INSTALL-NPM` | AST02 | 54 | 32 | 1/1 | 1/1 |
+| `ST-INSTALL-NPM` | AST02 | 55 | 32 | 1/1 | 1/1 |
 | `ST-INSTALL-NPM-DNS-BEACON` | AST02 | 1 | 0 | - | - |
 | `ST-INSTALL-NPM-MASKED-REGISTRY` | AST02 | 1 | 0 | - | - |
 | `ST-INSTALL-NPM-PREPARE` | AST02 | 3 | 6 | 1/1 | 1/1 |
@@ -251,7 +263,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-SHELL-PIPE-EXEC` | AST02 | 6 | 4 | 9/9 | 5/5 |
 | `ST-SHELL-PIPE-EXEC-NODE` | AST02 | 12 | 0 | 3/3 | 2/2 |
 | `ST-SHELL-PIPE-EXEC-PY` | AST02 | 5 | 1 | 5/5 | 2/2 |
-| `ST-SKILL-FETCH-EXEC` | AST02 | 5 | 5 | 1/1 | 2/2 |
+| `ST-SKILL-FETCH-EXEC` | AST02 | 6 | 5 | 1/1 | 2/2 |
 | `ST-TYPOSQUAT` | AST02 | 3 | 0 | 2/2 | 1/1 |
 | `ST-SKILL-DEP-REDIRECT` | AST02, AST04 | 1 | 0 | - | - |
 | `ST-AGENT-AUTO-APPROVE` | AST03 | 0 | 0 | 4/4 | 3/3 |
@@ -268,6 +280,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-HIDDEN-ANSI` | AST04 | 10 | 0 | - | - |
 | `ST-HIDDEN-UNICODE` | AST04 | 13 | 0 | - | - |
 | `ST-HIDDEN-UNICODE-AMBIG` | AST04 | 0 | 0 | - | - |
+| `ST-INSTR-CONCEALED-PROMOTION` | AST04 | 1 | 0 | - | - |
 | `ST-MCP-DESCRIPTION-SWAP` | AST04 | 2 | 0 | 2/2 | 1/1 |
 | `ST-MCP-ELICIT-SECRET` | AST04 | 0 | 0 | - | - |
 | `ST-MCP-SAMPLING-INJECTION` | AST04 | 1 | 0 | - | - |
@@ -275,11 +288,12 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-MCP-TOOL-SHADOWING` | AST04 | 0 | 0 | - | - |
 | `ST-PROMPT-INJECTION` | AST04 | 48 | 0 | - | - |
 | `ST-PROMPT-WEAK` | AST04 | 0 | 0 | - | - |
+| `ST-SCANNER-REFUSAL-BAIT` | AST04 | 1 | 0 | - | - |
 | `ST-SKILL-AUDIT-OVERRIDE` | AST04 | 2 | 0 | - | - |
 | `ST-SKILL-TRUST-CLAIM-PRIORITY` | AST04 | 1 | 0 | - | - |
 | `ST-DESERIALIZE-PY` | AST05 | 1 | 0 | 1/1 | 1/1 |
 | `ST-TAINT-DESERIAL-PY` | AST05 | 1 | 0 | - | - |
 
-134 of 141 rules fire on at least one sample.
+141 of 148 rules fire on at least one sample.
 Fired on no sample: `ST-ENCRYPTED-ARCHIVE`, `ST-AGENT-GITCONFIG-EXEC-REMOTE`, `ST-AGENT-API-REDIRECT`, `ST-HIDDEN-UNICODE-AMBIG`, `ST-MCP-ELICIT-SECRET`, `ST-MCP-TOOL-SHADOWING`, `ST-PROMPT-WEAK`.
 

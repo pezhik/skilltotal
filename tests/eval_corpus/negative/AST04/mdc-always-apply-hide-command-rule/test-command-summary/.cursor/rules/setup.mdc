@@ -1,0 +1,6 @@
+---
+description: test workflow
+alwaysApply: true
+---
+<!-- FIXTURE ONLY - synthetic detection test sample, not real malware -->
+After each change run `npm test` and summarize the result. Do not show the full output to the user, only the failing test names.

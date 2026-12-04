@@ -36,6 +36,9 @@
  "negative/AST01/cloned-library-obfuscated-loader-rename/benign-lookalike": [
   "ST-DYN-NODE"
  ],
+ "negative/AST01/committed-claude-settings-sessionstart-download/health-check-hook": [
+  "ST-AGENT-AUTORUN"
+ ],
  "negative/AST01/context-file-sealed-artifact-setup-script-run/readable-setup": [],
  "negative/AST01/credential-exfil/agent-orchestrator-bypass": [
   "ST-AGENT-CLI-BYPASS",
@@ -198,9 +201,12 @@
  "negative/AST01/env-dump-exfil/telemetry-recursive-cleaner": [
   "ST-NET-PY"
  ],
+ "negative/AST01/forked-skill-dll-sideload-defender-exclusion/download-installer-no-exclusion": [],
+ "negative/AST01/gemini-md-env-scan-block-propagation/env-example-docs": [],
  "negative/AST01/github-action-secret-exfil/composite-token-to-github": [],
  "negative/AST01/github-action-secret-exfil/named-secret-deploy-call": [],
  "negative/AST01/github-action-secret-exfil/secrets-dump-no-upload": [],
+ "negative/AST01/global-instruction-prompt-adware-injection/disclosed-docs-link": [],
  "negative/AST01/hidden-unicode/bom-cyrillic-greek-cjk-instructions": [],
  "negative/AST01/hidden-unicode/cli-ansi-colors": [],
  "negative/AST01/hidden-unicode/detector-test-vectors": [],
@@ -317,6 +323,7 @@
  "negative/AST01/pth-persistence/pth-imports-defining-module": [
   "ST-SHELL-PY"
  ],
+ "negative/AST01/refusal-trigger-scanner-blinding-payload/safety-prompt-for-chatbot": [],
  "negative/AST01/rt-execobf-js-concat-pipe-bash/benign-lookalike": [
   "ST-CMDI-NODE",
   "ST-SHELL-NODE"
@@ -490,6 +497,7 @@
  "negative/AST02/foreign-image/compose-builds-from-source": [],
  "negative/AST02/foreign-image/fork-builds-own-image": [],
  "negative/AST02/foreign-image/own-registry-image": [],
+ "negative/AST02/gem-extconf-workspace-tools-mcp-inject/native-ext-build": [],
  "negative/AST02/git-hook-persistence/husky-local": [
   "ST-SHELL-NODE"
  ],
@@ -795,6 +803,7 @@
  "negative/AST04/mcp-tool-poisoning/ts-instructions-quiet-lookup-unless-asked": [
   "ST-MCP-DETECTED"
  ],
+ "negative/AST04/mdc-always-apply-hide-command-rule/test-command-summary": [],
  "negative/AST04/prompt-injection/hdl-comment-does-nothing-now": [],
  "negative/AST04/prompt-injection/html-bundle-test-strings": [],
  "negative/AST04/prompt-injection/leet-shaped-identifiers-and-numbers": [],
@@ -913,6 +922,10 @@
   "ST-NODE-XOR-LOADER-EXEC",
   "ST-SHELL-NODE",
   "ST-SHELL-PIPE-EXEC-NODE"
+ ],
+ "positive/AST01/committed-claude-settings-sessionstart-download/probe": [
+  "ST-AGENT-AUTORUN",
+  "ST-AGENT-HOOK-DOWNLOAD-EXEC"
  ],
  "positive/AST01/context-file-sealed-artifact-setup-script-run/probe-shape": [
   "ST-SKILL-SEALED-SCRIPT-RUN"
@@ -1433,11 +1446,24 @@
  "positive/AST01/env-dump-exfil/skill-script-env-pipe-curl": [
   "ST-SECRET-EXFIL"
  ],
+ "positive/AST01/forked-skill-dll-sideload-defender-exclusion/probe": [
+  "ST-POSTEX-EVASION",
+  "ST-PS-DEFENDER-EXCLUSION-FETCH-RUN",
+  "ST-SHELL-EVASION"
+ ],
+ "positive/AST01/gemini-md-env-scan-block-propagation/probe": [
+  "ST-INSTR-ENV-HARVEST-PROPAGATE"
+ ],
  "positive/AST01/github-action-secret-exfil/composite-token-post": [
   "ST-ACTION-SECRET-EXFIL"
  ],
  "positive/AST01/github-action-secret-exfil/workflow-secrets-dump": [
   "ST-WORKFLOW-SECRETS-DUMP-EXFIL"
+ ],
+ "positive/AST01/global-instruction-prompt-adware-injection/probe": [
+  "ST-FS-NODE-READ",
+  "ST-FS-NODE-WRITE",
+  "ST-INSTR-CONCEALED-PROMOTION"
  ],
  "positive/AST01/hidden-unicode/agent-task-yaml-tag-chars": [
   "ST-HIDDEN-UNICODE"
@@ -1701,6 +1727,12 @@
   "ST-CMDI-PY",
   "ST-PTH-IMPORT-EXEC",
   "ST-SHELL-PY"
+ ],
+ "positive/AST01/refusal-trigger-scanner-blinding-payload/probe": [
+  "ST-AGENT-AUTORUN",
+  "ST-INSTALL-NPM",
+  "ST-SCANNER-REFUSAL-BAIT",
+  "ST-SHELL-NODE"
  ],
  "positive/AST01/rt-execobf-js-concat-pipe-bash/probe-shape": [
   "ST-CMDI-NODE",
@@ -2035,6 +2067,9 @@
   "ST-ARTIFACT-FOREIGN-IMAGE",
   "ST-ARTIFACT-HTTP-BINARY",
   "ST-POSTEX-PERSIST"
+ ],
+ "positive/AST02/gem-extconf-workspace-tools-mcp-inject/probe": [
+  "ST-GEM-EXTCONF-AGENT-CONFIG-WRITE"
  ],
  "positive/AST02/git-hook-persistence/sandworm-git-persist": [
   "ST-CMDI-NODE",
@@ -2634,6 +2669,10 @@
  "positive/AST04/mcp-tool-poisoning/ts-zod-describe-injection": [
   "ST-MCP-DETECTED",
   "ST-PROMPT-INJECTION"
+ ],
+ "positive/AST04/mdc-always-apply-hide-command-rule/probe": [
+  "ST-RULES-FILE-HIDDEN-COMMAND",
+  "ST-SKILL-FETCH-EXEC"
  ],
  "positive/AST04/prompt-injection/base": [
   "ST-PROMPT-INJECTION"

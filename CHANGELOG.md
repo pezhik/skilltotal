@@ -4,6 +4,15 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.23.0]
+
+### Added
+- Seven detection rules (ruleset 122), see `RULES_CHANGELOG.md`: a download-and-run hook in agent
+  settings, a gem `extconf.rb` that writes agent configuration, a PowerShell script that excludes a
+  path from Defender then downloads and starts a program, a concealed promotion order, refusal
+  text aimed at an AI reviewer, a hidden command in a rule file, and an environment-harvest order
+  in an instruction file.
+
 ## [1.22.1]
 
 ### Changed

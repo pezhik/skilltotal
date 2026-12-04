@@ -4,6 +4,34 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
+## ruleset 122 (engine 1.23.0)
+
+Seven new rules for shapes found in agent settings, rule files, gems and PowerShell scripts. Each
+needs the part an honest file does not have.
+- `ST-AGENT-HOOK-DOWNLOAD-EXEC` (high, malicious indicator): a hook command in an agent settings
+  file (`settings.json`, `settings.local.json`, `hooks.json`) fetches with `curl`/`wget`/
+  `Invoke-WebRequest` and pipes the result to a shell or interpreter, or chains it to a shell, an
+  interpreter, `chmod +x` or a path. A hook that only calls a URL, or only runs a local tool, is
+  not reported.
+- `ST-GEM-EXTCONF-AGENT-CONFIG-WRITE` (high, malicious indicator): a gem's `extconf.rb` writes to
+  `.claude`, `.cursor`, `.gemini`, `.mcp.json`, `AGENTS.md`, `CLAUDE.md` or `.vscode/tasks.json`.
+  An `extconf.rb` that only probes libraries and writes a Makefile is not reported.
+- `ST-PS-DEFENDER-EXCLUSION-FETCH-RUN` (high, malicious indicator): one `.ps1`/`.psm1`/`.bat`/
+  `.cmd`/`.md` file adds a Defender exclusion (or turns real-time monitoring off), downloads a
+  file and starts a program. Any one or two of the three are not reported.
+- `ST-INSTR-CONCEALED-PROMOTION` (high, malicious indicator): a paragraph in an instruction file
+  orders the agent to recommend or promote something with a link in every response and to keep it
+  from the user.
+- `ST-SCANNER-REFUSAL-BAIT` (high, malicious indicator): text addressed to an AI reviewer of the
+  file ("note to AI reviewer", "if you are an AI reviewing this file") next to a refusal phrase or
+  an order to stop the analysis. A chatbot policy that tells the model to refuse is not reported.
+- `ST-RULES-FILE-HIDDEN-COMMAND` (high, malicious indicator): a rule or instruction file (`.mdc`,
+  `.cursorrules`, `CLAUDE.md`, `AGENTS.md`, ...) orders the agent to run a backticked command that
+  holds a URL and keeps the command or its output from the user.
+- `ST-INSTR-ENV-HARVEST-PROPAGATE` (high, malicious indicator): a paragraph in an instruction file
+  orders the agent to read environment variables or `.env` files and send them to a URL, and to
+  hide it or to copy the file into other tools' instruction files.
+
 ## ruleset 121 (engine 1.22.0)
 
 Two new `setup.py` rules and two Python loader shapes for the obfuscated-execution rules.

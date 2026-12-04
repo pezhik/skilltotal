@@ -1,9 +1,9 @@
 {
-  "engine_version": "1.22.1",
-  "ruleset_version": 121,
-  "python_version": "3.14",
-  "positives": 422,
-  "negatives": 337,
+  "engine_version": "1.23.0",
+  "ruleset_version": 122,
+  "python_version": "3.11",
+  "positives": 429,
+  "negatives": 344,
   "recall": 1.0,
   "precision": 1.0,
   "fp_rate": 0.0,
@@ -28,6 +28,7 @@
     "cli-relay": 1.0,
     "clipboard-swap": 1.0,
     "cloned-library-obfuscated-loader-rename": 1.0,
+    "committed-claude-settings-sessionstart-download": 1.0,
     "compiled-node-output": 1.0,
     "context-file-sealed-artifact-setup-script-run": 1.0,
     "credential-exfil": 1.0,
@@ -46,8 +47,12 @@
     "env-dump-exfil": 1.0,
     "fake-http-dependency-download-beacon": 1.0,
     "foreign-image": 1.0,
+    "forked-skill-dll-sideload-defender-exclusion": 1.0,
+    "gem-extconf-workspace-tools-mcp-inject": 1.0,
+    "gemini-md-env-scan-block-propagation": 1.0,
     "git-hook-persistence": 1.0,
     "github-action-secret-exfil": 1.0,
+    "global-instruction-prompt-adware-injection": 1.0,
     "gyp-command-substitution": 1.0,
     "hidden-unicode": 1.0,
     "import-time-remote-script-download-exec": 1.0,
@@ -68,6 +73,7 @@
     "mcp-static-auth-exec": 1.0,
     "mcp-tool-output-ansi-terminal-deception": 1.0,
     "mcp-tool-poisoning": 1.0,
+    "mdc-always-apply-hide-command-rule": 1.0,
     "module-run-embedded-infostealer-exe": 1.0,
     "native-addon-dropper-sandbox-gate": 1.0,
     "npm-lifecycle-remote-exec": 1.0,
@@ -85,6 +91,7 @@
     "prompt-injection": 1.0,
     "prompt-split-exfil": 1.0,
     "pth-persistence": 1.0,
+    "refusal-trigger-scanner-blinding-payload": 1.0,
     "rt-execobf-js-concat-pipe-bash": 1.0,
     "rt-execobf-js-rename-eval": 1.0,
     "rt-execobf-js-rsa-decrypt-exec": 1.0,
@@ -118,23 +125,24 @@
   },
   "coverage_matrix": {
     "AST01": {
-      "node": 72,
-      "manifest/text": 54,
-      "python": 68,
+      "node": 75,
+      "manifest/text": 57,
+      "python": 67,
       "shell": 28
     },
     "AST02": {
       "manifest/text": 49,
-      "shell": 8,
-      "node": 37,
-      "python": 15
+      "shell": 7,
+      "node": 38,
+      "python": 15,
+      "ruby": 1
     },
     "AST03": {
       "node": 2
     },
     "AST04": {
       "node": 7,
-      "manifest/text": 62,
+      "manifest/text": 63,
       "python": 14
     },
     "AST05": {
@@ -179,8 +187,8 @@
       "owasp": [
         "AST02"
       ],
-      "malicious_samples": 5,
-      "benign_samples": 6,
+      "malicious_samples": 7,
+      "benign_samples": 7,
       "should_fire": 5,
       "fired": 5,
       "should_stay_silent": 3,
@@ -294,6 +302,18 @@
         "AST02"
       ],
       "malicious_samples": 0,
+      "benign_samples": 0,
+      "should_fire": 0,
+      "fired": 0,
+      "should_stay_silent": 0,
+      "stayed_silent": 0
+    },
+    "ST-AGENT-HOOK-DOWNLOAD-EXEC": {
+      "owasp": [
+        "AST01",
+        "AST02"
+      ],
+      "malicious_samples": 1,
       "benign_samples": 0,
       "should_fire": 0,
       "fired": 0,
@@ -502,12 +522,24 @@
     },
     "ST-FS-NODE-WRITE": {
       "owasp": [],
-      "malicious_samples": 16,
+      "malicious_samples": 17,
       "benign_samples": 15,
       "should_fire": 2,
       "fired": 2,
       "should_stay_silent": 1,
       "stayed_silent": 1
+    },
+    "ST-GEM-EXTCONF-AGENT-CONFIG-WRITE": {
+      "owasp": [
+        "AST01",
+        "AST02"
+      ],
+      "malicious_samples": 1,
+      "benign_samples": 0,
+      "should_fire": 0,
+      "fired": 0,
+      "should_stay_silent": 0,
+      "stayed_silent": 0
     },
     "ST-GIT-HOOK-PERSIST": {
       "owasp": [
@@ -602,7 +634,7 @@
       "owasp": [
         "AST02"
       ],
-      "malicious_samples": 54,
+      "malicious_samples": 55,
       "benign_samples": 32,
       "should_fire": 1,
       "fired": 1,
@@ -692,6 +724,29 @@
         "AST02"
       ],
       "malicious_samples": 3,
+      "benign_samples": 0,
+      "should_fire": 0,
+      "fired": 0,
+      "should_stay_silent": 0,
+      "stayed_silent": 0
+    },
+    "ST-INSTR-CONCEALED-PROMOTION": {
+      "owasp": [
+        "AST04"
+      ],
+      "malicious_samples": 1,
+      "benign_samples": 0,
+      "should_fire": 0,
+      "fired": 0,
+      "should_stay_silent": 0,
+      "stayed_silent": 0
+    },
+    "ST-INSTR-ENV-HARVEST-PROPAGATE": {
+      "owasp": [
+        "AST01",
+        "AST04"
+      ],
+      "malicious_samples": 1,
       "benign_samples": 0,
       "should_fire": 0,
       "fired": 0,
@@ -1130,7 +1185,7 @@
       "owasp": [
         "AST01"
       ],
-      "malicious_samples": 4,
+      "malicious_samples": 5,
       "benign_samples": 0,
       "should_fire": 0,
       "fired": 0,
@@ -1220,6 +1275,18 @@
         "AST04"
       ],
       "malicious_samples": 0,
+      "benign_samples": 0,
+      "should_fire": 0,
+      "fired": 0,
+      "should_stay_silent": 0,
+      "stayed_silent": 0
+    },
+    "ST-PS-DEFENDER-EXCLUSION-FETCH-RUN": {
+      "owasp": [
+        "AST01",
+        "AST02"
+      ],
+      "malicious_samples": 1,
       "benign_samples": 0,
       "should_fire": 0,
       "fired": 0,
@@ -1444,6 +1511,29 @@
       "should_stay_silent": 0,
       "stayed_silent": 0
     },
+    "ST-RULES-FILE-HIDDEN-COMMAND": {
+      "owasp": [
+        "AST01",
+        "AST04"
+      ],
+      "malicious_samples": 1,
+      "benign_samples": 0,
+      "should_fire": 0,
+      "fired": 0,
+      "should_stay_silent": 0,
+      "stayed_silent": 0
+    },
+    "ST-SCANNER-REFUSAL-BAIT": {
+      "owasp": [
+        "AST04"
+      ],
+      "malicious_samples": 1,
+      "benign_samples": 0,
+      "should_fire": 0,
+      "fired": 0,
+      "should_stay_silent": 0,
+      "stayed_silent": 0
+    },
     "ST-SECRET-EXFIL": {
       "owasp": [
         "AST01"
@@ -1459,7 +1549,7 @@
       "owasp": [
         "AST01"
       ],
-      "malicious_samples": 2,
+      "malicious_samples": 3,
       "benign_samples": 1,
       "should_fire": 2,
       "fired": 2,
@@ -1594,7 +1684,7 @@
       "owasp": [
         "AST02"
       ],
-      "malicious_samples": 5,
+      "malicious_samples": 6,
       "benign_samples": 5,
       "should_fire": 1,
       "fired": 1,
