@@ -298,6 +298,10 @@ pipx install skilltotal      # recommended for the CLI; then `pipx ensurepath` i
 pip install skilltotal       # into a virtual environment, or to use it as a library
 ```
 
+Nothing updates itself. The command for each install route (`pipx upgrade skilltotal`,
+`pip install -U skilltotal`, the Action tag, pre-commit, the plugin) is in
+[docs/updating.md](https://github.com/pezhik/skilltotal/blob/main/docs/updating.md).
+
 With npx (it needs uv, pipx, or Python 3.11+ with `skilltotal` installed), name the release with
 `--package` so npx does not run a `skilltotal` from the scanned repository's `node_modules/.bin`:
 
@@ -396,6 +400,7 @@ services on top of it; their code is not part of this repository ([docs/open-cor
 | <a id="what-it-detects"></a>What it detects, <a id="coverage-by-component-type"></a>coverage by component type, <a id="typical-findings"></a>typical findings, <a id="verdict"></a>verdict, <a id="out-of-scope"></a>out of scope, <a id="accuracy-notes"></a>accuracy notes | [docs/detection.md](https://github.com/pezhik/skilltotal/blob/main/docs/detection.md) |
 | Malware archetypes and the rules that catch them | [docs/detection-coverage.md](https://github.com/pezhik/skilltotal/blob/main/docs/detection-coverage.md) |
 | <a id="output"></a>Output formats: scan report (traits, OWASP mapping), SARIF, diff, guard and inventory JSON, AI-BOM properties | [docs/report-schema.md](https://github.com/pezhik/skilltotal/blob/main/docs/report-schema.md) |
+| <a id="updating"></a>Updating: the command for each install route, Dependabot for the Action, plugin auto-update | [docs/updating.md](https://github.com/pezhik/skilltotal/blob/main/docs/updating.md) |
 | Claude Code plugin reference | [docs/plugin.md](https://github.com/pezhik/skilltotal/blob/main/docs/plugin.md) |
 | Hooks for other agents, the sentinel, fleet rollout | [docs/agent-hooks.md](https://github.com/pezhik/skilltotal/blob/main/docs/agent-hooks.md) |
 | <a id="architecture"></a>Architecture | [docs/architecture.md](https://github.com/pezhik/skilltotal/blob/main/docs/architecture.md) |
@@ -409,3 +414,8 @@ added corpus-first ([docs/contributing-rules.md](https://github.com/pezhik/skill
 Security issues: [SECURITY.md](https://github.com/pezhik/skilltotal/blob/main/SECURITY.md).
 
 <a id="license"></a>[Apache-2.0](https://github.com/pezhik/skilltotal/blob/main/LICENSE), see also [NOTICE](https://github.com/pezhik/skilltotal/blob/main/NOTICE).
+
+<a id="official-sources"></a>Official sources: this repository, [skilltotal.ai](https://www.skilltotal.ai), and the
+`skilltotal` package on PyPI and npm; the full list is at
+[skilltotal.ai/official](https://www.skilltotal.ai/official). A separate service at skilltotal.com is run by
+another company and is not affiliated with this project.

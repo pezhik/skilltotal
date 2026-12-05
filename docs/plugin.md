@@ -389,7 +389,8 @@ Templates for other agents, and `allowManagedHooksOnly`, are in
 3. **Hold the plugin at a release.** The marketplace serves the plugin from the repository's
    `stable` branch. That branch moves to a release tag only after the release is published, so an
    update never brings unreleased plugin code. A machine updates when someone runs
-   `claude plugin update skilltotal@skilltotal` or turns on auto-update for the marketplace. To
+   `claude plugin update skilltotal@skilltotal` or turns on auto-update for the marketplace
+   (`/plugin`, the Marketplaces tab, `skilltotal`; see [Updating](updating.md)). To
    keep every machine on one release until you move it, host your own marketplace. It is a
    repository with a `.claude-plugin/marketplace.json` that names the release tag, and you
    register it in step 2 in place of `pezhik/skilltotal`:
