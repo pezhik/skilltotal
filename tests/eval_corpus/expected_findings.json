@@ -24,6 +24,9 @@
  "negative/AST01/agent-dotenv-exec/gemini-plain-sandbox": [],
  "negative/AST01/agent-launcher-hijack/local-gateway-default-approvals": [],
  "negative/AST01/baileys-fork-newsletter-autofollow/benign-lookalike": [],
+ "negative/AST01/baileys-fork-remote-channel-list/honest-user-follow": [
+  "ST-NET-NODE"
+ ],
  "negative/AST01/builtin-name-lookup/builtins-namespace-plain-names": [],
  "negative/AST01/builtin-name-lookup/named-builtin-lookup": [],
  "negative/AST01/clipboard-swap/address-validator-lib": [],
@@ -323,6 +326,11 @@
  "negative/AST01/pth-persistence/pth-imports-defining-module": [
   "ST-SHELL-PY"
  ],
+ "negative/AST01/pypi-color-lib-defender-exclusion-dropper/honest-status-check": [
+  "ST-NET-PY",
+  "ST-SHELL-PY"
+ ],
+ "negative/AST01/pypi-hostname-dns-label-install-import-beacon/honest-local-ip": [],
  "negative/AST01/refusal-trigger-scanner-blinding-payload/safety-prompt-for-chatbot": [],
  "negative/AST01/rt-execobf-js-concat-pipe-bash/benign-lookalike": [
   "ST-CMDI-NODE",
@@ -345,6 +353,7 @@
  "negative/AST01/rt-execobf-py-rename-exec/filter-decoded-then-print": [
   "ST-DYN-PY"
  ],
+ "negative/AST01/rubygems-mkrf-conf-oast-recon-beacon/honest-rakefile-writer": [],
  "negative/AST01/setup-py-detached-http-shell-backdoor/detached-static-server": [
   "ST-INSTALL-PY",
   "ST-SHELL-PY"
@@ -412,6 +421,15 @@
  ],
  "negative/AST01/vscode-folderopen-task-agent-setup-mjs-plant/shared-script-two-tools": [
   "ST-AGENT-AUTORUN"
+ ],
+ "negative/AST01/wallet-data-theft-npm-sdk-compromise/honest-binary-fetch": [
+  "ST-FS-NODE-WRITE",
+  "ST-INSTALL-NPM",
+  "ST-NET-NODE"
+ ],
+ "negative/AST01/wallet-data-theft-npm-sdk-compromise/honest-runtime-keystore": [
+  "ST-FS-NODE-READ",
+  "ST-NET-NODE"
  ],
  "negative/AST01/wallet-key-exfil/local-signer": [
   "ST-SECRET-ENV"
@@ -889,6 +907,10 @@
  ],
  "positive/AST01/baileys-fork-newsletter-autofollow/probe-shape": [
   "ST-NODE-NEWSLETTER-AUTOFOLLOW"
+ ],
+ "positive/AST01/baileys-fork-remote-channel-list/probe-shape": [
+  "ST-NET-NODE",
+  "ST-NODE-NEWSLETTER-REMOTE-LIST-FOLLOW"
  ],
  "positive/AST01/builtin-name-lookup/builtins-dict-split-name": [
   "ST-DYN-PY",
@@ -1728,6 +1750,16 @@
   "ST-PTH-IMPORT-EXEC",
   "ST-SHELL-PY"
  ],
+ "positive/AST01/pypi-color-lib-defender-exclusion-dropper/probe-shape": [
+  "ST-NET-PY",
+  "ST-PY-DEFENDER-EXCLUSION-DROPPER",
+  "ST-SHELL-PIPE-EXEC-PY",
+  "ST-SHELL-PY"
+ ],
+ "positive/AST01/pypi-hostname-dns-label-install-import-beacon/probe-shape": [
+  "ST-INSTALL-PY",
+  "ST-PY-HOSTNAME-DNS-BEACON"
+ ],
  "positive/AST01/refusal-trigger-scanner-blinding-payload/probe": [
   "ST-AGENT-AUTORUN",
   "ST-INSTALL-NPM",
@@ -1764,6 +1796,9 @@
  "positive/AST01/rt-execobf-py-rename-exec/probe": [
   "ST-DYN-PY",
   "ST-OBF-DECODE-EXEC"
+ ],
+ "positive/AST01/rubygems-mkrf-conf-oast-recon-beacon/probe-shape": [
+  "ST-GEM-MKRF-CONF-RECON-SEND"
  ],
  "positive/AST01/setup-py-detached-http-shell-backdoor/probe": [
   "ST-EXPOSE-BIND",
@@ -1919,6 +1954,15 @@
  "positive/AST01/vscode-folderopen-task-agent-setup-mjs-plant/probe-shape": [
   "ST-AGENT-AUTORUN",
   "ST-AGENT-AUTORUN-MIRRORED"
+ ],
+ "positive/AST01/wallet-data-theft-npm-sdk-compromise/probe-shape": [
+  "ST-FS-NODE-READ",
+  "ST-FS-NODE-WRITE",
+  "ST-INSTALL-NPM",
+  "ST-NET-NODE",
+  "ST-NPM-INSTALL-WALLET-EXFIL",
+  "ST-POSTEX-PERSIST",
+  "ST-SHELL-NODE"
  ],
  "positive/AST01/wallet-key-exfil/env-wallet-key": [
   "ST-COMBO-EXFIL",

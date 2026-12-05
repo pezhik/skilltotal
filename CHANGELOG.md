@@ -4,6 +4,15 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.24.0]
+
+### Added
+- Five detection rules (ruleset 123), see `RULES_CHANGELOG.md`: a Python file that excludes a path
+  from Defender, downloads a file and starts it, a host name placed in a DNS lookup at install or
+  import, a gem build script that reads host files and sends data, an npm install-hook script that
+  reads a crypto wallet store and sends data, and a WhatsApp channel list downloaded from a
+  base64-hidden URL and followed.
+
 ## [1.23.0]
 
 ### Added

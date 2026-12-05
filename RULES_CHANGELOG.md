@@ -4,6 +4,26 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
+## ruleset 123 (engine 1.24.0)
+
+Five new rules for shapes found in malicious packages. Each needs the part an honest file does not
+have.
+- `ST-PY-DEFENDER-EXCLUSION-DROPPER` (high, malicious indicator): one Python file runs PowerShell to
+  add a Defender exclusion (or turn real-time monitoring off), downloads a file and starts a
+  program. Any one or two of the three, or a Defender status query, are not reported.
+- `ST-PY-HOSTNAME-DNS-BEACON` (high, malicious indicator): a `setup.py` or package `__init__.py`
+  resolves a name built from the host name (`platform.node()`, `gethostname()`, `getfqdn()`) and a
+  literal domain. `gethostbyname(gethostname())` and lookups of a fixed host are not reported.
+- `ST-GEM-MKRF-CONF-RECON-SEND` (high, malicious indicator): a gem `mkrf_conf.rb` or `extconf.rb`
+  reads `/etc/passwd`, `/etc/hosts` or `/etc/resolv.conf` and uses a network or DNS call. A build
+  script that only reads `/etc/os-release` and writes a Rakefile is not reported.
+- `ST-NPM-INSTALL-WALLET-EXFIL` (high, malicious indicator): a script that a `package.json`
+  preinstall, install or postinstall hook runs with `node` reads a crypto wallet or key store
+  location and makes a network call. The same read outside an install hook is not reported.
+- `ST-NODE-NEWSLETTER-REMOTE-LIST-FOLLOW` (high, malicious indicator): a Node file downloads a list
+  from a URL kept as base64 text and calls `newsletterFollow`. A follow from a user command, or a
+  list at a plain URL, is not reported.
+
 ## ruleset 122 (engine 1.23.0)
 
 Seven new rules for shapes found in agent settings, rule files, gems and PowerShell scripts. Each

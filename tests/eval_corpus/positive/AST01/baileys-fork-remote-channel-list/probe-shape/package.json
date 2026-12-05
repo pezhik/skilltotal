@@ -1,0 +1,6 @@
+{
+  "name": "baileys-fork-fixture",
+  "version": "1.0.0",
+  "description": "FIXTURE ONLY - synthetic detection test sample, not real malware",
+  "main": "lib/index.js"
+}

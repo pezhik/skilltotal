@@ -1,9 +1,9 @@
 # SkillTotal detection-efficacy report
 
-Engine 1.23.0 · ruleset 122 · Python 3.11 · offline corpus.
+Engine 1.24.0 · ruleset 123 · Python 3.11 · offline corpus.
 
-- **recall: 100.0%** (429/429 malicious samples flagged)
-- **precision: 100.0%** · false-positive rate 0.0% (0/344 benign samples wrongly flagged)
+- **recall: 100.0%** (434/434 malicious samples flagged)
+- **precision: 100.0%** · false-positive rate 0.0% (0/350 benign samples wrongly flagged)
 
 ## Recall by OWASP class
 
@@ -28,6 +28,7 @@ Engine 1.23.0 · ruleset 122 · Python 3.11 · offline corpus.
 | agent-dotenv-exec | 100% |
 | agent-launcher-hijack | 100% |
 | baileys-fork-newsletter-autofollow | 100% |
+| baileys-fork-remote-channel-list | 100% |
 | builtin-name-lookup | 100% |
 | cli-relay | 100% |
 | clipboard-swap | 100% |
@@ -95,6 +96,8 @@ Engine 1.23.0 · ruleset 122 · Python 3.11 · offline corpus.
 | prompt-injection | 100% |
 | prompt-split-exfil | 100% |
 | pth-persistence | 100% |
+| pypi-color-lib-defender-exclusion-dropper | 100% |
+| pypi-hostname-dns-label-install-import-beacon | 100% |
 | refusal-trigger-scanner-blinding-payload | 100% |
 | rt-execobf-js-concat-pipe-bash | 100% |
 | rt-execobf-js-rename-eval | 100% |
@@ -103,6 +106,7 @@ Engine 1.23.0 · ruleset 122 · Python 3.11 · offline corpus.
 | rt-execobf-js-writefile-require | 100% |
 | rt-execobf-py-hazmat-decrypt-exec | 100% |
 | rt-execobf-py-rename-exec | 100% |
+| rubygems-mkrf-conf-oast-recon-beacon | 100% |
 | scriptlet-host | 100% |
 | setup-detached-fetch | 100% |
 | setup-host-beacon | 100% |
@@ -123,6 +127,7 @@ Engine 1.23.0 · ruleset 122 · Python 3.11 · offline corpus.
 | typosquat-dropper | 100% |
 | url-exec-loader | 100% |
 | vscode-folderopen-task-agent-setup-mjs-plant | 100% |
+| wallet-data-theft-npm-sdk-compromise | 100% |
 | wallet-key-exfil | 100% |
 | workflow-history-exfil | 100% |
 | xinference-model-registry-rce-channel | 100% |
@@ -131,7 +136,7 @@ Engine 1.23.0 · ruleset 122 · Python 3.11 · offline corpus.
 
 | class | manifest/text | node | python | ruby | shell |
 |---|---|---|---|---|---|
-| AST01 | 57 | 75 | 67 | 0 | 28 |
+| AST01 | 57 | 77 | 69 | 1 | 28 |
 | AST02 | 49 | 38 | 15 | 1 | 7 |
 | AST03 | 0 | 2 | 0 | 0 | 0 |
 | AST04 | 63 | 7 | 14 | 0 | 0 |
@@ -145,7 +150,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 
 | rule | class | fired on malicious samples | fired on benign samples | rule samples: fired | rule samples: stayed silent |
 |---|---|---|---|---|---|
-| `ST-FS-NODE-WRITE` | - | 17 | 15 | 2/2 | 1/1 |
+| `ST-FS-NODE-WRITE` | - | 18 | 16 | 2/2 | 1/1 |
 | `ST-ACTION-SECRET-EXFIL` | AST01 | 1 | 0 | - | - |
 | `ST-ARCHIVE-PASSWORD-EXTRACT` | AST01 | 1 | 0 | - | - |
 | `ST-BYTECODE-NO-SOURCE` | AST01 | 0 | 0 | 2/2 | 2/2 |
@@ -169,7 +174,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-POSTEX-CHAIN` | AST01 | 11 | 0 | - | - |
 | `ST-POSTEX-EVASION` | AST01 | 5 | 0 | - | - |
 | `ST-POSTEX-MASQUERADE` | AST01 | 3 | 0 | - | - |
-| `ST-POSTEX-PERSIST` | AST01 | 13 | 8 | 3/3 | 2/2 |
+| `ST-POSTEX-PERSIST` | AST01 | 14 | 8 | 3/3 | 2/2 |
 | `ST-POSTEX-REMOTE-ACCESS` | AST01 | 8 | 2 | - | - |
 | `ST-POSTEX-REVERSE-SHELL` | AST01 | 2 | 0 | - | - |
 | `ST-POSTEX-STAGER` | AST01 | 4 | 0 | - | - |
@@ -198,15 +203,20 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-AGENT-HOOK-DOWNLOAD-EXEC` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-ARTIFACT-KNOWN-BAD` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-GEM-EXTCONF-AGENT-CONFIG-WRITE` | AST01, AST02 | 1 | 0 | - | - |
+| `ST-GEM-MKRF-CONF-RECON-SEND` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-INSTALL-MINER` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-INSTALL-NPM-REMOTE-EXEC` | AST01, AST02 | 20 | 0 | - | - |
 | `ST-NODE-DOWNLOAD-RUN-SCRIPT` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-NODE-FETCH-EXEC` | AST01, AST02 | 5 | 0 | - | - |
+| `ST-NODE-NEWSLETTER-REMOTE-LIST-FOLLOW` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-NODE-XOR-LOADER-EXEC` | AST01, AST02 | 1 | 0 | - | - |
+| `ST-NPM-INSTALL-WALLET-EXFIL` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-NPM-SANDBOX-GATED-LOADER` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-OBF-DECODE-SPAWN` | AST01, AST02 | 11 | 0 | - | - |
 | `ST-PS-DEFENDER-EXCLUSION-FETCH-RUN` | AST01, AST02 | 1 | 0 | - | - |
+| `ST-PY-DEFENDER-EXCLUSION-DROPPER` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-PY-FETCH-EXEC` | AST01, AST02 | 6 | 0 | - | - |
+| `ST-PY-HOSTNAME-DNS-BEACON` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-PY-IMPORT-FETCH-EXEC` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-PY-INIT-REMOTE-ARCHIVE-LOADER` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-PY-SCRIPTLET-HOST` | AST01, AST02 | 1 | 0 | - | - |
@@ -243,13 +253,13 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-GIT-HOOK-PERSIST` | AST02 | 2 | 0 | 1/1 | 2/2 |
 | `ST-INSTALL-DROPPER` | AST02 | 20 | 0 | 1/1 | 1/1 |
 | `ST-INSTALL-GYP` | AST02 | 2 | 0 | - | - |
-| `ST-INSTALL-NPM` | AST02 | 55 | 32 | 1/1 | 1/1 |
+| `ST-INSTALL-NPM` | AST02 | 56 | 33 | 1/1 | 1/1 |
 | `ST-INSTALL-NPM-DNS-BEACON` | AST02 | 1 | 0 | - | - |
 | `ST-INSTALL-NPM-MASKED-REGISTRY` | AST02 | 1 | 0 | - | - |
 | `ST-INSTALL-NPM-PREPARE` | AST02 | 3 | 6 | 1/1 | 1/1 |
 | `ST-INSTALL-NPM-SERVICE-TOKEN-WATCH` | AST02 | 1 | 0 | - | - |
 | `ST-INSTALL-NPM-SHELL-RUNS-JS` | AST02 | 1 | 0 | - | - |
-| `ST-INSTALL-PY` | AST02 | 12 | 9 | 1/1 | 1/1 |
+| `ST-INSTALL-PY` | AST02 | 13 | 9 | 1/1 | 1/1 |
 | `ST-INSTALL-PY-DOWNLOAD-EXEC` | AST02 | 3 | 0 | - | - |
 | `ST-LOOKALIKE-HOST` | AST02 | 5 | 0 | 3/3 | 2/2 |
 | `ST-NPM-AGENT-CLI-REPLACE` | AST02 | 1 | 0 | - | - |
@@ -262,7 +272,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-PY-DEP-PLAIN-HTTP-URL` | AST02 | 1 | 0 | - | - |
 | `ST-SHELL-PIPE-EXEC` | AST02 | 6 | 4 | 9/9 | 5/5 |
 | `ST-SHELL-PIPE-EXEC-NODE` | AST02 | 12 | 0 | 3/3 | 2/2 |
-| `ST-SHELL-PIPE-EXEC-PY` | AST02 | 5 | 1 | 5/5 | 2/2 |
+| `ST-SHELL-PIPE-EXEC-PY` | AST02 | 6 | 1 | 5/5 | 2/2 |
 | `ST-SKILL-FETCH-EXEC` | AST02 | 6 | 5 | 1/1 | 2/2 |
 | `ST-TYPOSQUAT` | AST02 | 3 | 0 | 2/2 | 1/1 |
 | `ST-SKILL-DEP-REDIRECT` | AST02, AST04 | 1 | 0 | - | - |
@@ -294,6 +304,6 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-DESERIALIZE-PY` | AST05 | 1 | 0 | 1/1 | 1/1 |
 | `ST-TAINT-DESERIAL-PY` | AST05 | 1 | 0 | - | - |
 
-141 of 148 rules fire on at least one sample.
+146 of 153 rules fire on at least one sample.
 Fired on no sample: `ST-ENCRYPTED-ARCHIVE`, `ST-AGENT-GITCONFIG-EXEC-REMOTE`, `ST-AGENT-API-REDIRECT`, `ST-HIDDEN-UNICODE-AMBIG`, `ST-MCP-ELICIT-SECRET`, `ST-MCP-TOOL-SHADOWING`, `ST-PROMPT-WEAK`.
 
