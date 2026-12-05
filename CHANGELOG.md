@@ -13,6 +13,11 @@ All notable changes to the SkillTotal engine. Format loosely follows
   text aimed at an AI reviewer, a hidden command in a rule file, and an environment-harvest order
   in an instruction file.
 
+### Fixed
+- `ST-OBF-DECODE-EXEC` no longer reads the definition of a class or object method named
+  `setTimeout` or `setInterval` as a timer call. A bundle that defines such a method and also
+  hex-decodes into a one-letter variable was reported as decoding text and running it.
+
 ## [1.22.1]
 
 ### Changed

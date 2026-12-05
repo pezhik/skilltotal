@@ -32,6 +32,11 @@ needs the part an honest file does not have.
   orders the agent to read environment variables or `.env` files and send them to a URL, and to
   hide it or to copy the file into other tools' instruction files.
 
+One fix:
+- `ST-OBF-DECODE-EXEC`: a method definition named like a sink (`setTimeout(e,t,r){...}` in a class
+  or object body) is no longer read as a call. A real call cannot be followed by `{` on the same
+  line, so no real call is missed.
+
 ## ruleset 121 (engine 1.22.0)
 
 Two new `setup.py` rules and two Python loader shapes for the obfuscated-execution rules.

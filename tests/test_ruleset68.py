@@ -600,3 +600,27 @@ def test_a_poisoned_description_split_across_strings_is_tool_poisoning(tmp_path,
 )
 def test_a_split_description_without_directives_is_not_tool_poisoning(tmp_path, name, source):
     assert "ST-MCP-TOOL-POISONING" not in _ids(_write(tmp_path, {name: source}))
+
+
+# --- A class method named like a timer is a definition, not a call (2026-12-05) -------------
+
+_HEX_NAME = 'function uuid(e,t){let r=Buffer.from(t,"hex");return r.toString("hex")}'
+
+
+def test_a_method_named_like_a_timer_runs_nothing(tmp_path):
+    # A bundle reuses one-letter names: the method's third parameter is not the decoded buffer.
+    source = _HEX_NAME + (
+        "class Clock{setTimeout(e,t,r){let o=setTimeout(e,t);if(r?.unref)o.unref();return o}}\n"
+    )
+    assert "ST-OBF-DECODE-EXEC" not in _ids(_write(tmp_path, {"bundle.js": source}))
+
+
+@pytest.mark.parametrize("run", [
+    "setTimeout(r,0)",
+    "if(ok){setTimeout(r,0)}",
+    # A call, a line break, then a block: still a call.
+    "setTimeout(r,0)\n{}",
+])
+def test_a_timer_call_on_the_decoded_name_still_fires(tmp_path, run):
+    source = 'let r=Buffer.from(t,"hex").toString();' + run + "\n"
+    assert "ST-OBF-DECODE-EXEC" in _ids(_write(tmp_path, {"a.js": source}))

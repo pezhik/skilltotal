@@ -172,6 +172,25 @@ _JS_SUFFIXES = (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx")
 _PY_SUFFIXES = (".py", ".pyw")
 
 
+_ARGUMENTS_CLOSE = re.compile(r"[^()\n]{0,200}\)")
+_BODY_OPENS = re.compile(r"[ \t]*\{")
+
+
+def _defines_a_method(text: str, run: re.Match[str]) -> bool:
+    """True when the "call" is a method definition: `setTimeout(e,t,r){...}` in a class or object
+    body, its parameter list followed by a body on the same line. A call cannot be written that
+    way (a block after a call needs a line break or a `;`), so nothing that runs is set aside.
+    A bundled clock class with such a method, in a file that also hex-decodes into a one-letter
+    name, read as the decoded text run by a timer (reputable-package sweep, 2026-12-05)."""
+    end = run.end()
+    if text[end - 1] != ")":
+        close = _ARGUMENTS_CLOSE.match(text, end)
+        if close is None:
+            return False
+        end = close.end()
+    return _BODY_OPENS.match(text, end) is not None
+
+
 def _starts_a_word(text: str, start: int, word_chars: str) -> bool:
     """True if nothing that continues an identifier (letters, digits, ``word_chars``) sits right
     before ``start``: `eval(` but not `myeval(`, `Function(` but not `isFunction(`."""
@@ -266,8 +285,10 @@ def _decoded_then_executed(index: FileIndex) -> list[Evidence]:
         elif aliases:
             sink = re.compile(rf"(?:{_names(aliases)}|{_JS_SINK_HEADS}){_JS_SINK_RUNS}")
         runs: dict[str, list[re.Match[str]]] = {}
+        script = f.suffix in _JS_SUFFIXES
         for run in sink.finditer(text):
-            if _starts_a_word(text, run.start(), before_sink):
+            if _starts_a_word(text, run.start(), before_sink) and not (
+                    script and _defines_a_method(text, run)):
                 runs.setdefault(run.group(1), []).append(run)
         starts = {name: [r.start() for r in found] for name, found in runs.items()}
         for m in decoded:
