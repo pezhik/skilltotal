@@ -47,7 +47,7 @@ Tools exposed, all annotated read-only:
   | `review` | Scored risk is high or critical, an install script or the whole component could not be read, or the name is close to a popular package's | Ask the person first and show them the reasons. With nobody to ask, do not install |
   | `allow` | None of the above | Continue with the install |
 
-  The word is what the [Claude Code plugin](plugin.md) does with the same component outside CI:
+  `action` is what the [Claude Code plugin](plugin.md) does with the same component outside CI:
   it denies, asks or lets the install through. An editor extension gets `block` on malicious
   indicators and `allow` otherwise, as in `guard`.
 
