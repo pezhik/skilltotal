@@ -97,7 +97,17 @@ def _in_workers(
     windowless = _windowless_python()
     if windowless is not None:
         context.set_executable(windowless)
+    # In a virtual environment the base interpreter has to be told which one it stands in for,
+    # as multiprocessing tells it when it picks the interpreter itself: otherwise a worker never
+    # runs the environment's site setup and cannot import an engine installed there in editable
+    # mode. The variable is the process's own for the life of the pool, then put back.
+    launcher = os.environ.get(_VENV_LAUNCHER)
+    stands_in = windowless is not None and sys.prefix != sys.base_prefix
+    if stands_in:
+        os.environ[_VENV_LAUNCHER] = sys.executable
     try:
+        if not _workers_start(context):
+            raise RuntimeError("a worker process does not start here")
         with ProcessPoolExecutor(max_workers=workers, mp_context=context,
                                  initializer=_receive_index, initargs=(index, names)) as pool:
             futures = {pool.submit(_scan_one, i): i for i in order}
@@ -106,9 +116,54 @@ def _in_workers(
                     progress(done)
                 results[futures[future]] = future.result()
     finally:
+        if stands_in:
+            if launcher is None:
+                os.environ.pop(_VENV_LAUNCHER, None)
+            else:
+                os.environ[_VENV_LAUNCHER] = launcher
         if windowless is not None:
             context.set_executable(previous)
     return results  # type: ignore[return-value]
+
+
+_VENV_LAUNCHER = "__PYVENV_LAUNCHER__"
+# How long one worker may take to start and import this module before the scan goes on without.
+_START_SECONDS = 30
+# Whether workers start, by interpreter: asked once per process, not once per scan.
+_starts: dict[str, bool] = {}
+
+
+def _ready() -> None:
+    """What the trial worker runs: getting here means it started and imported the engine."""
+
+
+def _workers_start(
+    context: multiprocessing.context.BaseContext,
+    target: Callable[..., object] = _ready, args: tuple[object, ...] = (),
+) -> bool:
+    """True when one trial worker starts, imports the engine and exits cleanly.
+
+    The pool hands every worker the whole file index while it starts. A worker that dies before
+    reading it (it cannot import the engine, or something on the machine stops it) leaves the
+    parent writing megabytes into a pipe nobody reads, forever: no error to fall back on. The
+    trial is sent almost nothing, so its failure is seen, and the scan runs in this process.
+    """
+    key = f"{multiprocessing.spawn.get_executable()}|{os.environ.get(_VENV_LAUNCHER, '')}"
+    if target is _ready and key in _starts:
+        return _starts[key]
+    trial = context.Process(target=target, args=args, daemon=True)  # type: ignore[attr-defined]
+    try:
+        trial.start()
+        trial.join(_START_SECONDS)
+        if trial.is_alive():
+            trial.kill()
+            trial.join()
+        started = trial.exitcode == 0
+    except (OSError, PicklingError, RuntimeError):
+        started = False
+    if target is _ready:
+        _starts[key] = started
+    return started
 
 
 def _windowless_python() -> str | None:
