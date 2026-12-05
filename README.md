@@ -114,6 +114,7 @@ SkillTotal Security Report
 ==========================
 Component : evil-npm-pkg 0.0.1 (npm_package)
 Source    : tests/fixtures/malicious_npm_pkg
+Scanner   : SkillTotal X.Y.Z, ruleset N
 Verdict   : HIGH - High risk - review before installing
 Risk      : HIGH  (score 70/100)
 

@@ -143,6 +143,13 @@ def _header_lines(report: Report) -> list[str]:
     version = f" {c.version}" if c.version else ""
     lines.append(f"Component : {one_line(c.name)}{one_line(version)} ({c.type})")
     lines.append(f"Source    : {one_line(c.source)}")
+    # Which scanner said so: a pasted report is read weeks later, and the same component gives
+    # other findings under another ruleset. The JSON report has always carried both.
+    engine = report.metadata.get("skilltotal_version")
+    if engine:
+        ruleset = report.metadata.get("ruleset_version")
+        lines.append(f"Scanner   : SkillTotal {engine}"
+                     + (f", ruleset {ruleset}" if ruleset is not None else ""))
     config = report.metadata.get("config_applied")
     if config:
         # A config committed to the scanned repository can relax the gate: never silently.
