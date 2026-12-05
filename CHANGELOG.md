@@ -17,6 +17,12 @@ All notable changes to the SkillTotal engine. Format loosely follows
 - `ST-OBF-DECODE-EXEC` no longer reads the definition of a class or object method named
   `setTimeout` or `setInterval` as a timer call. A bundle that defines such a method and also
   hex-decodes into a one-letter variable was reported as decoding text and running it.
+- On Windows, a command-line scan of a large component no longer hangs when the engine is
+  installed in editable mode (`pip install -e`) in a virtual environment. The worker processes
+  could not import the engine and exited as they started, and the scan kept waiting for them.
+  Workers now start as the virtual environment's interpreter, and when a trial worker does not
+  start, the scan runs in one process with the same report. An engine installed from PyPI was
+  not affected.
 
 ## [1.22.1]
 
