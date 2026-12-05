@@ -11,7 +11,7 @@ import re
 
 from skilltotal.diff import DiffReport
 from skilltotal.file_index import neutralize_hidden
-from skilltotal.guard import GuardDecision, install_action
+from skilltotal.guard import GuardDecision
 from skilltotal.models import Report, ThreatClass, finding_counts
 from skilltotal.scanners.base import RuleSpec
 
@@ -310,8 +310,6 @@ def render_guard_json(source: str, report: dict, decision: GuardDecision,
         {
             "source": source,
             **decision.to_dict(),
-            # The same judgement in three words, whatever --block-on says: block, review, allow.
-            "action": install_action(report)["action"],
             "risk_score": report.get("risk_score", 0),
             "risk_level": report.get("risk_level", ""),
             "verdict": report.get("verdict", {}),
