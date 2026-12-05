@@ -241,6 +241,7 @@ the repository root, for Code Scanning), and `--sarif-category NAME` sets
 | `decision` | string | `allow` or `block` (exit code 0 or 2) |
 | `block_on` | string | The block level applied: `malicious`, `high` or `medium` |
 | `reasons` | array of string | Why it blocks, one sentence each; empty when allowed |
+| `action` | string | `allow`, `review` or `block`, whatever `--block-on` says: `block` on malicious indicators; `review` when the scored risk is medium or higher, the analysis was partial, an install script or the whole component could not be read, or the name is close to a popular package's; `allow` otherwise. The MCP server's `scan_component` gives the same word |
 | `risk_score`, `risk_level` | integer, string | As in the scan report |
 | `verdict` | object | The scan report's [`verdict`](#verdict) |
 | `capabilities` | array of string | Capability names |

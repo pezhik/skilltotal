@@ -206,6 +206,10 @@ COMPILED_WITHOUT_SOURCE = "Compiled code shipped without source"
 # nested too deep, a format that is not read). Its text members were read; the rest runs unseen.
 UNANALYZED_ARCHIVE = "Archive contents not analyzed"
 
+# How a verdict headline starts when shipped code, or the image the component runs, was not read
+# and nothing else raised the level. The install action reads it: such a scan asks for a look.
+PARTIAL_HEADLINE = "Partially analyzed"
+
 # The needs_review titles that say a file, or a part of one, was not analyzed: what
 # `scan --fail-on-unanalyzed` fails on. Every other note is a signal to read, not a gap in the scan.
 UNANALYZED_TITLES = frozenset({

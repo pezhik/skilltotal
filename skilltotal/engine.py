@@ -71,6 +71,7 @@ from skilltotal.models import (
     COMPILED_WITHOUT_SOURCE,
     NOTHING_READ,
     OWN_OUTPUTS_SKIPPED,
+    PARTIAL_HEADLINE,
     SKIPPED_FOLDERS,
     UNANALYZED_ARCHIVE,
     UNANALYZED_INSTALL_SCRIPT,
@@ -1759,7 +1760,7 @@ def _verdict(
                 f"{compiled} compiled code file{'s' if compiled != 1 else ''} shipped without "
                 "source not read"
             )
-        headline = "Partially analyzed - " + "; ".join(parts)
+        headline = f"{PARTIAL_HEADLINE} - " + "; ".join(parts)
     if nothing_read and vlevel == "low":
         # Nothing was read, so nothing could be found: the level and score stay as they are, and
         # the headline does not word an empty scan as a clean one.

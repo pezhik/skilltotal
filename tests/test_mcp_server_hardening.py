@@ -397,7 +397,7 @@ def test_the_summary_puts_risk_first_and_stays_small():
     assert summary["component"]["version"] == "1.0.0"
     assert summary["engine"] == {"version": "9.9.9", "ruleset": 99, "report_schema": "1.8"}
     assert "traits" not in summary
-    assert len(json.dumps(summary)) < len(json.dumps(report)) / 4
+    assert len(json.dumps(summary)) < len(json.dumps(report)) / 3
 
 
 def test_the_diff_summary_names_the_verdict_change_and_risk_findings_only():

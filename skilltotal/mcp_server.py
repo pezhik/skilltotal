@@ -45,6 +45,7 @@ from skilltotal.collector import (
 )
 from skilltotal.diff import diff_reports
 from skilltotal.engine import analyze
+from skilltotal.guard import install_action
 from skilltotal.models import UNANALYZED_TITLES
 from skilltotal.report import one_line
 from skilltotal.rules import get_rules
@@ -74,7 +75,9 @@ _DETAIL_PROPERTY = {
 }
 # Said in each scanning tool's description: how to read the answer, and where it stops.
 _HOW_TO_READ = (
-    " Decide on the verdict (level, headline, has_malicious_indicators), not on the number of "
+    " Act on `action`: block (malicious indicators: do not install), review (ask the person "
+    "first and show them action_reasons), allow (the scan found nothing that asks for a look). "
+    "It follows the verdict (level, headline, has_malicious_indicators), not the number of "
     "findings: a finding whose threat_class is \"capability\" is something the component can do "
     "(run commands, read files, reach the network) and adds no risk; malicious_indicator and "
     "risky_construct findings are what the verdict and score rest on. Not checked: the code of "
@@ -82,7 +85,8 @@ _HOW_TO_READ = (
 )
 _SUMMARY_SHAPE = (
     " The default summary is a JSON object: component, verdict {level, headline, "
-    "has_malicious_indicators}, decision (one line), risk_score, risk_level, why [{rule, "
+    "has_malicious_indicators}, action (allow, review or block), action_reasons [why it is not "
+    "allow], decision (the verdict as one line), risk_score, risk_level, why [{rule, "
     "threat_class, severity, title, evidence [\"file:line  snippet\"]}] (risk findings first), "
     "capabilities [names], counts {findings_by_threat_class, needs_review}, check_manually "
     "[notes to read], not_checked [what this scan does not cover], engine {version, ruleset}."
@@ -609,6 +613,7 @@ def summarize_report(report: dict[str, Any]) -> dict[str, Any]:
             "headline": verdict.get("headline", ""),
             "has_malicious_indicators": bool(verdict.get("has_malicious_indicators")),
         },
+        **_action(report),
         "decision": _decision_line(verdict),
         "risk_score": report.get("risk_score"),
         "risk_level": report.get("risk_level"),
@@ -700,6 +705,12 @@ def _evidence_line(evidence: dict[str, Any]) -> str:
 def _review_line(note: dict[str, Any]) -> str:
     where = f" ({one_line(note['file'])})" if note.get("file") else ""
     return f"{one_line(str(note.get('title', '')))}{where}"
+
+
+def _action(report: dict[str, Any]) -> dict[str, Any]:
+    judged = install_action(report)
+    return {"action": judged["action"],
+            "action_reasons": [one_line(reason) for reason in judged["reasons"]]}
 
 
 def _decision_line(verdict: dict[str, Any]) -> str:

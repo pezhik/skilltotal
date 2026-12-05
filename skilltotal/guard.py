@@ -23,7 +23,7 @@ from typing import Any
 
 from skilltotal.drift import Drift
 from skilltotal.inventory import EDITOR_EXTENSION
-from skilltotal.models import NOTHING_READ, UNANALYZED_INSTALL_SCRIPT
+from skilltotal.models import NOTHING_READ, PARTIAL_HEADLINE, UNANALYZED_INSTALL_SCRIPT
 from skilltotal.typosquatting import TYPOSQUAT_FINDING_ID
 
 # A path a reason may quote. It comes from the scanned package, so its author picks it, and agents
@@ -39,6 +39,8 @@ _BLOCKED_BANDS: dict[str, tuple[str, ...]] = {
 }
 
 BLOCK_LEVELS = tuple(_BLOCKED_BANDS)
+# install_action's three answers.
+ALLOW, REVIEW, BLOCK = "allow", "review", "block"
 DEFAULT_BLOCK_LEVEL = "high"
 # Editor extensions are large, long-lived programs: measured on 2026-10-30, widely used language
 # and debugger extensions score high (deserialization and command-construction risky
@@ -83,6 +85,13 @@ def evaluate(report: dict[str, Any], block_on: str = DEFAULT_BLOCK_LEVEL, *,
             f"'{block_on}' block level"
         )
 
+    reasons.extend(_unchecked_reasons(report, check_name=check_name))
+    return GuardDecision(allow=not reasons, block_on=block_on, reasons=reasons)
+
+
+def _unchecked_reasons(report: dict[str, Any], *, check_name: bool) -> list[str]:
+    """Why a component is not let through although nothing scored was found in it."""
+    reasons: list[str] = []
     # A script npm runs on install that the scanner could not read is not "clean": nothing in it
     # was checked, and it runs before anyone looks.
     unread = unanalyzed_install_scripts(report)
@@ -103,8 +112,35 @@ def evaluate(report: dict[str, Any], block_on: str = DEFAULT_BLOCK_LEVEL, *,
     if check_name and looks_typosquatted(report):
         reasons.append("its name is a letter or two away from a popular package (possible "
                        "typosquatting): check it is the package you meant")
+    return reasons
 
-    return GuardDecision(allow=not reasons, block_on=block_on, reasons=reasons)
+
+def install_action(report: dict[str, Any], *, check_name: bool = True) -> dict[str, Any]:
+    """One of three words for a program that has to act on a scan, with the reasons:
+
+    * ``block``: malicious indicators were found.
+    * ``review``: a person should look first. The scored risk is medium or higher, the verdict
+      says the analysis was partial (code in a language no scanner reads, files not read, the
+      project's own prebuilt image), an install script or the whole component could not be
+      read, or its name is close to a popular package's.
+    * ``allow``: the scan found none of the above. It is a statement about what was read, with
+      the limits every report names (dependencies, known vulnerabilities, runtime behaviour).
+
+    ``guard`` stays the two-way gate with an exit code; this is the same judgement with the
+    middle named, for agents and services that can ask a person.
+    """
+    verdict = report.get("verdict") or {}
+    if verdict.get("has_malicious_indicators"):
+        return {"action": BLOCK, "reasons": [f"malicious indicators: {_first_malicious(report)}"]}
+    reasons: list[str] = []
+    risk_level = str(report.get("risk_level", ""))
+    if risk_level in _BLOCKED_BANDS["medium"]:
+        reasons.append(f"risk {report.get('risk_score', 0)}/100 ({risk_level})")
+    reasons.extend(_unchecked_reasons(report, check_name=check_name))
+    headline = str(verdict.get("headline") or "")
+    if headline.startswith(PARTIAL_HEADLINE):
+        reasons.append(headline[:1].lower() + headline[1:])
+    return {"action": REVIEW if reasons else ALLOW, "reasons": reasons}
 
 
 def evaluate_installed(report: dict[str, Any], kind: str, block_on: str | None = None,
