@@ -76,7 +76,7 @@ _DETAIL_PROPERTY = {
 # Said in each scanning tool's description: how to read the answer, and where it stops.
 _HOW_TO_READ = (
     " Act on `action`: block (malicious indicators: do not install), review (ask the person "
-    "first and show them action_reasons), allow (the scan found nothing that asks for a look). "
+    "first and show them action_reasons), allow (the scan found nothing that needs review). "
     "It follows the verdict (level, headline, has_malicious_indicators), not the number of "
     "findings: a finding whose threat_class is \"capability\" is something the component can do "
     "(run commands, read files, reach the network) and adds no risk; malicious_indicator and "

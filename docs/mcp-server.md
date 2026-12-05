@@ -39,15 +39,15 @@ Tools exposed, all annotated read-only:
   finding with up to three locations), the capabilities, notes to check by hand and what the scan
   does not cover. Pass `detail: "full"` for the complete report.
 
-  `action` is one of three words, with `action_reasons` saying why it is not `allow`:
+  `action` is `block`, `review` or `allow`, and `action_reasons` says why it is not `allow`:
 
   | `action` | When | What the agent should do |
   |---|---|---|
   | `block` | Malicious indicators were found | Do not install |
   | `review` | Scored risk is medium or higher, the analysis was partial, an install script or the whole component could not be read, or the name is close to a popular package's | Ask the person first and show them the reasons |
-  | `allow` | None of the above | Go on |
+  | `allow` | None of the above | Continue with the install |
 
-  `allow` describes what the scan read. It does not cover the component's dependencies, known
+  `allow` is a statement about the files the scan read. It does not cover the component's dependencies, known
   vulnerabilities (CVEs) or runtime behaviour.
 - `diff_components` reviews an upgrade: what changed between two versions. It takes the same
   `detail`.
