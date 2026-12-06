@@ -9,6 +9,10 @@ All notable changes to the SkillTotal engine. Format loosely follows
 ### Added
 - `docs/mcp-server.md` describes the hosted MCP endpoint at `https://mcp.skilltotal.ai/mcp` and
   when to use it or the local server. `server.json` lists it as a remote.
+- `skilltotal scan` prints one `note:` line on stderr after a text report when the installed
+  detection rules were released more than 90 days ago, with their age and the update command. It
+  reads a date stored in the package (`skilltotal.RULESET_DATE`) and makes no network call. JSON
+  and SARIF output, scores, verdicts and exit codes are unchanged.
 
 ## [1.25.0]
 

@@ -44,12 +44,18 @@ __version__ = "1.25.0"
 ENGINE_VERSION = __version__
 REPORT_SCHEMA_VERSION = "1.12"
 RULESET_VERSION = 123
+# RULESET_DATE: the day ruleset RULESET_VERSION was first released (ISO, UTC). Change it with
+#   every RULESET_VERSION bump, together with the "Released" line of the RULES_CHANGELOG.md
+#   entry (a release-hygiene test keeps the two equal). The CLI reads it, with no network call,
+#   to say when the installed rules are old.
+RULESET_DATE = "2026-12-05"
 
 __all__ = [
     "__version__",
     "ENGINE_VERSION",
     "REPORT_SCHEMA_VERSION",
     "RULESET_VERSION",
+    "RULESET_DATE",
     "Capability",
     "Component",
     "Evidence",

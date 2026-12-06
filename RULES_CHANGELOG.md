@@ -6,6 +6,8 @@ re-scan to pick up newer findings. See `docs/contributing-rules.md` for the proc
 
 ## ruleset 123 (engine 1.24.0)
 
+Released 2026-12-05.
+
 Five new rules for shapes found in malicious packages. Each needs the part an honest file does not
 have.
 - `ST-PY-DEFENDER-EXCLUSION-DROPPER` (high, malicious indicator): one Python file runs PowerShell to

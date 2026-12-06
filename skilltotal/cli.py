@@ -71,13 +71,15 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
-from skilltotal import RULESET_VERSION, __version__, parallel
+from skilltotal import RULESET_DATE, RULESET_VERSION, __version__, parallel
 from skilltotal.guard import BLOCK_LEVELS, DEFAULT_BLOCK_LEVEL, evaluate, evaluate_installed
 
 # The engine, the collector and the scanners are imported inside the commands that use them:
 # the Claude Code hook starts this CLI before every install-like Bash command the agent runs, and
 # loading the whole engine for a command that turns out to install nothing costs most of a second.
 if TYPE_CHECKING:
+    from datetime import date
+
     from skilltotal.accept import AcceptList, Applied
     from skilltotal.config import Config
     from skilltotal.hook_scan import Marker, Pending, ScanContinues
@@ -574,6 +576,26 @@ def invalid_settings(environ) -> str:
     return ""
 
 
+# The installed rules are called old after this many days. The scanner never looks for a newer
+# release, so a person who does not update keeps the rules of the day they installed.
+RULES_NOTE_AFTER_DAYS = 90
+
+
+def old_rules_note(today: date | None = None) -> str:
+    """One line for the console when the installed ruleset was released more than
+    ``RULES_NOTE_AFTER_DAYS`` days before ``today`` (the UTC date when not given), else ``""``.
+    It reads the release date the package carries: no network call, and no effect on the report,
+    the gates or the exit code."""
+    import datetime
+
+    if today is None:
+        today = datetime.datetime.now(datetime.timezone.utc).date()
+    age = (today - datetime.date.fromisoformat(RULESET_DATE)).days
+    if age <= RULES_NOTE_AFTER_DAYS:
+        return ""
+    return f"note: these detection rules were released {age} days ago; {HOOK_UPDATE}."
+
+
 def _emit(text: str) -> None:
     """Print to stdout; a reader that went away (`| head`) is not an error of the scan."""
     try:
@@ -977,6 +999,11 @@ def _cmd_scan(args: argparse.Namespace) -> int:
     else:
         # Inline markers are honored only for a local folder (see `inline_ignores` above).
         _emit(render_text(report, markers_apply=markers_apply))
+
+    # Only beside a report a person reads: the JSON and SARIF runs get no extra line.
+    note = old_rules_note() if args.output or not (args.sarif or args.json) else ""
+    if note:
+        print(note, file=sys.stderr)
 
     if args.write_baseline:
         # An adoption step: the findings it records are the ones being accepted.

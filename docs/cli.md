@@ -168,6 +168,12 @@ report names it ([Configuration](configuration.md#project-config)). Inline
 `skilltotal:ignore[ST-ID]` markers count when the source is a local folder
 ([Accepting findings](accepting-findings.md#inline-marker)).
 
+When the installed detection rules were released more than 90 days ago, a text report (and the
+console summary of `--output`) is followed by one `note:` line on stderr with the age of the rules
+and the update command. The age comes from a date inside the package, with no network call. The
+note never changes the report or the exit code, and `--json` and `--sarif` runs do not print it
+([Updating](updating.md)).
+
 ## diff
 
 Compares two versions of a component. Each side is any [source](#sources), or a report saved with

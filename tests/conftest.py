@@ -47,6 +47,12 @@ def _outside_ci(monkeypatch):
 
     for name in (*HOOK_CI_MARKERS, "SKILLTOTAL_STRICT", "SKILLTOTAL_ALLOW_UNCHECKED"):
         monkeypatch.delenv(name, raising=False)
+    # The old-rules note follows the calendar: a checkout 91 days after its last ruleset must not
+    # start printing an extra stderr line in every scan test. The tests of the note set the date.
+    import datetime
+
+    monkeypatch.setattr("skilltotal.cli.RULESET_DATE",
+                        datetime.datetime.now(datetime.timezone.utc).date().isoformat())
     # The hook's lockfile lookup is on by default and reaches OSV: the suite never does.
     monkeypatch.setenv("SKILLTOTAL_OSV", "0")
     # A registry or index the machine configures would turn every install the CLI checks into a

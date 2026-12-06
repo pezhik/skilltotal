@@ -118,6 +118,28 @@ def test_efficacy_report_is_regenerated_for_this_release():
     assert counts in readme, f"README must quote the efficacy report's sample counts: {counts!r}"
 
 
+def test_ruleset_date_is_the_release_day_of_the_current_ruleset():
+    """The CLI tells a person when the installed rules are more than 90 days old, from
+    `RULESET_DATE`. A date left behind by a ruleset bump would make every fresh install say its
+    rules are old, so the RULES_CHANGELOG entry of the current ruleset states the same day."""
+    import datetime
+
+    released = datetime.date.fromisoformat(skilltotal.RULESET_DATE)  # raises on a bad date
+    # One day of slack: the constant is a UTC day and a release can be cut east of it.
+    assert released <= datetime.datetime.now(datetime.timezone.utc).date() + datetime.timedelta(
+        days=1), f"RULESET_DATE {skilltotal.RULESET_DATE} is in the future"
+    text = (ROOT / "RULES_CHANGELOG.md").read_text(encoding="utf-8")
+    entry = re.search(rf"^## ruleset {skilltotal.RULESET_VERSION}\b[^\n]*\n(.*?)(?=^## |\Z)", text,
+                      flags=re.M | re.S)
+    assert entry, f"RULES_CHANGELOG.md has no entry for ruleset {skilltotal.RULESET_VERSION}"
+    dates = re.findall(r"^Released (\d{4}-\d{2}-\d{2})\.$", entry.group(1), flags=re.M)
+    assert dates == [skilltotal.RULESET_DATE], (
+        f"the RULES_CHANGELOG.md entry for ruleset {skilltotal.RULESET_VERSION} must carry one "
+        f"line `Released YYYY-MM-DD.` equal to RULESET_DATE ({skilltotal.RULESET_DATE}) in "
+        f"skilltotal/__init__.py; found {dates}. Set both to the release day."
+    )
+
+
 def test_schema_id_matches_report_schema_version():
     schema = (ROOT / "docs" / "report.schema.json").read_text(encoding="utf-8")
     assert f"report-{skilltotal.REPORT_SCHEMA_VERSION}.json" in schema, (
