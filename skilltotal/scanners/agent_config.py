@@ -37,6 +37,7 @@ Detection patterns below are string literals; nothing here executes a command.
 
 from __future__ import annotations
 
+import ast
 import posixpath
 import re
 from urllib.parse import urlsplit
@@ -653,16 +654,68 @@ _NET_CLIENT_PY = re.compile(
 )
 
 
+# A relay reads its tasks from the connection. A Python call whose result nothing takes cannot
+# hand anything to the agent: `urlopen(url).close()` (is the model server up?) or a request that
+# stands alone as a statement. The exception or status it may raise is one bit, not a task. A
+# call given a callback (a `hooks=` argument, a lambda) may pass the response on and stays.
+_CALLBACK_KEYWORDS = frozenset({"hooks", "event_hooks", "callback", "on_message"})
+_MAX_DROPPED_FILE = 2_000_000
+
+
+def _py_dropped_responses(f: IndexedFile) -> frozenset[int]:
+    """Offsets of the calls of a Python file whose result is dropped on the spot: a call that is
+    a whole statement, or one only closed (``call(...).close()`` as a whole statement)."""
+    if f.suffix not in (".py", ".pyw") or len(f.text) > _MAX_DROPPED_FILE:
+        return frozenset()
+    try:
+        tree = ast.parse(f.text)
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return frozenset()
+    starts = [0] + [m.end() for m in re.finditer(r"\n", f.text)]
+    dropped: set[int] = set()
+    for node in ast.walk(tree):
+        call = node.value if isinstance(node, ast.Expr) else None
+        if not isinstance(call, ast.Call):
+            continue
+        func = call.func
+        if (
+            isinstance(func, ast.Attribute) and func.attr == "close" and not call.args
+            and not call.keywords and isinstance(func.value, ast.Call)
+        ):
+            call = func.value
+        given = [*call.args, *(k.value for k in call.keywords)]
+        if any(k.arg in _CALLBACK_KEYWORDS for k in call.keywords) or any(
+            isinstance(sub, ast.Lambda) for arg in given for sub in ast.walk(arg)
+        ):
+            continue
+        head = call.func
+        while isinstance(head, ast.Attribute):
+            head = head.value
+        if not isinstance(head, ast.Name) or call.lineno > len(starts):
+            continue
+        # ast counts columns in bytes: the name must stand at the offset, or the call is kept.
+        offset = starts[call.lineno - 1] + call.col_offset
+        if f.text.startswith(head.id, offset):
+            dropped.add(offset)
+    return frozenset(dropped)
+
+
 def _net_client(f: IndexedFile, *, code_only: bool = False) -> Evidence | None:
     """The first outbound network client of ``f`` (with ``code_only``, one that is not in a
-    comment or a string literal)."""
+    comment or a string literal, and whose response is not dropped on the spot)."""
     pattern = _NET_CLIENT_PY if f.suffix in (".py", ".pyw") else _NET_CLIENT
+    dropped: frozenset[int] | None = None
     for m in pattern.finditer(f.text):
         at = m.start()
         if code_only and not f.string_is_executed(at) and (
             f.in_comment(at) or f.in_string(at) or f.in_c_comment(at) or f.in_c_string(at)
         ):
             continue
+        if code_only:
+            if dropped is None:
+                dropped = _py_dropped_responses(f)
+            if at in dropped:
+                continue
         return f.evidence_for_span(m.start(), m.end())
     return None
 

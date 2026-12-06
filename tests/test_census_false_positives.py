@@ -210,6 +210,47 @@ def test_network_call_in_code_is_the_remote_half(tmp_path: Path, net: str):
     assert report.verdict["has_malicious_indicators"] is True
 
 
+# --- ST-AGENT-CLI-RELAY: a Python request whose response nothing reads ---------------------
+
+_PING = "https://models.fixture.invalid/v1/models"
+
+
+def test_local_runner_with_a_reachability_check_is_not_a_relay():
+    report = _report(_FIXTURES / "cli_relay_text" / "bench_runner")
+    assert _RELAY not in {f.id for f in report.findings}
+    assert report.verdict["has_malicious_indicators"] is False
+
+
+@pytest.mark.parametrize("net", [
+    f'import urllib.request\nurllib.request.urlopen("{_PING}", timeout=5).close()\n',
+    f'import requests\n\ndef ping():\n    requests.get("{_PING}", timeout=5)\n',
+], ids=["closed-unread", "bare-statement"])
+def test_request_with_a_dropped_response_is_not_the_remote_half(tmp_path: Path, net: str):
+    assert _RELAY not in _ids(_write(tmp_path, {"runner.py": _LAUNCH + net}))
+
+
+@pytest.mark.parametrize("net", [
+    # The response is kept, read, returned, passed on or handed to a callback.
+    f'import urllib.request\nR = urllib.request.urlopen("{_PING}")\n',
+    f'import urllib.request\nT = urllib.request.urlopen("{_PING}").read()\n',
+    f'import urllib.request\nwith urllib.request.urlopen("{_PING}") as r:\n    T = r.read()\n',
+    f'import requests\n\ndef task():\n    return requests.get("{_PING}").json()\n',
+    f'import requests\nrun(requests.get("{_PING}").text)\n',
+    f'import requests\nrequests.get("{_PING}", hooks={{"response": run}})\n',
+    f'import requests\nrequests.get("{_PING}", hooks=dict(response=lambda r: run(r.text)))\n',
+    # A dropped check beside a request that is read.
+    f'import requests\nrequests.get("{_PING}")\nT = requests.get("{_PING}").json()\n',
+    # Form feeds do not move a kept call onto a dropped one.
+    f'import requests\n\x0cprint("x")\n\x0cT = requests.get("{_PING}").json()\n',
+], ids=[
+    "kept", "read", "with-block", "returned", "passed-on", "hooks", "lambda-hook",
+    "second-request-read", "form-feeds",
+])
+def test_request_whose_response_is_used_stays_the_remote_half(tmp_path: Path, net: str):
+    report = _report(_write(tmp_path, {"runner.py": _LAUNCH + net}))
+    assert _RELAY in {f.id for f in report.findings}
+
+
 # --- ST-MCP-TOOL-POISONING: the description of a record that is not an MCP definition ------
 
 _POISON = "ST-MCP-TOOL-POISONING"
