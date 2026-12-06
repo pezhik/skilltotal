@@ -867,6 +867,8 @@ class _DecodeFlow:
                 if launch.start() > at and re.match(run, args):
                     if self._unpacks_shipped_program(origin, args, path):
                         continue
+                    if self._unpacks_downloaded_program(origin, args, path):
+                        continue
                     return origin, (launch.start(), launch.end())
         return None
 
@@ -885,6 +887,117 @@ class _DecodeFlow:
         if not _JS_READ_FILE_ARG.match(self.text, origin[1]):
             return False
         return re.match(rf"[\s\"'`,\[+]*{re.escape(path)}(?![\w$.])", args) is not None
+
+    def _unpacks_downloaded_program(self, origin: tuple[int, int], args: str, path: str) -> bool:
+        """True if the decode decompresses the body of a download the file makes right there
+        (`gunzipSync(binary)` with `binary` bound to a `fetch` response's bytes) and the written
+        file is then run as the program itself.
+
+        An installer that fetches its native binary as a `.gz` release asset hides nothing a
+        binary fetched uncompressed would not: the bytes are not in the package either way, and
+        this rule is about a payload the package carries in disguise. Only a name bound once,
+        straight to a response body, counts (see ``_download_body_names``): a blob written in the
+        source, a base64 or hex decode, a value chosen between a download and something else, or
+        a decompressed file handed to an interpreter still counts.
+        """
+        if not _JS_DECOMPRESS.match(self.text, origin[0], origin[1]):
+            return False
+        close = _balanced_end(self.text, origin[1])
+        source = self.text[origin[1] : close].partition(",")[0].strip()
+        if not _JS_BARE_NAME.fullmatch(source) or source in self.names:
+            return False
+        if source not in _download_body_names(self.text):
+            return False
+        return re.match(rf"[\s\"'`,\[+]*{re.escape(path)}(?![\w$.])", args) is not None
+
+
+# The bytes of a `fetch` response, taken whole: nothing else is in the expression.
+_JS_IDENT = r"[A-Za-z_$][\w$]{0,60}"
+_JS_RESPONSE = re.compile(rf"\b(?:const|let|var)\s+({_JS_IDENT})\s*=\s*await\s+fetch\s*\(")
+_JS_RESPONSE_BODY = (
+    rf"(?:Buffer\.from\(\s*await\s+(?P<a>{_JS_IDENT})\.arrayBuffer\(\)\s*\)"
+    rf"|new\s+Uint8Array\(\s*await\s+(?P<b>{_JS_IDENT})\.arrayBuffer\(\)\s*\)"
+    rf"|await\s+(?P<c>{_JS_IDENT})\.arrayBuffer\(\))"
+)
+_JS_BODY_BINDING = re.compile(
+    rf"\b(?:const|let|var)\s+({_JS_IDENT})\s*=\s*{_JS_RESPONSE_BODY}\s*;"
+)
+_JS_BODY_RETURN = re.compile(rf"\breturn\s+{_JS_RESPONSE_BODY}\s*;")
+_JS_ANY_RETURN = re.compile(r"\breturn\b")
+_JS_NAMED_FUNCTION = re.compile(rf"\bfunction\s+({_JS_IDENT})\s*\(")
+_JS_AWAITED_CALL = re.compile(
+    rf"\b(?:const|let|var)\s+({_JS_IDENT})\s*=\s*await\s+({_JS_IDENT})\s*\("
+)
+_JS_AWAITED_ALL = re.compile(
+    rf"\b(?:const|let|var)\s*\[\s*({_JS_IDENT}(?:\s*,\s*{_JS_IDENT}){{0,7}})\s*\]\s*=\s*"
+    r"await\s+Promise\.all\(\s*\["
+)
+_JS_CALL_HEAD = re.compile(rf"\s*({_JS_IDENT})\s*\(")
+_MAX_DOWNLOADERS = 16
+
+
+def _response_of(m: re.Match[str]) -> str:
+    return m.group("a") or m.group("b") or m.group("c")
+
+
+def _download_body_names(text: str) -> frozenset[str]:
+    """The names of a JavaScript file bound, once, to the whole body of a ``fetch`` response:
+    directly (``const b = Buffer.from(await r.arrayBuffer())`` with ``const r = await fetch(``),
+    or as the awaited result of a function of the file whose every ``return`` is such a body
+    (alone, or with its siblings in ``const [a, b] = await Promise.all([get(x), get(y)])``)."""
+    responses = {m.group(1) for m in islice(_JS_RESPONSE.finditer(text), _MAX_NAME_USES)}
+    if not responses:
+        return frozenset()
+    names = {
+        m.group(1) for m in islice(_JS_BODY_BINDING.finditer(text), _MAX_NAME_USES)
+        if _response_of(m) in responses
+    }
+    downloaders: set[str] = set()
+    for head in islice(_JS_NAMED_FUNCTION.finditer(text), _MAX_CODE_TRIES):
+        if len(downloaders) >= _MAX_DOWNLOADERS:
+            break
+        body = _JS_FUNCTION_BODY.match(text, _balanced_end(text, head.end()) + 1)
+        if body is None or not body.group(2):
+            continue
+        start, end = body.end(2), _balanced_end(text, body.end(2))
+        returns = [m.start() for m in _JS_ANY_RETURN.finditer(text, start, end)]
+        bodies = {
+            m.start() for m in _JS_BODY_RETURN.finditer(text, start, end)
+            if _response_of(m) in responses
+        }
+        if returns and set(returns) == bodies:
+            downloaders.add(head.group(1))
+    if downloaders:
+        for m in islice(_JS_AWAITED_CALL.finditer(text), _MAX_NAME_USES):
+            if m.group(2) in downloaders:
+                names.add(m.group(1))
+        for m in islice(_JS_AWAITED_ALL.finditer(text), _MAX_NAME_USES):
+            close = _balanced_end(text, m.end())
+            at, calls = m.end(), 0
+            while at < close:
+                call = _JS_CALL_HEAD.match(text, at)
+                if call is None or call.group(1) not in downloaders:
+                    calls = -1
+                    break
+                calls += 1
+                at = _balanced_end(text, call.end()) + 1
+                while at < close and text[at] in ", \t\r\n":
+                    at += 1
+            bound = _JS_BARE_NAME.findall(m.group(1))
+            if calls == len(bound):
+                names.update(bound)
+    return frozenset(name for name in names if _written_once(text, name))
+
+
+def _written_once(text: str, name: str) -> bool:
+    """True if ``name`` is given a value at one place only: one assignment (plain or compound),
+    or one destructuring pattern that lists it."""
+    ident = rf"(?<![\w$.]){re.escape(name)}(?![\w$])"
+    writes = re.compile(
+        ident + r"\s*(?:\*\*|<<|>>>?|\?\?|&&|\|\||[-+*/%&|^])?=(?![=>])"
+        r"|[\[{][^\[\]{}=;]{0,200}?" + ident + r"[^\[\]{}=;]{0,200}?[\]}]\s*\)?\s*=(?![=>])"
+    )
+    return sum(1 for _ in islice(writes.finditer(text), 2)) == 1
 
 
 def _in_template_value(text: str, at: int) -> bool:
