@@ -69,6 +69,53 @@ uploaded anywhere. The server reads no `.skilltotal.toml`, baseline or inline ma
 component as published. To raise a size limit for the server, set the variable in the `env` of its
 entry in the client's config.
 
+## Hosted endpoint
+
+The site runs a remote MCP server at `https://mcp.skilltotal.ai/mcp` (streamable HTTP). It needs
+no install and no account. In Claude Code:
+
+```bash
+claude mcp add --transport http skilltotal https://mcp.skilltotal.ai/mcp
+```
+
+If the local server is already registered as `skilltotal`, give this one another name. In any
+other client, add a remote (HTTP) MCP server with the same URL.
+
+It has two read-only tools:
+
+- `check_component` takes one package or public repository. It returns the report the site
+  already has for it, and scans a component it has not seen.
+- `check_components` does the same for up to 10 sources in one call.
+
+Each answer carries an `action`: `allow`, `review` or `block`, with the meaning in the table
+above, the decision the [Claude Code plugin](plugin.md) makes on an install. A fourth value,
+`unknown`, says there is no verdict for that source. `unknown` is never a permission: the agent
+should ask the person or not install.
+
+The endpoint has rate limits. An API key from the account page of the site raises them. Send it
+in the `Authorization` header:
+
+```bash
+claude mcp add --transport http skilltotal https://mcp.skilltotal.ai/mcp --header "Authorization: Bearer stk_..."
+```
+
+The limits and the keys are described in the [site docs](https://www.skilltotal.ai/docs).
+
+Which one to use:
+
+| | Hosted endpoint | Local server (`skilltotal mcp`) |
+|---|---|---|
+| Install | None | The `skilltotal` CLI, or a `uvx` or `npx` entry |
+| Network | The name or URL you pass is sent to the site | Works offline for local paths; nothing is uploaded |
+| Sources | Packages and public repositories | Those, and local paths and private code |
+| Limits | Rate limits, higher with an API key | None |
+| Tools | `check_component`, `check_components` | `scan_component`, `diff_components`, `list_rules` |
+| Rules | The site's current release | The release you installed ([updating](updating.md)) |
+
+Use the hosted endpoint when the client cannot start a local program, or when you want nothing
+installed. Use the local server for code that must not leave the machine, for local folders, and
+when a rate limit would get in the way.
+
 ## Checking installs in agents other than Claude Code
 
 The Claude Code plugin checks installs before they run. Other agents have [hooks](agent-hooks.md),

@@ -4,6 +4,12 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [Unreleased]
+
+### Added
+- `docs/mcp-server.md` describes the hosted MCP endpoint at `https://mcp.skilltotal.ai/mcp` and
+  when to use it or the local server. `server.json` lists it as a remote.
+
 ## [1.25.0]
 
 ### Added

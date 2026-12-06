@@ -61,6 +61,15 @@ def test_runs_the_mcp_subcommand(manifest):
     )
 
 
+def test_lists_the_hosted_endpoint_as_a_remote(manifest):
+    """The hosted endpoint is the project's own host, over streamable HTTP, and the docs name
+    the same URL."""
+    remotes = manifest["remotes"]
+    assert remotes == [{"type": "streamable-http", "url": "https://mcp.skilltotal.ai/mcp"}]
+    docs = (ROOT / "docs" / "mcp-server.md").read_text(encoding="utf-8")
+    assert remotes[0]["url"] in docs
+
+
 def test_readme_carries_the_ownership_marker(manifest):
     """PyPI ownership is proved by an `mcp-name:` marker in the package description.
 
