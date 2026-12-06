@@ -17,6 +17,9 @@ All notable changes to the SkillTotal engine. Format loosely follows
   engine.
 - The text report has a new `Scanner` line directly under `Source` with the engine version and
   the ruleset number. The JSON report already carried both.
+- `docs/updating.md` gives the update command for each install route, a Dependabot setup for the
+  GitHub Action and the two updates of the Claude Code plugin. The README lists the official
+  sources of the project.
 
 ### Changed
 - In the MCP answer, a file path longer than 160 characters is shortened from the left, and a
