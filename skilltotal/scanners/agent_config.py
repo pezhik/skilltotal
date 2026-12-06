@@ -659,7 +659,7 @@ def _net_client(f: IndexedFile, *, code_only: bool = False) -> Evidence | None:
     pattern = _NET_CLIENT_PY if f.suffix in (".py", ".pyw") else _NET_CLIENT
     for m in pattern.finditer(f.text):
         at = m.start()
-        if code_only and (
+        if code_only and not f.string_is_executed(at) and (
             f.in_comment(at) or f.in_string(at) or f.in_c_comment(at) or f.in_c_string(at)
         ):
             continue
@@ -1032,7 +1032,10 @@ class AgentConfigScanner(Scanner):
                 file_bypass.append(f.evidence_for_span(start, end))
                 launched = launched or not (f.in_comment(at) or f.in_c_comment(at))
             if file_bypass and len(bypass) + len(relay) < MAX_EVIDENCE_SCANNED:
-                net = _net_client(f) if launched else None
+                # In Python a client call is code: `requests.post(` inside a string literal or a
+                # comment is example text (a page generator's snippet), unless the string is run.
+                in_python = f.suffix in (".py", ".pyw")
+                net = _net_client(f, code_only=in_python) if launched else None
                 if net is None and launched:
                     # The socket may sit in a module this file imports (`require("./transport")`):
                     # the relay split over two files.
