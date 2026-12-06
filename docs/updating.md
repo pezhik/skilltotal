@@ -7,7 +7,7 @@ the [changelog](../CHANGELOG.md); rule changes are in the [ruleset changelog](..
 `skilltotal --version` prints the version you have. Every JSON report also names the engine and
 ruleset versions that produced it (`metadata.skilltotal_version`, `metadata.ruleset_version`).
 
-`skilltotal scan` reminds you once the installed rules are more than 90 days old: its text report
+`skilltotal scan` tells you when the installed rules are more than 90 days old: its text report
 is followed by one `note:` line on stderr that gives their age and the update command. It compares
 today's date with the release date stored in the package, so it works offline and cannot tell
 whether a newer release exists.

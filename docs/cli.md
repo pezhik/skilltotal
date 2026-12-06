@@ -50,7 +50,7 @@ repository you are about to scan can ship one (with `--package`, npx runs only t
 `uvx` does not look in the folder at all).
 
 ```bash
-npx -y --package=skilltotal@1.25.0 -- skilltotal scan https://github.com/owner/repo
+npx -y --package=skilltotal@1.26.0 -- skilltotal scan https://github.com/owner/repo
 ```
 
 From source (development):
@@ -66,7 +66,7 @@ would run instead of the standard library or the engine.
 
 **Offline.** A local folder, archive or file is scanned without any network request, so the CLI
 works air-gapped: download a pinned wheel on a connected machine
-(`pip download skilltotal==1.25.0 --no-deps`), copy it over and `pip install` the file. `npm:`,
+(`pip download skilltotal==1.26.0 --no-deps`), copy it over and `pip install` the file. `npm:`,
 `pypi:` and git sources need the network, or a [registry mirror](configuration.md#scanning-through-a-registry-mirror).
 `vscode:` and `openvsx:` sources need the network too.
 
@@ -171,8 +171,8 @@ report names it ([Configuration](configuration.md#project-config)). Inline
 When the installed detection rules were released more than 90 days ago, a text report (and the
 console summary of `--output`) is followed by one `note:` line on stderr with the age of the rules
 and the update command. The age comes from a date inside the package, with no network call. The
-note never changes the report or the exit code, and `--json` and `--sarif` runs do not print it
-([Updating](updating.md)).
+note never changes the report or the exit code. A `--json` or `--sarif` run that prints its
+report to stdout does not show it ([Updating](updating.md)).
 
 ## diff
 

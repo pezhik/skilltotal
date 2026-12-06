@@ -24,8 +24,8 @@ A desktop app started from the Dock, Start menu or Finder does not see the `PATH
 up in your shell. If it cannot start `skilltotal`, give the full path that `which skilltotal`
 (`where skilltotal` on Windows) prints as `command`.
 
-If you have not installed it locally, use `"command": "uvx", "args": ["skilltotal@1.25.0", "mcp"]`
-(pinned) or `"command": "npx", "args": ["-y", "--package=skilltotal@1.25.0", "--", "skilltotal",
+If you have not installed it locally, use `"command": "uvx", "args": ["skilltotal@1.26.0", "mcp"]`
+(pinned) or `"command": "npx", "args": ["-y", "--package=skilltotal@1.26.0", "--", "skilltotal",
 "mcp"]` (with `--package`, npx does not run whatever `skilltotal` program the `node_modules/.bin`
 of the client's folder holds). The npx form needs uv, pipx, or Python 3.11+ with
 `skilltotal`; if it falls back to an installed Python `skilltotal` of another release, it warns on
@@ -83,13 +83,14 @@ other client, add a remote (HTTP) MCP server with the same URL.
 
 It has two read-only tools:
 
-- `check_component` takes one package or public repository. It returns the report the site
-  already has for it, and scans a component it has not seen.
+- `check_component` takes one package or public repository, written as for the CLI
+  (`npm:<name>`, `pypi:<name>` or a repository URL). It returns the report the site already
+  has, or scans the component first when the site has not seen it.
 - `check_components` does the same for up to 10 sources in one call.
 
-Each answer carries an `action`: `allow`, `review` or `block`, with the meaning in the table
-above, the decision the [Claude Code plugin](plugin.md) makes on an install. A fourth value,
-`unknown`, says there is no verdict for that source. `unknown` is never a permission: the agent
+Each answer carries an `action`: `allow`, `review` or `block`. The values mean what the table
+above says, and they match what the [Claude Code plugin](plugin.md) does with an install. A
+fourth value, `unknown`, says there is no verdict for that source. `unknown` is never a permission: the agent
 should ask the person or not install.
 
 The endpoint has rate limits. An API key from the account page of the site raises them. Send it
@@ -107,10 +108,10 @@ Which one to use:
 |---|---|---|
 | Install | None | The `skilltotal` CLI, or a `uvx` or `npx` entry |
 | Network | The name or URL you pass is sent to the site | Works offline for local paths; nothing is uploaded |
-| Sources | Packages and public repositories | Those, and local paths and private code |
+| Sources | Packages and public repositories | The same, plus local paths and private code |
 | Limits | Rate limits, higher with an API key | None |
 | Tools | `check_component`, `check_components` | `scan_component`, `diff_components`, `list_rules` |
-| Rules | The site's current release | The release you installed ([updating](updating.md)) |
+| Rules | The release that made the stored report | The release you installed ([updating](updating.md)) |
 
 Use the hosted endpoint when the client cannot start a local program, or when you want nothing
 installed. Use the local server for code that must not leave the machine, for local folders, and

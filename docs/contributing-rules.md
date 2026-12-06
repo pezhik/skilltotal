@@ -60,8 +60,9 @@ repeatable process for turning a new malicious sample into a shipped detection r
    a finding, tighten the rule or move the ambiguous part to `needs_review`.
 
 6. **Bump the ruleset + record it.** Increment `RULESET_VERSION` in `skilltotal/__init__.py`
-   and add an entry to `RULES_CHANGELOG.md`. Set `RULESET_DATE` next to it to the release day
-   and start the entry with the line `Released YYYY-MM-DD.` carrying the same date
+   and add an entry to `RULES_CHANGELOG.md`. Set `RULESET_DATE` (the line below
+   `RULESET_VERSION`) to the release day and start the changelog entry with the line
+   `Released YYYY-MM-DD.` giving the same date
    (`tests/test_release_hygiene.py` keeps the two equal). Then release a **minor** version (see
    [releasing.md](releasing.md)).
 
@@ -73,4 +74,4 @@ repeatable process for turning a new malicious sample into a shipped detection r
 - [ ] Unit test (fires + evidence valid)
 - [ ] Corpus calibration clean (no new FP)
 - [ ] `pytest` + `ruff check .` green
-- [ ] `RULESET_VERSION` bumped + `RULES_CHANGELOG.md` updated
+- [ ] `RULESET_VERSION` bumped, `RULESET_DATE` set + `RULES_CHANGELOG.md` updated (with its `Released` line)

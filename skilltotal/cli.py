@@ -1000,7 +1000,8 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         # Inline markers are honored only for a local folder (see `inline_ignores` above).
         _emit(render_text(report, markers_apply=markers_apply))
 
-    # Only beside a report a person reads: the JSON and SARIF runs get no extra line.
+    # Only where a person reads the console: after a text report or the summary of --output. JSON
+    # and SARIF on stdout get no extra line.
     note = old_rules_note() if args.output or not (args.sarif or args.json) else ""
     if note:
         print(note, file=sys.stderr)
