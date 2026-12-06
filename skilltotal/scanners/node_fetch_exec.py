@@ -286,7 +286,7 @@ def fetched_text_sinks(
     sinks = _sink_sites(f, text, heads)
     if not sinks:
         return []
-    flow = _DecodeFlow(text, sources, reach=_FLOW_REACH)
+    flow = _DecodeFlow(text, sources, reach=_FLOW_REACH, code_view=f.c_code_view)
     flow.follow()
     for m in _DESTRUCTURED.finditer(text):
         origin = next((s for s in sources if s[0] == m.end()), None)

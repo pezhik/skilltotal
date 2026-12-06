@@ -581,3 +581,69 @@ def test_constructor_that_reaches_the_steps_stays_flagged(tmp_path: Path, body: 
 def test_steps_no_constructor_reaches_are_not_a_loader(tmp_path: Path, body: str):
     report = _report(_write(tmp_path, {"pkg/main.py": _LOADER_HEAD + body}))
     assert _LOADER not in {f.id for f in report.findings}
+
+
+# --- ST-NODE-FETCH-EXEC: a name declared in one function and read in another ---------------
+
+_FETCH_EXEC = "ST-NODE-FETCH-EXEC"
+_STAGE = '"https://stage.fixture.invalid/next"'
+_OTHER_FUNCTION = "function build(names) {\n  var s = [];\n  return Function(s.join(','));\n}\n"
+
+
+def test_same_name_in_two_bundled_modules_is_not_fetched_code():
+    report = _report(_FIXTURES / "fetch_scope" / "two_modules")
+    assert _FETCH_EXEC not in {f.id for f in report.findings}
+    assert report.verdict["has_malicious_indicators"] is False
+
+
+def test_response_run_in_the_scope_that_read_it_stays_flagged():
+    report = _report(_FIXTURES / "fetch_scope" / "one_scope")
+    finding = next(f for f in report.findings if f.id == _FETCH_EXEC)
+    assert {e.file for e in finding.evidence} == {"loader.js"}
+    assert report.verdict["has_malicious_indicators"] is True
+
+
+@pytest.mark.parametrize("text", [
+    "async function get() {\n  var o = await fetch(" + _STAGE + ");\n"
+    "  var s = await o.text();\n  return s.length;\n}\n" + _OTHER_FUNCTION,
+    "const get = async () => {\n  const o = await fetch(" + _STAGE + ");\n"
+    "  const s = await o.text();\n  return s.length;\n};\n" + _OTHER_FUNCTION,
+    "async function get() {\n  const o = await fetch(" + _STAGE + ");\n"
+    "  if (o.ok) {\n    let s = await o.text();\n    log(s);\n  }\n  let s = '';\n"
+    "  return Function(s);\n}\n",
+], ids=["var-in-another-function", "const-in-an-arrow", "let-in-a-closed-block"])
+def test_name_out_of_its_scope_does_not_carry_the_response(tmp_path: Path, text: str):
+    assert _FETCH_EXEC not in _ids(_write(tmp_path, {"bundle.js": text}))
+
+
+@pytest.mark.parametrize("text", [
+    # Declared and run in one function.
+    "async function run() {\n  var o = await fetch(" + _STAGE + ");\n"
+    "  var s = await o.text();\n  return Function(s)();\n}\n",
+    # `var` is the function's, whatever block declares it.
+    "async function run() {\n  var o = await fetch(" + _STAGE + ");\n"
+    "  if (o.ok) {\n    var s = await o.text();\n  }\n  return Function(s)();\n}\n",
+    "async function run() {\n  var o = await fetch(" + _STAGE + ");\n"
+    "  try {\n    var s = await o.text();\n  } catch (e) {\n    return;\n  }\n"
+    "  return eval(s);\n}\n",
+    # A variable of the module, given the response inside a function and run outside it.
+    "var s;\nasync function load() {\n  var o = await fetch(" + _STAGE + ");\n"
+    "  s = await o.text();\n}\nfunction run() {\n  return Function(s)();\n}\n",
+    "let s = '';\nasync function load() {\n  const o = await fetch(" + _STAGE + ");\n"
+    "  s = await o.text();\n}\nload().then(() => eval(s));\n",
+    # Run in a nested function of the declaring scope.
+    "async function run() {\n  const o = await fetch(" + _STAGE + ");\n"
+    "  const s = await o.text();\n  setTimeout(() => {\n    eval(s);\n  }, 10);\n}\n",
+    # The name holds the response in the first function; the second declares its own from it.
+    "var body;\nasync function load() {\n  var o = await fetch(" + _STAGE + ");\n"
+    "  var s = await o.text();\n  body = s;\n}\n"
+    "function run() {\n  var s = body;\n  return Function(s)();\n}\n",
+    # A bracket in a string does not close the scope.
+    "async function run() {\n  var o = await fetch(" + _STAGE + ");\n"
+    "  var s = await o.text();\n  log('}');\n  return Function(s)();\n}\n",
+], ids=[
+    "one-function", "var-in-if-block", "var-in-try-block", "module-variable",
+    "module-let", "nested-function", "declared-again-from-the-response", "bracket-in-string",
+])
+def test_response_that_reaches_the_sink_in_scope_stays_flagged(tmp_path: Path, text: str):
+    assert _FETCH_EXEC in _ids(_write(tmp_path, {"loader.js": text}))

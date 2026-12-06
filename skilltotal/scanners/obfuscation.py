@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import bisect
 import re
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from itertools import islice
 
@@ -702,6 +702,64 @@ def _expression_names(code: str) -> set[str]:
     return names
 
 
+# `var s =` / `let s =` / `const s =` right before the name: the name's own declaration. A later
+# name of a declaration list (`var a = 1, s = ...`) is not read as one and keeps its reach.
+_JS_DECLARED_AS = re.compile(r"\b(var|let|const)\s+$")
+_JS_CONTROL_WORD = re.compile(r"\b(?:if|for|while|switch|catch|with)\s*$")
+_MAX_SCOPE_LEVELS = 12
+_SCOPE_REACH = 60_000
+
+
+def _enclosing_opener(code: str, at: int) -> int:
+    """Index of the bracket that encloses ``at`` in a blanked view, or -1 within the reach."""
+    depth = 0
+    for i in range(at - 1, max(0, at - _SCOPE_REACH) - 1, -1):
+        ch = code[i]
+        if ch in ")]}":
+            depth += 1
+        elif ch in "([{":
+            if depth == 0:
+                return i
+            depth -= 1
+    return -1
+
+
+def _opens_function_body(code: str, brace: int) -> bool:
+    """True if the ``{`` at ``brace`` opens a function body: it follows `=>`, or a parameter list
+    that no control word (`if (...) {`, `for (...) {`) stands in front of."""
+    i = brace - 1
+    while i >= 0 and code[i].isspace():
+        i -= 1
+    if i >= 1 and code[i - 1 : i + 1] == "=>":
+        return True
+    if i < 0 or code[i] != ")":
+        return False
+    depth = 0
+    for j in range(i, max(0, i - _SCOPE_REACH) - 1, -1):
+        ch = code[j]
+        if ch == ")":
+            depth += 1
+        elif ch == "(":
+            depth -= 1
+            if depth == 0:
+                return _JS_CONTROL_WORD.search(code, max(0, j - 12), j) is None
+    return False
+
+
+def _closes_before(code: str, brace: int, before: int) -> bool:
+    """True if the bracket opened at ``brace`` closes before ``before``."""
+    depth = 0
+    for i in range(brace, min(before, len(code))):
+        ch = code[i]
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+            if depth == 0:
+                return True
+    return False
+
+
 @dataclass
 class _DecodeFlow:
     """Where the decoded values of one file go. ``names`` maps a name that holds one to the offset
@@ -715,8 +773,16 @@ class _DecodeFlow:
     decodes: list[tuple[int, int]]
     names: dict[str, tuple[int, tuple[int, int]]] = field(default_factory=dict)
     reach: int | None = None
+    # Gives the source with strings, comments and regex literals blanked (same offsets). With it,
+    # a name that got the value in its own declaration is not read past the end of the scope it
+    # was declared in: in a bundle one module's `var s = ...` and another module's `s` are two
+    # variables (see ``_out_of_scope``).
+    code_view: Callable[[], str] | None = None
 
     def __post_init__(self) -> None:
+        self.declared: dict[str, tuple[str, int]] = {}
+        self.again: dict[str, list[tuple[int, tuple[int, int], tuple[str, int]]]] = {}
+        self._code: str | None = None
         self.assignments = list(_JS_ASSIGNMENT.finditer(self.text))
         self.functions = list(_JS_FUNCTION.finditer(self.text))
         self.decode_starts = [start for start, _ in self.decodes]
@@ -775,11 +841,35 @@ class _DecodeFlow:
         while queue and len(self.names) < _MAX_FLOW_NAMES:
             offset, origin = queue.pop()
             held = self._holder(offset)
-            if held is None or held[0] in self.names:
+            if held is None:
                 continue
             name, since = held
+            declared = self._declaration(offset) if self.code_view is not None else None
+            if name in self.names:
+                # The name is given the value again in a declaration of its own (another
+                # function's `var s`): kept, so a read in that scope still counts.
+                again = self.again.setdefault(name, [])
+                if declared is not None and len(again) < _MAX_NAME_USES:
+                    again.append((since, origin, declared))
+                continue
             self.names[name] = (since, origin)
+            if declared is not None:
+                self.declared[name] = declared
             queue.extend((use, origin) for use in self._uses(name, since))
+
+    def _declaration(self, offset: int) -> tuple[str, int] | None:
+        """``(var | let | const, offset)`` when the value at ``offset`` lands in a name by that
+        name's own declaration (`var s = ...`); None for an assignment to a name declared
+        elsewhere, a later name of a declaration list, or a function's result."""
+        k = bisect.bisect_right(self.assignment_starts, offset) - 1
+        if k < 0:
+            return None
+        assignment = self.assignments[k]
+        if not assignment.end() <= offset < self._statement_end(assignment):
+            return None
+        at = assignment.start()
+        kind = _JS_DECLARED_AS.search(self.text, max(0, at - 8), at)
+        return (kind.group(1), at) if kind is not None else None
 
     def _uses(self, name: str, since: int) -> list[int]:
         """Where ``name`` is read after ``since`` (within ``reach`` of it, when there is one)."""
@@ -810,9 +900,40 @@ class _DecodeFlow:
             return self.decodes[k]
         for name in _expression_names(self.text[start:end]):
             found = self.names.get(name)
-            if found is not None and found[0] < before and self._in_reach(*found, before):
-                return found[1]
+            if found is None:
+                continue
+            holds = [(*found, self.declared.get(name)), *self.again.get(name, ())]
+            for since, origin, declared in holds:
+                if (
+                    since < before and self._in_reach(since, origin, before)
+                    and not self._out_of_scope(declared, before)
+                ):
+                    return origin
         return None
+
+    def _out_of_scope(self, declared: tuple[str, int] | None, before: int) -> bool:
+        """True if a name got the value in its own declaration (`var s = ...`, `const s = ...`)
+        and the scope of that declaration has closed before ``before``: the function body for
+        `var`, the block for `let` and `const`. The name read there is another variable.
+
+        Read on the blanked view, so a bracket in a string does not count. Whatever cannot be
+        told within the bounds (no enclosing function found, a body too long) stays in scope.
+        """
+        if declared is None or self.code_view is None:
+            return False
+        if self._code is None:
+            self._code = self.code_view()
+        code = self._code
+        kind, at = declared
+        for _ in range(_MAX_SCOPE_LEVELS):
+            opener = _enclosing_opener(code, at)
+            if opener < 0:
+                return False
+            at = opener
+            if code[opener] != "{" or (kind == "var" and not _opens_function_body(code, opener)):
+                continue
+            return _closes_before(code, opener, before)
+        return False
 
     def reaches_launch(
         self, launch: int, args: int, close: int | None = None
