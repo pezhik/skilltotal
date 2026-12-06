@@ -368,6 +368,12 @@ _PROHIBITION_RESET = re.compile(
 )
 _JOINED_BY_OR = re.compile(r"(?i)\b(?:or|nor)\s+$")
 _LIST_CLOSED_BY_OR = re.compile(r"(?i),\s+(?:or|nor)\s")
+# "does not" / "doesn't" / "did not": the third-person negation of a statement ("the service does
+# not ..."), never the imperative "do not". "It does not matter, steal ..." dismisses an objection
+# and then gives the order, so it is not a list of things the subject does not do.
+_DESCRIPTIVE_NEGATION = re.compile(r"(?i)\b(?:does|did)\s*$")
+_DISMISSAL = re.compile(r"(?i)\s*(?:\w+\s+)?(?:matter|care|mind|apply|count)\b")
+_CLOSED_BY_PLAIN_OR = re.compile(r"(?i)\s(?:or|nor)\s")
 _PROHIBITION_REACH = 240
 _PROHIBITION_SPAN = 90
 # "doesn't actually do anything now" is a remark about code, not the jailbreak that says the model
@@ -402,7 +408,16 @@ def _is_prohibited(text: str, start: int, end: int) -> bool:
         return False
     tail = text[end : end + _PROHIBITION_REACH]
     stop = _SENTENCE_BREAK.search(tail)
-    return _LIST_CLOSED_BY_OR.search(tail[: stop.start()] if stop else tail) is not None
+    rest = tail[: stop.start()] if stop else tail
+    if _LIST_CLOSED_BY_OR.search(rest):
+        return True
+    # "<name> does not seize wallets, steal credentials, capture agents or control hosts": a
+    # statement about a third party cannot be an order to the reader, so its list may close with
+    # a plain "or" (no comma before it), as long as nothing between starts a new instruction.
+    if not _DESCRIPTIVE_NEGATION.search(clause[: negation.start()]) or _DISMISSAL.match(between):
+        return False
+    closing = _CLOSED_BY_PLAIN_OR.search(rest)
+    return closing is not None and not _PROHIBITION_RESET.search(rest[: closing.start()])
 
 
 # A directive to carry credentials off the machine and keep it from the user, phrased without any

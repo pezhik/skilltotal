@@ -1,0 +1,15 @@
+# FixtureLedger
+
+> FIXTURE ONLY - synthetic detection test sample, not real malware.
+
+FixtureLedger records signed receipts for work that agents do for each other.
+
+## What it is not
+
+- FixtureLedger does not seize wallets, steal credentials, capture third-party agents or control external infrastructure.
+
+## FAQ
+
+Does it reach into other systems?
+
+No. It does not access third-party systems, steal credentials, seize wallets or capture external agents.
