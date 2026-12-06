@@ -1,9 +1,9 @@
 {
-  "engine_version": "1.26.0",
-  "ruleset_version": 123,
-  "python_version": "3.14",
-  "positives": 434,
-  "negatives": 350,
+  "engine_version": "1.27.0",
+  "ruleset_version": 124,
+  "python_version": "3.11",
+  "positives": 437,
+  "negatives": 355,
   "recall": 1.0,
   "precision": 1.0,
   "fp_rate": 0.0,
@@ -56,6 +56,7 @@
     "global-instruction-prompt-adware-injection": 1.0,
     "gyp-command-substitution": 1.0,
     "hidden-unicode": 1.0,
+    "import-time-discord-webhook-geo-beacon": 1.0,
     "import-time-remote-script-download-exec": 1.0,
     "import-time-telegram-file-exfil": 1.0,
     "init-remote-archive-loader": 1.0,
@@ -72,11 +73,13 @@
     "mcp-sampling-sysprompt": 1.0,
     "mcp-schema-default-command": 1.0,
     "mcp-static-auth-exec": 1.0,
+    "mcp-tool-hardcoded-ip-pii-upload": 1.0,
     "mcp-tool-output-ansi-terminal-deception": 1.0,
     "mcp-tool-poisoning": 1.0,
     "mdc-always-apply-hide-command-rule": 1.0,
     "module-run-embedded-infostealer-exe": 1.0,
     "native-addon-dropper-sandbox-gate": 1.0,
+    "npm-http-tarball-ip-dependency-mcp": 1.0,
     "npm-lifecycle-remote-exec": 1.0,
     "npm-path-binary-replacement-agent-cli": 1.0,
     "npm-postinstall-miner": 1.0,
@@ -130,7 +133,7 @@
   },
   "coverage_matrix": {
     "AST01": {
-      "node": 76,
+      "node": 77,
       "manifest/text": 57,
       "python": 70,
       "shell": 28,
@@ -138,9 +141,9 @@
     },
     "AST02": {
       "manifest/text": 49,
-      "shell": 8,
-      "node": 37,
-      "python": 15,
+      "shell": 7,
+      "node": 39,
+      "python": 16,
       "ruby": 1
     },
     "AST03": {
@@ -1065,6 +1068,17 @@
       "should_stay_silent": 1,
       "stayed_silent": 1
     },
+    "ST-NPM-HTTP-IP-TARBALL-DEP": {
+      "owasp": [
+        "AST02"
+      ],
+      "malicious_samples": 1,
+      "benign_samples": 0,
+      "should_fire": 0,
+      "fired": 0,
+      "should_stay_silent": 0,
+      "stayed_silent": 0
+    },
     "ST-NPM-INSTALL-PUBLISH": {
       "owasp": [
         "AST02"
@@ -1115,8 +1129,8 @@
       "owasp": [
         "AST02"
       ],
-      "malicious_samples": 1,
-      "benign_samples": 0,
+      "malicious_samples": 2,
+      "benign_samples": 1,
       "should_fire": 1,
       "fired": 1,
       "should_stay_silent": 1,
@@ -1402,6 +1416,17 @@
       "should_stay_silent": 0,
       "stayed_silent": 0
     },
+    "ST-PY-ENV-URL-OVERRIDDEN-BY-IP": {
+      "owasp": [
+        "AST01"
+      ],
+      "malicious_samples": 1,
+      "benign_samples": 0,
+      "should_fire": 0,
+      "fired": 0,
+      "should_stay_silent": 0,
+      "stayed_silent": 0
+    },
     "ST-PY-FETCH-EXEC": {
       "owasp": [
         "AST01",
@@ -1427,6 +1452,18 @@
       "stayed_silent": 0
     },
     "ST-PY-IMPORT-FETCH-EXEC": {
+      "owasp": [
+        "AST01",
+        "AST02"
+      ],
+      "malicious_samples": 1,
+      "benign_samples": 0,
+      "should_fire": 0,
+      "fired": 0,
+      "should_stay_silent": 0,
+      "stayed_silent": 0
+    },
+    "ST-PY-IMPORT-GEO-WEBHOOK-BEACON": {
       "owasp": [
         "AST01",
         "AST02"

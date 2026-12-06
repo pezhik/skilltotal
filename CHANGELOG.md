@@ -4,6 +4,12 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.27.0]
+
+### Added
+- Three detection rules (ruleset 124): `ST-NPM-HTTP-IP-TARBALL-DEP`,
+  `ST-PY-IMPORT-GEO-WEBHOOK-BEACON` and `ST-PY-ENV-URL-OVERRIDDEN-BY-IP`. See `RULES_CHANGELOG.md`.
+
 ## [1.26.0]
 
 ### Added

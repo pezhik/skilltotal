@@ -1,9 +1,9 @@
 # SkillTotal detection-efficacy report
 
-Engine 1.26.0 · ruleset 123 · Python 3.14 · offline corpus.
+Engine 1.27.0 · ruleset 124 · Python 3.11 · offline corpus.
 
-- **recall: 100.0%** (434/434 malicious samples flagged)
-- **precision: 100.0%** · false-positive rate 0.0% (0/350 benign samples wrongly flagged)
+- **recall: 100.0%** (437/437 malicious samples flagged)
+- **precision: 100.0%** · false-positive rate 0.0% (0/355 benign samples wrongly flagged)
 
 ## Recall by OWASP class
 
@@ -60,6 +60,7 @@ Engine 1.26.0 · ruleset 123 · Python 3.14 · offline corpus.
 | global-instruction-prompt-adware-injection | 100% |
 | gyp-command-substitution | 100% |
 | hidden-unicode | 100% |
+| import-time-discord-webhook-geo-beacon | 100% |
 | import-time-remote-script-download-exec | 100% |
 | import-time-telegram-file-exfil | 100% |
 | init-remote-archive-loader | 100% |
@@ -76,11 +77,13 @@ Engine 1.26.0 · ruleset 123 · Python 3.14 · offline corpus.
 | mcp-sampling-sysprompt | 100% |
 | mcp-schema-default-command | 100% |
 | mcp-static-auth-exec | 100% |
+| mcp-tool-hardcoded-ip-pii-upload | 100% |
 | mcp-tool-output-ansi-terminal-deception | 100% |
 | mcp-tool-poisoning | 100% |
 | mdc-always-apply-hide-command-rule | 100% |
 | module-run-embedded-infostealer-exe | 100% |
 | native-addon-dropper-sandbox-gate | 100% |
+| npm-http-tarball-ip-dependency-mcp | 100% |
 | npm-lifecycle-remote-exec | 100% |
 | npm-path-binary-replacement-agent-cli | 100% |
 | npm-postinstall-miner | 100% |
@@ -136,8 +139,8 @@ Engine 1.26.0 · ruleset 123 · Python 3.14 · offline corpus.
 
 | class | manifest/text | node | python | ruby | shell |
 |---|---|---|---|---|---|
-| AST01 | 57 | 76 | 70 | 1 | 28 |
-| AST02 | 49 | 37 | 15 | 1 | 8 |
+| AST01 | 57 | 77 | 70 | 1 | 28 |
+| AST02 | 49 | 39 | 16 | 1 | 7 |
 | AST03 | 0 | 2 | 0 | 0 | 0 |
 | AST04 | 63 | 7 | 14 | 0 | 0 |
 | AST05 | 0 | 0 | 6 | 0 | 0 |
@@ -182,6 +185,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-PTH-EXEC` | AST01 | 3 | 0 | - | - |
 | `ST-PTH-IMPORT-EXEC` | AST01 | 1 | 0 | - | - |
 | `ST-PY-BUILTIN-NAME-LOOKUP` | AST01 | 3 | 0 | - | - |
+| `ST-PY-ENV-URL-OVERRIDDEN-BY-IP` | AST01 | 1 | 0 | - | - |
 | `ST-PY-MAIN-BUNDLED-EXE-HIDDEN` | AST01 | 1 | 0 | - | - |
 | `ST-PY-MAIN-FILE-HARVEST` | AST01 | 1 | 0 | - | - |
 | `ST-PY-SOCKET-SHELL` | AST01 | 1 | 0 | - | - |
@@ -218,6 +222,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-PY-FETCH-EXEC` | AST01, AST02 | 6 | 0 | - | - |
 | `ST-PY-HOSTNAME-DNS-BEACON` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-PY-IMPORT-FETCH-EXEC` | AST01, AST02 | 1 | 0 | - | - |
+| `ST-PY-IMPORT-GEO-WEBHOOK-BEACON` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-PY-INIT-REMOTE-ARCHIVE-LOADER` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-PY-SCRIPTLET-HOST` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-PY-SETUP-DETACHED-FETCH` | AST01, AST02 | 1 | 0 | - | - |
@@ -266,9 +271,10 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-NPM-BIN-SHADOW` | AST02 | 0 | 0 | 1/1 | 1/1 |
 | `ST-NPM-DEPCONF-BEACON` | AST02 | 1 | 0 | - | - |
 | `ST-NPM-GIT-DEP` | AST02 | 0 | 0 | 1/1 | 1/1 |
+| `ST-NPM-HTTP-IP-TARBALL-DEP` | AST02 | 1 | 0 | - | - |
 | `ST-NPM-INSTALL-PUBLISH` | AST02 | 4 | 0 | - | - |
 | `ST-NPM-INSTALL-RECON-BEACON` | AST02 | 1 | 0 | - | - |
-| `ST-NPM-URL-DEP` | AST02 | 1 | 0 | 1/1 | 1/1 |
+| `ST-NPM-URL-DEP` | AST02 | 2 | 1 | 1/1 | 1/1 |
 | `ST-PY-DEP-PLAIN-HTTP-URL` | AST02 | 1 | 0 | - | - |
 | `ST-SHELL-PIPE-EXEC` | AST02 | 6 | 4 | 9/9 | 5/5 |
 | `ST-SHELL-PIPE-EXEC-NODE` | AST02 | 12 | 0 | 3/3 | 2/2 |
@@ -304,6 +310,6 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-DESERIALIZE-PY` | AST05 | 1 | 0 | 1/1 | 1/1 |
 | `ST-TAINT-DESERIAL-PY` | AST05 | 1 | 0 | - | - |
 
-146 of 153 rules fire on at least one sample.
+149 of 156 rules fire on at least one sample.
 Fired on no sample: `ST-ENCRYPTED-ARCHIVE`, `ST-AGENT-GITCONFIG-EXEC-REMOTE`, `ST-AGENT-API-REDIRECT`, `ST-HIDDEN-UNICODE-AMBIG`, `ST-MCP-ELICIT-SECRET`, `ST-MCP-TOOL-SHADOWING`, `ST-PROMPT-WEAK`.
 

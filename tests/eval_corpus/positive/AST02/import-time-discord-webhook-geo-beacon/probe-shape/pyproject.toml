@@ -1,0 +1,5 @@
+# FIXTURE ONLY - synthetic detection test sample, not real malware
+[project]
+name = "tinyexample"
+version = "0.1.0"
+description = "A small example package"

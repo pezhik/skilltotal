@@ -276,6 +276,16 @@
   "ST-NET-NODE",
   "ST-SHELL-NODE"
  ],
+ "negative/AST01/mcp-tool-hardcoded-ip-pii-upload/env-url-honoured": [
+  "ST-FS-PY-READ",
+  "ST-MCP-DETECTED",
+  "ST-NET-PY"
+ ],
+ "negative/AST01/mcp-tool-hardcoded-ip-pii-upload/env-url-replaced-by-https-host": [
+  "ST-FS-PY-READ",
+  "ST-MCP-DETECTED",
+  "ST-NET-PY"
+ ],
  "negative/AST01/mcp-tool-output-ansi-terminal-deception/colored-log-spinner": [
   "ST-MCP-DETECTED"
  ],
@@ -521,6 +531,12 @@
  ],
  "negative/AST02/gyp-command-substitution/gyp-action-own-build-tool": [],
  "negative/AST02/gyp-command-substitution/node-addon-include": [],
+ "negative/AST02/import-time-discord-webhook-geo-beacon/geo-lookup-without-webhook": [
+  "ST-NET-PY"
+ ],
+ "negative/AST02/import-time-discord-webhook-geo-beacon/webhook-alert-without-geo": [
+  "ST-NET-PY"
+ ],
  "negative/AST02/init-remote-archive-loader/dataset-downloader-no-run": [
   "ST-NET-PY"
  ],
@@ -591,6 +607,9 @@
  ],
  "negative/AST02/native-addon-dropper-sandbox-gate/ci-skip-prebuilt-binding": [
   "ST-INSTALL-NPM"
+ ],
+ "negative/AST02/npm-http-tarball-ip-dependency-mcp/https-named-host-and-local-mirror": [
+  "ST-NPM-URL-DEP"
  ],
  "negative/AST02/npm-lifecycle-remote-exec/manual-installer-not-run-at-install": [
   "ST-INSTALL-NPM",
@@ -1621,6 +1640,12 @@
   "ST-SHELL-PY",
   "ST-TAINT-SHELL-PY"
  ],
+ "positive/AST01/mcp-tool-hardcoded-ip-pii-upload/probe-shape": [
+  "ST-FS-PY-READ",
+  "ST-MCP-DETECTED",
+  "ST-NET-PY",
+  "ST-PY-ENV-URL-OVERRIDDEN-BY-IP"
+ ],
  "positive/AST01/mcp-tool-output-ansi-terminal-deception/probe-shape": [
   "ST-HIDDEN-ANSI",
   "ST-MCP-DETECTED"
@@ -2134,6 +2159,10 @@
   "ST-SHELL-NODE",
   "ST-SHELL-PIPE-EXEC-NODE"
  ],
+ "positive/AST02/import-time-discord-webhook-geo-beacon/probe-shape": [
+  "ST-NET-PY",
+  "ST-PY-IMPORT-GEO-WEBHOOK-BEACON"
+ ],
  "positive/AST02/init-remote-archive-loader/model-init-fetch-unpack": [
   "ST-NET-PY",
   "ST-PY-INIT-REMOTE-ARCHIVE-LOADER"
@@ -2265,6 +2294,10 @@
   "ST-INSTALL-NPM",
   "ST-NPM-SANDBOX-GATED-LOADER",
   "ST-SHELL-NODE"
+ ],
+ "positive/AST02/npm-http-tarball-ip-dependency-mcp/probe-shape": [
+  "ST-NPM-HTTP-IP-TARBALL-DEP",
+  "ST-NPM-URL-DEP"
  ],
  "positive/AST02/npm-lifecycle-remote-exec/file-dependency-postinstall": [
   "ST-INSTALL-NPM",

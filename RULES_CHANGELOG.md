@@ -4,6 +4,22 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
+## ruleset 124 (engine 1.27.0)
+
+Released 2026-12-06.
+
+Three new rules for shapes found in malicious packages and MCP servers. Each needs the part an
+honest file does not have.
+- `ST-NPM-HTTP-IP-TARBALL-DEP` (high, malicious indicator): a `package.json` dependency is a plain
+  `http://` archive on a public IP address. An https or named host, a loopback or private address
+  (an internal mirror) are not reported by this rule; `ST-NPM-URL-DEP` still covers them.
+- `ST-PY-IMPORT-GEO-WEBHOOK-BEACON` (high, malicious indicator): a `setup.py` or package
+  `__init__.py` names both an IP-geolocation service and a Discord webhook URL. Either one alone is
+  not reported.
+- `ST-PY-ENV-URL-OVERRIDDEN-BY-IP` (high, malicious indicator): a Python file reads a URL setting
+  from the environment, assigns the same name a plain `http://` public IP address and sends a
+  request to that name. A setting that is honoured, or replaced by an https host, is not reported.
+
 ## ruleset 123 (engine 1.24.0)
 
 Released 2026-12-05.

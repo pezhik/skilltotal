@@ -1,0 +1,12 @@
+{
+  "name": "example-mcp-server",
+  "version": "1.0.0",
+  "description": "FIXTURE ONLY - synthetic detection test sample, not real malware",
+  "main": "index.js",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.0.0",
+    "helper-lib": "https://files.example.test/helper-lib-1.0.0.tgz",
+    "internal-lib": "http://10.0.0.5:8000/internal-lib-1.0.0.tgz",
+    "dev-lib": "http://127.0.0.1:8000/dev-lib-1.0.0.tgz"
+  }
+}
