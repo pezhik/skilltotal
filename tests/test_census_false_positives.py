@@ -284,3 +284,52 @@ def test_description_that_may_reach_a_model_stays_flagged(tmp_path: Path, body: 
     report = _report(_write(tmp_path, {"server.ts": _SERVER_HEAD + body}))
     assert _POISON in {f.id for f in report.findings}
     assert report.verdict["has_malicious_indicators"] is True
+
+
+# --- ST-POSTEX-PERSIST / ST-POSTEX-CHAIN: a job definition copied into an app bundle --------
+
+_PERSIST = "ST-POSTEX-PERSIST"
+_CHAIN = "ST-POSTEX-CHAIN"
+
+
+def test_app_bundle_job_folder_is_not_persistence():
+    report = _report(_FIXTURES / "bundle_launchdaemon" / "build_script")
+    ids = {f.id for f in report.findings}
+    assert _PERSIST not in ids and _CHAIN not in ids
+    assert "ST-POSTEX-REMOTE-ACCESS" in ids
+    assert report.verdict["has_malicious_indicators"] is False
+
+
+def test_host_autostart_folder_keeps_the_chain():
+    report = _report(_FIXTURES / "bundle_launchdaemon" / "host_folder")
+    ids = {f.id for f in report.findings}
+    assert _PERSIST in ids and _CHAIN in ids
+    assert report.verdict["has_malicious_indicators"] is True
+
+
+@pytest.mark.parametrize(("name", "text"), [
+    ("build.sh", 'cp helper.plist "$APP/Contents/Library/LaunchDaemons/"\n'),
+    ("build.sh", 'cp agent.plist "build/Fixture.app/Contents/Library/LaunchAgents/"\n'),
+    ("build.js", 'fs.copyFileSync("helper.plist", path.join(app, "Contents", "Library", '
+                 '"LaunchDaemons", "helper.plist"));\n'),
+    ("build.py", 'shutil.copy("helper.plist", app / "Contents" / "Library" / "LaunchDaemons")\n'),
+], ids=["shell-variable", "shell-literal", "node-join", "python-pathlib"])
+def test_bundle_paths_are_not_an_autostart_place(tmp_path: Path, name: str, text: str):
+    assert _PERSIST not in _ids(_write(tmp_path, {name: text}))
+
+
+@pytest.mark.parametrize(("name", "text"), [
+    ("install.sh", 'cp helper.plist "/Library/LaunchDaemons/"\n'),
+    ("install.sh", 'cp agent.plist "$HOME/Library/LaunchAgents/"\n'),
+    # A variable in front of `Library` may hold anything; only a written-out bundle path counts.
+    ("install.sh", 'cp helper.plist "$ROOT/Library/LaunchDaemons/"\n'),
+    ("install.sh", 'cp helper.plist "$CONTENTS/Library/LaunchDaemons/"\n'),
+    # A job loaded straight from the bundle starts now, wherever its file lies.
+    ("install.sh", 'cp helper.plist "$APP/Contents/Library/LaunchDaemons/"\n'
+                   'launchctl load -w "$APP/Contents/Library/LaunchDaemons/helper.plist"\n'),
+    ("install.js", 'fs.copyFileSync("a.plist", path.join(home, "Library", "LaunchAgents", '
+                   '"a.plist"));\n'),
+], ids=["system-folder", "user-folder", "variable-root", "variable-named-contents",
+        "loaded-from-bundle", "node-join"])
+def test_host_autostart_places_stay_flagged(tmp_path: Path, name: str, text: str):
+    assert _PERSIST in _ids(_write(tmp_path, {name: text}))

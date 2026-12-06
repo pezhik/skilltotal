@@ -120,6 +120,8 @@ class _Signal:
     # The anchor must sit inside a quoted string: text the code writes or registers somewhere,
     # not a command it runs right away, and not a line it only prints for the user to read.
     quoted: bool = False
+    # A `Contents/Library/` path is inside an application bundle (see ``_BUNDLE_BEFORE``).
+    not_in_bundle: bool = False
 
 
 def _c(pattern: str, flags: int = 0) -> re.Pattern[str]:
@@ -307,7 +309,7 @@ _SIGNALS: tuple[_Signal, ...] = (
 
     # --- Persistence ---------------------------------------------------------------------------
     _Signal(R_PERSIST, _c(r"\bLaunch(?:Agents|Daemons)\b"),
-            near=(_c(rf"{_WRITE}|{_LAUNCHCTL_LOAD}"),),
+            near=(_c(rf"{_WRITE}|{_LAUNCHCTL_LOAD}"),), not_in_bundle=True,
             keywords=("launchagents", "launchdaemons")),
     _Signal(R_PERSIST, _c(r"@reboot\b"), near=(_c(r"\bcrontab\b|/etc/cron|/var/spool/cron"),),
             window=300,
@@ -488,6 +490,19 @@ def _first_in_code(f: IndexedFile, pattern: re.Pattern[str], start: int = 0,
     return None
 
 
+# `Something.app/Contents/Library/LaunchDaemons` is the folder of an application bundle where the
+# app keeps the job definitions it ships. launchd does not read it: a job there starts only after
+# the app registers it and the user approves it. A build script that fills that folder writes into
+# its own build output, not into the machine's autostart places (`/Library/LaunchDaemons`,
+# `~/Library/LaunchAgents`). The path itself says so, whatever the variable in front of it holds.
+# A `launchctl load` or `bootstrap` next to it loads the job right away and keeps the match.
+# The parts may be joined in code: `join(app, "Contents", "Library", ...)`, `app / "Contents"`.
+_BUNDLE_SEP = r"(?:[\\/]{1,2}|[\"'`]\s*[,/]\s*[\"'`])"
+_BUNDLE_BEFORE = _c(rf"\bContents{_BUNDLE_SEP}Library{_BUNDLE_SEP}$")
+_BUNDLE_REACH = 40
+_LAUNCHCTL = _c(_LAUNCHCTL_LOAD)
+
+
 # Anchors (and recon facts) looked at per file and signal: a file padded with thousands of
 # `LaunchAgents` mentions does not get thousands of checks.
 _MAX_ANCHORS = 2000
@@ -625,6 +640,14 @@ def _signal_evidence(scan: _FileScan, signal: _Signal) -> list[Evidence]:
         if _in_comment(f, start) or scan.in_pattern_list(start):
             continue
         if signal.not_after_system and "System" in f.text[max(0, start - 16) : start]:
+            continue
+        if (
+            signal.not_in_bundle
+            and _BUNDLE_BEFORE.search(f.text, max(0, start - _BUNDLE_REACH), start)
+            and not scan.near(
+                _LAUNCHCTL, max(0, start - signal.window), min(len(f.text), end + signal.window)
+            )
+        ):
             continue
         if signal.quoted and (not _in_quoted(f, start) or f.in_printed_command(start)):
             continue
