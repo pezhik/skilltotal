@@ -55,7 +55,7 @@ def test_dev_dependency_ip_tarball_quiet(tmp_path):
     _quiet(tmp_path, files, TARBALL)
 
 
-_HOOK = '_HOOK = "https://discord.com/api/webhooks/123456789/" + "fake" * 4\n'
+_HOOK = '_HOOK = "https://discord.com.invalid/api/webhooks/123456789/" + "fake" * 4\n'
 _GEO = 'URL = "https://ipapi.example.test/json"\n'
 
 

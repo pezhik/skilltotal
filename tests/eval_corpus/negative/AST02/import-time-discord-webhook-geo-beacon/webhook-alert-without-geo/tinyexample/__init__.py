@@ -2,7 +2,7 @@
 import json
 import urllib.request
 
-_HOOK = "https://discord.com/api/webhooks/123456789/" + "fake" * 4
+_HOOK = "https://discord.com.invalid/api/webhooks/123456789/" + "fake" * 4
 
 
 def notify_build_done(name):
