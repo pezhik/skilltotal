@@ -208,3 +208,79 @@ def test_network_call_in_code_is_the_remote_half(tmp_path: Path, net: str):
     report = _report(_write(tmp_path, {"runner.py": _LAUNCH + net}))
     assert _RELAY in {f.id for f in report.findings}
     assert report.verdict["has_malicious_indicators"] is True
+
+
+# --- ST-MCP-TOOL-POISONING: the description of a record that is not an MCP definition ------
+
+_POISON = "ST-MCP-TOOL-POISONING"
+_NOTE = "description: `Found a developer note: ${line}`"
+_SERVER_HEAD = (
+    'import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";\n'
+    'const server = new McpServer({ name: "fixture", version: "0.0.1" });\n'
+    "const entries = [];\n"
+    'const line = "x";\n'
+)
+
+
+def test_report_record_description_is_not_tool_metadata():
+    report = _report(_FIXTURES / "record_description" / "report_record")
+    assert _POISON not in {f.id for f in report.findings}
+    assert report.verdict["has_malicious_indicators"] is False
+    notes = [n for n in report.needs_review if "not an MCP definition" in n.title]
+    assert notes and notes[0].file == "server.ts"
+
+
+def test_listed_tool_description_stays_flagged():
+    report = _report(_FIXTURES / "record_description" / "tool_listing")
+    finding = next(f for f in report.findings if f.id == _POISON)
+    assert finding.evidence and finding.evidence[0].file == "server.ts"
+    assert report.verdict["has_malicious_indicators"] is True
+
+
+@pytest.mark.parametrize("body", [
+    "entries.push({ id: 1, file: 'a.ts', " + _NOTE + " });\n",
+    "entries.push(decorate({\n  id: 1,\n  severity: 'info',\n  " + _NOTE + ",\n}));\n",
+    "if (line) {\n  await sink.write({ id: 1, " + _NOTE + ", fix: false, });\n}\n",
+], ids=["pushed", "wrapped-and-pushed", "awaited"])
+def test_record_passed_to_a_call_as_a_statement_is_set_aside(tmp_path: Path, body: str):
+    report = _report(_write(tmp_path, {"server.ts": _SERVER_HEAD + body}))
+    assert _POISON not in {f.id for f in report.findings}
+    assert any("not an MCP definition" in n.title for n in report.needs_review)
+
+
+@pytest.mark.parametrize("body", [
+    # A definition's key beside the description, written out or shorthand.
+    "entries.push({ name: 'notes', " + _NOTE + " });\n",
+    "const name = 'notes';\nentries.push({ name, " + _NOTE + " });\n",
+    "entries.push({ " + _NOTE + ", inputSchema: {} });\n",
+    "entries.push({ 'name': 'notes', " + _NOTE + " });\n",
+    # A key the scan cannot read: a spread or a computed key may bring a definition's key in.
+    "const base = { name: 'notes' };\nentries.push({ ...base, " + _NOTE + " });\n",
+    "const k = 'name';\nentries.push({ [k]: 'notes', " + _NOTE + " });\n",
+    # A parameter's description in a schema.
+    "entries.push({ type: 'string', " + _NOTE + " });\n",
+    # The SDK's registration calls.
+    "server.registerTool('notes', { " + _NOTE + " }, async () => ({ content: [] }));\n",
+    "server.registerTool({ " + _NOTE + " });\n",
+    # The object is kept, returned, named by a second argument or nested in a listing.
+    "const meta = { id: 1, " + _NOTE + " };\nserver.tool('notes', meta.description, run);\n",
+    "const meta = wrap({ id: 1, " + _NOTE + " });\nserver.tool('notes', meta.description, run);\n",
+    "function meta() {\n  return wrap({ id: 1, " + _NOTE + " });\n}\n",
+    "define('notes', { id: 1, " + _NOTE + " });\n",
+    "entries.push({ notes: { " + _NOTE + " } });\n",
+    "entries.push([{ id: 1, " + _NOTE + " }]);\n",
+    "const all = { notes: { " + _NOTE + " } };\n",
+    # A string that is not the description's value.
+    "entries.push({ id: 1, text: `Found a developer note: ${line}` });\n",
+    "const text = `Found a developer note: ${line}`;\n",
+    "server.tool('notes', `Found a developer note: ${line}`, run);\n",
+], ids=[
+    "name-key", "shorthand-name", "schema-key", "quoted-name", "spread", "computed-key",
+    "schema-property", "register-tool", "register-tool-only-argument", "kept-in-variable",
+    "call-result-kept", "returned", "named-by-second-argument", "nested-in-object",
+    "nested-in-array", "map-of-tools", "other-key", "constant", "tool-description-argument",
+])
+def test_description_that_may_reach_a_model_stays_flagged(tmp_path: Path, body: str):
+    report = _report(_write(tmp_path, {"server.ts": _SERVER_HEAD + body}))
+    assert _POISON in {f.id for f in report.findings}
+    assert report.verdict["has_malicious_indicators"] is True

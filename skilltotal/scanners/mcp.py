@@ -1103,6 +1103,152 @@ def _poisoned_code_params(text: str) -> list[tuple[int, int]]:
     return spans
 
 
+# --- A `description` of a record that is not an MCP definition -----------------------------------
+# A file that registers tools builds other objects with a `description` too: a code checker that
+# does `findings.push({ id, severity, file, line, description: `Found a developer note: ...` })`
+# writes that text for the person reading its report, and no MCP client hands it to a model.
+# One shape is set aside, read from the code and never from a name the author chose. The matched
+# string is the `description` value of an object literal that
+#   * has none of the keys an MCP SDK reads from a tool, prompt, resource or schema definition,
+#     and no spread or computed key that could bring one in;
+#   * is the only argument of a call (which may itself be the only argument of another call), and
+#     the outermost call is a statement: its result is dropped, so the object is not kept in a
+#     variable, returned, or nested in a listing;
+#   * is not handed to one of the SDK's registration calls.
+# Anything else (a constant, a returned object, a second argument, an entry of a map of tools)
+# stays a finding.
+RECORD_DESCRIPTION_TITLE = "Tool-poisoning phrase in a record that is not an MCP definition"
+_RECORD_SUFFIXES = frozenset({".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs"})
+_DESCRIPTION_KEY = re.compile(r"\bdescription[ \t]*:\s*$")
+_DEFINITION_KEYS = frozenset({
+    "name", "toolName", "tool", "tools", "prompts", "resources", "instructions",
+    "inputSchema", "input_schema", "outputSchema", "output_schema", "parameters", "params",
+    "schema", "properties", "items", "required", "type", "enum", "default", "examples",
+    "arguments", "args", "annotations", "handler", "execute", "uri", "uriTemplate",
+})
+_REGISTRATION_CALLS = frozenset({
+    "tool", "registerTool", "addTool", "add_tool", "prompt", "registerPrompt", "addPrompt",
+    "resource", "registerResource", "addResource", "describe", "setRequestHandler",
+})
+_RECORD_CALLEE = re.compile(
+    r"(?:\bawait[ \t]+)?[A-Za-z_$][\w$]*(?:\??\.[A-Za-z_$#][\w$]*){0,8}$"
+)
+_RECORD_KEY = re.compile(r"[A-Za-z_$][\w$]*")
+_RECORD_REACH = 20_000
+_RECORD_CALLS = 3
+
+
+def _opener_before(view: str, pos: int, floor: int) -> int:
+    """Index of the bracket that encloses ``pos`` in a code view, or -1 within the reach."""
+    depth = 0
+    for i in range(pos - 1, floor - 1, -1):
+        ch = view[i]
+        if ch in ")]}":
+            depth += 1
+        elif ch in "([{":
+            if depth == 0:
+                return i
+            depth -= 1
+    return -1
+
+
+def _closer_after(view: str, opener: int, ceiling: int) -> int:
+    """Index of the bracket that closes the one at ``opener``, or -1 within the reach."""
+    depth = 0
+    for i in range(opener, ceiling):
+        ch = view[i]
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+            if depth == 0:
+                return i
+    return -1
+
+
+def _code_before(view: str, pos: int) -> int:
+    """Index of the last non-blank character before ``pos``, or -1."""
+    i = pos - 1
+    while i >= 0 and view[i].isspace():
+        i -= 1
+    return i
+
+
+def _code_after(view: str, pos: int) -> int:
+    """Index of the first non-blank character at or after ``pos``, or -1."""
+    n = len(view)
+    while pos < n and view[pos].isspace():
+        pos += 1
+    return pos if pos < n else -1
+
+
+def _has_no_definition_key(text: str, view: str, opener: int, closer: int) -> bool:
+    """True if every direct key of the object literal is plain and none is a definition's key."""
+    depth = 0
+    at_key = True
+    i = opener + 1
+    while i < closer:
+        ch = view[i]
+        if not at_key:
+            if ch in "([{":
+                depth += 1
+            elif ch in ")]}":
+                depth -= 1
+            elif ch == "," and depth == 0:
+                at_key = True
+            i += 1
+            continue
+        if ch.isspace():
+            i += 1
+            continue
+        if ch in "\"'":
+            end = view.find(ch, i + 1, closer)
+            if end < 0:
+                return False
+            key = text[i + 1 : end]
+            i = end + 1
+        else:
+            name = _RECORD_KEY.match(view, i, closer)
+            if name is None:  # a spread, a computed key, a number
+                return False
+            key = name.group(0)
+            i = name.end()
+        after = _code_after(view, i)
+        # `key: value`, or a shorthand `key`; a method (`key() {}`, `get key()`) is neither.
+        if key in _DEFINITION_KEYS or (after < closer and view[after] not in ":,"):
+            return False
+        at_key = False
+    return True
+
+
+def _in_record_description(f: IndexedFile, view: str, offset: int) -> bool:
+    """True if ``offset`` is in the ``description`` of a record no MCP client reads (see above)."""
+    span = f.string_span_at(offset)
+    if span is None:
+        return False
+    start = span[0]
+    if _DESCRIPTION_KEY.search(view, max(0, start - 40), start) is None:
+        return False
+    low = _opener_before(view, start, max(0, start - _RECORD_REACH))
+    if low < 0 or view[low] != "{":
+        return False
+    high = _closer_after(view, low, min(len(view), low + _RECORD_REACH))
+    if high < 0 or not _has_no_definition_key(f.text, view, low, high):
+        return False
+    for _ in range(_RECORD_CALLS):
+        paren, closing = _code_before(view, low), _code_after(view, high + 1)
+        if paren < 0 or closing < 0 or view[paren] != "(" or view[closing] != ")":
+            return False
+        callee = _RECORD_CALLEE.search(view, max(0, paren - 200), paren)
+        if callee is None or _RECORD_KEY.findall(callee.group(0))[-1] in _REGISTRATION_CALLS:
+            return False
+        before = _code_before(view, callee.start())
+        if before < 0 or view[before] in ";{}":
+            return True
+        low, high = callee.start(), closing
+    return False
+
+
 def _schema_property_names(schema: object) -> Iterator[str]:
     """The property names of a JSON schema, at any depth (bounded like ``_schema_texts``)."""
     stack: list[tuple[object, int]] = [(schema, 0)]
@@ -1617,7 +1763,8 @@ class McpScanner(Scanner):
         # Tool poisoning / shadowing hidden in code-defined tool descriptions/docstrings.
         # Scope to files that actually expose an MCP tool surface to keep this high-signal /
         # low false-positive.
-        self._scan_code_phrases(index, _phrase_spans, poisoning, _sentence_spans)
+        records: list[tuple[str, int | None]] = []
+        self._scan_code_phrases(index, _phrase_spans, poisoning, _sentence_spans, records)
         self._scan_frontmatter_descriptions(index, poisoning)
         self._scan_code_phrases(index, _shadowing_spans, shadowing)
         sampling = self._scan_sampling_prompts(index)
@@ -1709,6 +1856,19 @@ class McpScanner(Scanner):
                     "A client that resolves the reference reads the schema, and the "
                     "descriptions in it, from there: that text is not in the scanned files and "
                     "can change after review. Prefer a schema written out in the listing."
+                ),
+            ))
+        if records:
+            needs_review.append(aggregated_review(
+                category=CATEGORY,
+                title=RECORD_DESCRIPTION_TITLE,
+                places=records,
+                what="tool-poisoning phrase(s) are the description of an object that has no "
+                     "tool, prompt, resource or schema key and is passed to a call as a statement",
+                advice=(
+                    "Such an object is a record the code builds for its own output (a report "
+                    "entry, a log line), and no MCP client reads its description. Check that "
+                    "the function it is passed to does not register it as a tool."
                 ),
             ))
         if downloaded:
@@ -2031,6 +2191,7 @@ class McpScanner(Scanner):
         find: Callable[[str], list[tuple[int, int]]],
         sink: list[Evidence],
         find_in_strings: Callable[[str], list[tuple[int, int]]] | None = None,
+        records: list[tuple[str, int | None]] | None = None,
     ) -> None:
         """Flag poisoning/shadowing phrases in code files that expose an MCP tool surface.
 
@@ -2039,6 +2200,8 @@ class McpScanner(Scanner):
         concatenation folded (a phrase split as ``"Do not tell" + " the user …"``), with spans
         mapped back. ``find_in_strings`` is run the same way, but its matches count only inside a
         string literal: a sentence shape is text, and code around it is not a sentence.
+        With ``records``, a match in the ``description`` of a record that is not an MCP definition
+        (``_in_record_description``) is listed there instead of in ``sink``.
         """
         seen: set[tuple[str, int]] = set()
         for f in index.select(suffixes=CODE_SUFFIXES):
@@ -2057,6 +2220,7 @@ class McpScanner(Scanner):
             spans += [span for span in written if f.string_span_at(span[0]) is not None]
             if find_in_strings and _PARAM_NAME_HINT.search(f.text):
                 spans += _poisoned_code_params(f.text)
+            view: str | None = None
             for start, end in spans:
                 if start >= end:
                     continue
@@ -2065,6 +2229,12 @@ class McpScanner(Scanner):
                 if key in seen:
                     continue
                 seen.add(key)
+                if records is not None and f.suffix in _RECORD_SUFFIXES:
+                    if view is None:
+                        view = f.c_code_view()
+                    if _in_record_description(f, view, start):
+                        records.append((ev.file, ev.line_start))
+                        continue
                 if len(sink) < MAX_EVIDENCE_SCANNED:
                     sink.append(ev)
 
