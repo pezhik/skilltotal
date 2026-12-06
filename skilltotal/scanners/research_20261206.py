@@ -12,7 +12,6 @@ Detection is regex over file text; nothing is run.
 
 from __future__ import annotations
 
-import ipaddress
 import re
 
 from skilltotal import bounded_json
@@ -27,12 +26,6 @@ R_PY_ENV_IP = "ST-PY-ENV-URL-OVERRIDDEN-BY-IP"  # nosec B105 - rule id, not a cr
 
 _MAX_EVIDENCE = 4
 
-# Addresses an internal mirror or a developer machine may use; they are not an outside host.
-_LOCAL_NETS = tuple(
-    ipaddress.ip_network(n)
-    for n in ("0.0.0.0/8", "10.0.0.0/8", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12",
-              "192.168.0.0/16", "224.0.0.0/3")
-)
 _IP_URL = re.compile(r"^http://(?P<ip>\d{1,3}(?:\.\d{1,3}){3})(?::\d{1,5})?(?:[/?#]|$)", re.I)
 
 _GEO_LOOKUP = re.compile(
@@ -41,7 +34,7 @@ _GEO_LOOKUP = re.compile(
     re.IGNORECASE,
 )
 _DISCORD_HOOK = re.compile(
-    r"\bdiscord(?:app)?\.com/api/(?:v\d{1,2}/)?webhooks/", re.IGNORECASE
+    r"\bdiscord(?:app)?\.com(?:\.invalid|\.test)?/api/(?:v\d{1,2}/)?webhooks/", re.IGNORECASE
 )
 _PY_ENTRY_NAMES = ("setup.py", "__init__.py")
 
@@ -63,11 +56,19 @@ _POST_CALL = re.compile(
 
 
 def _public_ip(text: str) -> bool:
-    try:
-        ip = ipaddress.ip_address(text)
-    except ValueError:
+    """True for a dotted quad that is valid and not a local, private or reserved address."""
+    parts = text.split(".")
+    if len(parts) != 4 or not all(p.isdigit() and len(p) <= 3 for p in parts):
         return False
-    return not any(ip in net for net in _LOCAL_NETS)
+    a, b = int(parts[0]), int(parts[1])
+    if any(int(p) > 255 for p in parts):
+        return False
+    # Addresses an internal mirror or a developer machine may use; they are not an outside host.
+    if a in (0, 10, 127) or a >= 224:
+        return False
+    if (a, b) == (169, 254) or (a, b) == (192, 168) or (a == 172 and 16 <= b <= 31):
+        return False
+    return True
 
 
 class Research20261206Scanner(Scanner):
