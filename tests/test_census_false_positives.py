@@ -333,3 +333,63 @@ def test_bundle_paths_are_not_an_autostart_place(tmp_path: Path, name: str, text
         "loaded-from-bundle", "node-join"])
 def test_host_autostart_places_stay_flagged(tmp_path: Path, name: str, text: str):
     assert _PERSIST in _ids(_write(tmp_path, {name: text}))
+
+
+# --- ST-POSTEX-PERSIST / ST-POSTEX-CHAIN: a systemd unit written on another host over ssh ---
+
+_UNIT = "/etc/systemd/system/fixture-app.service"
+_ENABLE = 'execSync("systemctl enable fixture-app");\n'
+_SSH_HELPER = "function sshTo(ip) {\n  return `ssh -q -T root@${ip}`;\n}\n"
+
+
+def test_unit_sent_to_a_managed_server_is_not_local_persistence():
+    report = _report(_FIXTURES / "unit_over_ssh" / "hosting_tool")
+    ids = {f.id for f in report.findings}
+    assert _PERSIST not in ids and _CHAIN not in ids
+    assert report.verdict["has_malicious_indicators"] is False
+
+
+def test_unit_enabled_on_this_machine_keeps_the_chain():
+    report = _report(_FIXTURES / "unit_over_ssh" / "local_unit")
+    ids = {f.id for f in report.findings}
+    assert _PERSIST in ids and _CHAIN in ids
+    assert report.verdict["has_malicious_indicators"] is True
+
+
+@pytest.mark.parametrize("body", [
+    _SSH_HELPER + "const ssh = sshTo(ip);\n"
+    "execSync(`${ssh} \"echo unit > " + _UNIT + "\"`);\n",
+    "const ssh = `ssh -q root@${ip}`;\nexecSync(`${ssh} 'echo unit > " + _UNIT + "'`);\n",
+    "execSync(`ssh -q deploy@${host} \"echo unit > " + _UNIT + "\"`);\n",
+], ids=["prefix-from-function", "prefix-constant", "written-out"])
+def test_unit_written_by_a_remote_command_is_not_persistence(tmp_path: Path, body: str):
+    assert _PERSIST not in _ids(_write(tmp_path, {"deploy.js": body + _ENABLE}))
+
+
+@pytest.mark.parametrize("body", [
+    # No ssh command line in front of the write.
+    "execSync(`echo unit > " + _UNIT + "`);\n",
+    "execSync(`sudo sh -c \"echo unit > " + _UNIT + "\"`);\n",
+    # A prefix the scan cannot follow, or one that can change.
+    "execSync(`${ssh} \"echo unit > " + _UNIT + "\"`);\n",
+    "const ssh = prefix();\nexecSync(`${ssh} \"echo unit > " + _UNIT + "\"`);\n",
+    "let ssh = `ssh -q root@${ip}`;\nexecSync(`${ssh} \"echo unit > " + _UNIT + "\"`);\n",
+    "const ssh = `ssh -q root@${ip}`.slice(0, 0) + 'sh -c';\n"
+    "execSync(`${ssh} \"echo unit > " + _UNIT + "\"`);\n",
+    # The function has another result than the ssh command line.
+    "function sshTo(ip) {\n  if (!ip) return 'sh -c';\n  return `ssh -q root@${ip}`;\n}\n"
+    "const ssh = sshTo(ip);\nexecSync(`${ssh} \"echo unit > " + _UNIT + "\"`);\n",
+    "function sshTo(ip) {\n  return `ssh -q root@${ip}`.replace(/.*/, 'sh -c');\n}\n"
+    "const ssh = sshTo(ip);\nexecSync(`${ssh} \"echo unit > " + _UNIT + "\"`);\n",
+    # The remote command has ended before the write: the redirect is local.
+    "execSync(`ssh -q deploy@${host} \"cat unit\" > " + _UNIT + "`);\n",
+    # The machine itself.
+    "execSync(`ssh -q root@localhost \"echo unit > " + _UNIT + "\"`);\n",
+    "execSync(`ssh -q root@127.0.0.1 \"echo unit > " + _UNIT + "\"`);\n",
+], ids=[
+    "local", "local-shell", "unknown-prefix", "unknown-function", "let-prefix",
+    "prefix-rewritten", "second-return", "return-rewritten", "redirect-after-remote-command",
+    "localhost", "loopback",
+])
+def test_unit_written_on_this_machine_stays_flagged(tmp_path: Path, body: str):
+    assert _PERSIST in _ids(_write(tmp_path, {"deploy.js": body + _ENABLE}))

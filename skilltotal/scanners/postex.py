@@ -122,6 +122,8 @@ class _Signal:
     quoted: bool = False
     # A `Contents/Library/` path is inside an application bundle (see ``_BUNDLE_BEFORE``).
     not_in_bundle: bool = False
+    # The step is not this machine's when its command is sent to another host (``_sent_over_ssh``).
+    not_over_ssh: bool = False
 
 
 def _c(pattern: str, flags: int = 0) -> re.Pattern[str]:
@@ -326,7 +328,7 @@ _SIGNALS: tuple[_Signal, ...] = (
                r"|\.config[\\/]{1,2}systemd[\\/]{1,2}user\b"),
             near=(_c(_WRITE),),
             requires=_c(rf"\bsystemctl{_SEP}(?:--user{_SEP})?enable\b"),
-            keywords=("systemd",)),
+            keywords=("systemd",), not_over_ssh=True),
     _Signal(R_PERSIST, _c(r"\bschtasks(?:\.exe)?\b", _I),
             near=(_c(r"/create\b", _I), _c(r"/sc\W{1,6}(?:onstart|onlogon)\b", _I)),
             keywords=("schtasks",)),
@@ -503,6 +505,81 @@ _BUNDLE_REACH = 40
 _LAUNCHCTL = _c(_LAUNCHCTL_LOAD)
 
 
+# A systemd unit written by a command that is sent to another host: a hosting tool's deploy step
+# runs `ssh root@<server> "echo ... > /etc/systemd/system/app.service"` and the unit lands on the
+# server it manages, not on the machine that runs the code. Read from the command string itself,
+# in JavaScript: the string that holds the unit path starts with an ssh command line and one
+# quoted argument, the remote command, which is still open at the path. The ssh command line is
+# either written out, or one `${name}` whose `const name` is such a string or the result of a
+# function of the same file that returns nothing else. A prefix the scan cannot follow (a `let`,
+# an imported helper, a parameter, a function with another return) keeps the match, and so does
+# a command sent to the machine itself (`user@localhost`).
+_SSH_LINE = (
+    r"ssh(?:\.exe)?\s[^\n\"'`]{0,400}?[\w}\])]@(?!localhost\b|127\.|0\.0\.0\.0|\[?::1)"
+    r"[\w${\[(][\w${}.\[\]()-]{0,200}"
+)
+_SSH_HEAD = _c(r"[`\"'](?:\$\{([A-Za-z_$][\w$]*)\}|" + _SSH_LINE + r")[ \t]+\\?([\"'])")
+_SSH_LITERAL = _c(r"[`\"']" + _SSH_LINE + r"[`\"']")
+_STATEMENT_END = _c(r"[ \t]*(?:;|\r?\n|$)")
+_CALLED = _c(r"([A-Za-z_$][\w$]*)\s*\(")
+_RETURN = _c(r"\breturn\b[ \t]*")
+_SSH_REACH = 40_000
+_SSH_BODY = 6_000
+
+
+def _ssh_literal_at(f: IndexedFile, at: int) -> bool:
+    """True if a string literal that is one ssh command line to a `user@host` starts at ``at``
+    and ends its statement."""
+    span = f.string_span_at(at)
+    return (
+        span is not None
+        and span[0] == at
+        and _SSH_LITERAL.fullmatch(f.text, at, span[1]) is not None
+        and _STATEMENT_END.match(f.text, span[1]) is not None
+    )
+
+
+def _returns_only_ssh(f: IndexedFile, name: str) -> bool:
+    """True if the file's one function ``name`` returns an ssh command line and nothing else."""
+    defs = list(islice(re.finditer(
+        rf"(?m)^([ \t]*)(?:export[ \t]+)?function[ \t]+{re.escape(name)}[ \t]*\(", f.text), 2))
+    if len(defs) != 1:
+        return False
+    start = defs[0].end()
+    closing = re.compile(r"\n" + defs[0].group(1) + r"\}").search(f.text, start, start + _SSH_BODY)
+    if closing is None:
+        return False
+    returns = [
+        m for m in _RETURN.finditer(f.text, start, closing.start())
+        if not _in_comment(f, m.start()) and f.string_span_at(m.start()) is None
+    ]
+    return bool(returns) and all(_ssh_literal_at(f, m.end()) for m in returns)
+
+
+def _sent_over_ssh(f: IndexedFile, offset: int) -> bool:
+    """True if ``offset`` is inside the remote command of an ssh command line (see above)."""
+    if f.suffix not in _JS:
+        return False
+    span = f.string_span_at(offset)
+    if span is None:
+        return False
+    head = _SSH_HEAD.match(f.text, span[0], offset)
+    if head is None or head.group(2) in f.text[head.end() : offset]:
+        return False
+    name = head.group(1)
+    if name is None:
+        return True
+    declaration = re.compile(rf"\b(const|let|var)[ \t]+{re.escape(name)}[ \t]*=[ \t]*")
+    declared = list(declaration.finditer(f.text, max(0, span[0] - _SSH_REACH), span[0]))
+    if not declared or any(m.group(1) != "const" for m in declared):
+        return False
+    at = declared[-1].end()
+    if _ssh_literal_at(f, at):
+        return True
+    called = _CALLED.match(f.text, at)
+    return called is not None and _returns_only_ssh(f, called.group(1))
+
+
 # Anchors (and recon facts) looked at per file and signal: a file padded with thousands of
 # `LaunchAgents` mentions does not get thousands of checks.
 _MAX_ANCHORS = 2000
@@ -648,6 +725,8 @@ def _signal_evidence(scan: _FileScan, signal: _Signal) -> list[Evidence]:
                 _LAUNCHCTL, max(0, start - signal.window), min(len(f.text), end + signal.window)
             )
         ):
+            continue
+        if signal.not_over_ssh and _sent_over_ssh(f, start):
             continue
         if signal.quoted and (not _in_quoted(f, start) or f.in_printed_command(start)):
             continue
