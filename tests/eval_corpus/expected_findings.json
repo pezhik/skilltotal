@@ -185,6 +185,9 @@
  ],
  "negative/AST01/entry-point-path-demotion/npm-examples-demo-not-entry": [],
  "negative/AST01/entry-point-path-demotion/npm-examples-demo-nothing-loads": [],
+ "negative/AST01/entry-point-path-demotion/npm-main-bundle-watch-list-in-dist": [
+  "ST-NET-NODE"
+ ],
  "negative/AST01/entry-point-path-demotion/pyproject-script-tests-not-entry": [],
  "negative/AST01/entry-point-path-demotion/skill-links-doc-for-details": [],
  "negative/AST01/entry-point-path-demotion/skill-mentions-example-script": [],
@@ -1521,6 +1524,10 @@
   "ST-FS-NODE-READ",
   "ST-NET-NODE",
   "ST-SENS-PATH"
+ ],
+ "positive/AST01/entry-point-path-demotion/npm-main-under-dist-decode-exec": [
+  "ST-DYN-NODE",
+  "ST-OBF-DECODE-EXEC"
  ],
  "positive/AST01/entry-point-path-demotion/npm-main-under-docs": [
   "ST-COMBO-EXFIL",

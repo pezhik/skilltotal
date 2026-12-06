@@ -466,7 +466,8 @@ def analyze_directory(
     # an MCP manifest launches): a dropper postinstall runs from tests/, or a `main` filed under
     # examples/, is the attack, whatever the folder suggests (red team, 2026-11-04). The content
     # layers (6, 7) still apply to them. The build-output layer holds out install scripts only: it
-    # keeps capabilities and already judges entry-point bundles on purpose (see its docstring).
+    # keeps capabilities and already judges entry-point bundles on purpose (see its docstring),
+    # except that a malicious indicator in an entry point, or in what it loads, stays a finding.
     # So is what an entry point loads by a relative require/import, transitively.
     install_files = frozenset(install_scripts)
     held_files = install_files | entry_points | _loaded_by(index, entry_points)
@@ -498,6 +499,7 @@ def analyze_directory(
         minified = frozenset(f.relpath for f in index.files if _is_minified(f.name, f.text))
         findings, build_review = _hold_out(
             install_files, _split_build_output_evidence, findings, bundles, minified,
+            held_files - bundles,
         )
         needs_review.extend(build_review)
     else:
@@ -2142,7 +2144,11 @@ _BUILD_OUTPUT_EXEMPT: frozenset[str] = frozenset({
 # hint and its handler are two facts in one registration, and tsc keeps both, so a contradiction in
 # `dist/index.js` is as true as in `src/index.ts` and the registry's npm servers ship nothing else.
 # A minified file or a copied-in dependency is someone else's code or cannot be read: still demoted.
-_BUILD_OUTPUT_OWN_CODE_RULES: frozenset[str] = frozenset({"ST-MCP-ANNOTATION-MISMATCH"})
+# A write into an agent's configuration is likewise a call and its target path in the package's own
+# code: the same installer scored under `src/` or at the package root and not under `dist/`.
+_BUILD_OUTPUT_OWN_CODE_RULES: frozenset[str] = frozenset(
+    {"ST-MCP-ANNOTATION-MISMATCH", "ST-AGENT-CONFIG-INJECT"}
+)
 _THIRD_PARTY_DIRS: frozenset[str] = frozenset(
     {"node_modules", "vendor", "vendors", "vendored", "third_party", "third-party"}
 )
@@ -2152,6 +2158,7 @@ def _split_build_output_evidence(
     findings: list[Finding],
     bundles: frozenset[str] = frozenset(),
     minified: frozenset[str] = frozenset(),
+    executed: frozenset[str] = frozenset(),
 ) -> tuple[list[Finding], list[NeedsReview]]:
     """In a published package's build output, keep capability findings and demote risk claims.
 
@@ -2176,6 +2183,13 @@ def _split_build_output_evidence(
     ``bundles`` are further files to judge the same way wherever they are filed: the minified
     entry points of a VS Code extension (``extension.js`` at the package root). ``minified`` are
     the minified files among those read; see ``_BUILD_OUTPUT_OWN_CODE_RULES``.
+
+    ``executed`` are the files the manifest names as what runs (``main``, ``bin``, ``exports``, a
+    console script) and what those load. A malicious indicator there stays a finding: for a
+    published package ``dist/`` is that code, and a decode-and-run filed under it scored nothing
+    while the same file at the package root was a verdict. Risky constructs in those files are
+    still demoted: a bundle is usually the entry point, and the pattern lists and scaffolds above
+    were found in exactly such files.
     """
     def built_output(e: Evidence) -> bool:
         return e.file in bundles or is_build_output_path(e.file)
@@ -2191,12 +2205,14 @@ def _split_build_output_evidence(
         if finding.id in _BUILD_OUTPUT_EXEMPT:
             kept.append(finding)
             continue
-        if _THREAT_CLASS_BY_ID.get(finding.id, ThreatClass.CAPABILITY) == ThreatClass.CAPABILITY:
+        threat_class = _THREAT_CLASS_BY_ID.get(finding.id, ThreatClass.CAPABILITY)
+        if threat_class == ThreatClass.CAPABILITY:
             kept.append(finding)
             continue
         demoted = not_own_code if finding.id in _BUILD_OUTPUT_OWN_CODE_RULES else built_output
-        prod = [e for e in finding.evidence if not demoted(e)]
-        built = [e for e in finding.evidence if demoted(e)]
+        runs = executed if threat_class == ThreatClass.MALICIOUS_INDICATOR else frozenset()
+        prod = [e for e in finding.evidence if e.file in runs or not demoted(e)]
+        built = [e for e in finding.evidence if e.file not in runs and demoted(e)]
         if prod:
             kept.append(_finding_with_evidence(finding, prod))
         if built:
