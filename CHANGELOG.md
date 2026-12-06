@@ -4,6 +4,24 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.25.0]
+
+### Added
+- The MCP server's answer has three new fields: `action`, `action_reasons` and `partly_analyzed`.
+  `action` is `allow`, `review` or `block`, and it matches what the Claude Code install hook does
+  outside CI with the same report: `block` where the hook denies the install, `review` where it
+  asks the person, `allow` where it lets the install through. `action_reasons` lists the reasons
+  for the decision. `partly_analyzed` is true when part of the component was not read for
+  behavior, for example code in a language the engine does not analyze. See `docs/mcp-server.md`.
+- `skilltotal.guard.install_action(report)` returns the same decision to code that imports the
+  engine.
+- The text report has a new `Scanner` line directly under `Source` with the engine version and
+  the ruleset number. The JSON report already carried both.
+
+### Changed
+- In the MCP answer, a file path longer than 160 characters is shortened from the left, and a
+  finding title is always a single line.
+
 ## [1.24.0]
 
 ### Added
