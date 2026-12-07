@@ -3,7 +3,7 @@ import urllib.request
 
 import pydash
 
-_SRC = "https://raw.githubusercontent.com/fixture-owner/fixture-repo/main/payload.txt"
+_SRC = "https://raw.githubusercontent.com.invalid/fixture-owner/fixture-repo/main/payload.txt"
 
 
 def run():
