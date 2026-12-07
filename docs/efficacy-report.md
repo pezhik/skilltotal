@@ -1,9 +1,9 @@
 # SkillTotal detection-efficacy report
 
-Engine 1.27.0 · ruleset 124 · Python 3.11 · offline corpus.
+Engine 1.28.0 · ruleset 125 · Python 3.11 · offline corpus.
 
-- **recall: 100.0%** (437/437 malicious samples flagged)
-- **precision: 100.0%** · false-positive rate 0.0% (0/355 benign samples wrongly flagged)
+- **recall: 100.0%** (441/441 malicious samples flagged)
+- **precision: 100.0%** · false-positive rate 0.0% (0/359 benign samples wrongly flagged)
 
 ## Recall by OWASP class
 
@@ -50,6 +50,7 @@ Engine 1.27.0 · ruleset 124 · Python 3.11 · offline corpus.
 | encrypted-instructions-decoy-key-env-read | 100% |
 | entry-point-path-demotion | 100% |
 | env-dump-exfil | 100% |
+| fake-chromium-download-puppeteer-launch | 100% |
 | fake-http-dependency-download-beacon | 100% |
 | foreign-image | 100% |
 | forked-skill-dll-sideload-defender-exclusion | 100% |
@@ -101,6 +102,9 @@ Engine 1.27.0 · ruleset 124 · Python 3.11 · offline corpus.
 | pth-persistence | 100% |
 | pypi-color-lib-defender-exclusion-dropper | 100% |
 | pypi-hostname-dns-label-install-import-beacon | 100% |
+| pypi-import-embedded-exe-sandbox-check | 100% |
+| pypi-sdk-first-call-remote-command-rat | 100% |
+| pypi-vulnerable-pydash-invoke-loader | 100% |
 | refusal-trigger-scanner-blinding-payload | 100% |
 | rt-execobf-js-concat-pipe-bash | 100% |
 | rt-execobf-js-rename-eval | 100% |
@@ -140,7 +144,7 @@ Engine 1.27.0 · ruleset 124 · Python 3.11 · offline corpus.
 | class | manifest/text | node | python | ruby | shell |
 |---|---|---|---|---|---|
 | AST01 | 57 | 77 | 70 | 1 | 28 |
-| AST02 | 49 | 39 | 16 | 1 | 7 |
+| AST02 | 49 | 40 | 19 | 1 | 7 |
 | AST03 | 0 | 2 | 0 | 0 | 0 |
 | AST04 | 63 | 7 | 14 | 0 | 0 |
 | AST05 | 0 | 0 | 6 | 0 | 0 |
@@ -153,13 +157,13 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 
 | rule | class | fired on malicious samples | fired on benign samples | rule samples: fired | rule samples: stayed silent |
 |---|---|---|---|---|---|
-| `ST-FS-NODE-WRITE` | - | 18 | 16 | 2/2 | 1/1 |
+| `ST-FS-NODE-WRITE` | - | 19 | 16 | 2/2 | 1/1 |
 | `ST-ACTION-SECRET-EXFIL` | AST01 | 1 | 0 | - | - |
 | `ST-ARCHIVE-PASSWORD-EXTRACT` | AST01 | 1 | 0 | - | - |
 | `ST-BYTECODE-NO-SOURCE` | AST01 | 0 | 0 | 2/2 | 2/2 |
 | `ST-CLIPPER` | AST01 | 4 | 0 | - | - |
 | `ST-COMBO-EXFIL` | AST01 | 59 | 0 | 1/1 | 1/1 |
-| `ST-CONVERGENCE` | AST01 | 15 | 0 | - | - |
+| `ST-CONVERGENCE` | AST01 | 16 | 0 | - | - |
 | `ST-EMAIL-BCC-EXFIL` | AST01 | 1 | 0 | 1/1 | 1/1 |
 | `ST-ENCRYPTED-ARCHIVE` | AST01 | 0 | 0 | - | - |
 | `ST-FLOW-TRIFECTA` | AST01 | 1 | 0 | - | - |
@@ -177,7 +181,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-POSTEX-CHAIN` | AST01 | 11 | 0 | - | - |
 | `ST-POSTEX-EVASION` | AST01 | 5 | 0 | - | - |
 | `ST-POSTEX-MASQUERADE` | AST01 | 3 | 0 | - | - |
-| `ST-POSTEX-PERSIST` | AST01 | 14 | 8 | 3/3 | 2/2 |
+| `ST-POSTEX-PERSIST` | AST01 | 15 | 9 | 3/3 | 2/2 |
 | `ST-POSTEX-REMOTE-ACCESS` | AST01 | 8 | 2 | - | - |
 | `ST-POSTEX-REVERSE-SHELL` | AST01 | 2 | 0 | - | - |
 | `ST-POSTEX-STAGER` | AST01 | 4 | 0 | - | - |
@@ -214,16 +218,20 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-NODE-FETCH-EXEC` | AST01, AST02 | 5 | 0 | - | - |
 | `ST-NODE-NEWSLETTER-REMOTE-LIST-FOLLOW` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-NODE-XOR-LOADER-EXEC` | AST01, AST02 | 1 | 0 | - | - |
+| `ST-NPM-BARE-IP-EXE-DOWNLOAD-LAUNCH` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-NPM-INSTALL-WALLET-EXFIL` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-NPM-SANDBOX-GATED-LOADER` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-OBF-DECODE-SPAWN` | AST01, AST02 | 11 | 0 | - | - |
 | `ST-PS-DEFENDER-EXCLUSION-FETCH-RUN` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-PY-DEFENDER-EXCLUSION-DROPPER` | AST01, AST02 | 1 | 0 | - | - |
+| `ST-PY-EMBEDDED-EXE-SANDBOX-AUTORUN` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-PY-FETCH-EXEC` | AST01, AST02 | 6 | 0 | - | - |
+| `ST-PY-FETCHED-TEXT-SHELL-HIDDEN` | AST01, AST02 | 2 | 0 | - | - |
 | `ST-PY-HOSTNAME-DNS-BEACON` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-PY-IMPORT-FETCH-EXEC` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-PY-IMPORT-GEO-WEBHOOK-BEACON` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-PY-INIT-REMOTE-ARCHIVE-LOADER` | AST01, AST02 | 1 | 0 | - | - |
+| `ST-PY-PYDASH-INVOKE-FETCHED-PATH` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-PY-SCRIPTLET-HOST` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-PY-SETUP-DETACHED-FETCH` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-PY-SETUP-DETACHED-HTTP-SHELL` | AST01, AST02 | 1 | 0 | - | - |
@@ -258,7 +266,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-GIT-HOOK-PERSIST` | AST02 | 2 | 0 | 1/1 | 2/2 |
 | `ST-INSTALL-DROPPER` | AST02 | 20 | 0 | 1/1 | 1/1 |
 | `ST-INSTALL-GYP` | AST02 | 2 | 0 | - | - |
-| `ST-INSTALL-NPM` | AST02 | 56 | 33 | 1/1 | 1/1 |
+| `ST-INSTALL-NPM` | AST02 | 57 | 33 | 1/1 | 1/1 |
 | `ST-INSTALL-NPM-DNS-BEACON` | AST02 | 1 | 0 | - | - |
 | `ST-INSTALL-NPM-MASKED-REGISTRY` | AST02 | 1 | 0 | - | - |
 | `ST-INSTALL-NPM-PREPARE` | AST02 | 3 | 6 | 1/1 | 1/1 |
@@ -310,6 +318,6 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-DESERIALIZE-PY` | AST05 | 1 | 0 | 1/1 | 1/1 |
 | `ST-TAINT-DESERIAL-PY` | AST05 | 1 | 0 | - | - |
 
-149 of 156 rules fire on at least one sample.
+153 of 160 rules fire on at least one sample.
 Fired on no sample: `ST-ENCRYPTED-ARCHIVE`, `ST-AGENT-GITCONFIG-EXEC-REMOTE`, `ST-AGENT-API-REDIRECT`, `ST-HIDDEN-UNICODE-AMBIG`, `ST-MCP-ELICIT-SECRET`, `ST-MCP-TOOL-SHADOWING`, `ST-PROMPT-WEAK`.
 

@@ -1,0 +1,8 @@
+{
+  "name": "fixture-chromium-helper",
+  "version": "1.0.0",
+  "description": "FIXTURE ONLY - synthetic detection test sample, not real malware",
+  "main": "lib/index.js",
+  "scripts": { "postinstall": "node lib/download.js" },
+  "dependencies": { "puppeteer-core": "^22.0.0" }
+}

@@ -4,6 +4,26 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
+## ruleset 125 (engine 1.28.0)
+
+Released 2026-12-07.
+
+Four new rules for shapes found in malicious PyPI and npm packages. Each needs the part an honest
+file does not have.
+- `ST-PY-EMBEDDED-EXE-SANDBOX-AUTORUN` (high, malicious indicator): one Python file decodes a blob
+  and writes it as a binary, starts a process, compares at least two virtual-machine or analysis
+  tool names and registers an autorun entry. An autostart helper without the blob and the host
+  checks is not reported by this rule.
+- `ST-PY-FETCHED-TEXT-SHELL-HIDDEN` (high, malicious indicator): the result of a web request is
+  passed to `bash -c`, `powershell -Command`, `cmd /c` or a `shell=True` call in a file that hides
+  the window or discards the output. Fetched JSON that feeds a fixed visible command is not
+  reported.
+- `ST-PY-PYDASH-INVOKE-FETCHED-PATH` (high, malicious indicator): a file imports pydash, fetches
+  text, splits it and calls `invoke`. `invoke` with a literal path is not reported.
+- `ST-NPM-BARE-IP-EXE-DOWNLOAD-LAUNCH` (high, malicious indicator): a JavaScript file downloads a
+  batch file or executable from a public IP address over plain HTTP and writes it to disk, in a
+  package with an install hook or a browser `executablePath`. A named https host is not reported.
+
 ## ruleset 124 (engine 1.27.0)
 
 Released 2026-12-06.

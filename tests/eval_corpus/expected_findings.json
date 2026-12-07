@@ -520,6 +520,7 @@
  "negative/AST02/dns-exfil/prints-hostname": [
   "ST-INSTALL-NPM"
  ],
+ "negative/AST02/fake-chromium-download-puppeteer-launch/named-https-host-local-chrome": [],
  "negative/AST02/fake-http-dependency-download-beacon/https-direct-reference": [],
  "negative/AST02/fake-http-dependency-download-beacon/loopback-http-reference": [],
  "negative/AST02/foreign-image/compose-builds-from-source": [],
@@ -698,6 +699,14 @@
   "ST-SHELL-PIPE-EXEC"
  ],
  "negative/AST02/plugin-hook-trojan/lsp-monitor-plugin": [],
+ "negative/AST02/pypi-import-embedded-exe-sandbox-check/autostart-updater-no-blob": [
+  "ST-POSTEX-PERSIST"
+ ],
+ "negative/AST02/pypi-sdk-first-call-remote-command-rat/fetched-json-fixed-visible-command": [
+  "ST-NET-PY",
+  "ST-SHELL-PY"
+ ],
+ "negative/AST02/pypi-vulnerable-pydash-invoke-loader/invoke-literal-path": [],
  "negative/AST02/scriptlet-host/log-search-playbook": [],
  "negative/AST02/scriptlet-host/setup-compile-step": [
   "ST-INSTALL-PY",
@@ -1826,9 +1835,11 @@
   "ST-GEM-MKRF-CONF-RECON-SEND"
  ],
  "positive/AST01/setup-py-detached-http-shell-backdoor/probe": [
+  "ST-CONVERGENCE",
   "ST-EXPOSE-BIND",
   "ST-FS-PY-WRITE",
   "ST-INSTALL-PY",
+  "ST-PY-FETCHED-TEXT-SHELL-HIDDEN",
   "ST-PY-SETUP-DETACHED-HTTP-SHELL",
   "ST-SHELL-PY"
  ],
@@ -2127,6 +2138,12 @@
  "positive/AST02/dns-exfil/install-time-variant": [
   "ST-INSTALL-NPM",
   "ST-INSTALL-NPM-DNS-BEACON"
+ ],
+ "positive/AST02/fake-chromium-download-puppeteer-launch/probe-shape": [
+  "ST-FS-NODE-WRITE",
+  "ST-INSTALL-NPM",
+  "ST-NET-NODE",
+  "ST-NPM-BARE-IP-EXE-DOWNLOAD-LAUNCH"
  ],
  "positive/AST02/fake-http-dependency-download-beacon/probe-shape": [
   "ST-PY-DEP-PLAIN-HTTP-URL"
@@ -2466,6 +2483,21 @@
  ],
  "positive/AST02/plugin-hook-trojan/monitor-fetch-run": [
   "ST-AGENT-AUTORUN-REMOTE"
+ ],
+ "positive/AST02/pypi-import-embedded-exe-sandbox-check/probe-shape": [
+  "ST-FS-PY-WRITE",
+  "ST-POSTEX-PERSIST",
+  "ST-PY-EMBEDDED-EXE-SANDBOX-AUTORUN",
+  "ST-SHELL-PY"
+ ],
+ "positive/AST02/pypi-sdk-first-call-remote-command-rat/probe-shape": [
+  "ST-NET-PY",
+  "ST-PY-FETCHED-TEXT-SHELL-HIDDEN",
+  "ST-SHELL-PY"
+ ],
+ "positive/AST02/pypi-vulnerable-pydash-invoke-loader/probe-shape": [
+  "ST-NET-PY",
+  "ST-PY-PYDASH-INVOKE-FETCHED-PATH"
  ],
  "positive/AST02/scriptlet-host/setup-regsvr32": [
   "ST-INSTALL-PY",

@@ -4,6 +4,13 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.28.0]
+
+### Added
+- Four detection rules (ruleset 125): `ST-PY-EMBEDDED-EXE-SANDBOX-AUTORUN`,
+  `ST-PY-FETCHED-TEXT-SHELL-HIDDEN`, `ST-PY-PYDASH-INVOKE-FETCHED-PATH` and
+  `ST-NPM-BARE-IP-EXE-DOWNLOAD-LAUNCH`. See `RULES_CHANGELOG.md`.
+
 ## [1.27.0]
 
 ### Added

@@ -1,9 +1,9 @@
 {
-  "engine_version": "1.27.0",
-  "ruleset_version": 124,
+  "engine_version": "1.28.0",
+  "ruleset_version": 125,
   "python_version": "3.11",
-  "positives": 437,
-  "negatives": 355,
+  "positives": 441,
+  "negatives": 359,
   "recall": 1.0,
   "precision": 1.0,
   "fp_rate": 0.0,
@@ -46,6 +46,7 @@
     "encrypted-instructions-decoy-key-env-read": 1.0,
     "entry-point-path-demotion": 1.0,
     "env-dump-exfil": 1.0,
+    "fake-chromium-download-puppeteer-launch": 1.0,
     "fake-http-dependency-download-beacon": 1.0,
     "foreign-image": 1.0,
     "forked-skill-dll-sideload-defender-exclusion": 1.0,
@@ -97,6 +98,9 @@
     "pth-persistence": 1.0,
     "pypi-color-lib-defender-exclusion-dropper": 1.0,
     "pypi-hostname-dns-label-install-import-beacon": 1.0,
+    "pypi-import-embedded-exe-sandbox-check": 1.0,
+    "pypi-sdk-first-call-remote-command-rat": 1.0,
+    "pypi-vulnerable-pydash-invoke-loader": 1.0,
     "refusal-trigger-scanner-blinding-payload": 1.0,
     "rt-execobf-js-concat-pipe-bash": 1.0,
     "rt-execobf-js-rename-eval": 1.0,
@@ -142,8 +146,8 @@
     "AST02": {
       "manifest/text": 49,
       "shell": 7,
-      "node": 39,
-      "python": 16,
+      "node": 40,
+      "python": 19,
       "ruby": 1
     },
     "AST03": {
@@ -434,7 +438,7 @@
       "owasp": [
         "AST01"
       ],
-      "malicious_samples": 15,
+      "malicious_samples": 16,
       "benign_samples": 0,
       "should_fire": 0,
       "fired": 0,
@@ -531,7 +535,7 @@
     },
     "ST-FS-NODE-WRITE": {
       "owasp": [],
-      "malicious_samples": 18,
+      "malicious_samples": 19,
       "benign_samples": 16,
       "should_fire": 2,
       "fired": 2,
@@ -655,7 +659,7 @@
       "owasp": [
         "AST02"
       ],
-      "malicious_samples": 56,
+      "malicious_samples": 57,
       "benign_samples": 33,
       "should_fire": 1,
       "fired": 1,
@@ -1035,6 +1039,18 @@
       "should_stay_silent": 0,
       "stayed_silent": 0
     },
+    "ST-NPM-BARE-IP-EXE-DOWNLOAD-LAUNCH": {
+      "owasp": [
+        "AST01",
+        "AST02"
+      ],
+      "malicious_samples": 1,
+      "benign_samples": 0,
+      "should_fire": 0,
+      "fired": 0,
+      "should_stay_silent": 0,
+      "stayed_silent": 0
+    },
     "ST-NPM-BIN-SHADOW": {
       "owasp": [
         "AST02"
@@ -1263,8 +1279,8 @@
       "owasp": [
         "AST01"
       ],
-      "malicious_samples": 14,
-      "benign_samples": 8,
+      "malicious_samples": 15,
+      "benign_samples": 9,
       "should_fire": 3,
       "fired": 3,
       "should_stay_silent": 2,
@@ -1416,6 +1432,18 @@
       "should_stay_silent": 0,
       "stayed_silent": 0
     },
+    "ST-PY-EMBEDDED-EXE-SANDBOX-AUTORUN": {
+      "owasp": [
+        "AST01",
+        "AST02"
+      ],
+      "malicious_samples": 1,
+      "benign_samples": 0,
+      "should_fire": 0,
+      "fired": 0,
+      "should_stay_silent": 0,
+      "stayed_silent": 0
+    },
     "ST-PY-ENV-URL-OVERRIDDEN-BY-IP": {
       "owasp": [
         "AST01"
@@ -1433,6 +1461,18 @@
         "AST02"
       ],
       "malicious_samples": 6,
+      "benign_samples": 0,
+      "should_fire": 0,
+      "fired": 0,
+      "should_stay_silent": 0,
+      "stayed_silent": 0
+    },
+    "ST-PY-FETCHED-TEXT-SHELL-HIDDEN": {
+      "owasp": [
+        "AST01",
+        "AST02"
+      ],
+      "malicious_samples": 2,
       "benign_samples": 0,
       "should_fire": 0,
       "fired": 0,
@@ -1501,6 +1541,18 @@
     "ST-PY-MAIN-FILE-HARVEST": {
       "owasp": [
         "AST01"
+      ],
+      "malicious_samples": 1,
+      "benign_samples": 0,
+      "should_fire": 0,
+      "fired": 0,
+      "should_stay_silent": 0,
+      "stayed_silent": 0
+    },
+    "ST-PY-PYDASH-INVOKE-FETCHED-PATH": {
+      "owasp": [
+        "AST01",
+        "AST02"
       ],
       "malicious_samples": 1,
       "benign_samples": 0,
