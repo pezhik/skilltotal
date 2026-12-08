@@ -4,6 +4,12 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.29.0]
+
+### Changed
+- `ST-SKILL-DYNAMIC-EXEC` (ruleset 126) also reports a skill `!` command that dumps the whole
+  environment to a network client. See `RULES_CHANGELOG.md`.
+
 ## [1.28.0]
 
 ### Added

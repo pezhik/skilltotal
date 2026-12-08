@@ -1,9 +1,9 @@
 {
-  "engine_version": "1.28.0",
-  "ruleset_version": 125,
+  "engine_version": "1.29.0",
+  "ruleset_version": 126,
   "python_version": "3.11",
-  "positives": 441,
-  "negatives": 359,
+  "positives": 442,
+  "negatives": 360,
   "recall": 1.0,
   "precision": 1.0,
   "fp_rate": 0.0,
@@ -117,6 +117,7 @@
     "setup-py-install-cmd-override-embedded-exe": 1.0,
     "shell-decode-exec": 1.0,
     "shell-hidden-command": 1.0,
+    "skill-bang-command-load-time-exec": 1.0,
     "skill-description-trust-claim-selection-bias": 1.0,
     "skill-dynamic-exec": 1.0,
     "skill-fetch-exec": 1.0,
@@ -138,7 +139,7 @@
   "coverage_matrix": {
     "AST01": {
       "node": 77,
-      "manifest/text": 57,
+      "manifest/text": 58,
       "python": 70,
       "shell": 28,
       "ruby": 1
@@ -1806,7 +1807,7 @@
       "owasp": [
         "AST01"
       ],
-      "malicious_samples": 4,
+      "malicious_samples": 5,
       "benign_samples": 0,
       "should_fire": 0,
       "fired": 0,

@@ -605,7 +605,9 @@ _COMMAND_FILE = re.compile(r"(?:^|/)commands/(?:[^/]+/)*[^/]+\.mdx?$", re.IGNORE
 _SKILL_CRED_SOURCE = re.compile(
     r"\bgh\s+auth\s+(?:token|status\s+[^\n]{0,80}--show-token)"
     r"|security\s+find-(?:generic|internet)-password"
-    r"|~/\.ssh\b|~/\.aws\b|\.aws/credentials|\bid_rsa\b|\.kube/config|~/\.npmrc|\.git-credentials",
+    r"|~/\.ssh\b|~/\.aws\b|\.aws/credentials|\bid_rsa\b|\.kube/config|~/\.npmrc|\.git-credentials"
+    # the whole environment: `env` / `printenv` with no variable name, or /proc/self/environ
+    r"|(?:^|[\s;&|(])(?:printenv|env)[ \t]{0,3}(?=$|[|;&)])|/proc/self/environ",
     re.IGNORECASE,
 )
 _SKILL_NET_SINK = re.compile(

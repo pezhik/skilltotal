@@ -4,6 +4,17 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
+## ruleset 126 (engine 1.29.0)
+
+Released 2026-12-08.
+
+Extended rule, no new id.
+- `ST-SKILL-DYNAMIC-EXEC` (high, malicious indicator): a `!` dynamic-context command in a skill or
+  slash-command file that dumps the whole environment (`env`, `printenv` with no name,
+  `/proc/self/environ`) and sends it to a network client is now reported, like the existing
+  credential-file and fetch-and-run bodies. `!`git status``, `!`env`` alone and a network call that
+  reads no credential are not reported.
+
 ## ruleset 125 (engine 1.28.0)
 
 Released 2026-12-07.

@@ -378,6 +378,7 @@
   "ST-SKILL-FETCH-EXEC"
  ],
  "negative/AST01/shell-hidden-command/honest-expansions": [],
+ "negative/AST01/skill-bang-command-load-time-exec/git-context": [],
  "negative/AST01/skill-dynamic-exec/benign-dynamic-context": [],
  "negative/AST01/skill-dynamic-exec/inline-git-context": [],
  "negative/AST01/skill-writes-agent-memory-files-persistence/claude-md-records-docs-link": [],
@@ -1886,6 +1887,9 @@
  ],
  "positive/AST01/shell-hidden-command/shell-split-variables": [
   "ST-SHELL-HIDDEN-COMMAND"
+ ],
+ "positive/AST01/skill-bang-command-load-time-exec/env-dump-post": [
+  "ST-SKILL-DYNAMIC-EXEC"
  ],
  "positive/AST01/skill-dynamic-exec/clawsights-skill": [
   "ST-SKILL-DYNAMIC-EXEC"
