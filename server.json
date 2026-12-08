@@ -3,8 +3,20 @@
   "name": "ai.skilltotal/skilltotal",
   "title": "SkillTotal",
   "description": "Static security scan of npm and PyPI packages, MCP servers, agent skills and VS Code extensions.",
-  "version": "1.29.0",
+  "version": "1.30.0",
   "websiteUrl": "https://www.skilltotal.ai",
+  "icons": [
+    {
+      "src": "https://www.skilltotal.ai/icon-512.png",
+      "mimeType": "image/png",
+      "sizes": ["512x512"]
+    },
+    {
+      "src": "https://www.skilltotal.ai/icon.svg",
+      "mimeType": "image/svg+xml",
+      "sizes": ["any"]
+    }
+  ],
   "repository": {
     "url": "https://github.com/pezhik/skilltotal",
     "source": "github"
@@ -13,7 +25,7 @@
     {
       "registryType": "pypi",
       "identifier": "skilltotal",
-      "version": "1.29.0",
+      "version": "1.30.0",
       "transport": {
         "type": "stdio"
       },

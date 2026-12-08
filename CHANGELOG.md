@@ -4,6 +4,25 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.30.0]
+
+### Added
+- The MCP registry listing (`server.json`) has an icon, a PNG and an SVG served from the project's
+  site. The local `skilltotal mcp` server now answers `initialize` with a title ("SkillTotal"), a
+  description, the website URL and the same icons. Before, it gave only a technical name and a
+  version. MCP clients and directories that display servers can show a name and an icon.
+
+### Fixed
+- Eight rules no longer report shapes found in honest code (ruleset 127, see `RULES_CHANGELOG.md`):
+  `ST-PS-DOWNLOAD-EXEC` (a download-and-run line in help text), `ST-PROMPT-INJECTION` (a statement
+  of what a third party does not do), `ST-AGENT-CLI-RELAY` (a Python network call in a string or a
+  comment, or one whose response is dropped), `ST-MCP-TOOL-POISONING` (the `description` of a
+  record that is not an MCP definition), `ST-POSTEX-PERSIST` (a job definition inside an
+  application bundle, a systemd unit written on another host over ssh), `ST-OBF-DECODE-SPAWN` (a
+  compressed download run as the program itself), `ST-PY-INIT-REMOTE-ARCHIVE-LOADER` (a download
+  and unpack no constructor reaches) and `ST-NODE-FETCH-EXEC` (a same-named variable in another
+  function).
+
 ## [1.29.0]
 
 ### Changed

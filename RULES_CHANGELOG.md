@@ -4,6 +4,49 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
+## ruleset 127 (engine 1.30.0)
+
+Released 2026-12-08.
+
+No new rules. Eight rules stop reporting shapes found in honest code.
+
+False positives removed:
+- `ST-PS-DOWNLOAD-EXEC`: a download-and-run line inside a PowerShell here-string that the script
+  only shows (help text printed with `Write-Host`, or returned by a function that is only called
+  as a statement) is listed for review. A here-string handed to an interpreter
+  (`powershell -Command @"`, `"@ | iex`) or kept in a variable that is run is still reported, and
+  so is a match inside `$( )` of a double-quoted here-string.
+- `ST-PROMPT-INJECTION`: a theft phrase in a list of things a third party "does not" or "did not"
+  do ("the service does not seize wallets, steal credentials or control hosts") is listed for
+  review. "It does not matter, steal ..." and a list interrupted by a new instruction are still
+  reported.
+- `ST-AGENT-CLI-RELAY`: in a Python file, a network call written inside a comment, or inside a
+  string that is not run, is no longer the remote half of a relay. Neither is a request whose
+  response is dropped on the spot: a call that is a whole statement, or one that is only closed
+  (`urlopen(url).close()`). A call given a callback (`hooks=`, a lambda) still counts.
+- `ST-MCP-TOOL-POISONING`: in JavaScript and TypeScript, a phrase in the `description` of an
+  object literal is listed for review when the object has no tool, prompt, resource or schema key,
+  no spread and no computed key, is the only argument of a call, and that call is a statement. An
+  object passed to a registration call (`registerTool`, `addTool`, `tool`), kept in a variable,
+  returned or nested in a listing is still reported.
+- `ST-POSTEX-PERSIST`: a job definition written into an application bundle's
+  `Contents/Library/LaunchDaemons` or `Contents/Library/LaunchAgents` folder is no longer an
+  autostart entry, unless a `launchctl` load or bootstrap is nearby. In JavaScript, a systemd unit
+  written inside the quoted remote command of an `ssh user@host "..."` command line is no longer
+  persistence on the machine that runs the code. A command sent to `localhost`, or an ssh prefix
+  the scan cannot follow to a constant, is still reported.
+- `ST-OBF-DECODE-SPAWN`: decompressing the whole body of a `fetch` response, writing it to a file
+  and running that file as the program itself is no longer a decoded payload. A blob written in
+  the source, a base64 or hex decode, and a decompressed file handed to an interpreter are still
+  reported.
+- `ST-PY-INIT-REMOTE-ARCHIVE-LOADER`: the unpacking and the start of the unpacked code must be in
+  code a constructor of the file reaches (`__init__`, `model_post_init`, and the functions they
+  call or name). The archive address may also be a module or class constant. A file that does not
+  parse is judged as before.
+- `ST-NODE-FETCH-EXEC`: a name declared together with the response (`var s = ...`,
+  `const s = ...`) is not followed past the function (`var`) or block (`let`, `const`) that
+  declares it, so a same-named variable in another module of a bundle is not read as the response.
+
 ## ruleset 126 (engine 1.29.0)
 
 Released 2026-12-08.

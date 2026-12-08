@@ -70,6 +70,20 @@ def test_lists_the_hosted_endpoint_as_a_remote(manifest):
     assert remotes[0]["url"] in docs
 
 
+def test_icons_are_on_the_projects_own_site_and_match_the_server(manifest):
+    """Galleries show the listing's icon and clients show the one from `initialize`: the same
+    files, served over HTTPS from the project's own site, with a PNG every client can draw."""
+    from skilltotal.mcp_server import SERVER_IDENTITY
+
+    icons = manifest["icons"]
+    assert icons == SERVER_IDENTITY["icons"]
+    assert all(icon["src"].startswith("https://www.skilltotal.ai/") for icon in icons)
+    assert icons[0]["mimeType"] == "image/png"
+    assert manifest["title"] == SERVER_IDENTITY["title"]
+    assert manifest["description"] == SERVER_IDENTITY["description"]
+    assert manifest["websiteUrl"] == SERVER_IDENTITY["websiteUrl"]
+
+
 def test_readme_carries_the_ownership_marker(manifest):
     """PyPI ownership is proved by an `mcp-name:` marker in the package description.
 

@@ -53,7 +53,11 @@ def test_initialize_echoes_known_protocol_version():
     )
     result = resp["result"]
     assert result["protocolVersion"] == SUPPORTED_PROTOCOL_VERSIONS[-1]
-    assert result["serverInfo"] == {"name": "skilltotal", "version": skilltotal.__version__}
+    info = result["serverInfo"]
+    assert (info["name"], info["title"]) == ("skilltotal", "SkillTotal")
+    assert info["version"] == skilltotal.__version__
+    assert info["websiteUrl"] == "https://www.skilltotal.ai"
+    assert info["description"] and info["icons"]
     assert "tools" in result["capabilities"]
 
 

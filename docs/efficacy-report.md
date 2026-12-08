@@ -1,6 +1,6 @@
 # SkillTotal detection-efficacy report
 
-Engine 1.29.0 · ruleset 126 · Python 3.11 · offline corpus.
+Engine 1.30.0 · ruleset 127 · Python 3.14 · offline corpus.
 
 - **recall: 100.0%** (442/442 malicious samples flagged)
 - **precision: 100.0%** · false-positive rate 0.0% (0/360 benign samples wrongly flagged)
@@ -144,8 +144,8 @@ Engine 1.29.0 · ruleset 126 · Python 3.11 · offline corpus.
 
 | class | manifest/text | node | python | ruby | shell |
 |---|---|---|---|---|---|
-| AST01 | 58 | 77 | 70 | 1 | 28 |
-| AST02 | 49 | 40 | 19 | 1 | 7 |
+| AST01 | 58 | 76 | 71 | 1 | 28 |
+| AST02 | 49 | 39 | 19 | 1 | 8 |
 | AST03 | 0 | 2 | 0 | 0 | 0 |
 | AST04 | 63 | 7 | 14 | 0 | 0 |
 | AST05 | 0 | 0 | 6 | 0 | 0 |

@@ -53,6 +53,30 @@ from skilltotal.rules import get_rules
 # Newest first; initialize echoes the client's version when we know it, else offers ours.
 SUPPORTED_PROTOCOL_VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 
+# How the server names itself to a client in `initialize`. Clients and galleries show the title
+# and the icon; the icons are the same two files the registry listing (server.json) names.
+SERVER_IDENTITY: dict[str, Any] = {
+    "name": "skilltotal",
+    "title": "SkillTotal",
+    "description": (
+        "Static security scan of npm and PyPI packages, MCP servers, agent skills and "
+        "VS Code extensions."
+    ),
+    "websiteUrl": "https://www.skilltotal.ai",
+    "icons": [
+        {
+            "src": "https://www.skilltotal.ai/icon-512.png",
+            "mimeType": "image/png",
+            "sizes": ["512x512"],
+        },
+        {
+            "src": "https://www.skilltotal.ai/icon.svg",
+            "mimeType": "image/svg+xml",
+            "sizes": ["any"],
+        },
+    ],
+}
+
 # Tool calls that may run at once. A scan is CPU-bound and may start worker processes of its
 # own, so two keep a second request moving without doubling the machine's load again and again.
 MAX_CONCURRENT_CALLS = 2
@@ -380,7 +404,7 @@ def _initialize(params: dict[str, Any]) -> dict[str, Any]:
     return {
         "protocolVersion": version,
         "capabilities": {"tools": {"listChanged": False}},
-        "serverInfo": {"name": "skilltotal", "version": __version__},
+        "serverInfo": {**SERVER_IDENTITY, "version": __version__},
         "instructions": (
             "SkillTotal statically analyzes AI components (skills, MCP servers, npm/PyPI "
             "packages, repos) for supply-chain risk. Call scan_component before installing "
