@@ -4,6 +4,19 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
+## ruleset 128 (engine 1.31.0)
+
+Released 2026-12-09.
+
+- `ST-MCP-DETECTED` and the manifest checks of the MCP scanner: a JSON file whose `$schema` is the
+  MCP registry's server schema (`https://static.modelcontextprotocol.io/schemas/<date>/server.schema.json`)
+  is read as a `server.json` listing under any file name. Before, only a file named `server.json`
+  was, so a listing kept as `<name>.server.json` left a server with a hand-written MCP endpoint
+  unrecognised. Another `$schema`, a look-alike host, or the registry address as a plain value
+  elsewhere in a file does not count.
+- `ST-MCP-TOOL-POISONING` (record check): the pattern that reads the called name before a record
+  is bounded, so a long name no longer slows a scan; it finds the same names as before.
+
 ## ruleset 127 (engine 1.30.0)
 
 Released 2026-12-08.

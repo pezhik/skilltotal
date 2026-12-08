@@ -4,6 +4,20 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.31.0]
+
+### Changed
+- The MCP scanner reads a JSON file whose `$schema` is the MCP registry's `server.schema.json` as
+  a `server.json` listing whatever the file is called (for example `registry/<name>.server.json`
+  in a repository that lists several servers). Such a component is now reported as an MCP server
+  (`ST-MCP-DETECTED`) and its listing text is checked like a `server.json`'s (ruleset 128). See
+  `RULES_CHANGELOG.md`.
+
+### Fixed
+- The callee pattern of the tool-poisoning record check could backtrack quadratically on a long
+  name; it now starts only at the beginning of a name and bounds each part, with the same matches
+  on real code.
+
 ## [1.30.0]
 
 ### Added

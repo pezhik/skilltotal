@@ -54,6 +54,21 @@ MANIFEST_NAMES = {
     "manifest.json",
 }
 
+# The MCP registry's own schema for a server listing (`server.json`). A file that declares it is
+# that listing whatever it is called; any other `$schema` is not. The schemas are published per
+# date under this prefix.
+REGISTRY_SCHEMA_PREFIX = "https://static.modelcontextprotocol.io/schemas/"
+_REGISTRY_SERVER_SCHEMA = re.compile(
+    re.escape(REGISTRY_SCHEMA_PREFIX) + r"[\w.-]+/server\.schema\.json"
+)
+
+
+def _is_registry_server_json(data: object) -> bool:
+    if not isinstance(data, dict):
+        return False
+    schema = data.get("$schema")
+    return isinstance(schema, str) and _REGISTRY_SERVER_SCHEMA.fullmatch(schema) is not None
+
 # name/description keyword -> dangerous capability label
 DANGEROUS_TOOL_PATTERNS: dict[str, re.Pattern[str]] = {
     "shell": re.compile(
@@ -1130,8 +1145,10 @@ _REGISTRATION_CALLS = frozenset({
     "tool", "registerTool", "addTool", "add_tool", "prompt", "registerPrompt", "addPrompt",
     "resource", "registerResource", "addResource", "describe", "setRequestHandler",
 })
+# A name starts only where no identifier character precedes it, and each part is bounded: before,
+# a search over a long name tried every position of it and read it to the end (quadratic).
 _RECORD_CALLEE = re.compile(
-    r"(?:\bawait[ \t]+)?[A-Za-z_$][\w$]*(?:\??\.[A-Za-z_$#][\w$]*){0,8}$"
+    r"(?:\bawait[ \t]+)?(?<![\w$])[A-Za-z_$][\w$]{0,200}(?:\??\.[A-Za-z_$#][\w$]{0,200}){0,8}$"
 )
 _RECORD_KEY = re.compile(r"[A-Za-z_$][\w$]*")
 _RECORD_REACH = 20_000
@@ -1711,6 +1728,11 @@ class McpScanner(Scanner):
                     continue
             if cut and looks_like_manifest:
                 needs_review.append(deep_json_review(CATEGORY, f.relpath))
+            # A registry listing under another name (`registry/<name>.server.json`, one per
+            # server in a repository that ships several) is still `server.json`: its `$schema`
+            # says so.
+            if not is_manifest_name and _is_registry_server_json(data):
+                is_manifest_name = True
 
             try:
                 self._analyze_json(
