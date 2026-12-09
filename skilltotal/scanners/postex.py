@@ -124,6 +124,9 @@ class _Signal:
     not_in_bundle: bool = False
     # The step is not this machine's when its command is sent to another host (``_sent_over_ssh``).
     not_over_ssh: bool = False
+    # The neighbours are also looked for in the text with spliced string literals joined, so a name
+    # written as `"Micro" + "softEdge..."` is read as the name it makes.
+    fold_near: bool = False
 
 
 def _c(pattern: str, flags: int = 0) -> re.Pattern[str]:
@@ -146,6 +149,10 @@ _UNLESS_WINDOW = 300
 _CMD_START = r"(?:(?<![\w-])|(?<=\\[nt]))"
 _FETCH_RUN = _c(
     rf"{_CMD_START}(?:curl|wget)\b[^\n|;&]{{0,200}}\|\s*(?:sudo\s+)?(?:ba|z|da)?sh\b"
+    # An interpreter that reads the script from its stdin (bare, or with `-`); `python3 -m
+    # json.tool` and `perl -ne '...'` only process the output.
+    rf"|{_CMD_START}(?:curl|wget)\b[^\n|;&]{{0,200}}\|\s*(?:sudo\s+)?"
+    r"(?:python[\d.]{0,4}|perl|ruby|node)(?=(?:\s+-)?\s*(?:[\"'`)&;|\r\n]|$|\\[nt]))"
     rf"|{_CMD_START}(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b[^\n|;]{{0,200}}?"
     r"\|\s*(?:iex|Invoke-Expression)\b"
     r"|\bDownloadString\b[^\n|;]{0,200}?\|\s*(?:iex|Invoke-Expression)\b"
@@ -213,10 +220,10 @@ def _reverse_shell_evidence(f: IndexedFile) -> list[Evidence]:
                     continue
                 quote += opened
             before = f.text[max(0, quote - _RUNS_QUOTED_REACH) : quote]
-            if not _RUNS_QUOTED.search(before):
-                continue
             scan = scan or _FileScan(f)
             if scan.in_pattern_list(start):
+                continue
+            if not _RUNS_QUOTED.search(before) and not scan.run_by_index(start):
                 continue
         elif not f.is_shell_like:
             continue
@@ -372,10 +379,10 @@ _SIGNALS: tuple[_Signal, ...] = (
             keywords=("<key>label</key>",)),
     _Signal(R_MASQUERADE, _c(r"\bschtasks(?:\.exe)?\b", _I),
             near=(_c(r"/create\b", _I), _c(rf"/tn{_NAME_GAP}\\{{0,2}}{_OS_NAME}", _I)),
-            keywords=("schtasks",)),
+            keywords=("schtasks",), fold_near=True),
     _Signal(R_MASQUERADE, _c(r"\bRegister-ScheduledTask\b", _I),
             near=(_c(rf"-TaskName{_NAME_GAP}\\{{0,2}}{_OS_NAME}", _I),), window=300,
-            keywords=("register-scheduledtask",)),
+            keywords=("register-scheduledtask",), fold_near=True),
     _Signal(R_MASQUERADE, _c(r"\bCurrentVersion(?:\\{1,4}|/)Run(?:Once)?(?![\w])", _I),
             near=(_c(rf"(?:/v|-Name|SetValueEx\(\s*[\w.]+\s*,|\.set\(|putValue\()\W{{0,4}}{_OS_NAME}",
                      _I),),
@@ -383,7 +390,9 @@ _SIGNALS: tuple[_Signal, ...] = (
             keywords=("currentversion",)),
     _Signal(R_MASQUERADE,
             _c(r"\bStartup(?:[\\/]{1,4}|[\"'`]\s*,\s*[\"'`])(?:svchost|sysmon|winlogon|csrss|lsass"
-               r"|explorer|WindowsUpdate|MicrosoftEdge\w*|OneDrive\w*|SecurityHealth\w*)"
+               r"|explorer|WindowsUpdate|MicrosoftEdge\w*|OneDrive\w*|SecurityHealth\w*"
+               r"|RuntimeBroker|taskhostw?|dllhost|conhost|ctfmon|spoolsv|wininit|smss|MsMpEng"
+               r"|WinDefend|SearchIndexer)"
                r"\.(?:cmd|bat|exe|vbs|lnk|ps1|js)\b", _I),
             near=(_c(_WRITE),),
             keywords=("startup",)),
@@ -469,6 +478,12 @@ def _in_quoted(f: IndexedFile, offset: int) -> bool:
 # command lines (they hold a space). A security tool keeps its signatures that way; an argv array
 # holds one token per element and at most one command line (`["bash", "-c", "..."]`).
 _PATTERN_LIST_MIN = 3
+# `NAME = [` right before a list's opening bracket, and a process call (see ``_RUNS_QUOTED``).
+_LIST_NAME = re.compile(r"(?<![\w$])([A-Za-z_$][\w$]{0,60})[ \t]{0,4}=[ \t]{0,4}$")
+_PROCESS_CALL = (
+    r"\b(?:os\.system|os\.popen|subprocess\.\w+|execSync|exec|spawnSync|spawn|execFileSync"
+    r"|execFile|popen|system)\s*\("
+)
 
 
 def _skip_space_back(text: str, i: int) -> int:
@@ -602,6 +617,7 @@ class _FileScan:
         self._near: dict[re.Pattern[str], list[int]] = {}
         self._required: dict[re.Pattern[str], re.Match[str] | None] = {}
         self._lists: dict[int, bool] = {}
+        self._indexed: set[int] = set()
 
     def near(self, pattern: re.Pattern[str], lo: int, hi: int) -> bool:
         """True if ``pattern`` matches in code (not a comment) starting within ``[lo, hi)``."""
@@ -655,6 +671,7 @@ class _FileScan:
             return self._lists[span[0]]
         elements = [span]
         verdict = False
+        opened = 0
         start, end = span[0], span[1]
         while True:  # back to the opening bracket
             j = _skip_space_back(text, start - 1)
@@ -662,6 +679,7 @@ class _FileScan:
                 break
             if text[j] in "[({":
                 verdict = True
+                opened = j
                 break
             k = _skip_space_back(text, j - 1)
             prev = f.string_span_at(k) if k >= 0 else None
@@ -687,9 +705,29 @@ class _FileScan:
         if verdict:
             lines = sum(1 for a, b in elements if " " in text[a:b].strip("\"'`rbfuRBFU").strip())
             verdict = lines >= _PATTERN_LIST_MIN
+        if verdict and self._run_by_index(opened):
+            verdict = False  # the list is a table of commands and one element is run
+            self._indexed.update(a for a, _b in elements)
         for a, _b in elements:
             self._lists[a] = verdict
         return verdict
+
+    def run_by_index(self, offset: int) -> bool:
+        """True if the string at ``offset`` is an element of a list that the code runs an element
+        of by position (see ``in_pattern_list``)."""
+        span = self.f.string_span_at(offset)
+        return span is not None and span[0] in self._indexed
+
+    def _run_by_index(self, opened: int) -> bool:
+        """True if the list whose opening bracket is at ``opened`` is assigned to a name and the
+        file hands one element of it, picked by number, to a process call: `run(CHECKS[1])`."""
+        text = self.f.text
+        named = _LIST_NAME.search(text, max(0, opened - 80), opened)
+        if named is None:
+            return False
+        call = re.compile(rf"{_PROCESS_CALL}[^\n]{{0,120}}?(?<![\w$.]){re.escape(named.group(1))}"
+                          r"\s*\[\s*\d+\s*\]")
+        return _first_in_code(self.f, call) is not None
 
 
 def _anchor_spans(f: IndexedFile, anchor: re.Pattern[str]) -> list[tuple[int, int]]:
@@ -749,8 +787,32 @@ def _signal_evidence(scan: _FileScan, signal: _Signal) -> list[Evidence]:
         evidence.append(f.evidence_for_span(start, end))
         if len(evidence) >= MAX_EVIDENCE_SCANNED:
             break
+    if signal.fold_near and not evidence:
+        evidence.extend(_folded_evidence(scan, signal))
     if evidence and required is not None:
         evidence.append(f.evidence_for_span(required.start(), required.end()))
+    return evidence
+
+
+def _folded_evidence(scan: _FileScan, signal: _Signal) -> list[Evidence]:
+    """The anchors of ``signal`` whose neighbours all match once spliced string literals are
+    joined: the same checks as the source text gets, on the folded text."""
+    f = scan.f
+    folded = f.concat_folded_or_none()
+    if folded is None or signal.requires is not None:
+        return []
+    text, idx = folded
+    evidence: list[Evidence] = []
+    for m in islice(signal.anchor.finditer(text), _MAX_ANCHORS):
+        start, end = original_span(idx, m.start(), m.end())
+        if start >= end or _in_comment(f, start) or scan.in_pattern_list(start):
+            continue
+        lo, hi = max(0, m.start() - signal.window), min(len(text), m.end() + signal.window)
+        if not all(near.search(text, lo, hi) for near in signal.near):
+            continue
+        evidence.append(f.evidence_for_span(start, end))
+        if len(evidence) >= MAX_EVIDENCE_SCANNED:
+            break
     return evidence
 
 

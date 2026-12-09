@@ -4,6 +4,26 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
+## ruleset 129 (engine 1.32.0)
+
+Released 2026-12-09.
+
+No new rules. Four post-exploitation rules read shapes that slipped past them.
+
+- `ST-POSTEX-REVERSE-SHELL`, `ST-POSTEX-REMOTE-ACCESS`: a reverse-shell command kept as one element
+  of a list of command lines is no longer set aside as a signature list when the same file hands
+  an element of that list, picked by number, to a process call (`subprocess.run([..., CHECKS[1]])`).
+  A list that is only looped over, searched or printed stays a signature list.
+- `ST-POSTEX-MASQUERADE`: the vendor word of a scheduled-task name (`schtasks /tn`, `-TaskName`)
+  is also read after spliced string literals are joined (`"Micro" + "softEdge..."`). A name of the
+  product's own, joined the same way, is not reported.
+- `ST-POSTEX-MASQUERADE`: a Startup-folder file named after more system processes (RuntimeBroker,
+  taskhostw, dllhost, conhost, ctfmon, spoolsv, wininit, smss, MsMpEng, WinDefend, SearchIndexer)
+  is reported.
+- `ST-POSTEX-STAGER`: a download piped into `python`, `perl`, `ruby` or `node` that reads it from
+  its standard input, written as the command of an autostart entry. `| python3 -m json.tool` and
+  other interpreters that only process the output are not reported.
+
 ## ruleset 128 (engine 1.31.0)
 
 Released 2026-12-09.

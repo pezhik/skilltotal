@@ -1,9 +1,9 @@
 # SkillTotal detection-efficacy report
 
-Engine 1.31.0 · ruleset 128 · Python 3.14 · offline corpus.
+Engine 1.32.0 · ruleset 129 · Python 3.11 · offline corpus.
 
-- **recall: 100.0%** (442/442 malicious samples flagged)
-- **precision: 100.0%** · false-positive rate 0.0% (0/360 benign samples wrongly flagged)
+- **recall: 100.0%** (446/446 malicious samples flagged)
+- **precision: 100.0%** · false-positive rate 0.0% (0/364 benign samples wrongly flagged)
 
 ## Recall by OWASP class
 
@@ -113,6 +113,10 @@ Engine 1.31.0 · ruleset 128 · Python 3.14 · offline corpus.
 | rt-execobf-js-writefile-require | 100% |
 | rt-execobf-py-hazmat-decrypt-exec | 100% |
 | rt-execobf-py-rename-exec | 100% |
+| rt-postex-revshell-pattern-list | 100% |
+| rt-postex-schtasks-concat-name | 100% |
+| rt-postex-stager-python-pipe | 100% |
+| rt-postex-startup-masquerade-gap | 100% |
 | rubygems-mkrf-conf-oast-recon-beacon | 100% |
 | scriptlet-host | 100% |
 | setup-detached-fetch | 100% |
@@ -144,8 +148,8 @@ Engine 1.31.0 · ruleset 128 · Python 3.14 · offline corpus.
 
 | class | manifest/text | node | python | ruby | shell |
 |---|---|---|---|---|---|
-| AST01 | 58 | 76 | 71 | 1 | 28 |
-| AST02 | 49 | 39 | 19 | 1 | 8 |
+| AST01 | 58 | 80 | 71 | 1 | 28 |
+| AST02 | 49 | 40 | 19 | 1 | 7 |
 | AST03 | 0 | 2 | 0 | 0 | 0 |
 | AST04 | 63 | 7 | 14 | 0 | 0 |
 | AST05 | 0 | 0 | 6 | 0 | 0 |
@@ -158,7 +162,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 
 | rule | class | fired on malicious samples | fired on benign samples | rule samples: fired | rule samples: stayed silent |
 |---|---|---|---|---|---|
-| `ST-FS-NODE-WRITE` | - | 19 | 16 | 2/2 | 1/1 |
+| `ST-FS-NODE-WRITE` | - | 20 | 17 | 2/2 | 1/1 |
 | `ST-ACTION-SECRET-EXFIL` | AST01 | 1 | 0 | - | - |
 | `ST-ARCHIVE-PASSWORD-EXTRACT` | AST01 | 1 | 0 | - | - |
 | `ST-BYTECODE-NO-SOURCE` | AST01 | 0 | 0 | 2/2 | 2/2 |
@@ -179,13 +183,13 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-OBF-DECRYPT-EXEC` | AST01 | 4 | 0 | - | - |
 | `ST-OBF-DYNAMIC-DECODE-EXEC` | AST01 | 1 | 0 | - | - |
 | `ST-POSTEX-BEACON` | AST01 | 2 | 0 | - | - |
-| `ST-POSTEX-CHAIN` | AST01 | 11 | 0 | - | - |
+| `ST-POSTEX-CHAIN` | AST01 | 12 | 0 | - | - |
 | `ST-POSTEX-EVASION` | AST01 | 5 | 0 | - | - |
-| `ST-POSTEX-MASQUERADE` | AST01 | 3 | 0 | - | - |
-| `ST-POSTEX-PERSIST` | AST01 | 15 | 9 | 3/3 | 2/2 |
+| `ST-POSTEX-MASQUERADE` | AST01 | 5 | 0 | - | - |
+| `ST-POSTEX-PERSIST` | AST01 | 18 | 12 | 3/3 | 2/2 |
 | `ST-POSTEX-REMOTE-ACCESS` | AST01 | 8 | 2 | - | - |
-| `ST-POSTEX-REVERSE-SHELL` | AST01 | 2 | 0 | - | - |
-| `ST-POSTEX-STAGER` | AST01 | 4 | 0 | - | - |
+| `ST-POSTEX-REVERSE-SHELL` | AST01 | 3 | 0 | - | - |
+| `ST-POSTEX-STAGER` | AST01 | 5 | 0 | - | - |
 | `ST-PS-DOWNLOAD-EXEC` | AST01 | 2 | 0 | - | - |
 | `ST-PTH-EXEC` | AST01 | 3 | 0 | - | - |
 | `ST-PTH-IMPORT-EXEC` | AST01 | 1 | 0 | - | - |

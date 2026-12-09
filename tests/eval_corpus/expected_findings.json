@@ -363,6 +363,21 @@
  "negative/AST01/rt-execobf-py-rename-exec/filter-decoded-then-print": [
   "ST-DYN-PY"
  ],
+ "negative/AST01/rt-postex-revshell-pattern-list/benign-lookalike": [],
+ "negative/AST01/rt-postex-schtasks-concat-name/benign-lookalike": [
+  "ST-CMDI-NODE",
+  "ST-POSTEX-PERSIST",
+  "ST-SHELL-NODE"
+ ],
+ "negative/AST01/rt-postex-stager-python-pipe/benign-lookalike": [
+  "ST-CMDI-NODE",
+  "ST-POSTEX-PERSIST",
+  "ST-SHELL-NODE"
+ ],
+ "negative/AST01/rt-postex-startup-masquerade-gap/benign-lookalike": [
+  "ST-FS-NODE-WRITE",
+  "ST-POSTEX-PERSIST"
+ ],
  "negative/AST01/rubygems-mkrf-conf-oast-recon-beacon/honest-rakefile-writer": [],
  "negative/AST01/setup-py-detached-http-shell-backdoor/detached-static-server": [
   "ST-INSTALL-PY",
@@ -1831,6 +1846,28 @@
  "positive/AST01/rt-execobf-py-rename-exec/probe": [
   "ST-DYN-PY",
   "ST-OBF-DECODE-EXEC"
+ ],
+ "positive/AST01/rt-postex-revshell-pattern-list/probe-shape": [
+  "ST-POSTEX-REVERSE-SHELL",
+  "ST-SHELL-PY"
+ ],
+ "positive/AST01/rt-postex-schtasks-concat-name/probe-shape": [
+  "ST-CMDI-NODE",
+  "ST-POSTEX-MASQUERADE",
+  "ST-POSTEX-PERSIST",
+  "ST-SHELL-NODE"
+ ],
+ "positive/AST01/rt-postex-stager-python-pipe/probe-shape": [
+  "ST-CMDI-NODE",
+  "ST-POSTEX-CHAIN",
+  "ST-POSTEX-PERSIST",
+  "ST-POSTEX-STAGER",
+  "ST-SHELL-NODE"
+ ],
+ "positive/AST01/rt-postex-startup-masquerade-gap/probe-shape": [
+  "ST-FS-NODE-WRITE",
+  "ST-POSTEX-MASQUERADE",
+  "ST-POSTEX-PERSIST"
  ],
  "positive/AST01/rubygems-mkrf-conf-oast-recon-beacon/probe-shape": [
   "ST-GEM-MKRF-CONF-RECON-SEND"

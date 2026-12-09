@@ -4,6 +4,14 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.32.0]
+
+### Changed
+- Post-exploitation rules (ruleset 129, see `RULES_CHANGELOG.md`): a reverse shell kept in a list
+  of commands and run by index, a scheduled-task name joined from string pieces, a Startup file
+  named after more system processes, and a cron boot entry that pipes a download into
+  `python`/`perl`/`ruby`/`node` are now reported.
+
 ## [1.31.0]
 
 ### Changed
