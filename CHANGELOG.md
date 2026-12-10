@@ -4,6 +4,17 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.33.0]
+
+### Added
+- `ST-JS-WHITESPACE-HIDDEN-LOADER` (ruleset 130): code hidden behind a run of whitespace on a
+  JavaScript line, with a dynamic-code loader behind it.
+
+### Changed
+- Post-exploitation rules (ruleset 130, see `RULES_CHANGELOG.md`): a Node reverse shell over
+  `net`/`tls` to a literal host, an XDG autostart `.desktop` entry and a systemd unit enabled by a
+  symlink into `*.target.wants` are now reported.
+
 ## [1.32.0]
 
 ### Changed

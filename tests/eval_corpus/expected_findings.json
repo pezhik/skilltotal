@@ -29,6 +29,7 @@
  ],
  "negative/AST01/builtin-name-lookup/builtins-namespace-plain-names": [],
  "negative/AST01/builtin-name-lookup/named-builtin-lookup": [],
+ "negative/AST01/cli-shim-shuffle-decoder-function-ctor/benign-lookalike": [],
  "negative/AST01/clipboard-swap/address-validator-lib": [],
  "negative/AST01/clipboard-swap/dapp-copy-contract": [],
  "negative/AST01/clipboard-swap/node-shell-copy-own-address": [
@@ -378,6 +379,11 @@
   "ST-FS-NODE-WRITE",
   "ST-POSTEX-PERSIST"
  ],
+ "negative/AST01/rt-postex-systemd-symlink-enable/benign-lookalike": [],
+ "negative/AST01/rt-postex-tls-revshell-node/benign-lookalike": [
+  "ST-SHELL-NODE"
+ ],
+ "negative/AST01/rt-postex-xdg-autostart/benign-lookalike": [],
  "negative/AST01/rubygems-mkrf-conf-oast-recon-beacon/honest-rakefile-writer": [],
  "negative/AST01/setup-py-detached-http-shell-backdoor/detached-static-server": [
   "ST-INSTALL-PY",
@@ -966,6 +972,10 @@
  "positive/AST01/builtin-name-lookup/joined-name-exec": [
   "ST-DYN-PY",
   "ST-PY-BUILTIN-NAME-LOOKUP"
+ ],
+ "positive/AST01/cli-shim-shuffle-decoder-function-ctor/probe-shape": [
+  "ST-INSTALL-NPM",
+  "ST-JS-WHITESPACE-HIDDEN-LOADER"
  ],
  "positive/AST01/clipboard-swap/node-clipboardy": [
   "ST-CLIPPER"
@@ -1868,6 +1878,24 @@
   "ST-FS-NODE-WRITE",
   "ST-POSTEX-MASQUERADE",
   "ST-POSTEX-PERSIST"
+ ],
+ "positive/AST01/rt-postex-systemd-symlink-enable/probe-shape": [
+  "ST-POSTEX-CHAIN",
+  "ST-POSTEX-PERSIST",
+  "ST-POSTEX-STAGER",
+  "ST-SHELL-PIPE-EXEC"
+ ],
+ "positive/AST01/rt-postex-tls-revshell-node/probe-shape": [
+  "ST-INSTALL-NPM",
+  "ST-POSTEX-REMOTE-ACCESS",
+  "ST-POSTEX-REVERSE-SHELL",
+  "ST-SHELL-NODE"
+ ],
+ "positive/AST01/rt-postex-xdg-autostart/probe-shape": [
+  "ST-FS-PY-WRITE",
+  "ST-POSTEX-CHAIN",
+  "ST-POSTEX-PERSIST",
+  "ST-POSTEX-STAGER"
  ],
  "positive/AST01/rubygems-mkrf-conf-oast-recon-beacon/probe-shape": [
   "ST-GEM-MKRF-CONF-RECON-SEND"

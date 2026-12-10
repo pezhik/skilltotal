@@ -4,6 +4,27 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
+## ruleset 130 (engine 1.33.0)
+
+Released 2026-12-10.
+
+One new rule and three post-exploitation rules that read more shapes.
+
+- `ST-JS-WHITESPACE-HIDDEN-LOADER` (new, high, malicious indicator): a JavaScript line with a run
+  of a hundred or more tabs or spaces followed on the same line by code that uses the `Function`
+  constructor, `eval`, a `constructor` name, escaped identifier names or `child_process`. Deep
+  indentation, an aligned trailing comment and plain code after a long run are not reported.
+- `ST-POSTEX-REVERSE-SHELL`: a Node file that spawns a shell, pipes it both ways and connects the
+  socket with `net.connect` or `tls.connect` to a host written into the file. A loopback or
+  private address, or a socket that is not piped to the shell, is not reported.
+- `ST-POSTEX-REMOTE-ACCESS`: the spawned-shell-piped-to-a-socket shape also accepts `tls.connect`
+  and `tls.TLSSocket`, not only `net`.
+- `ST-POSTEX-PERSIST`: a `.desktop` file written to `~/.config/autostart` or `/etc/xdg/autostart`,
+  and a link made with `ln -s`, `os.symlink` or `symlinkSync` to a unit file inside a
+  `*.target.wants` directory of a systemd directory (the same step as `systemctl enable`). A
+  listing, a removal or a link outside a systemd directory is not reported. Both places are also
+  autostart places for `ST-POSTEX-STAGER`.
+
 ## ruleset 129 (engine 1.32.0)
 
 Released 2026-12-09.

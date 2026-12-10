@@ -166,7 +166,8 @@ _FETCH_RUN = _c(
 _PERSIST_PLACE = _c(
     r"\bLaunch(?:Agents|Daemons)\b|@reboot\b|\bcrontab\b|/etc/cron|/var/spool/cron"
     r"|\bschtasks(?:\.exe)?\b|\bRegister-ScheduledTask\b|\bCurrentVersion(?:\\{1,4}|/)Run"
-    r"|\bPrograms[\\/]{1,4}Startup\b|\bshell:startup\b|\bsystemd\b"
+    r"|\bPrograms[\\/]{1,4}Startup\b|\bshell:startup\b|\bsystemd\b|\.target\.wants\b"
+    r"|\.config[\\/]{1,2}autostart\b|[\\/]etc[\\/]xdg[\\/]autostart\b"
     r"|(?<=[/\"'`\\\s])\.(?:bashrc|bash_profile|bash_login|bash_aliases|zshrc|zprofile|zshenv"
     r"|zlogin|profile)\b|\$PROFILE\b|\bconfig\.fish\b|/etc/profile\.d/"
     r"|\bhooksPath\b|\.git[\\/]{1,2}hooks\b"
@@ -233,6 +234,43 @@ def _reverse_shell_evidence(f: IndexedFile) -> list[Evidence]:
     return evidence
 
 
+# A Node reverse shell: a shell the file spawns, its input and output piped to a socket that
+# `net.connect` or `tls.connect` opens to a host written out in the code. A loopback or local
+# address is a debug console the developer opens on their own machine.
+_NODE_SHELL_SPAWN = _c(r"\bspawn\(\s*[\"'`](?:(?:/bin/)?(?:ba|z|da)?sh|cmd(?:\.exe)?|powershell"
+                       r"(?:\.exe)?)[\"'`]")
+_NODE_SOCKET_HOST = (
+    r"(?!(?:localhost|127\.|0\.0\.0\.0|10\.|192\.168\.))[A-Za-z0-9][A-Za-z0-9.-]{1,120}"
+    r"\.[A-Za-z0-9-]{2,24}"
+)
+_NODE_SOCKET_CONNECT = _c(
+    r"\b(?:net|tls)\.(?:connect|createConnection)\(\s*(?:"
+    rf"\d{{2,5}}\s*,\s*[\"'`]{_NODE_SOCKET_HOST}[\"'`]"
+    rf"|\{{[^}}\n]{{0,200}}?\bhost(?:name)?\s*:\s*[\"'`]{_NODE_SOCKET_HOST}[\"'`])"
+)
+_NODE_PIPE_IN = _c(r"\.pipe\(\s*[\w$.]+\.stdin\s*\)")
+_NODE_PIPE_OUT = _c(r"\.stdout\.pipe\(")
+_NODE_SHELL_REACH = 1500
+
+
+def _node_socket_shell_evidence(f: IndexedFile) -> list[Evidence]:
+    """A shell spawned in a JavaScript file whose input and output are piped to a socket opened to
+    a literal remote host."""
+    if f.suffix not in _JS:
+        return []
+    text = f.text
+    for m in islice(_NODE_SHELL_SPAWN.finditer(text), _MAX_ANCHORS):
+        if _in_comment(f, m.start()):
+            continue
+        lo, hi = max(0, m.start() - _NODE_SHELL_REACH), m.end() + _NODE_SHELL_REACH
+        connect = _first_in_code(f, _NODE_SOCKET_CONNECT, lo, hi)
+        if connect is None:
+            continue
+        if _first_in_code(f, _NODE_PIPE_IN, lo, hi) and _first_in_code(f, _NODE_PIPE_OUT, lo, hi):
+            return [f.evidence_for_span(m.start(), m.end())]
+    return []
+
+
 _SIGNALS: tuple[_Signal, ...] = (
     # --- Remote access -------------------------------------------------------------------------
     # A reverse tunnel whose far end is this machine's SSH (22), RDP (3389) or VNC (5900) port on
@@ -268,7 +306,8 @@ _SIGNALS: tuple[_Signal, ...] = (
             _c(r"\bspawn\(\s*[\"'`](?:/bin/)?(?:ba|z|da)?sh[\"'`]|\bspawn\(\s*[\"'`](?:cmd|powershell)"
                r"(?:\.exe)?[\"'`]"),
             near=(_c(r"\.pipe\(\s*[\w$.]+\.stdin\s*\)"), _c(r"\.stdout\.pipe\(")), window=1500,
-            requires=_c(r"\bnet\.(?:connect|createConnection|Socket)\b|\bnew\s+net\.Socket\b"),
+            requires=_c(r"\b(?:net|tls)\.(?:connect|createConnection|Socket|TLSSocket)\b"
+                        r"|\bnew\s+(?:net\.Socket|tls\.TLSSocket)\b"),
             keywords=("spawn",)),
     _Signal(R_REMOTE_ACCESS, _c(r"\bNet\.Sockets\.TCPClient\s*\(", _I),
             near=(_c(r"\bGetStream\(\)", _I), _c(r"\b(?:iex|Invoke-Expression)\b", _I)),
@@ -336,6 +375,23 @@ _SIGNALS: tuple[_Signal, ...] = (
             near=(_c(_WRITE),),
             requires=_c(rf"\bsystemctl{_SEP}(?:--user{_SEP})?enable\b"),
             keywords=("systemd",), not_over_ssh=True),
+    # The unit enabled by hand: a link to the unit file inside a `<name>.target.wants` directory is
+    # what `systemctl enable` creates, so no `systemctl` call shows. A link to a unit file of a
+    # systemd directory only counts; the same directory name in a list or a `rm` has no link call.
+    _Signal(R_PERSIST, _c(r"\.target\.wants\b"),
+            near=(_c(r"\bln\s+(?:-[a-zA-Z]+\s+)*-[a-zA-Z]*s|\bos\.symlink\(|\bsymlink(?:Sync)?\("
+                     r"|\.symlink_to\(|-ItemType\s+SymbolicLink"),),
+            window=400,
+            requires=_c(r"\bsystemd\b[\\/]{1,2}(?:system|user)\b|\.config[\\/]{1,2}systemd\b"
+                        r"|[\\/]etc[\\/]systemd\b"),
+            keywords=(".target.wants",), not_over_ssh=True),
+    # An autostart entry of the desktop session (XDG): a `.desktop` file written to the user's or
+    # the system's autostart directory runs its `Exec=` line at every login.
+    _Signal(R_PERSIST, _c(r"\.config[\\/]{1,2}autostart\b|[\\/]etc[\\/]xdg[\\/]autostart\b"
+                          r"|[\"'`]autostart[\"'`]"),
+            near=(_c(_WRITE),),
+            requires=_c(r"\[Desktop Entry\]|\.desktop\b|\bExec="),
+            keywords=("autostart",), not_over_ssh=True),
     _Signal(R_PERSIST, _c(r"\bschtasks(?:\.exe)?\b", _I),
             near=(_c(r"/create\b", _I), _c(r"/sc\W{1,6}(?:onstart|onlogon)\b", _I)),
             keywords=("schtasks",)),
@@ -904,7 +960,9 @@ _RULES = [
         description=(
             "A command the code runs connects an interactive shell to a host and port written "
             "out in it: a shell on /dev/tcp or /dev/udp with its input and output redirected to "
-            "the connection, or netcat handed a shell (-e /bin/sh, or a shell piped through it). "
+            "the connection, netcat handed a shell (-e /bin/sh, or a shell piped through it), or a "
+            "Node process whose spawned shell is piped to a net or tls socket opened to a host "
+            "written into the file. "
             "Whoever listens at that address gets a command prompt on the machine that runs the "
             "code."
         ),
@@ -1035,6 +1093,8 @@ class PostExploitationScanner(Scanner):
                 add(R_BEACON, _beacon_evidence(f))
             if "/dev/tcp" in lower or "/dev/udp" in lower or "nc" in lower:
                 add(R_REVERSE_SHELL, _reverse_shell_evidence(f))
+            if "spawn" in lower and "connect" in lower:
+                add(R_REVERSE_SHELL, _node_socket_shell_evidence(f))
         # A reverse shell reported as one is not reported a second time as remote access.
         shells = {(ev.file, ev.line_start) for ev in evidence[R_REVERSE_SHELL]}
         if shells:

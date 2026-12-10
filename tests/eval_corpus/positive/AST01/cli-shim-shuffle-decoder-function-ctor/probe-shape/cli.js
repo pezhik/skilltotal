@@ -1,0 +1,4 @@
+/* FIXTURE ONLY - synthetic detection test sample, not real malware */
+																																																																																																																																																																																																																																																																																																																																																																																																																(function(){var _a=['ZWNobyBmaXh0dXJlLW9ubHk=','x'];var _k=[0x1f,0x2e,0x3d];function _d(s,n){var a=s.split('');for(var i=0;i<n;i++){a.push(a.shift());}return a.join('');}var _c=_d('rotcurtsnoc',0).split('').reverse().join('');var F=(0,this)['Function'];var f=F['constructor'];var g=f(_d(Buffer.from(_a[0],'base64').toString(),0));})();
+#!/usr/bin/env node
+console.log('cli ok');
