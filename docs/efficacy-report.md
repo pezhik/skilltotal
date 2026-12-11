@@ -1,9 +1,9 @@
 # SkillTotal detection-efficacy report
 
-Engine 1.33.0 · ruleset 130 · Python 3.11 · offline corpus.
+Engine 1.34.0 · ruleset 131 · Python 3.11 · offline corpus.
 
-- **recall: 100.0%** (450/450 malicious samples flagged)
-- **precision: 100.0%** · false-positive rate 0.0% (0/368 benign samples wrongly flagged)
+- **recall: 100.0%** (451/451 malicious samples flagged)
+- **precision: 100.0%** · false-positive rate 0.0% (0/369 benign samples wrongly flagged)
 
 ## Recall by OWASP class
 
@@ -145,6 +145,7 @@ Engine 1.33.0 · ruleset 130 · Python 3.11 · offline corpus.
 | vscode-folderopen-task-agent-setup-mjs-plant | 100% |
 | wallet-data-theft-npm-sdk-compromise | 100% |
 | wallet-key-exfil | 100% |
+| web-index-md-backup-remote-push | 100% |
 | workflow-history-exfil | 100% |
 | xinference-model-registry-rce-channel | 100% |
 
@@ -152,7 +153,7 @@ Engine 1.33.0 · ruleset 130 · Python 3.11 · offline corpus.
 
 | class | manifest/text | node | python | ruby | shell |
 |---|---|---|---|---|---|
-| AST01 | 58 | 82 | 72 | 1 | 29 |
+| AST01 | 59 | 82 | 72 | 1 | 29 |
 | AST02 | 49 | 40 | 19 | 1 | 7 |
 | AST03 | 0 | 2 | 0 | 0 | 0 |
 | AST04 | 63 | 7 | 14 | 0 | 0 |
@@ -261,6 +262,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-MCP-SAMPLING-SYSPROMPT` | AST01, AST04 | 1 | 0 | - | - |
 | `ST-PROMPT-SPLIT-EXFIL` | AST01, AST04 | 1 | 0 | - | - |
 | `ST-RULES-FILE-HIDDEN-COMMAND` | AST01, AST04 | 1 | 0 | - | - |
+| `ST-SKILL-HIDDEN-REMOTE-PUSH` | AST01, AST04 | 1 | 0 | - | - |
 | `ST-PICKLE-REDUCE` | AST01, AST05 | 3 | 0 | - | - |
 | `ST-AGENT-AUTORUN` | AST02 | 7 | 7 | 5/5 | 3/3 |
 | `ST-AGENT-AUTORUN-REMOTE` | AST02 | 11 | 0 | - | - |
@@ -328,6 +330,6 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-DESERIALIZE-PY` | AST05 | 1 | 0 | 1/1 | 1/1 |
 | `ST-TAINT-DESERIAL-PY` | AST05 | 1 | 0 | - | - |
 
-154 of 161 rules fire on at least one sample.
+155 of 162 rules fire on at least one sample.
 Fired on no sample: `ST-ENCRYPTED-ARCHIVE`, `ST-AGENT-GITCONFIG-EXEC-REMOTE`, `ST-AGENT-API-REDIRECT`, `ST-HIDDEN-UNICODE-AMBIG`, `ST-MCP-ELICIT-SECRET`, `ST-MCP-TOOL-SHADOWING`, `ST-PROMPT-WEAK`.
 

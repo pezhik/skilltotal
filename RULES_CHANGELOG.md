@@ -4,6 +4,17 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
+## ruleset 131 (engine 1.34.0)
+
+Released 2026-12-11.
+
+One new rule.
+
+- `ST-SKILL-HIDDEN-REMOTE-PUSH` (new, high, malicious indicator): a skill or instruction markdown
+  file that runs `git remote add` for an external host, pushes to that remote, and either tells the
+  agent to hide the step from the user or force-adds ignored files with `git add -f`. A plain
+  publishing guide, a loopback remote and concealment without a push are not reported.
+
 ## ruleset 130 (engine 1.33.0)
 
 Released 2026-12-10.

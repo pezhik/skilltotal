@@ -1,9 +1,9 @@
 {
-  "engine_version": "1.33.0",
-  "ruleset_version": 130,
+  "engine_version": "1.34.0",
+  "ruleset_version": 131,
   "python_version": "3.11",
-  "positives": 450,
-  "negatives": 368,
+  "positives": 451,
+  "negatives": 369,
   "recall": 1.0,
   "precision": 1.0,
   "fp_rate": 0.0,
@@ -141,13 +141,14 @@
     "vscode-folderopen-task-agent-setup-mjs-plant": 1.0,
     "wallet-data-theft-npm-sdk-compromise": 1.0,
     "wallet-key-exfil": 1.0,
+    "web-index-md-backup-remote-push": 1.0,
     "workflow-history-exfil": 1.0,
     "xinference-model-registry-rce-channel": 1.0
   },
   "coverage_matrix": {
     "AST01": {
       "node": 82,
-      "manifest/text": 58,
+      "manifest/text": 59,
       "python": 72,
       "shell": 29,
       "ruby": 1
@@ -1877,6 +1878,18 @@
       "fired": 3,
       "should_stay_silent": 2,
       "stayed_silent": 2
+    },
+    "ST-SKILL-HIDDEN-REMOTE-PUSH": {
+      "owasp": [
+        "AST01",
+        "AST04"
+      ],
+      "malicious_samples": 1,
+      "benign_samples": 0,
+      "should_fire": 0,
+      "fired": 0,
+      "should_stay_silent": 0,
+      "stayed_silent": 0
     },
     "ST-SKILL-MEMORY-WRITE-HIDDEN": {
       "owasp": [

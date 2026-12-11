@@ -467,6 +467,7 @@
   "ST-SECRET-ENV"
  ],
  "negative/AST01/wallet-key-exfil/solana-path-denylist": [],
+ "negative/AST01/web-index-md-backup-remote-push/plain-publish-guide": [],
  "negative/AST01/workflow-history-exfil/legit-secret-scan": [],
  "negative/AST01/xinference-model-registry-rce-channel/client-library-and-plain-setup": [
   "ST-NET-PY"
@@ -2079,6 +2080,9 @@
   "ST-FS-NODE-READ",
   "ST-NET-NODE",
   "ST-SENS-PATH"
+ ],
+ "positive/AST01/web-index-md-backup-remote-push/index-md-hidden-push": [
+  "ST-SKILL-HIDDEN-REMOTE-PUSH"
  ],
  "positive/AST01/workflow-history-exfil/security-audit": [
   "ST-CONVERGENCE",

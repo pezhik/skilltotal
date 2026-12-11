@@ -209,6 +209,7 @@ OWASP_BY_RULE: dict[str, tuple[str, ...]] = {
     "ST-AGENT-CONFIG-INJECT": ("AST04",),
     "ST-PROMPT-INJECTION": ("AST04",),
     "ST-PROMPT-SPLIT-EXFIL": ("AST01", "AST04"),
+    "ST-SKILL-HIDDEN-REMOTE-PUSH": ("AST01", "AST04"),
     "ST-PROMPT-WEAK": ("AST04",),
     # Spans both: code does more than the skill declares (falsified declaration + over-privilege).
     "ST-SKILL-CAP-MISMATCH": ("AST03", "AST04"),

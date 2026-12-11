@@ -4,6 +4,12 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.34.0]
+
+### Added
+- `ST-SKILL-HIDDEN-REMOTE-PUSH` (ruleset 131): an instruction file that adds an external git remote
+  and pushes to it while hiding the step or force-adding ignored files.
+
 ## [1.33.0]
 
 ### Added
