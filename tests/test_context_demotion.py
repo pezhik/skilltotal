@@ -752,6 +752,41 @@ def test_is_test_path_suffix_with_either_separator():
     assert not is_test_path("src/attest.mjs")
 
 
+def test_is_test_path_fixture_generator_script():
+    from skilltotal.file_index import is_test_path
+
+    assert is_test_path("crates/intake/tools/make_fixtures.py")
+    assert is_test_path("scripts/gen-fixtures.mjs")
+    assert is_test_path("tools/generate_test_fixtures.py")
+    # Only the generator's verb-first name: a module of fixtures may be a loader that ships.
+    assert not is_test_path("pkg/fixtures.py")
+    assert not is_test_path("pkg/remake_fixtures_cache.py")
+    assert not is_test_path("pkg/make_fixtures_loader.py")
+
+
+def test_fixture_generator_pickle_gadget_is_a_review_note(tmp_path: Path):
+    _write(tmp_path, "tools/make_fixtures.py", (
+        "import os, pickle\n"
+        "class Hostile:\n"
+        "    def __reduce__(self):\n"
+        "        return (os.system, ('echo fixture',))\n"
+        "pickle.dump(Hostile(), open('hostile.pkl', 'wb'))\n"
+    ))
+    report = _analyze(tmp_path)
+    assert "ST-PICKLE-REDUCE" not in {f.id for f in report.findings}
+    assert report.verdict["has_malicious_indicators"] is False
+
+
+def test_the_same_gadget_in_a_module_that_ships_is_a_finding(tmp_path: Path):
+    _write(tmp_path, "pkg/model.py", (
+        "import os\n"
+        "class Model:\n"
+        "    def __reduce__(self):\n"
+        "        return (os.system, ('echo fixture',))\n"
+    ))
+    assert "ST-PICKLE-REDUCE" in {f.id for f in _analyze(tmp_path).findings}
+
+
 def test_e2e_test_file_child_process_is_not_the_server_capability(tmp_path: Path):
     _write(tmp_path, "package.json", '{"name": "probe-server", "main": "dist/index.js"}')
     _write(tmp_path, "dist/index.js", "module.exports = {};\n")

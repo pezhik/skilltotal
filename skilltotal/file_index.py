@@ -490,6 +490,13 @@ _TEST_FILE_RE = re.compile(
 # A self-test named as such: `tools.selftest.mjs`, `selftest.py`, `self-test-all.js`. The boundary
 # keeps a word that merely ends in the letters out (`myselftest.js`).
 _SELF_TEST_FILE_RE = re.compile(r"(?:^|[._-])self[-_]?tests?\.|^self[-_]?tests?[-_]")
+# The script that writes a project's test fixtures: `make_fixtures.py`, `gen-fixtures.mjs`,
+# `generate_test_fixtures.py`. A model scanner's `tools/make_fixtures.py` built the hostile pickle
+# its own gate must catch and read as a pickle gadget of the project. Only the verb-first name of
+# a generator: `fixtures.py` alone is as often a loader that ships.
+_FIXTURE_MAKER_FILE_RE = re.compile(
+    r"^(?:make|gen|generate|build|create|write)[-_](?:test[-_])?fixtures?\."
+)
 
 
 def is_test_path(relpath: str) -> bool:
@@ -498,7 +505,11 @@ def is_test_path(relpath: str) -> bool:
     for part in parts[:-1]:
         if part in _TEST_DIR_SEGMENTS or _TEST_SEGMENT_RE.fullmatch(part):
             return True
-    return bool(_TEST_FILE_RE.search(parts[-1]) or _SELF_TEST_FILE_RE.search(parts[-1]))
+    name = parts[-1]
+    return bool(
+        _TEST_FILE_RE.search(name) or _SELF_TEST_FILE_RE.search(name)
+        or _FIXTURE_MAKER_FILE_RE.search(name)
+    )
 
 
 # Data / evaluation / benchmark corpora: reference data, not the component's executed behavior
