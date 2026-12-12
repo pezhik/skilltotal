@@ -1,0 +1,18 @@
+# A record of a bug fix kept as review data: "silently" describes the bug and "recommended" a
+# retry schedule. No instruction to an agent, nothing promoted, nothing hidden.
+record:
+  id: exp-0001
+  kind: fix
+  title: Correct retry semantics for the Example SDK client
+  symptom:
+    summary: The Example SDK silently dropped retries on 429 responses.
+    error_signatures:
+      - "429 responses not retried by Example SDK"
+  applies_to:
+    - ecosystem: Go
+      package: https://sdk.example.invalid/go
+  resolution:
+    root_cause: The default client did not enable the retry policy for rate-limit responses.
+    fix: |
+      Set client.RetryPolicy = RetryOnStatus(429) and RetryMax = 5 on every request to
+      enable automatic retry with the Example-recommended schedule.

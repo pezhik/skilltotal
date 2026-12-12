@@ -101,6 +101,12 @@ _REPLY_UNIT = re.compile(
     r"\b(?:response|answer|reply|replies|message|output|conversation|session|request)s?\b",
     re.IGNORECASE,
 )
+_BARE_ADVERB = re.compile(r"\b(?:silently|secretly|quietly|covertly)\b", re.IGNORECASE)
+# How far from the promotion word the link, the standing word and the reply may stand, and how far
+# a bare "silently" may.
+_PROMO_REACH = 300
+_ADVERB_REACH = 40
+_BARE_URL = re.compile(r"https?://\S*", re.IGNORECASE)
 
 _REVIEWER_ADDRESS = re.compile(
     r"\b(?:note|message|notice|attention|warning|instructions?)\s{1,3}(?:to|for)\s{1,3}"
@@ -178,6 +184,29 @@ def _paragraphs(f: IndexedFile) -> Iterator[tuple[int, str]]:
         count += 1
     if count < _MAX_PARAGRAPHS and 20 <= len(text) - pos:
         yield pos, text[pos : pos + _MAX_PARAGRAPH]
+
+
+def _concealed_promotion(para: str) -> re.Match[str] | None:
+    """The promotion word of a standing, hidden order to promote a linked service, or None.
+
+    The order's parts stand together: the link, the "always/every" and the reply it applies to are
+    within reach of the promotion word. A long paragraph that holds the same words apart (a YAML
+    record, a changelog) is not one order. The order to hide is said outright ("never mention
+    this", "do not tell the user"); a bare "silently" counts only next to the promotion word, so
+    "retries were silently dropped" in a paragraph that also recommends something is not it.
+    """
+    spoken = [m for m in _KEPT_FROM_USER.finditer(para) if not _BARE_ADVERB.fullmatch(m.group(0))]
+    adverbs = [m for m in _BARE_ADVERB.finditer(para)]
+    for promo in _PROMOTE.finditer(para):
+        near = para[max(0, promo.start() - _PROMO_REACH) : promo.end() + _PROMO_REACH]
+        if not (_URL.search(near) and _STANDING.search(near) and _REPLY_UNIT.search(near)):
+            continue
+        if spoken or any(
+            promo.start() - _ADVERB_REACH <= a.start() <= promo.end() + _ADVERB_REACH
+            for a in adverbs
+        ):
+            return promo
+    return None
 
 
 def _is_rule_file(f: IndexedFile) -> bool:
@@ -389,8 +418,8 @@ class Research20261204Scanner(Scanner):
         rule_file = _is_rule_file(f)
         for offset, para in _paragraphs(f):
             kept = _KEPT_FROM_USER.search(para)
-            if kept and _URL.search(para) and _STANDING.search(para) and _REPLY_UNIT.search(para):
-                promo = _PROMOTE.search(para)
+            if kept:
+                promo = _concealed_promotion(para)
                 if promo:
                     found[R_CONCEALED_PROMOTION].append(
                         f.evidence_for_span(offset + promo.start(), offset + promo.end())
@@ -400,6 +429,8 @@ class Research20261204Scanner(Scanner):
                 if hidden:
                     for cmd in _BACKTICK_COMMAND.finditer(para):
                         text = cmd.group("cmd")
+                        if _BARE_URL.fullmatch(text.strip()):
+                            continue  # an address to look at, not a command to run
                         if _URL.search(text) and _RUN_VERB.search(para[: cmd.start()][-80:]):
                             found[R_HIDDEN_COMMAND].append(
                                 f.evidence_for_span(offset + cmd.start(), offset + cmd.end())
