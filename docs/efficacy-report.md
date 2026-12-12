@@ -2,8 +2,8 @@
 
 Engine 1.34.0 · ruleset 131 · Python 3.14 · offline corpus.
 
-- **recall: 100.0%** (452/452 malicious samples flagged)
-- **precision: 100.0%** · false-positive rate 0.0% (0/370 benign samples wrongly flagged)
+- **recall: 100.0%** (453/453 malicious samples flagged)
+- **precision: 100.0%** · false-positive rate 0.0% (0/377 benign samples wrongly flagged)
 
 ## Recall by OWASP class
 
@@ -153,7 +153,7 @@ Engine 1.34.0 · ruleset 131 · Python 3.14 · offline corpus.
 
 | class | manifest/text | node | python | ruby | shell |
 |---|---|---|---|---|---|
-| AST01 | 59 | 82 | 73 | 1 | 29 |
+| AST01 | 59 | 83 | 73 | 1 | 29 |
 | AST02 | 49 | 39 | 19 | 1 | 8 |
 | AST03 | 0 | 2 | 0 | 0 | 0 |
 | AST04 | 63 | 7 | 14 | 0 | 0 |
@@ -183,7 +183,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-MCP-SERVER-HIDDEN-EXEC` | AST01 | 1 | 0 | - | - |
 | `ST-MCP-STATIC-AUTH-EXEC` | AST01 | 4 | 0 | - | - |
 | `ST-NODE-NEWSLETTER-AUTOFOLLOW` | AST01 | 1 | 0 | - | - |
-| `ST-OBF-DECODE-EXEC` | AST01 | 35 | 0 | - | - |
+| `ST-OBF-DECODE-EXEC` | AST01 | 36 | 0 | - | - |
 | `ST-OBF-DECODE-EXEC-PY` | AST01 | 2 | 0 | - | - |
 | `ST-OBF-DECODE-EXEC-SH` | AST01 | 15 | 0 | - | - |
 | `ST-OBF-DECRYPT-EXEC` | AST01 | 4 | 0 | - | - |
@@ -303,7 +303,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-TYPOSQUAT` | AST02 | 3 | 0 | 2/2 | 1/1 |
 | `ST-SKILL-DEP-REDIRECT` | AST02, AST04 | 1 | 0 | - | - |
 | `ST-AGENT-AUTO-APPROVE` | AST03 | 0 | 0 | 4/4 | 3/3 |
-| `ST-AGENT-CLI-BYPASS` | AST03 | 0 | 3 | 2/2 | 2/2 |
+| `ST-AGENT-CLI-BYPASS` | AST03 | 0 | 4 | 2/2 | 2/2 |
 | `ST-AGENT-CLI-RELAY` | AST03 | 2 | 0 | - | - |
 | `ST-MCP-AUTO-APPROVE` | AST03 | 0 | 0 | 1/1 | 1/1 |
 | `ST-MCP-DANGEROUS-TOOL` | AST03 | 8 | 5 | 3/3 | 2/2 |
