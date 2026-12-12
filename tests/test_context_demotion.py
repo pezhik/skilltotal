@@ -739,6 +739,19 @@ def test_is_test_path_end_to_end_suffix():
     assert not is_test_path("src/crypto.e2ee.js")
 
 
+def test_is_test_path_suffix_with_either_separator():
+    from skilltotal.file_index import is_test_path
+
+    assert is_test_path("pkg/parser_test.go")
+    assert is_test_path("src/smoke-test.ts")
+    assert is_test_path("src/mcp-route-test.ts")
+    assert is_test_path("app/unit_tests.py")
+    # A separator is required: a word that merely ends in the letters is ordinary code.
+    assert not is_test_path("src/latest.js")
+    assert not is_test_path("src/contest.ts")
+    assert not is_test_path("src/attest.mjs")
+
+
 def test_e2e_test_file_child_process_is_not_the_server_capability(tmp_path: Path):
     _write(tmp_path, "package.json", '{"name": "probe-server", "main": "dist/index.js"}')
     _write(tmp_path, "dist/index.js", "module.exports = {};\n")

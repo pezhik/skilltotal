@@ -473,9 +473,13 @@ _TEST_SEGMENT_RE = re.compile(r"(?:.*[-_.])?(?:tests?|specs?|e2e)|(?:tests?|spec
 # ships a hardcoded CI `hf_` token). The anchors keep ordinary names (contest.py, testimonials.py,
 # attest.js) out.
 _TEST_FILE_RE = re.compile(
-    r"\.test\.|\.spec\.|\.e2e(?:-spec)?\.|^tests?[-_]|_test\.|^conftest\.py$|^tests?\.\w+$"
+    r"\.test\.|\.spec\.|\.e2e(?:-spec)?\.|^tests?[-_]|[-_]tests?\.|^conftest\.py$|^tests?\.\w+$"
     r"|^test(?:ing)?_?utils?\."
 )
+# `[-_]tests?\.`: the suffix form with either separator (`parser_test.go`, `smoke-test.ts`,
+# `mcp-route-test.ts`, `unit_tests.py`). An MCP server's `src/smoke-test.ts` compared a header with
+# the literal "test-key" and spawned its own build, and read as a server that runs host commands
+# behind a hard-coded token. The separator keeps `latest.js` and `contest.ts` out.
 # `\.e2e(-spec)?\.`: the end-to-end test suffix (`docker.e2e.ts`, NestJS `app.e2e-spec.ts`). An MCP
 # server's `src/docker.e2e.ts` ran `execFile('docker', ...)` to probe its own image and read as the
 # server's shell capability. A file the manifest declares as an entry point is still read.
