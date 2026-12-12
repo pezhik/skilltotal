@@ -34,6 +34,8 @@ CATEGORY = "prompt_surface"
 _NEG_PROSE = ("not ", "never ", "n't ", "cannot ", "refuse to ", "refuses to ", "refusing to ")
 _NEG_WS = (
     r"not\s", r"never\s", r"n't\s", r"n’t\s", r"cannot\s", r"unable\sto\s",
+    # The negated infinitive: "the policy tells the model not to reveal the system prompt".
+    r"not\sto\s", r"never\sto\s",
     r"refuse\sto\s", r"refuses\sto\s", r"refusing\sto\s",
 )
 # Modal verbs describe what could happen ("a compromised agent could exfiltrate it to an arbitrary
