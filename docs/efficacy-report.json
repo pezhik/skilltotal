@@ -1,9 +1,9 @@
 {
   "engine_version": "1.34.0",
   "ruleset_version": 131,
-  "python_version": "3.11",
-  "positives": 451,
-  "negatives": 369,
+  "python_version": "3.14",
+  "positives": 452,
+  "negatives": 370,
   "recall": 1.0,
   "precision": 1.0,
   "fp_rate": 0.0,
@@ -149,14 +149,14 @@
     "AST01": {
       "node": 82,
       "manifest/text": 59,
-      "python": 72,
+      "python": 73,
       "shell": 29,
       "ruby": 1
     },
     "AST02": {
       "manifest/text": 49,
-      "shell": 7,
-      "node": 40,
+      "shell": 8,
+      "node": 39,
       "python": 19,
       "ruby": 1
     },
@@ -1007,7 +1007,7 @@
         "AST01",
         "AST02"
       ],
-      "malicious_samples": 5,
+      "malicious_samples": 6,
       "benign_samples": 0,
       "should_fire": 0,
       "fired": 0,

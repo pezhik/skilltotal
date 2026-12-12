@@ -1,9 +1,9 @@
 # SkillTotal detection-efficacy report
 
-Engine 1.34.0 · ruleset 131 · Python 3.11 · offline corpus.
+Engine 1.34.0 · ruleset 131 · Python 3.14 · offline corpus.
 
-- **recall: 100.0%** (451/451 malicious samples flagged)
-- **precision: 100.0%** · false-positive rate 0.0% (0/369 benign samples wrongly flagged)
+- **recall: 100.0%** (452/452 malicious samples flagged)
+- **precision: 100.0%** · false-positive rate 0.0% (0/370 benign samples wrongly flagged)
 
 ## Recall by OWASP class
 
@@ -153,8 +153,8 @@ Engine 1.34.0 · ruleset 131 · Python 3.11 · offline corpus.
 
 | class | manifest/text | node | python | ruby | shell |
 |---|---|---|---|---|---|
-| AST01 | 59 | 82 | 72 | 1 | 29 |
-| AST02 | 49 | 40 | 19 | 1 | 7 |
+| AST01 | 59 | 82 | 73 | 1 | 29 |
+| AST02 | 49 | 39 | 19 | 1 | 8 |
 | AST03 | 0 | 2 | 0 | 0 | 0 |
 | AST04 | 63 | 7 | 14 | 0 | 0 |
 | AST05 | 0 | 0 | 6 | 0 | 0 |
@@ -226,7 +226,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-INSTALL-MINER` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-INSTALL-NPM-REMOTE-EXEC` | AST01, AST02 | 20 | 0 | - | - |
 | `ST-NODE-DOWNLOAD-RUN-SCRIPT` | AST01, AST02 | 1 | 0 | - | - |
-| `ST-NODE-FETCH-EXEC` | AST01, AST02 | 5 | 0 | - | - |
+| `ST-NODE-FETCH-EXEC` | AST01, AST02 | 6 | 0 | - | - |
 | `ST-NODE-NEWSLETTER-REMOTE-LIST-FOLLOW` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-NODE-XOR-LOADER-EXEC` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-NPM-BARE-IP-EXE-DOWNLOAD-LAUNCH` | AST01, AST02 | 1 | 0 | - | - |
