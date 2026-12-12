@@ -196,6 +196,10 @@
   "ST-NET-NODE"
  ],
  "negative/AST01/env-dump-exfil/client-function-env-default": [],
+ "negative/AST01/env-dump-exfil/node-template-interpolation-before-env-holder": [
+  "ST-NET-NODE",
+  "ST-SHELL-NODE"
+ ],
  "negative/AST01/env-dump-exfil/python-helper-reads-one-named-variable": [],
  "negative/AST01/env-dump-exfil/python-named-vars": [
   "ST-NET-PY",
@@ -1518,6 +1522,10 @@
   "ST-SECRET-EXFIL"
  ],
  "positive/AST01/env-dump-exfil/node-env-one-hop": [
+  "ST-NET-NODE",
+  "ST-SECRET-EXFIL"
+ ],
+ "positive/AST01/env-dump-exfil/node-env-sent-after-template-interpolation": [
   "ST-NET-NODE",
   "ST-SECRET-EXFIL"
  ],

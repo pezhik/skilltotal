@@ -566,7 +566,10 @@ class _Blocks:
         stack: list[int] = []
         for m in _BRACE.finditer(f.text):
             at = m.start()
-            if not _code_offset(f, at):
+            # A brace inside a string opens or closes no block, and that holds for the `${...}`
+            # of a template literal too: its `}` reads as code while its `{` does not, so each
+            # one would close the block around the statement.
+            if not _code_offset(f, at) or f.in_c_string(at):
                 continue
             if f.text[at] == "{":
                 self.parent.append(stack[-1] if stack else -1)
