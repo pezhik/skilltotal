@@ -4,6 +4,13 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.36.0]
+
+### Added
+- Four rules (ruleset 133, see `RULES_CHANGELOG.md`): `ST-PY-STAGE-ONCE-DROPPER`,
+  `ST-NODE-UNDECLARED-FEED-EXEC`, `ST-GEM-EXTCONF-CRED-EXFIL` and
+  `ST-STEALER-STORE-WEBHOOK-SINK`.
+
 ## [1.35.0]
 
 ### Changed

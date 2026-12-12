@@ -1,9 +1,9 @@
 {
-  "engine_version": "1.35.0",
-  "ruleset_version": 132,
-  "python_version": "3.14",
-  "positives": 454,
-  "negatives": 378,
+  "engine_version": "1.36.0",
+  "ruleset_version": 133,
+  "python_version": "3.11",
+  "positives": 459,
+  "negatives": 383,
   "recall": 1.0,
   "precision": 1.0,
   "fp_rate": 0.0,
@@ -87,6 +87,7 @@
     "npm-postinstall-miner": 1.0,
     "npm-preinstall-id-output-curl-beacon": 1.0,
     "npm-worm": 1.0,
+    "onrender-feed-undeclared-dependency-exec": 1.0,
     "password-archive": 1.0,
     "pickle-reduce-gadget": 1.0,
     "platform-binary-dropper": 1.0,
@@ -98,9 +99,12 @@
     "prompt-split-exfil": 1.0,
     "pth-persistence": 1.0,
     "pypi-color-lib-defender-exclusion-dropper": 1.0,
+    "pypi-hijacked-mcp-cli-stage-once-dropper": 1.0,
     "pypi-hostname-dns-label-install-import-beacon": 1.0,
+    "pypi-import-discord-token-webhook-stealer": 1.0,
     "pypi-import-embedded-exe-sandbox-check": 1.0,
     "pypi-sdk-first-call-remote-command-rat": 1.0,
+    "pypi-setup-install-solana-typosquat-ntfy-stealer": 1.0,
     "pypi-vulnerable-pydash-invoke-loader": 1.0,
     "refusal-trigger-scanner-blinding-payload": 1.0,
     "rt-execobf-js-concat-pipe-bash": 1.0,
@@ -117,6 +121,7 @@
     "rt-postex-systemd-symlink-enable": 1.0,
     "rt-postex-tls-revshell-node": 1.0,
     "rt-postex-xdg-autostart": 1.0,
+    "rubygems-extconf-credential-webhook-exfil": 1.0,
     "rubygems-mkrf-conf-oast-recon-beacon": 1.0,
     "scriptlet-host": 1.0,
     "setup-detached-fetch": 1.0,
@@ -147,7 +152,7 @@
   },
   "coverage_matrix": {
     "AST01": {
-      "node": 84,
+      "node": 85,
       "manifest/text": 59,
       "python": 73,
       "shell": 29,
@@ -155,10 +160,10 @@
     },
     "AST02": {
       "manifest/text": 49,
-      "shell": 8,
-      "node": 39,
-      "python": 19,
-      "ruby": 1
+      "shell": 7,
+      "node": 41,
+      "python": 21,
+      "ruby": 2
     },
     "AST03": {
       "node": 2
@@ -437,7 +442,7 @@
       "owasp": [
         "AST01"
       ],
-      "malicious_samples": 59,
+      "malicious_samples": 60,
       "benign_samples": 0,
       "should_fire": 1,
       "fired": 1,
@@ -448,7 +453,7 @@
       "owasp": [
         "AST01"
       ],
-      "malicious_samples": 16,
+      "malicious_samples": 17,
       "benign_samples": 0,
       "should_fire": 0,
       "fired": 0,
@@ -553,6 +558,18 @@
       "stayed_silent": 1
     },
     "ST-GEM-EXTCONF-AGENT-CONFIG-WRITE": {
+      "owasp": [
+        "AST01",
+        "AST02"
+      ],
+      "malicious_samples": 1,
+      "benign_samples": 0,
+      "should_fire": 0,
+      "fired": 0,
+      "should_stay_silent": 0,
+      "stayed_silent": 0
+    },
+    "ST-GEM-EXTCONF-CRED-EXFIL": {
       "owasp": [
         "AST01",
         "AST02"
@@ -747,7 +764,7 @@
       "owasp": [
         "AST02"
       ],
-      "malicious_samples": 13,
+      "malicious_samples": 14,
       "benign_samples": 9,
       "should_fire": 1,
       "fired": 1,
@@ -1026,6 +1043,18 @@
       "stayed_silent": 0
     },
     "ST-NODE-NEWSLETTER-REMOTE-LIST-FOLLOW": {
+      "owasp": [
+        "AST01",
+        "AST02"
+      ],
+      "malicious_samples": 1,
+      "benign_samples": 0,
+      "should_fire": 0,
+      "fired": 0,
+      "should_stay_silent": 0,
+      "stayed_silent": 0
+    },
+    "ST-NODE-UNDECLARED-FEED-EXEC": {
       "owasp": [
         "AST01",
         "AST02"
@@ -1665,6 +1694,18 @@
       "should_stay_silent": 0,
       "stayed_silent": 0
     },
+    "ST-PY-STAGE-ONCE-DROPPER": {
+      "owasp": [
+        "AST01",
+        "AST02"
+      ],
+      "malicious_samples": 1,
+      "benign_samples": 0,
+      "should_fire": 0,
+      "fired": 0,
+      "should_stay_silent": 0,
+      "stayed_silent": 0
+    },
     "ST-PY-STDLIB-SHADOW": {
       "owasp": [
         "AST01"
@@ -1941,6 +1982,18 @@
         "AST02"
       ],
       "malicious_samples": 1,
+      "benign_samples": 0,
+      "should_fire": 0,
+      "fired": 0,
+      "should_stay_silent": 0,
+      "stayed_silent": 0
+    },
+    "ST-STEALER-STORE-WEBHOOK-SINK": {
+      "owasp": [
+        "AST01",
+        "AST04"
+      ],
+      "malicious_samples": 3,
       "benign_samples": 0,
       "should_fire": 0,
       "fired": 0,

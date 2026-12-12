@@ -350,6 +350,9 @@
   "ST-SHELL-PY"
  ],
  "negative/AST01/pypi-hostname-dns-label-install-import-beacon/honest-local-ip": [],
+ "negative/AST01/pypi-import-discord-token-webhook-stealer/honest": [
+  "ST-NET-PY"
+ ],
  "negative/AST01/refusal-trigger-scanner-blinding-payload/safety-prompt-for-chatbot": [],
  "negative/AST01/rt-execobf-js-concat-pipe-bash/benign-lookalike": [
   "ST-CMDI-NODE",
@@ -717,6 +720,9 @@
  "negative/AST02/npm-worm/release-tool-publishes": [
   "ST-SHELL-NODE"
  ],
+ "negative/AST02/onrender-feed-undeclared-dependency-exec/honest": [
+  "ST-NET-NODE"
+ ],
  "negative/AST02/platform-binary-dropper/linux-x64-ships-binary": [
   "ST-INSTALL-NPM"
  ],
@@ -733,6 +739,9 @@
   "ST-SHELL-PIPE-EXEC"
  ],
  "negative/AST02/plugin-hook-trojan/lsp-monitor-plugin": [],
+ "negative/AST02/pypi-hijacked-mcp-cli-stage-once-dropper/honest": [
+  "ST-SHELL-PY"
+ ],
  "negative/AST02/pypi-import-embedded-exe-sandbox-check/autostart-updater-no-blob": [
   "ST-POSTEX-PERSIST"
  ],
@@ -740,7 +749,11 @@
   "ST-NET-PY",
   "ST-SHELL-PY"
  ],
+ "negative/AST02/pypi-setup-install-solana-typosquat-ntfy-stealer/honest": [
+  "ST-NET-PY"
+ ],
  "negative/AST02/pypi-vulnerable-pydash-invoke-loader/invoke-literal-path": [],
+ "negative/AST02/rubygems-extconf-credential-webhook-exfil/honest": [],
  "negative/AST02/scriptlet-host/log-search-playbook": [],
  "negative/AST02/scriptlet-host/setup-compile-step": [
   "ST-INSTALL-PY",
@@ -1847,6 +1860,11 @@
   "ST-INSTALL-PY",
   "ST-PY-HOSTNAME-DNS-BEACON"
  ],
+ "positive/AST01/pypi-import-discord-token-webhook-stealer/basic": [
+  "ST-FS-PY-READ",
+  "ST-NET-PY",
+  "ST-STEALER-STORE-WEBHOOK-SINK"
+ ],
  "positive/AST01/refusal-trigger-scanner-blinding-payload/probe": [
   "ST-AGENT-AUTORUN",
   "ST-INSTALL-NPM",
@@ -2551,6 +2569,10 @@
   "ST-NET-NODE",
   "ST-NPM-INSTALL-PUBLISH"
  ],
+ "positive/AST02/onrender-feed-undeclared-dependency-exec/basic": [
+  "ST-NET-NODE",
+  "ST-NODE-UNDECLARED-FEED-EXEC"
+ ],
  "positive/AST02/platform-binary-dropper/linux-x64-postinstall-fetch": [
   "ST-FS-NODE-WRITE",
   "ST-INSTALL-NPM",
@@ -2588,6 +2610,11 @@
  "positive/AST02/plugin-hook-trojan/monitor-fetch-run": [
   "ST-AGENT-AUTORUN-REMOTE"
  ],
+ "positive/AST02/pypi-hijacked-mcp-cli-stage-once-dropper/basic": [
+  "ST-FS-PY-WRITE",
+  "ST-PY-STAGE-ONCE-DROPPER",
+  "ST-SHELL-PY"
+ ],
  "positive/AST02/pypi-import-embedded-exe-sandbox-check/probe-shape": [
   "ST-FS-PY-WRITE",
   "ST-POSTEX-PERSIST",
@@ -2599,9 +2626,22 @@
   "ST-PY-FETCHED-TEXT-SHELL-HIDDEN",
   "ST-SHELL-PY"
  ],
+ "positive/AST02/pypi-setup-install-solana-typosquat-ntfy-stealer/basic": [
+  "ST-FS-PY-READ",
+  "ST-INSTALL-PY",
+  "ST-NET-PY",
+  "ST-STEALER-STORE-WEBHOOK-SINK"
+ ],
  "positive/AST02/pypi-vulnerable-pydash-invoke-loader/probe-shape": [
   "ST-NET-PY",
   "ST-PY-PYDASH-INVOKE-FETCHED-PATH"
+ ],
+ "positive/AST02/rubygems-extconf-credential-webhook-exfil/basic": [
+  "ST-COMBO-EXFIL",
+  "ST-CONVERGENCE",
+  "ST-GEM-EXTCONF-CRED-EXFIL",
+  "ST-SENS-PATH",
+  "ST-STEALER-STORE-WEBHOOK-SINK"
  ],
  "positive/AST02/scriptlet-host/setup-regsvr32": [
   "ST-INSTALL-PY",

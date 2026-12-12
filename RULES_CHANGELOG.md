@@ -4,6 +4,25 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
+## ruleset 133 (engine 1.36.0)
+
+Released 2026-12-12.
+
+- `ST-PY-STAGE-ONCE-DROPPER` (new, high, malicious indicator): a non-test Python file that checks
+  `PYTEST_CURRENT_TEST`, decodes base64 and starts a process. A file that only skips a step under
+  test, or only decodes base64 for a process call, is not reported.
+- `ST-NODE-UNDECLARED-FEED-EXEC` (new, high, malicious indicator): a JavaScript file that sends
+  the platform with the `bypass-tunnel-reminder` header and passes data in an array to a module
+  that `package.json` does not declare. The same code with the module declared is not reported.
+- `ST-GEM-EXTCONF-CRED-EXFIL` (new, high, malicious indicator): a gem `extconf.rb` that names
+  credential or wallet files and uses the network. A build script that only downloads a library
+  is not reported.
+- `ST-STEALER-STORE-WEBHOOK-SINK` (new, high, malicious indicator): one source file (Python,
+  JavaScript or Ruby) that reads a browser or wallet data store (Local Storage leveldb, Login
+  Data, browser_cookie3, Local Extension Settings, wallet.dat) and names a Discord webhook,
+  webhook.site, ntfy or similar endpoint. A file with only the webhook or only the store is not
+  reported.
+
 ## ruleset 132 (engine 1.35.0)
 
 Released 2026-12-12.
