@@ -79,6 +79,39 @@ def test_resume_on_missing_file_is_empty(tmp_path):
     assert sr.already_done(tmp_path / "nope.jsonl") == set()
 
 
+def test_a_scan_killed_at_its_timeout_leaves_no_temp_folder_behind(monkeypatch):
+    """The child is killed, so it cannot clean up: its temp folder is the parent's to remove.
+    A registry run left 1083 clones (73 GB) on disk before this."""
+    made: list[Path] = []
+
+    def killed(argv, *, env, timeout, **_):
+        folder = Path(env["TMP"])
+        assert env["TEMP"] == env["TMPDIR"] == str(folder) and folder.is_dir()
+        (folder / "skilltotal_clone").mkdir()
+        (folder / "skilltotal_clone" / "big.bin").write_bytes(b"x" * 10)
+        made.append(folder)
+        raise sr.subprocess.TimeoutExpired(argv, timeout)
+
+    monkeypatch.setattr(sr.subprocess, "run", killed)
+    row = sr._run_worker("npm:slow", "npm", timeout=1, clone_mb=10)
+    assert (row["status"], row["reason"]) == ("skipped", "timeout")
+    assert len(made) == 1 and not made[0].exists()
+
+
+def test_a_finished_scan_gets_its_own_temp_folder_and_it_is_removed_too(monkeypatch):
+    made: list[Path] = []
+
+    def finished(argv, *, env, **_):
+        made.append(Path(env["TMP"]))
+        return sr.subprocess.CompletedProcess(argv, 0, stdout='{"risk_level": "low"}', stderr="")
+
+    monkeypatch.setattr(sr.subprocess, "run", finished)
+    first = sr._run_worker("npm:a", "npm", timeout=5, clone_mb=10)
+    sr._run_worker("npm:b", "npm", timeout=5, clone_mb=10)
+    assert first["status"] == "ok" and first["risk_level"] == "low"
+    assert made[0] != made[1] and not any(folder.exists() for folder in made)
+
+
 def test_scan_one_records_aggregates_and_no_evidence(tmp_path):
     """The row must carry what the study aggregates -- and must NOT carry evidence.
 
