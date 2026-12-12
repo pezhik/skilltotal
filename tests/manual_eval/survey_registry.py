@@ -56,7 +56,9 @@ def load_registry(cache: Path | None, max_pages: int) -> list[dict]:
     """Registry items from a local cache when present, else fetched and cached."""
     if cache and cache.exists():
         return json.loads(cache.read_text(encoding="utf-8"))
-    items = dm.fetch_registry(max_pages=max_pages)
+    # The latest version of each server, and the whole list or an error: the registry lists every
+    # version sorted by name, so a bounded all-versions fetch stops part-way through the alphabet.
+    items = dm.fetch_registry(max_pages=max_pages, latest_only=True, complete=True)
     if cache:
         cache.write_text(json.dumps(items), encoding="utf-8")
     return items

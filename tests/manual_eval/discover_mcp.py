@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import re
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 
@@ -84,19 +85,44 @@ def hygiene_ok(cand: Candidate) -> bool:
     return ".." not in cand.source and bool(_SAFE_SOURCE.match(cand.source))
 
 
+class RegistryListTruncated(RuntimeError):
+    """The page bound was reached while the registry still had entries to list."""
+
+
 def fetch_registry(
-    base_url: str = REGISTRY_URL, *, max_pages: int = 20, timeout: float = 15.0
+    base_url: str = REGISTRY_URL,
+    *,
+    max_pages: int = 20,
+    timeout: float = 15.0,
+    latest_only: bool = False,
+    complete: bool = False,
 ) -> list[dict]:
-    """Page through the registry, returning raw list items. Stdlib urllib; bounded by max_pages."""
+    """Page through the registry, returning raw list items. Stdlib urllib; bounded by max_pages.
+
+    The registry lists every published version of a server, sorted by name. ``latest_only`` asks
+    for the latest version of each server, which is what a survey of the registry scans.
+    ``complete`` raises RegistryListTruncated when the page bound cuts the list short: a survey
+    built on a list that stops part-way through the alphabet would report on part of the registry
+    as if it were all of it.
+    """
     items: list[dict] = []
     cursor: str | None = None
     for _ in range(max_pages):
-        url = base_url + (f"?limit=100&cursor={cursor}" if cursor else "?limit=100")
+        query = {"limit": "100"}
+        if latest_only:
+            query["version"] = "latest"
+        if cursor:
+            query["cursor"] = cursor
+        url = base_url + "?" + urllib.parse.urlencode(query)
         req = urllib.request.Request(url, headers={"Accept": "application/json"})
         with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310 - constant https URL
             data = json.loads(resp.read().decode("utf-8"))
         items.extend(data.get("servers") or [])
         cursor = (data.get("metadata") or {}).get("nextCursor")
         if not cursor:
-            break
+            return items
+    if complete:
+        raise RegistryListTruncated(
+            f"the registry list did not end within {max_pages} pages ({len(items)} entries read)"
+        )
     return items

@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 from pathlib import Path
+
+import pytest
 
 _DM = Path(__file__).parent / "manual_eval" / "discover_mcp.py"
 _spec = importlib.util.spec_from_file_location("discover_mcp", _DM)
@@ -87,3 +90,59 @@ def test_hygiene_allowlist_accepts_clean_and_rejects_malformed():
     assert dm.hygiene_ok(dm.Candidate("https://github.com/owner/repo", "git", "mcp", "repo"))
     assert not dm.hygiene_ok(dm.Candidate("npm:bad name", "npm", "mcp", "bad"))  # whitespace
     assert not dm.hygiene_ok(dm.Candidate("file:///etc/passwd", "git", "mcp", "x"))
+
+
+# --- fetch_registry --------------------------------------------------------------------------
+
+
+class _Page:
+    def __init__(self, payload: dict):
+        self._body = json.dumps(payload).encode("utf-8")
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self) -> bytes:
+        return self._body
+
+
+def _serve(monkeypatch, pages: int) -> list[str]:
+    """A fake registry of ``pages`` one-entry pages; returns the URLs that were requested."""
+    urls: list[str] = []
+
+    def urlopen(req, timeout=None):
+        urls.append(req.full_url)
+        n = len(urls)
+        return _Page({
+            "servers": [{"server": {"name": f"s{n}"}}],
+            "metadata": {"nextCursor": f"s{n}:1.0.0"} if n < pages else {},
+        })
+
+    monkeypatch.setattr(dm.urllib.request, "urlopen", urlopen)
+    return urls
+
+
+def test_fetch_registry_reads_every_page_until_the_list_ends(monkeypatch):
+    urls = _serve(monkeypatch, pages=3)
+    items = dm.fetch_registry(max_pages=10, latest_only=True, complete=True)
+    assert [it["server"]["name"] for it in items] == ["s1", "s2", "s3"]
+    assert all("version=latest" in u and "limit=100" in u for u in urls)
+    assert "cursor=s1%3A1.0.0" in urls[1]  # the cursor is sent encoded
+
+
+def test_fetch_registry_lists_all_versions_unless_asked_for_the_latest(monkeypatch):
+    urls = _serve(monkeypatch, pages=1)
+    dm.fetch_registry(max_pages=5)
+    assert "version=" not in urls[0]
+
+
+def test_fetch_registry_cut_short_is_an_error_when_the_whole_list_is_required(monkeypatch):
+    """A survey must not report on the first part of the alphabet as if it were the registry."""
+    _serve(monkeypatch, pages=5)
+    with pytest.raises(dm.RegistryListTruncated):
+        dm.fetch_registry(max_pages=2, complete=True)
+    _serve(monkeypatch, pages=5)
+    assert len(dm.fetch_registry(max_pages=2)) == 2  # a bounded sample stays a sample
