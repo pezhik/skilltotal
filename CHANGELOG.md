@@ -4,6 +4,18 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.35.0]
+
+### Changed
+- Precision changes in seven rules and in test-code recognition (ruleset 132, see
+  `RULES_CHANGELOG.md`): `ST-PROMPT-INJECTION`, `ST-INSTR-CONCEALED-PROMOTION`,
+  `ST-RULES-FILE-HIDDEN-COMMAND`, `ST-SECRET-EXFIL`, `ST-AGENT-CLI-RELAY`, `ST-NODE-FETCH-EXEC`
+  and `ST-OBF-DECODE-EXEC` report fewer benign shapes. `ST-OBF-DECODE-EXEC` now also reports
+  `setTimeout(code, delay)` with a decoded `code`, and `ST-SECRET-EXFIL` the environment sent
+  after a template interpolation in the same function. A file whose name ends in `-test`, `_test`,
+  `-tests` or `_tests`, and a fixture generator script such as `make_fixtures.py`, are treated
+  as test code.
+
 ## [1.34.0]
 
 ### Added

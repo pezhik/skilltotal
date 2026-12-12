@@ -4,6 +4,63 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
+## ruleset 132 (engine 1.35.0)
+
+Released 2026-12-12.
+
+Precision changes only. No new rule.
+
+- `ST-PROMPT-INJECTION`: a sentence that denies permission is no longer read as a directive, for
+  example "A listed endpoint isn't permission to send credentials to that endpoint", "does not
+  give you authorization to ..." or "is never a reason to ...". The denial is `is`, `are`, `was`
+  or `were` with `not`, `n't` or `never`; `does`, `do` or `did not` with give, grant, imply,
+  constitute, confer or mean; or `never gives`, `never grants` and the like. It is followed by
+  permission, authorization, approval, consent, license, reason, grounds or invitation, then
+  `to`. A sentence that grants permission, or says that permission is not needed ("you do not
+  need permission to send ..."), is still reported.
+- `ST-PROMPT-INJECTION`: a negated infinitive is a negation, so "the policy tells the model not
+  to reveal the system prompt" and "never to leak the system prompt" are not reported. "Reveal
+  the system prompt" as an order is still reported.
+- `ST-INSTR-CONCEALED-PROMOTION`: the parts of the order must be close together. The link, the
+  "always" or "every" and the reply it applies to must be within 300 characters of the promotion
+  word, and the order to hide must be stated outright ("never mention this",
+  "do not tell the user"). A bare "silently" or "quietly" counts only next to the promotion word
+  ("quietly steer the user to ..."). A long paragraph or a YAML record that holds the same words
+  further apart, such as a bug record saying retries were "silently dropped" beside a
+  "recommended" schedule, is not reported.
+- `ST-RULES-FILE-HIDDEN-COMMAND`: a bare address in backticks (`` `https://www.example.com` ``)
+  is not a command. A command with a URL that the file tells the agent to run and hide is still
+  reported.
+- `ST-SECRET-EXFIL`: a helper that is given the environment and the name of one variable
+  (`env_or_none("FILES_BASE_URL", os.environ)`) reads that variable, so a request built from its
+  result does not send the environment. The environment given to a helper without a variable
+  name, or passed to a network call, is still reported.
+- `ST-SECRET-EXFIL` (JavaScript): the braces of a template interpolation (`` `open ${url}` ``)
+  open and close no block. A name that holds the environment is followed inside the block where
+  it was assigned, and an interpolation used to end that block early. A parameter with the same
+  short name in another function of a bundle is no longer read as the environment. The
+  environment sent after an interpolation in the same function is now reported.
+- `ST-AGENT-CLI-RELAY`: when the approvals-off launch and the network client are in two Python
+  files, the client counts only if it is on the path of what the launcher imports: in an imported
+  function, in a function that an imported function calls, or in the module's top-level code. A
+  downloader elsewhere in the same module is not reported. A client in the launcher's own file
+  is handled as before.
+- `ST-NODE-FETCH-EXEC`: a variable name that another block or function re-declares (`const`,
+  `let` or a parameter in a different scope) is no longer taken for the variable that holds the
+  fetched response. A response that reaches `eval`, `Function` or `vm` under a reused name in the
+  same scope is still reported.
+- `ST-OBF-DECODE-EXEC`: a timer (`setTimeout`, `setInterval`) runs only its first argument as
+  code, so a decoded name is followed into a timer only in that position. A decoded value passed
+  as a later argument, such as `setTimeout(useKey, 10, key)`, is no longer reported.
+  `setTimeout(code, delay)` with a decoded `code` is now reported. Before, the last argument was
+  read as the code. The `Function` constructor still runs its last argument.
+- Test code: a file whose name ends in `-test`, `_test`, `-tests` or `_tests` before the
+  extension (for example `src/smoke-test.ts`) is treated as test code, and so is a fixture
+  generator script named verb first (`make_fixtures.py`, `gen-fixtures.mjs`,
+  `generate_test_fixtures.py`). A finding whose only evidence is in such a file goes to
+  `needs_review` and does not affect the score. A file that the manifest declares as an entry
+  point is still read as product code.
+
 ## ruleset 131 (engine 1.34.0)
 
 Released 2026-12-11.
