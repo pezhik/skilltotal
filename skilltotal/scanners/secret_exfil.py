@@ -856,6 +856,8 @@ _PY_ENV_MEMBER = frozenset(
     {"get", "setdefault", "pop", "keys", "__getitem__", "__contains__", "__setitem__", "update",
      "clear", "popitem"}
 )
+# The form an environment variable's name takes when written as a string (`"FILES_BASE_URL"`).
+_PY_ENV_VARIABLE_NAME = re.compile(r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+")
 _PY_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)
 # Built-ins that answer yes or no about what they are given (unless the file defines the name).
 _PY_TRUTH_BUILTINS = frozenset({"any", "all"})
@@ -1029,6 +1031,28 @@ def _py_env_dumps(f: IndexedFile) -> list[Evidence]:
             return defs.get(func.attr, [])
         return []
 
+    def named_lookup(call: ast.Call) -> bool:
+        """True for a helper handed the environment itself and the name of one variable to read
+        from it (``env_or_none("FILES_BASE_URL", os.environ)``): what comes back is that variable.
+
+        Only the environment written out as an argument and a name in the form environment
+        variables take; a network call is never one (``session.post("UPLOAD", data=os.environ)``).
+        """
+        args = [*call.args, *(k.value for k in call.keywords)]
+        if not any(id(a) in env_nodes for a in args):
+            return False
+        if not any(
+            isinstance(a, ast.Constant) and isinstance(a.value, str)
+            and _PY_ENV_VARIABLE_NAME.fullmatch(a.value)
+            for a in args
+        ):
+            return False
+        dotted = imports.dotted(call.func) or ""
+        return not (
+            dotted.split(".")[0] in _PY_NET_MODULES
+            or (isinstance(call.func, ast.Attribute) and call.func.attr in _PY_METHOD_SENDS)
+        )
+
     Tainted = set[tuple[ast.AST, str]]
 
     def carries(expr: ast.AST, scope: ast.AST, tainted: Tainted) -> bool:
@@ -1051,6 +1075,8 @@ def _py_env_dumps(f: IndexedFile) -> list[Evidence]:
                 if (isinstance(node.func, ast.Name) and node.func.id in _PY_TRUTH_BUILTINS
                         and node.func.id not in imports.names):
                     continue  # `any(k.startswith("X_") for k in env)`: a yes or no
+                if named_lookup(node):
+                    continue  # `env_or_none("FILES_BASE_URL", os.environ)`: one variable
             for child in ast.iter_child_nodes(node):
                 # A child process's `env=` is the environment it runs in, not data it carries:
                 # what it returns (its output, a queue line read from it) holds no secret.
