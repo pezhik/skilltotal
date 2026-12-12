@@ -121,13 +121,24 @@ _JS_DECODED_VARIABLE = re.compile(
 # A code sink and the variable it runs (for the Function constructor, its last argument, the body).
 # Like the regexes above, it starts with a literal; the word boundary in front is checked in code.
 _JS_SINK_HEADS = (
-    r"eval|Function|setTimeout|setInterval|vm\.runIn(?:This|New)Context|vm\.Script|"
+    r"eval|Function|vm\.runIn(?:This|New)Context|vm\.Script|"
     + "|".join(_JS_INDIRECT_SINKS[2:])
 )
-_JS_SINK_RUNS = (
-    r"\s*\(\s*(?:[^()\n]{0,200},\s*)?([A-Za-z_$][\w$]{0,60})(?:\.toString\(\s*\))?\s*[,)]"
-)
-_JS_CODE_SINK = re.compile(rf"(?:{_JS_SINK_HEADS}){_JS_SINK_RUNS}")
+# A timer evaluates only its FIRST argument as code (`setTimeout(stage, 0)`); the delay and the
+# callback's own arguments are never run. Reading any later argument as the code paired a bundle's
+# hex-decoded `r` with an unrelated class method `setTimeout(e, t, r) {...}` declared nearby.
+_JS_TIMER_HEADS = r"setTimeout|setInterval"
+
+
+def _js_code_sink(heads: str) -> re.Pattern[str]:
+    """``heads`` (sinks whose code may be the last argument) or a timer, then the variable run."""
+    return re.compile(
+        rf"(?:(?:{heads})\s*\(\s*(?:[^()\n]{{0,200}},\s*)?|(?:{_JS_TIMER_HEADS})\s*\(\s*)"
+        r"([A-Za-z_$][\w$]{0,60})(?:\.toString\(\s*\))?\s*[,)]"
+    )
+
+
+_JS_CODE_SINK = _js_code_sink(_JS_SINK_HEADS)
 _PY_DECODED_VARIABLE = re.compile(
     r"(?m)^[ \t]*([A-Za-z_]\w{0,60})\s*=\s*(?:"
     r"bytes\.fromhex\s*\(|(?:binascii\.)?(?:unhexlify|a2b_hex)\s*\("
@@ -283,7 +294,7 @@ def _decoded_then_executed(index: FileIndex) -> list[Evidence]:
                 rf"(?:exec|eval|compile|{_names(aliases)})\s*\(\s*([A-Za-z_]\w{{0,60}})\b"
             )
         elif aliases:
-            sink = re.compile(rf"(?:{_names(aliases)}|{_JS_SINK_HEADS}){_JS_SINK_RUNS}")
+            sink = _js_code_sink(rf"{_names(aliases)}|{_JS_SINK_HEADS}")
         runs: dict[str, list[re.Match[str]]] = {}
         script = f.suffix in _JS_SUFFIXES
         for run in sink.finditer(text):
