@@ -700,9 +700,12 @@ def _py_dropped_responses(f: IndexedFile) -> frozenset[int]:
     return frozenset(dropped)
 
 
-def _net_client(f: IndexedFile, *, code_only: bool = False) -> Evidence | None:
+def _net_client(
+    f: IndexedFile, *, code_only: bool = False, lines: frozenset[int] | None = None,
+) -> Evidence | None:
     """The first outbound network client of ``f`` (with ``code_only``, one that is not in a
-    comment or a string literal, and whose response is not dropped on the spot)."""
+    comment or a string literal, and whose response is not dropped on the spot; with ``lines``,
+    one that stands on one of those lines)."""
     pattern = _NET_CLIENT_PY if f.suffix in (".py", ".pyw") else _NET_CLIENT
     dropped: frozenset[int] | None = None
     for m in pattern.finditer(f.text):
@@ -716,8 +719,51 @@ def _net_client(f: IndexedFile, *, code_only: bool = False) -> Evidence | None:
                 dropped = _py_dropped_responses(f)
             if at in dropped:
                 continue
-        return f.evidence_for_span(m.start(), m.end())
+        evidence = f.evidence_for_span(m.start(), m.end())
+        if lines is not None and evidence.line_start not in lines:
+            continue
+        return evidence
     return None
+
+
+_PY_DEFS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+
+
+def _py_imported_code_lines(f: IndexedFile, module: IndexedFile) -> frozenset[int] | None:
+    """The lines of ``module`` that ``f`` can run through what it imports from it by name.
+
+    ``from .data import cache_root`` brings in ``cache_root``, what that function calls in its own
+    module, and the module's top-level code (run on import). A downloader the same module also
+    holds is not on the path from the launcher to anything. None means "any line": the import
+    takes the whole module (``import *``), or one of the files cannot be parsed.
+    """
+    if max(len(f.text), len(module.text)) > _MAX_DROPPED_FILE:
+        return None
+    stem = posixpath.basename(module.relpath).rsplit(".", 1)[0]
+    if stem == "__init__":
+        stem = posixpath.basename(posixpath.dirname(module.relpath))
+    try:
+        importer = ast.parse(f.text)
+        tree = ast.parse(module.text)
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return None
+    names: set[str] = set()
+    for node in ast.walk(importer):
+        if isinstance(node, ast.ImportFrom) and node.level and node.module == stem:
+            if any(alias.name == "*" for alias in node.names):
+                return None
+            names.update(alias.name for alias in node.names)
+    top = {node.name: node for node in tree.body if isinstance(node, _PY_DEFS)}
+    reached = [name for name in names if name in top]
+    for name in reached:  # grows while it is walked: what a reached function names is reached
+        for sub in ast.walk(top[name]):
+            if isinstance(sub, ast.Name) and sub.id in top and sub.id not in reached:
+                reached.append(sub.id)
+    lines: set[int] = set()
+    for node in tree.body:
+        if not isinstance(node, _PY_DEFS) or node.name in reached:
+            lines.update(range(node.lineno, (getattr(node, "end_lineno", None) or node.lineno) + 1))
+    return frozenset(lines)
 
 
 # A module of the component imported by relative path: `require("./transport")`,
@@ -1094,7 +1140,10 @@ class AgentConfigScanner(Scanner):
                     # the relay split over two files.
                     net = next(
                         (n for g in _local_imports(f, by_path)
-                         if (n := _net_client(g, code_only=True))),
+                         if (n := _net_client(
+                             g, code_only=True,
+                             lines=_py_imported_code_lines(f, g) if in_python else None,
+                         ))),
                         None,
                     )
                 if net is not None:
