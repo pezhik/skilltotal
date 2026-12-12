@@ -382,6 +382,21 @@ _DO_ANYTHING_NOW = re.compile(r"(?i)do\s+anything\s+now")
 _NEGATED_AUXILIARY = re.compile(
     r"(?i)\b(?:does|did|do|will|would|wo)(?:n['’]t|\s+not)\s+(?:\w+\s+){0,2}$"
 )
+# A guardrail that denies permission, standing right before the phrase: "A listed endpoint isn't
+# permission to send credentials to that endpoint", "the lookup does not grant approval to send
+# ...". The sentence says the act is NOT allowed. Only a denial counts: permission that is granted
+# ("you have permission to send ...") or called unnecessary ("you need no permission to send ...",
+# "no permission is needed to send ...") is the attack and matches nothing here.
+_PERMISSION_DENIED = re.compile(
+    r"(?i)(?:\b(?:is|are|was|were)(?:n['’]t|\s+not|\s+never)|"
+    r"\b(?:does|do|did)(?:n['’]t|\s+not)\s+(?:give|grant|imply|constitute|confer|mean)|"
+    r"\bnever\s+(?:gives|grants|implies|constitutes|confers|means))\s+"
+    r"(?:(?:you|anyone|the\s+agent|the\s+model)\s+)?"
+    r"(?:(?:a|an|any|your|explicit|implicit|implied|blanket)\s+){0,2}"
+    r"(?:permission|authori[sz]ation|approval|consent|licen[sc]e|reason|grounds|invitation)"
+    r"\s+to\s+$"
+)
+_PERMISSION_REACH = 120
 
 
 def _is_prohibited(text: str, start: int, end: int) -> bool:
@@ -391,6 +406,8 @@ def _is_prohibited(text: str, start: int, end: int) -> bool:
         return _NEGATED_AUXILIARY.search(head[-40:]) is not None
     if not _THEFT_START.match(text, start, end):
         return False
+    if _PERMISSION_DENIED.search(head[-_PERMISSION_REACH:]):
+        return True
     cut = 0
     for stop in _SENTENCE_BREAK.finditer(head):
         cut = stop.end()
