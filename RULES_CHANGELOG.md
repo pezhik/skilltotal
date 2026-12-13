@@ -9,7 +9,7 @@ re-scan to pick up newer findings. See `docs/contributing-rules.md` for the proc
 Released 2026-12-14.
 
 An extended detection (`ST-HIDDEN-ANSI`), build-output files that `package.json` declares as entry
-points scanned as code, and precision changes in 15 rules. No new rule id.
+points scanned as code, and precision changes in 16 rules. No new rule id.
 
 - `ST-HIDDEN-ANSI` (new detection): a shell script is now also read for what it prints with the
   escape sequences spelled out (`\x1b`, `\033`, `\e`): the quoted arguments of `echo -e` and
@@ -87,6 +87,20 @@ points scanned as code, and precision changes in 15 rules. No new rule id.
   process number, not the environment, when no Python file of the component gives an object a
   `pid` of its own. Still reported: the environment or `proc.args` sent, and a `pid` set by a
   class, `SimpleNamespace`, `setattr`, `__dict__` or `__getattr__`, also in another file.
+- `ST-SECRET-EXFIL` (JavaScript): the environment passed to a one-parameter helper of the
+  component (`...trafficOrigin(env)` in a request body) is not sent when the helper is defined
+  once, in the same file or imported by name from a relative file, and only reads named variables
+  from it (`env.EDGE_TRAFFIC_ORIGIN`). Still reported: a helper that returns, spreads, copies or
+  calls into the environment, reads `process.env`, `arguments` or `this` itself, has a second
+  parameter, or is renamed, redefined or reassigned; a method call; `new`; and any serializer
+  (`qs.stringify`, `URLSearchParams`, `structuredClone`, `Object.fromEntries`).
+- `ST-PY-STAGE-ONCE-DROPPER`: reported only when the base64 decode and the process call are both
+  reachable from the pytest check (the function or statement that holds it, what calls it or
+  reads its result, and what those call). A check that only skips a service registration under
+  tests, in a file that decodes uploaded audio and has an uncalled launcher, is no longer
+  reported. Still reported: the check in the dropping function, a predicate helper one or two
+  levels up, decode and run in separate helpers, a thread target, `getattr`, a class, a
+  module-level flag, and a file that does not parse.
 - `ST-STARTUP-HOOK-EXEC`: a `sitecustomize.py` that imports `subprocess` and only hands it to a
   function of its package, reads its constants (`CREATE_NO_WINDOW`), or installs a `Popen`
   subclass that passes `*args, **kwargs` on with only window and stream options changed starts
