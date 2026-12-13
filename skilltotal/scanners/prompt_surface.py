@@ -855,6 +855,10 @@ def _is_identifier_badge(text: str, start: int, end: int) -> bool:
     query = _BADGE_QUERY.search(text, start, min(len(text), end + 200))
     if query is None or query.start() > end:
         return False
+    # The address before the query holds no placeholder: `.../<conversation>/s.svg?repo=<repo>`
+    # carries data out in its path, whatever the query names.
+    if any(ch in text[start + 1 : query.start()] for ch in "<{$%"):
+        return False
     name = (query.group("a") or query.group("b") or query.group("c")).lower()
     if name not in _PUBLIC_IDENTIFIERS or query.group("key").lower() != name:
         return False
