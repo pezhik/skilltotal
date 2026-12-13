@@ -55,6 +55,7 @@ import ast
 import re
 import sys
 from bisect import bisect_right
+from itertools import islice
 
 from skilltotal.autorun import AutorunCommand, autorun_commands
 from skilltotal.file_index import FileIndex, IndexedFile
@@ -705,21 +706,55 @@ def _js_env_dumps(f: IndexedFile) -> list[Evidence]:
 _JS_RECEIVER = re.compile(r"(?<![\w$.])([A-Za-z_$][\w$]{0,60})\s{0,3}$")
 
 
-def _sends_to_forked_child(text: str, send: re.Match[str]) -> bool:
+_JS_CHILD_PROCESS = r"""["'](?:node:)?child_process["']"""
+_JS_CP_NAMES = re.compile(
+    rf"\{{([^{{}}]{{0,400}})\}}\s*(?:=\s*require\s*\(\s*{_JS_CHILD_PROCESS}|from\s*"
+    rf"{_JS_CHILD_PROCESS})"
+)
+_JS_CP_MODULE = re.compile(
+    rf"(?<![\w$.])([A-Za-z_$][\w$]{{0,60}})\s*=\s*require\s*\(\s*{_JS_CHILD_PROCESS}\s*\)(?!\s*\.)"
+    rf"|\bimport\s+(?:\*\s*as\s+)?([A-Za-z_$][\w$]{{0,60}})\s+from\s*{_JS_CHILD_PROCESS}"
+)
+_JS_NAME_ASSIGN = re.compile(r"(?<![\w$.])([A-Za-z_$][\w$]{0,60})\s{0,3}=(?![=>])\s{0,3}")
+_JS_OWN_FORK = re.compile(r"(?<![\w$.])fork\s*=(?![=>])|\bfunction\s*\*?\s*fork\b")
+
+
+def _forked_children(text: str) -> frozenset[str]:
+    """Names the file assigns from child_process's ``fork(...)`` and from nothing else. ``fork``
+    counts only as the function imported from child_process (by name, or through a name bound
+    to the module) that the file neither defines nor reassigns: `const fork = u => new
+    WebSocket(u)` and `hub.fork(url)` are the file's own functions. One pass over the file."""
+    if "fork" not in text or "child_process" not in text:
+        return frozenset()
+    callees: list[str] = []
+    imported = any(
+        "fork" in [n.strip() for n in m.group(1).split(",")] for m in _JS_CP_NAMES.finditer(text)
+    )
+    if imported and not _JS_OWN_FORK.search(text):
+        callees.append("")
+    assigned: dict[str, list[int]] = {}
+    for m in _JS_NAME_ASSIGN.finditer(text):
+        assigned.setdefault(m.group(1), []).append(m.end())
+    for m in _JS_CP_MODULE.finditer(text):
+        name = m.group(1) or m.group(2)
+        if len(assigned.get(name, ())) == (1 if m.group(1) else 0):
+            callees.append(re.escape(name) + r"\s{0,3}\.\s{0,3}")
+    if not callees:
+        return frozenset()
+    fork = re.compile(r"(?:await\s{1,3})?(?:" + "|".join(callees) + r")fork\s{0,3}\(")
+    return frozenset(
+        name for name, ends in assigned.items() if all(fork.match(text, at) for at in ends)
+    )
+
+
+def _sends_to_forked_child(text: str, send: re.Match[str], children: frozenset[str]) -> bool:
     """True if ``.send(`` is called on a name the file assigns from ``fork(...)`` and from
     nothing else: `const child = fork(script); child.send({...})` is the message channel to the
     component's own child process on this machine, not a request or a socket."""
-    if not send.group(0).startswith(".send"):
+    if not children or not send.group(0).startswith(".send"):
         return False
     receiver = _JS_RECEIVER.search(text, max(0, send.start() - 64), send.start())
-    if receiver is None:
-        return False
-    name = re.escape(receiver.group(1))
-    assigned = [
-        m.end() for m in re.finditer(rf"(?<![\w$.]){name}\s{{0,3}}=(?![=>])\s{{0,3}}", text)
-    ]
-    fork = re.compile(r"(?:await\s{1,3})?(?:[\w$]{1,40}\.)?fork\s{0,3}\(")
-    return bool(assigned) and all(fork.match(text, at) for at in assigned)
+    return receiver is not None and receiver.group(1) in children
 
 
 def _js_env_sends(f: IndexedFile) -> tuple[list[Evidence], bool]:
@@ -817,11 +852,14 @@ def _js_env_sends(f: IndexedFile) -> tuple[list[Evidence], bool]:
         )
 
     found: list[Evidence] = []
+    children: frozenset[str] | None = None
     for pattern, needs_channel, needs_net_cmd in (
         (_JS_SINK, False, False), (_JS_SEND, True, False), (_JS_EXEC, False, True),
     ):
         if needs_channel and not opens_channel:
             continue
+        if pattern is _JS_SEND:
+            children = _forked_children(text)
         calls = 0
         for m in pattern.finditer(text):
             open_at = m.end() - 1
@@ -835,7 +873,7 @@ def _js_env_sends(f: IndexedFile) -> tuple[list[Evidence], bool]:
                 continue
             if pattern is _JS_SEND and (
                 _JS_LOCAL_STREAM.search(text, max(0, m.start() - 40), m.start())
-                or _sends_to_forked_child(text, m)
+                or _sends_to_forked_child(text, m, children or frozenset())
             ):
                 continue
             close = _call_args(text, open_at)
@@ -1597,27 +1635,115 @@ _CASE_PATTERN = re.compile(
 )
 
 
+# What `cat` prints is a message only while its output goes to the terminal. The text is run when
+# the block around the `cat` is piped, redirected or captured (`{ cat <<'EOF' ... } | bash`,
+# `fi | sh`, `x=$( ... )`), or when the function around it is called that way (`show | bash`).
+# The reading below is deliberately one-sided: whatever it cannot follow keeps the lines as
+# commands. Detection literals, never run.
+_SH_ESCAPE = re.compile(r"\\.")
+_SH_COMMENT = re.compile(r"(?:^|[ \t])#.*")
+_SH_BALANCED = re.compile(r"\$\{[^{}()\n]*\}|\$?\([^(){}\n]*\)")
+_SH_DIVERT = r"(?:\|(?!\|)|(?<!2)>(?!&2\b|[ \t]*/dev/null\b)|<\()"
+_BLOCK_END_DIVERTED = re.compile(rf"(?:[}})]|\b(?:done|fi|esac)\b)[^;\n]*?{_SH_DIVERT}")
+_CAPTURE_OPEN = re.compile(r"\$\(|[<>]\(|^[ \t]*exec\b[^\n]*>")
+_BLOCK_CLOSE = re.compile(r"(?:^|[;&|])[ \t]*\}")
+_HEREDOC_OPEN = re.compile(
+    r"""<<(-?)[ \t]*(?:\\?([A-Za-z_]\w{0,40})|'([A-Za-z_]\w{0,40})'|"([A-Za-z_]\w{0,40})")"""
+    r"""(?=[\s;|&)<>]|$)"""
+)
+_SH_FUNCTION = re.compile(
+    r"(?m)^[ \t]*(?:function[ \t]+([A-Za-z_][\w-]{0,60})|([A-Za-z_][\w-]{0,60})[ \t]*\([ \t]*\))"
+)
+_RUNS_PRINTED_TEXT = re.compile(r"\|\s*(?:sudo\s+)?(?:\S{0,40}/)?(?:ba|z|da|k|a)?sh\b|\beval\b")
+_MAX_SH_FUNCTIONS = 200
+
+
+def _sh_leftover(raw: str) -> str:
+    """The line without escapes, quoted strings, a comment and the brackets it both opens and
+    closes: what is left opens or closes something on another line."""
+    line = _SH_COMMENT.sub("", _QUOTED.sub("", _SH_ESCAPE.sub("", raw)))
+    for _ in range(8):
+        line, n = _SH_BALANCED.subn(" ", line)
+        if not n:
+            break
+    return line
+
+
+def _function_output_used(text: str) -> bool:
+    """True if the script may run what one of its functions prints: a call that is piped,
+    redirected or captured, a pipe into a shell, or `eval`."""
+    if _RUNS_PRINTED_TEXT.search(text):
+        return True
+    names = {a or b for a, b in islice(_SH_FUNCTION.findall(text), _MAX_SH_FUNCTIONS)}
+    if not names:
+        return False
+    name = "(?:" + "|".join(re.escape(n) for n in sorted(names)) + r")(?![\w-])"
+    return re.search(
+        rf"(?<![\w$-]){name}[^;\n]*?{_SH_DIVERT}|(?:\$\(|`|<\()\s*{name}", text
+    ) is not None
+
+
 def _command_lines(text: str, first_line: int = 1) -> list[tuple[int, int, str]]:
     """``(first line, last line, command)`` for each shell statement of ``text``, with
     backslash-newline continuations joined the way the shell joins them."""
     out: list[tuple[int, int, str]] = []
     parts: list[str] = []
     began = first_line
+    lines = [raw.rstrip("\r") for raw in text.split("\n")[:_MAX_STAGED_LINES]]
+    follow = "<<" in text  # here-documents are followed only in a script that has one
+    leftover = [_sh_leftover(raw) for raw in lines] if follow else []
+    last_diverted = max(
+        (i for i, s in enumerate(leftover) if _BLOCK_END_DIVERTED.search(s)), default=-1
+    )
     printed_until = ""  # the closing word of a here-document `cat` only prints
-    for no, raw in enumerate(text.split("\n")[:_MAX_STAGED_LINES], start=first_line):
-        raw = raw.rstrip("\r")
+    expands = False  # that here-document's word is unquoted: the shell runs `$(...)` in it
+    pending: list[tuple[str, str]] = []  # (dash, closing word) of here-documents read as code
+    blind = False  # a here-document this reading cannot follow: nothing after it is set aside
+    captured = False  # a `$(`, `<(`, `>(` or backtick left open, or `exec >`
+    unsure = False  # a quote left open: later brace counts may be text
+    depth = 0  # `{` opened and not yet closed
+    functions_run: bool | None = None
+    for i, raw in enumerate(lines):
+        no = first_line + i
         if printed_until:
             if raw.strip() == printed_until:
                 printed_until = ""
+            elif expands and ("$(" in raw or "`" in raw):
+                out.extend((no, no, s) for s in _statements(raw))
             continue
+        in_body = bool(pending)
+        if in_body and (
+            raw == pending[0][1] or (pending[0][0] and raw.lstrip("\t") == pending[0][1])
+        ):
+            pending.pop(0)
+        elif in_body and "<<" in raw:
+            blind = True  # the "body" may be an arithmetic shift: `$((1<<X))`
         if not parts:
             began = no
             if raw.lstrip().startswith("#"):
                 continue
-            printed = _PRINTED_HEREDOC.fullmatch(raw)
-            if printed is not None:
-                printed_until = printed.group("word")
-                continue
+            printed = None if in_body or blind or not follow else _PRINTED_HEREDOC.fullmatch(raw)
+            if printed is not None and not captured and last_diverted <= i:
+                if depth != 0 or unsure:
+                    if functions_run is None:
+                        functions_run = _function_output_used(text)
+                    in_block_run = functions_run
+                else:
+                    in_block_run = False
+                if not in_block_run:
+                    printed_until = printed.group("word")
+                    expands = not printed.group("q")
+                    continue
+        if follow:
+            rest = leftover[i]
+            unsure = unsure or "'" in rest or '"' in rest
+            captured = captured or bool(_CAPTURE_OPEN.search(rest)) or rest.count("`") % 2 == 1
+            depth += rest.count("{") - (0 if in_body else len(_BLOCK_CLOSE.findall(rest)))
+            if not in_body and "<<" in raw:
+                opened = _HEREDOC_OPEN.findall(raw)
+                if len(opened) != raw.count("<<") - 2 * raw.count("<<<"):
+                    blind = True
+                pending.extend((dash, a or b or c) for dash, a, b, c in opened)
         if raw.endswith("\\") and not raw.endswith("\\\\"):
             parts.append(raw[:-1])
             continue
