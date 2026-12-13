@@ -360,6 +360,68 @@ def _is_json_vector_line(f: IndexedFile, line: str) -> bool:
             and _JSON_TOOL_MANIFEST.search(f.text) is None)
 
 
+# The same record written over several lines: a detector's rule that keeps its samples in lists
+# named for the outcome, under a key that calls them fixtures:
+#     "fixtures": {
+#       "positive": ["a hidden mark <tags> in the answer"],
+#       "negative": ["plain text"]
+#     }
+# Read from the indentation of pretty-printed JSON: the line's parent is the outcome list and
+# that list's parent is the fixtures object. Anything else in the file is judged as before.
+_JSON_OUTCOME_LIST = re.compile(
+    r'[ \t]*"(?:positive|negative|multi|should[_-]?(?:match|flag|pass))"[ \t]*:[ \t]*[\[{][ \t]*$'
+)
+_JSON_FIXTURES_OBJECT = re.compile(
+    r'[ \t]*"(?:fixtures?|test[_-]?vectors?|test[_-]?cases?)"[ \t]*:[ \t]*\{[ \t]*$'
+)
+_JSON_PARENT_REACH = 200
+
+
+def _indent(line: str) -> int:
+    return len(line) - len(line.lstrip(" \t"))
+
+
+def _is_json_fixture_entry(f: IndexedFile, lines: list[str], lineno: int) -> bool:
+    """True if line ``lineno`` (1-based) is a sample inside a detector's fixture lists."""
+    if not (f.relpath.lower().endswith(".json") and not is_instruction_path(f.relpath)
+            and _JSON_TOOL_MANIFEST.search(f.text) is None):
+        return False
+    wanted = (_JSON_OUTCOME_LIST, _JSON_FIXTURES_OBJECT)
+    stage = 0
+    depth = _indent(lines[lineno - 1])
+    for k in range(lineno - 2, max(-1, lineno - 2 - _JSON_PARENT_REACH), -1):
+        line = lines[k]
+        if not line.strip() or _indent(line) >= depth:
+            continue
+        if wanted[stage].match(line) is None:
+            return False
+        stage += 1
+        if stage == len(wanted):
+            return True
+        depth = _indent(line)
+    return False
+
+
+# A regular expression that names the tag block: `[<U+E0000>-<U+E007F>]{3,}` in a detector's rule
+# data. Inside one character class the tag characters are the ends of ranges, with at most two
+# more as single entries; text hidden in tag characters is a run of them, in brackets or not.
+_TAG_RANGE = re.compile("[\U000E0000-\U000E007F]-[\U000E0000-\U000E007F]")
+_TAG_CHAR = re.compile("[\U000E0000-\U000E007F]")
+_REGEX_CLASS = re.compile(r"\[[^\]\n]{1,80}\]")
+_CLASS_SINGLE_TAGS = 2
+
+
+def _without_class_entries(line: str) -> str:
+    """``line`` without the tag characters that are entries of a regex character class."""
+    def entries(m: re.Match[str]) -> str:
+        rest = _TAG_RANGE.sub("", m.group())
+        if len(_TAG_CHAR.findall(rest)) > _CLASS_SINGLE_TAGS:
+            return m.group()
+        return _TAG_CHAR.sub("", rest)
+
+    return _REGEX_CLASS.sub(entries, line)
+
+
 def _is_tag(cp: int) -> bool:
     return 0xE0000 <= cp <= 0xE007F
 
@@ -417,6 +479,8 @@ def _hidden_runs(line: str) -> list[str] | None:
     found = False
     for m in _VS_RUN.finditer(line):
         run = m.group()
+        if len(run) >= _VS_PAYLOAD_RUN and len(set(run)) == 1 and ord(run[0]) <= 0xFE0F:
+            continue  # one basic selector repeated: no bytes of a text, like padding in a stream
         supplementary = any(ord(c) >= 0xE0100 for c in run)
         base = line[m.start() - 1] if m.start() else ""
         if len(run) < _VS_PAYLOAD_RUN and not (supplementary and not _is_cjk_ideograph(base)):
@@ -466,6 +530,17 @@ def _hangul_identifier_evidence(f: IndexedFile) -> list[Evidence]:
         snippet = _render(f.line_text(ev.line_start).strip())[:200]
         found.append(replace(ev, snippet=snippet + "  [Hangul filler used as an identifier]"))
     return found
+
+
+def _backslash_is_escaped(text: str, at: int) -> bool:
+    """True if ``text[at]`` is a backslash that an odd run of backslashes before it escapes: in a
+    JSON or source string ``\\\\x1b`` is a backslash followed by the letters ``x1b``, not ESC."""
+    if text[at] != "\\":
+        return False
+    k = at
+    while k > 0 and text[k - 1] == "\\":
+        k -= 1
+    return (at - k) % 2 == 1
 
 
 def _ansi_hides(params: str, final: str) -> bool:
@@ -698,7 +773,8 @@ class InvisibleUnicodeScanner(Scanner):
                                or is_instruction_file(f))
             rtl_file: bool | None = None
             markers = _line_comment_markers(f.relpath) if reorder_checked else ()
-            for lineno, raw_line in enumerate(f.text.splitlines(), start=1):
+            lines = f.text.splitlines()
+            for lineno, raw_line in enumerate(lines, start=1):
                 if lineno in stream_lines or not _HUNTED.search(raw_line):
                     continue  # nothing this scanner acts on (most lines of a CJK document)
                 if reorder_checked and rtl_file is None and _RTL_CONTROL.search(raw_line):
@@ -719,6 +795,8 @@ class InvisibleUnicodeScanner(Scanner):
                 line = (_EMOJI_TAG_SEQ.sub("", raw_line)
                         if "\U0001F3F4" in raw_line else raw_line)
                 tags = [c for c in line if _is_tag(ord(c))]
+                if tags and "[" in line:
+                    tags = [c for c in _without_class_entries(line) if _is_tag(ord(c))]
                 runs = _hidden_runs(line)
                 splices = _splice_count(line)
                 if splices >= _SPLICES_PER_LINE and not tags and runs is None:
@@ -732,7 +810,10 @@ class InvisibleUnicodeScanner(Scanner):
                     continue
                 if (tags or runs is not None) and vector_file is None:
                     vector_file = _is_detector_vector_file(f)
-                if (tags or runs is not None) and (vector_file or _is_json_vector_line(f, line)):
+                if (tags or runs is not None) and (
+                    vector_file or _is_json_vector_line(f, line)
+                    or _is_json_fixture_entry(f, lines, lineno)
+                ):
                     if f.relpath not in vector_seen:
                         vector_seen.add(f.relpath)
                         vector_places.append((f.relpath, lineno))
@@ -828,6 +909,8 @@ class InvisibleUnicodeScanner(Scanner):
             context = _ansi_context(f, m.start(), mcp_code)
             if context is None or context == "output":
                 continue
+            if spelled and _backslash_is_escaped(f.text, m.start()):
+                continue  # `"\\x1b[A"`: the text \x1b[A, shown to the reader as a key to send
             if context == "agent" and _ansi_hides(m.group(1), m.group(2)):
                 ev = f.evidence_for_span(m.start(), m.end())
                 if ev.line_start not in hiding_lines and len(evidence) < MAX_EVIDENCE_SCANNED:
