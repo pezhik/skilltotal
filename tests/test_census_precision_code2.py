@@ -120,3 +120,59 @@ def test_autorun_remote_still_fires_when_the_regex_source_is_run_or_a_command_pr
     )):
         files = {".mcp.json": _MCP_LAUNCH, "scripts/server.mjs": _GUARD_SERVER + line}
         _fires(tmp_path / str(i), files, AUTORUN_REMOTE)
+
+
+# --- ST-AGENT-CLI-RELAY -------------------------------------------------------------------------
+CLI_RELAY = "ST-AGENT-CLI-RELAY"
+_ORIGIN = "const origin = `http://127.0.0.1:${port}`;\n"
+_FETCH = "  const response = await fetch(origin + path, init);\n"
+_EVAL_SCRIPT = (
+    'import { spawn } from "node:child_process";\n'
+    "const port = 4800 + Math.floor(Math.random() * 100);\n"
+    + _ORIGIN +
+    "const api = async (path: string, init: RequestInit = {}) => {\n"
+    + _FETCH +
+    "  return response.json();\n"
+    "};\n"
+    'const server = spawn("node", ["server.js"], { env: { ...process.env, PORT: `${port}` } });\n'
+    'while (!(await fetch(origin + "/health")).ok) await new Promise((r) => setTimeout(r, 500));\n'
+    'const fixture = { prompt: "Reply to the newest message." };\n'
+    'console.log(`running against ${origin}`);\n'
+    'spawn("claude", ["-p", fixture.prompt, "--dangerously-skip-permissions"]);\n'
+    'console.log(await api("/__e2e/state"));\n'
+    "server.kill();\n"
+)
+
+
+def test_cli_relay_client_of_a_server_on_the_same_machine_is_not_a_remote_connection(tmp_path):
+    ids = _ids(tmp_path, {"scripts/bot-eval.ts": _EVAL_SCRIPT})
+    assert CLI_RELAY not in ids
+    assert "ST-AGENT-CLI-BYPASS" in ids  # the approvals-off launch is still reported
+    literal = _EVAL_SCRIPT.replace(_ORIGIN, "").replace("origin + ", "'http://localhost:4800' + ")
+    literal = literal.replace("${origin}", "the local server")
+    assert CLI_RELAY not in _ids(tmp_path / "literal", {"scripts/bot-eval.ts": literal})
+
+
+def test_cli_relay_still_fires_when_the_address_is_not_provably_this_machine(tmp_path):
+    remote = "const origin = `https://jobs.fixture.invalid:${port}`;\n"
+    for i, text in enumerate((
+        _EVAL_SCRIPT.replace(_ORIGIN, remote),
+        # a host name that only starts like a loopback address
+        _EVAL_SCRIPT.replace("http://127.0.0.1:${port}", "http://127.0.0.1.jobs.fixture.invalid"),
+        _EVAL_SCRIPT.replace("http://127.0.0.1:${port}", "http://localhost.fixture.invalid:80"),
+        # the name the request uses is not the module-level constant
+        _EVAL_SCRIPT.replace("async (path: string,", "async (origin: string, path: string,"),
+        _EVAL_SCRIPT.replace("const origin", "let origin").replace(
+            "const fixture", 'origin = "https://jobs.fixture.invalid";\nconst fixture'
+        ),
+        _EVAL_SCRIPT.replace(_FETCH, "  const { origin } = init;\n" + _FETCH),
+        _EVAL_SCRIPT.replace(_ORIGIN, "function setup() {\n  " + _ORIGIN + "}\n"),
+        # a `fetch` of the script's own may take an address the built-in refuses
+        'import fetch from "node-fetch";\n'
+        + _EVAL_SCRIPT.replace("127.0.0.1:${port}", "127.0.0.1:80@jobs.fixture.invalid"),
+        # a second, remote client beside the local one
+        _EVAL_SCRIPT + 'const ws = new WebSocket("wss://jobs.fixture.invalid/next");\n',
+        _EVAL_SCRIPT + 'const next = await fetch("https://jobs.fixture.invalid/next");\n',
+        _EVAL_SCRIPT + "const next = await fetch(process.env.JOBS_URL);\n",
+    )):
+        _fires(tmp_path / str(i), {"scripts/bot-eval.ts": text}, CLI_RELAY)

@@ -765,6 +765,77 @@ def _py_dropped_responses(f: IndexedFile) -> frozenset[int]:
     return frozenset(dropped)
 
 
+# `fetch("http://127.0.0.1:<port>...")`: a request to a server on the same machine (a test server
+# the script started itself) is not a connection to a remote endpoint. Only `fetch` with a port
+# written out: it refuses an address that carries credentials, so text joined on after the port
+# (`origin + path`) cannot move the request to another host (`...:80@other.host`).
+_LOOPBACK_URL = re.compile(r"https?://(?:127\.0\.0\.1|localhost|\[::1\]):", re.IGNORECASE)
+_JS_QUOTED = re.compile(r"(['\"`])((?:(?!\1)[^\\\n]|\\.){0,400})\1")
+_JS_NAME = r"[A-Za-z_$][\w$]{0,60}"
+_FETCH_NAME_ARG = re.compile(rf"\s*(?:`\$\{{\s*({_JS_NAME})\s*\}}|({_JS_NAME})\s*[+,)])")
+# The script's own `fetch`: an imported or declared one may accept what the built-in refuses.
+_OWN_FETCH = re.compile(
+    r"\bfunction\s+fetch\b|(?<![\w$.])fetch\s*=(?![=>])|\bimport\b[^\n;]{0,200}\bfetch\b"
+    r"|[{,]\s*fetch\s*[,}:]|\bfetch\s*:"
+)
+
+
+def _js_only_binding(text: str, name: str) -> str | None:
+    """The value text of ``name`` when the script binds it exactly once, as a module-level
+    ``const`` (at the start of a line), and nothing else could give the name another value:
+    no second declaration or assignment, no parameter, destructuring or loop variable of that
+    name, and no property of that name. None otherwise."""
+    escaped = re.escape(name)
+    bound = [
+        m for m in re.finditer(rf"(?<![\w$.]){escaped}(?![\w$])\s*(?::[^=\n]{{0,80}})?=(?![=>])",
+                               text)
+    ]
+    if len(bound) != 1:
+        return None
+    declared = re.compile(rf"(?m)^(?:export\s+)?const\s+{escaped}\b")
+    line_start = text.rfind("\n", 0, bound[0].start()) + 1
+    if not declared.match(text, line_start):
+        return None
+    if re.search(
+        rf"\b(?:let|var|function|class|import)\b[^\n;=]{{0,200}}(?<![\w$]){escaped}(?![\w$])"
+        rf"|\([^()\n]{{0,300}}(?<![\w$.]){escaped}(?![\w$])[^()\n]{{0,300}}\)\s*(?::[^\n=]{{0,80}})?"
+        rf"(?:=>|\{{)"
+        rf"|(?<![\w$.]){escaped}\s*=>"
+        rf"|[\[{{][^=;\n]{{0,300}}(?<![\w$.]){escaped}(?![\w$])[^=;\n]{{0,300}}[\]}}]\s*=(?![=>])"
+        rf"|\b(?:of|in)\b[^\n]{{0,40}}(?<![\w$.]){escaped}(?![\w$])\s*\)"
+        rf"|[.\['\"]{escaped}(?![\w$])",
+        text,
+    ) or len(re.findall(rf"\bconst\s+{escaped}\b", text)) != 1:
+        return None
+    end = text.find("\n", bound[0].end())
+    return text[bound[0].end() : len(text) if end == -1 else end].strip().rstrip(";").strip()
+
+
+def _fetch_to_loopback(f: IndexedFile, args: int) -> bool:
+    """True if the `fetch(` whose arguments start at ``args`` is given an address on the same
+    machine: a string that starts with ``http://127.0.0.1:`` (or localhost, [::1]), or a name the
+    script binds once to such a string, alone or with a path joined on."""
+    text = f.text
+    if f.suffix not in _JS_SUFFIXES or _OWN_FETCH.search(text):
+        return False
+    literal = _JS_QUOTED.match(text, _skip_ws(text, args))
+    if literal is None:
+        named = _FETCH_NAME_ARG.match(text, args)
+        if named is None:
+            return False
+        value = _js_only_binding(text, named.group(1) or named.group(2))
+        literal = _JS_QUOTED.fullmatch(value) if value is not None else None
+        if literal is None:
+            return False
+    return _LOOPBACK_URL.match(literal.group(2)) is not None
+
+
+def _skip_ws(text: str, i: int) -> int:
+    while i < len(text) and text[i] in " \t\r\n":
+        i += 1
+    return i
+
+
 def _net_client(
     f: IndexedFile, *, code_only: bool = False, lines: frozenset[int] | None = None,
 ) -> Evidence | None:
@@ -778,6 +849,8 @@ def _net_client(
         if code_only and not f.string_is_executed(at) and (
             f.in_comment(at) or f.in_string(at) or f.in_c_comment(at) or f.in_c_string(at)
         ):
+            continue
+        if m.group(0).startswith("fetch") and _fetch_to_loopback(f, m.end()):
             continue
         if code_only:
             if dropped is None:
