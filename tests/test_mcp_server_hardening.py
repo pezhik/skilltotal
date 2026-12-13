@@ -193,6 +193,23 @@ def test_a_line_that_is_not_utf8_gets_a_parse_error_and_the_session_goes_on():
     assert out.lines[2]["error"]["code"] == -32601  # read as UTF-8, then an unknown method
 
 
+def test_a_batch_is_refused_with_the_reason_and_the_session_goes_on():
+    # Only protocol 2025-03-26 had batches. One line, one refusal that says what to send instead;
+    # none of the batch's calls runs, and the next message is answered as usual.
+    stdin = io.BytesIO(
+        b'[{"jsonrpc":"2.0","id":31,"method":"ping"},{"jsonrpc":"2.0","id":32,"method":"ping"}]\n'
+        b'"just a string"\n'
+        b'{"jsonrpc":"2.0","id":33,"method":"ping"}\n'
+    )
+    out = _Out()
+    serve(stdin, out)
+    assert out.ids() == [None, None, 33]
+    assert out.lines[0]["error"]["code"] == -32600
+    assert "a batch is not supported, send one message per line" in out.lines[0]["error"]["message"]
+    assert out.lines[1]["error"] == {"code": -32600, "message": "invalid request"}
+    assert out.lines[2]["result"] == {}
+
+
 # --- A3: local paths --------------------------------------------------------------------------
 
 

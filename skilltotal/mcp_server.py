@@ -294,6 +294,12 @@ class _Session:
         except (ValueError, RecursionError):  # not JSON, or nested past what Python reads
             self.write(_error(None, -32700, "parse error"))
             return
+        if isinstance(message, list):
+            # Only protocol 2025-03-26 had batches, and the revisions after it took them out. A
+            # client that sends one gets the reason, not a bare refusal it cannot act on.
+            self.write(_error(None, -32600, "invalid request: a batch is not supported, "
+                                            "send one message per line"))
+            return
         if not isinstance(message, dict):
             self.write(_error(None, -32600, "invalid request"))
             return

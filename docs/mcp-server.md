@@ -64,7 +64,9 @@ A local path must be absolute, because the server's working directory is not the
 home folder (under any name for it, a link included), any folder above it and a filesystem root
 are refused, and `~` is not expanded. So are network shares and device paths (`\\host\share`,
 `\\?\...`) and NTFS streams. The server runs two requests at a time and answers `ping` at once; a cancelled request gets no
-answer. Scans run locally with the same never-execute static engine; the component's code is not
+answer. It speaks protocol versions 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05, and offers
+the newest to a client that asks for any other. Send one message per line: a JSON-RPC batch, which
+only 2025-03-26 allowed, is refused with an error that says so. Scans run locally with the same never-execute static engine; the component's code is not
 uploaded anywhere. The server reads no `.skilltotal.toml`, baseline or inline marker: it reports a
 component as published. To raise a size limit for the server, set the variable in the `env` of its
 entry in the client's config.
