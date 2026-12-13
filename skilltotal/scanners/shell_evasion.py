@@ -386,8 +386,10 @@ _PS_PRINT = re.compile(
 
 # The right-hand operand of a comparison operator is a pattern: `$body -notmatch
 # '(invoke-webrequest|invoke-expression|downloadstring)'` checks a file for these words.
+# The operator needs a value on its left: `-split '<text>'` with nothing before it is the unary
+# form, which hands the text's words on (`iex ((-split 'irm <url> | iex') -join ' ')`).
 _PS_COMPARE = re.compile(
-    r"-[ci]?(?:not)?(?:match|like|replace|split|contains|in)\s*$", re.IGNORECASE
+    r"[\w)\]}'\"]\s*-[ci]?(?:not)?(?:match|like|replace|split|contains|in)\s*$", re.IGNORECASE
 )
 _PS_ENDS_WITH_IEX = re.compile(rf"\|\s*{_PS_IEX}$", re.IGNORECASE)
 # Invoke-Expression takes one command and no further words: `irm <address> | iex   guided setup`

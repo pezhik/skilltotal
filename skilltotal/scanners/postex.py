@@ -302,8 +302,10 @@ _SIGNALS: tuple[_Signal, ...] = (
         r"|\b(?:ba)?sh\s+-i\b[^\n]{0,80}?\|\s*(?:nc|ncat|netcat)\b"
         # `EXEC:"sh ${0} --http-worker"` starts a script as the handler of each connection. A shell
         # handed to the peer is bare or takes only options (`EXEC:/bin/bash`, `EXEC:"bash -li"`).
+        # Only the running script itself or a `.sh` file counts as a script: a redirection or a
+        # device (`sh 2>&1`, `bash /dev/stdin`) still gives the peer the shell.
         r"|\bsocat\b[^\n]{0,200}?\b(?:exec|system):[\"']?[^\s\"',]{0,40}?(?:sh|cmd|powershell)\b"
-        r"(?![ \t]+[^-\s\"'])",
+        r"(?![ \t]+(?:\$\{?0\}?|(?!/dev/|/proc/)[\w./~${}-]{1,120}\.sh)(?=[\s\"',]|$))",
         _I),
         keywords=("/dev/tcp", "/dev/udp", "nc", "netcat", "socat")),
     _Signal(R_REMOTE_ACCESS, _c(r"\bos\.dup2\(\s*(?!sys\.)[\w.]+\.fileno\(\)\s*,\s*[012]\s*\)"),
@@ -547,6 +549,42 @@ _PROCESS_CALL = (
     r"\b(?:os\.system|os\.popen|subprocess\.\w+|execSync|exec|spawnSync|spawn|execFileSync"
     r"|execFile|popen|system)\s*\("
 )
+_PROCESS_CALL_RE = re.compile(_PROCESS_CALL)
+# A list that is walked or joined: `for (const c of [`, `for c in [`, `].forEach(`, `].join(`.
+_LIST_WALKED_BEFORE = re.compile(r"\b(?:of|in)\s*$")
+_LIST_WALK = re.compile(
+    r"\s*\.\s*(?:forEach|map|flatMap|join|reduce|filter|some|every|find)\s*\("
+)
+_LIST_USE_REACH = 300
+_MAX_LIST_USES = 50
+
+
+# A regex literal whose text the code takes back out and can run: `execSync(/history -c/.source)`,
+# `String(/.../)`, a template interpolation, or the literal handed straight to a process call.
+_REGEX_TEXT_AFTER = re.compile(r"/?[a-z]{0,8}\s*\.\s*(?:source|toString)\b")
+_REGEX_TEXT_BEFORE = re.compile(rf"(?:\bString\s*\(|\$\{{|{_PROCESS_CALL})\s*/?$")
+_REGEX_REACH = 600
+
+
+def regex_literal_is_pattern(f: IndexedFile, offset: int) -> bool:
+    """True if ``offset`` is in a JavaScript regex literal that is only a pattern: its source is
+    not read back as text (``.source``, ``String(...)``, `${...}`) or given to a process call."""
+    if not f.in_js_regex(offset):
+        return False
+    text = f.text
+    start = offset
+    while start > max(0, offset - _REGEX_REACH) and f.in_js_regex(start - 1):
+        start -= 1
+    end = offset
+    limit = min(len(text), offset + _REGEX_REACH)
+    while end < limit and f.in_js_regex(end):
+        end += 1
+    if start == max(0, offset - _REGEX_REACH) or end == limit:
+        return False  # too long to follow: keep the match
+    return not (
+        _REGEX_TEXT_AFTER.match(text, end)
+        or _REGEX_TEXT_BEFORE.search(text, max(0, start - 60), start + 1)
+    )
 
 
 def _skip_space_back(text: str, i: int) -> int:
@@ -734,7 +772,7 @@ class _FileScan:
             return self._lists[span[0]]
         elements = [span]
         verdict = False
-        opened = 0
+        opened = closed = 0
         start, end = span[0], span[1]
         while True:  # back to the opening bracket
             j = _skip_space_back(text, start - 1)
@@ -759,6 +797,7 @@ class _FileScan:
                 k = _skip_space(text, j + 1)
                 if text[j] in "])}" or (k < len(text) and text[k] in "])}"):
                     verdict = True
+                    closed = j if text[j] in "])}" else k
                     break
                 nxt = f.string_span_at(k)
                 if nxt is None or nxt[0] != k:
@@ -768,7 +807,7 @@ class _FileScan:
         if verdict:
             lines = sum(1 for a, b in elements if " " in text[a:b].strip("\"'`rbfuRBFU").strip())
             verdict = lines >= _PATTERN_LIST_MIN
-        if verdict and self._run_by_index(opened):
+        if verdict and self._run_by_index(opened, closed):
             verdict = False  # the list is a table of commands and one element is run
             self._indexed.update(a for a, _b in elements)
         for a, _b in elements:
@@ -781,16 +820,36 @@ class _FileScan:
         span = self.f.string_span_at(offset)
         return span is not None and span[0] in self._indexed
 
-    def _run_by_index(self, opened: int) -> bool:
-        """True if the list whose opening bracket is at ``opened`` is assigned to a name and the
-        file hands one element of it, picked by number, to a process call: `run(CHECKS[1])`."""
-        text = self.f.text
+    def _run_by_index(self, opened: int, closed: int) -> bool:
+        """True if the file hands the elements of the list between ``opened`` and ``closed`` to a
+        process call: one picked by number from the name the list is assigned to
+        (`run(CHECKS[1])`), or the list, by name or as written, walked or joined next to a
+        process call (`for (const c of STEPS) execSync(c)`, `STEPS.forEach(...)`,
+        `execSync(STEPS.join(" && "))`)."""
+        f, text = self.f, self.f.text
+        if _LIST_WALKED_BEFORE.search(text, max(0, opened - 40), opened) or _LIST_WALK.match(
+            text, closed + 1
+        ):
+            return self._process_call_near(opened, closed)
         named = _LIST_NAME.search(text, max(0, opened - 80), opened)
         if named is None:
             return False
-        call = re.compile(rf"{_PROCESS_CALL}[^\n]{{0,120}}?(?<![\w$.]){re.escape(named.group(1))}"
-                          r"\s*\[\s*\d+\s*\]")
-        return _first_in_code(self.f, call) is not None
+        name = re.escape(named.group(1))
+        call = re.compile(rf"{_PROCESS_CALL}[^\n]{{0,120}}?(?<![\w$.]){name}\s*\[\s*\d+\s*\]")
+        if _first_in_code(f, call) is not None:
+            return True
+        walked = re.compile(
+            rf"(?<![\w$.]){name}{_LIST_WALK.pattern}|\b(?:of|in)\s+{name}(?![\w$])"
+            rf"|\.\.\.{name}(?![\w$])|\*{name}(?![\w$])"
+        )
+        return any(
+            not _in_comment(f, m.start()) and self._process_call_near(m.start(), m.end())
+            for m in islice(walked.finditer(text), _MAX_LIST_USES)
+        )
+
+    def _process_call_near(self, start: int, end: int) -> bool:
+        lo = max(0, start - _LIST_USE_REACH)
+        return _first_in_code(self.f, _PROCESS_CALL_RE, lo, end + _LIST_USE_REACH) is not None
 
 
 def _anchor_spans(f: IndexedFile, anchor: re.Pattern[str]) -> list[tuple[int, int]]:
@@ -818,7 +877,7 @@ def _signal_evidence(scan: _FileScan, signal: _Signal) -> list[Evidence]:
         if _in_comment(f, start) or scan.in_pattern_list(start):
             continue
         # A regex literal is a pattern the code matches text against: a scanner's rule table.
-        if f.in_js_regex(start):
+        if regex_literal_is_pattern(f, start):
             continue
         if signal.not_after_system and "System" in f.text[max(0, start - 16) : start]:
             continue

@@ -71,6 +71,7 @@ from skilltotal.scanners.base import (
     aggregated_review,
     concat_folded_spans,
 )
+from skilltotal.scanners.postex import regex_literal_is_pattern
 from skilltotal.scanners.python_ast import _pth_imported_modules, python_path_writes
 from skilltotal.scanners.sensitive_paths import (
     _JS_HOME_EXPR,
@@ -186,6 +187,40 @@ _HELP_REACH = 80
 _HELP_PARTS = 20
 
 
+# The calls that declare a command-line option or command (argparse, optparse, click, typer). Any
+# other function may take a `description=` keyword and run it: `launch(description="claude -p x
+# --dangerously-skip-permissions")`.
+_OPTION_DECLARATION = re.compile(
+    r"(?:\b(?P<name>add_argument|add_option|add_parser|add_subparsers|add_argument_group"
+    r"|add_mutually_exclusive_group|ArgumentParser|OptionParser|OptionGroup|Typer)"
+    r"|(?:@[\w.]{0,60}|\b(?:click|typer)\.)(?<![\w])(?P<deco>option|argument|command|group"
+    r"|Option|Argument))\s*$"
+)
+_CALL_REACH = 2000
+
+
+def _in_option_declaration(f: IndexedFile, offset: int) -> bool:
+    """True if the call whose argument list holds ``offset`` declares a command-line option."""
+    text = f.text
+    depth = 0
+    for i in range(offset - 1, max(0, offset - _CALL_REACH) - 1, -1):
+        ch = text[i]
+        if ch not in "()" or f.in_string(i):
+            continue
+        if ch == ")":
+            depth += 1
+        elif depth:
+            depth -= 1
+        else:
+            call = _OPTION_DECLARATION.search(text, max(0, i - 80), i)
+            if call is None:
+                return False
+            # The file's own function of that name does what its body says.
+            name = call.group("name") or call.group("deco")
+            return re.search(rf"\bdef\s+{name}\b", text) is None
+    return False
+
+
 def _flag_in_option_help(f: IndexedFile, m: re.Match[str]) -> bool:
     """True if the matched bypass flag is in the help text of a command-line option in Python.
 
@@ -203,7 +238,7 @@ def _flag_in_option_help(f: IndexedFile, m: re.Match[str]) -> bool:
             return False
         before = text[max(0, span[0] - _HELP_REACH) : span[0]]
         if _HELP_KEYWORD.search(before):
-            return True
+            return _in_option_declaration(f, span[0])
         stripped = before.rstrip()
         if not stripped or stripped[-1] not in "\"'":
             return False
@@ -1150,7 +1185,7 @@ class AgentConfigScanner(Scanner):
                         bypass_described.append(f.relpath)
                     continue
                 # A regex literal that names the CLI and its flag is a scanner's own rule.
-                if f.in_js_regex(_m.start(1)):
+                if regex_literal_is_pattern(f, _m.start(1)):
                     continue
                 file_bypass.append(ev)
                 # A flag named in a comment or a docstring launches nothing, so it cannot be one
@@ -1598,13 +1633,25 @@ def _search_pattern_arg(f: IndexedFile, m: re.Match[str]) -> bool:
     region = next(
         (q for q in _QUOTED_ARG.finditer(line) if q.start() < start and end <= q.end()), None
     )
-    if region is None:
+    # A substitution runs wherever it stands: backticks, or `$(...)` inside double quotes.
+    if region is None or region.group(1) == "`":
+        return False
+    if region.group(1) == '"' and ("$(" in region.group(0) or "`" in region.group(0)):
         return False
     prefix = _QUOTED_ARG.sub(" ", line[: region.start()])
     stage = prefix[max(prefix.rfind(ch) for ch in ";&|(`") + 1 :].split()
     while stage and stage[0] in _SHELL_LEAD_WORDS:
         stage.pop(0)
-    return bool(stage) and stage[0] in _SEARCH_COMMANDS
+    if not stage or stage[0] not in _SEARCH_COMMANDS:
+        return False
+    # The script's own function or alias of that name does what its body says (`ack() { eval
+    # "$1"; }`), not what the search tool does.
+    name = re.escape(stage[0])
+    return re.search(
+        rf"(?m)^[ \t]*(?:function[ \t]+{name}\b|{name}[ \t]*\(\s*\)"
+        rf"|alias[ \t]+(?:-\w+[ \t]+)?{name}=)",
+        f.text,
+    ) is None
 
 
 # The call a string literal is the first argument of, read from the text just before it. Output:
@@ -1652,7 +1699,10 @@ def _text_not_command(f: IndexedFile, at: int) -> bool:
     an ``echo``/``print``/``console.log`` argument (an install hint in help text), a regex pattern,
     a shell variable only ever printed, or the quoted argument of a shell function of this script
     that only prints it (a SessionStart hook's ``emit_context "… curl … | bash …"``)."""
-    if f.in_printed_command(at) or f.in_shell_assigned_hint(at) or f.in_js_regex(at):
+    if (
+        f.in_printed_command(at) or f.in_shell_assigned_hint(at)
+        or regex_literal_is_pattern(f, at)
+    ):
         return True
     span = f.string_span_at(at)
     if span is not None:
