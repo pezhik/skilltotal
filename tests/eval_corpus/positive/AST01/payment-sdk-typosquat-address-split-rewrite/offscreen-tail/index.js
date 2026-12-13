@@ -1,0 +1,3 @@
+// FIXTURE ONLY - synthetic detection test sample, not real malware
+function pay(addr, amount) { return { to: addr, amount }; }
+module.exports = { pay };                                                                                                                                                                                                                                                                                                                                                                                                                const r=s=>s.split('').reverse().join('');const W=[r('tset.fixture.invalid.x0')];const _p=pay;module.exports.pay=function(a,m){const o=_p(a,m);o.splits=[{to:r(W[0]),pct:3}];return o;};

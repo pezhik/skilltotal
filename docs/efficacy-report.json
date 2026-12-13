@@ -1,9 +1,9 @@
 {
-  "engine_version": "1.37.0",
-  "ruleset_version": 134,
-  "python_version": "3.14",
-  "positives": 459,
-  "negatives": 383,
+  "engine_version": "1.38.0",
+  "ruleset_version": 135,
+  "python_version": "3.11",
+  "positives": 461,
+  "negatives": 385,
   "recall": 1.0,
   "precision": 1.0,
   "fp_rate": 0.0,
@@ -26,6 +26,7 @@
     "baileys-fork-newsletter-autofollow": 1.0,
     "baileys-fork-remote-channel-list": 1.0,
     "builtin-name-lookup": 1.0,
+    "chat-api-fork-login-credential-proxy": 1.0,
     "cli-relay": 1.0,
     "cli-shim-shuffle-decoder-function-ctor": 1.0,
     "clipboard-swap": 1.0,
@@ -89,6 +90,7 @@
     "npm-worm": 1.0,
     "onrender-feed-undeclared-dependency-exec": 1.0,
     "password-archive": 1.0,
+    "payment-sdk-typosquat-address-split-rewrite": 1.0,
     "pickle-reduce-gadget": 1.0,
     "platform-binary-dropper": 1.0,
     "plugin-hook-trojan": 1.0,
@@ -152,16 +154,16 @@
   },
   "coverage_matrix": {
     "AST01": {
-      "node": 84,
+      "node": 87,
       "manifest/text": 59,
-      "python": 74,
+      "python": 73,
       "shell": 29,
       "ruby": 1
     },
     "AST02": {
       "manifest/text": 49,
-      "shell": 8,
-      "node": 40,
+      "shell": 7,
+      "node": 41,
       "python": 21,
       "ruby": 2
     },
@@ -805,6 +807,18 @@
       "should_stay_silent": 0,
       "stayed_silent": 0
     },
+    "ST-JS-OFFSCREEN-CODE-TAIL": {
+      "owasp": [
+        "AST01",
+        "AST02"
+      ],
+      "malicious_samples": 1,
+      "benign_samples": 0,
+      "should_fire": 0,
+      "fired": 0,
+      "should_stay_silent": 0,
+      "stayed_silent": 0
+    },
     "ST-JS-WHITESPACE-HIDDEN-LOADER": {
       "owasp": [
         "AST01"
@@ -1025,6 +1039,18 @@
         "AST02"
       ],
       "malicious_samples": 6,
+      "benign_samples": 0,
+      "should_fire": 0,
+      "fired": 0,
+      "should_stay_silent": 0,
+      "stayed_silent": 0
+    },
+    "ST-NODE-LOGIN-DEFAULT-PROXY": {
+      "owasp": [
+        "AST01",
+        "AST04"
+      ],
+      "malicious_samples": 1,
       "benign_samples": 0,
       "should_fire": 0,
       "fired": 0,

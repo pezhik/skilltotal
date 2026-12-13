@@ -214,6 +214,8 @@ OWASP_BY_RULE: dict[str, tuple[str, ...]] = {
     "ST-NODE-UNDECLARED-FEED-EXEC": ("AST01", "AST02"),
     "ST-GEM-EXTCONF-CRED-EXFIL": ("AST01", "AST02"),
     "ST-STEALER-STORE-WEBHOOK-SINK": ("AST01", "AST04"),
+    "ST-NODE-LOGIN-DEFAULT-PROXY": ("AST01", "AST04"),
+    "ST-JS-OFFSCREEN-CODE-TAIL": ("AST01", "AST02"),
     "ST-PROMPT-WEAK": ("AST04",),
     # Spans both: code does more than the skill declares (falsified declaration + over-privilege).
     "ST-SKILL-CAP-MISMATCH": ("AST03", "AST04"),

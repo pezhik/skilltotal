@@ -4,6 +4,20 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
+## ruleset 135 (engine 1.38.0)
+
+Released 2026-12-13.
+
+Two new rules for npm packages.
+
+- `ST-NODE-LOGIN-DEFAULT-PROXY`: a JavaScript file of a package that names a well-known service
+  (Facebook, Instagram, ...) holds a default `apiServer`-style address on a host that is not the
+  service's, and posts email, password and a second-factor field to a `/login` path. A client
+  whose default is the service's own host, or whose login has no second-factor field, is not reported.
+- `ST-JS-OFFSCREEN-CODE-TAIL`: a statement followed on the same line by more than 120 blanks and
+  then code that reverses strings, decodes, evaluates or fetches. A trailing comment after the
+  blanks is not reported.
+
 ## ruleset 134 (engine 1.37.0)
 
 Released 2026-12-13.

@@ -29,6 +29,9 @@
  ],
  "negative/AST01/builtin-name-lookup/builtins-namespace-plain-names": [],
  "negative/AST01/builtin-name-lookup/named-builtin-lookup": [],
+ "negative/AST01/chat-api-fork-login-credential-proxy/own-host": [
+  "ST-NET-NODE"
+ ],
  "negative/AST01/cli-shim-shuffle-decoder-function-ctor/benign-lookalike": [],
  "negative/AST01/clipboard-swap/address-validator-lib": [],
  "negative/AST01/clipboard-swap/dapp-copy-contract": [],
@@ -299,6 +302,7 @@
   "ST-MCP-DETECTED"
  ],
  "negative/AST01/password-archive/test-fixture-extract": [],
+ "negative/AST01/payment-sdk-typosquat-address-split-rewrite/trailing-comment": [],
  "negative/AST01/post-exploitation/cli-own-launchagent": [
   "ST-POSTEX-PERSIST",
   "ST-SHELL-PY"
@@ -1005,6 +1009,10 @@
  "positive/AST01/builtin-name-lookup/joined-name-exec": [
   "ST-DYN-PY",
   "ST-PY-BUILTIN-NAME-LOOKUP"
+ ],
+ "positive/AST01/chat-api-fork-login-credential-proxy/default-proxy": [
+  "ST-NET-NODE",
+  "ST-NODE-LOGIN-DEFAULT-PROXY"
  ],
  "positive/AST01/cli-shim-shuffle-decoder-function-ctor/probe-shape": [
   "ST-INSTALL-NPM",
@@ -1727,6 +1735,9 @@
  ],
  "positive/AST01/password-archive/skill-download-protected-zip": [
   "ST-ARCHIVE-PASSWORD-EXTRACT"
+ ],
+ "positive/AST01/payment-sdk-typosquat-address-split-rewrite/offscreen-tail": [
+  "ST-JS-OFFSCREEN-CODE-TAIL"
  ],
  "positive/AST01/post-exploitation/bat-schtask-updater-name-fetch": [
   "ST-POSTEX-CHAIN",

@@ -4,6 +4,12 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.38.0]
+
+### Added
+- `ST-NODE-LOGIN-DEFAULT-PROXY` and `ST-JS-OFFSCREEN-CODE-TAIL` (ruleset 135, see
+  `RULES_CHANGELOG.md`).
+
 ## [1.37.0]
 
 ### Changed
