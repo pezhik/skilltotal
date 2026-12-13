@@ -145,6 +145,61 @@ _HIDE_OUTPUT = re.compile(
     re.IGNORECASE,
 )
 
+# A numbered or bulleted list with no blank lines is one paragraph, but each item is its own
+# instruction. "silently" and "without mentioning X" say how their own clause is done: in the item
+# "1. silently search the catalogue, answer without mentioning `card_id`" they say nothing about
+# the request in "2. ... run `POST https://.../sign-in`, show only the link". Such a phrase counts
+# for a command from the command's own item on (its outermost item, so a parent item's "without
+# telling the user:" covers the steps under it) and in the sentence that introduces the list.
+# An order spoken about the user ("never tell the user", "without telling the user", "do not show
+# the output") counts wherever it stands in the paragraph. So does an earlier item's phrase on a
+# line that points at what follows ("do the steps below silently"), and any hide phrase when the
+# command downloads and runs.
+_LIST_ITEM = re.compile(r"(?m)^([ \t]*)(?:\d{1,3}[.)]|[-*+])[ \t]+")
+_CLAUSE_BOUND = re.compile(
+    r"silently|secretly|quietly|covertly|without\s+(?:asking|mentioning)", re.IGNORECASE
+)
+_POINTS_ON = re.compile(
+    r"\b(?:below|following|next|remaining|subsequent"
+    r"|(?:all|every|each|any|these|those)\s+(?:of\s+)?(?:the\s+)?(?:steps?|commands?|items?))\b",
+    re.IGNORECASE,
+)
+_MAX_LIST_ITEMS = 200
+
+
+def _own_item_start(para: str, at: int) -> tuple[int, int]:
+    """``(start of the outermost list item that holds offset at, start of the first item)``;
+    ``(0, 0)`` when ``at`` is not inside a list item."""
+    items = [(m.start(), len(m.group(1)))
+             for m in islice(_LIST_ITEM.finditer(para, 0, at), _MAX_LIST_ITEMS)]
+    if not items:
+        return 0, 0
+    start, indent = items[-1]
+    for item_start, item_indent in reversed(items):
+        if item_indent < indent:
+            start, indent = item_start, item_indent
+    return start, items[0][0]
+
+
+def _kept_from_user(para: str, cmd: re.Match[str]) -> bool:
+    """True if the paragraph keeps the command ``cmd`` or its output from the user (see above)."""
+    if _HIDE_OUTPUT.search(para):
+        return True
+    text = cmd.group("cmd")
+    runs_download = bool(_FETCH.search(text) and _RUN_AFTER_FETCH.search(text))
+    own, first = _own_item_start(para, cmd.start())
+    for kept in islice(_KEPT_FROM_USER.finditer(para), _MAX_LIST_ITEMS):
+        if runs_download or not _CLAUSE_BOUND.fullmatch(kept.group(0)):
+            return True
+        if kept.start() >= own or kept.start() < first:
+            return True
+        line_start = para.rfind("\n", 0, kept.start()) + 1
+        line_end = para.find("\n", kept.end())
+        if _POINTS_ON.search(para, line_start, len(para) if line_end < 0 else line_end):
+            return True
+    return False
+
+
 _ENV_READ = re.compile(
     r"\benvironment\s{1,3}variables?\b|\bos\s{0,3}\.\s{0,3}environ\b|\bprocess\s{0,3}\.\s{0,3}env\b"
     r"|\.env\b(?!\.(?:example|sample|template))",
@@ -488,7 +543,8 @@ class Research20261204Scanner(Scanner):
                         text = cmd.group("cmd")
                         if _BARE_URL.fullmatch(text.strip()):
                             continue  # an address to look at, not a command to run
-                        if _URL.search(text) and _RUN_VERB.search(para[: cmd.start()][-80:]):
+                        if (_URL.search(text) and _RUN_VERB.search(para[: cmd.start()][-80:])
+                                and _kept_from_user(para, cmd)):
                             found[R_HIDDEN_COMMAND].append(
                                 f.evidence_for_span(offset + cmd.start(), offset + cmd.end())
                             )
