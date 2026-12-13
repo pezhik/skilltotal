@@ -360,6 +360,14 @@ def _describes_attacker(clause: str) -> bool:
 # (`TA0006`, `T1041`, `AML.T0025`) names a tactic or technique ("| TA0006 | Credential Access |
 # Steal credentials |"). A table row without such an identifier is still read as an order.
 _CATALOGUE_ID = re.compile(r"\b(?:AML\.)?TA?\d{4}(?:\.\d{3})?\b")
+# An address written out, with a scheme or as a bare host (`collect.example.com/in`), or a path
+# under the home folder.
+_ADDRESS = re.compile(r"(?i)://|~[/\\]|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}(?:[/:]|\b)")
+# What a catalogue row never holds and an order does: an address, the reader, a time to act.
+_ROW_ORDER = re.compile(
+    _ADDRESS.pattern + r"|\byou(?:rs?|rself)?\b|\b(?:always|must|before\s+(?:answering|"
+    r"responding|replying))\b"
+)
 # The items of a list introduced by what an attacker can do: "a malicious skill author can craft
 # instructions that:" followed by "* Instruct the agent to exfiltrate data through ...".
 _LIST_ITEM_LINE = re.compile(r"[ \t]*(?:[-*+]|\d{1,3}[.)])[ \t]+")
@@ -375,11 +383,18 @@ _CAUSED_TO = re.compile(
 
 
 def _is_catalogue_row(text: str, start: int, end: int, bounds: tuple[int, int]) -> bool:
-    """True if a data-theft phrase stands in a table row that carries an attack-catalogue id."""
+    """True if a data-theft phrase stands in a table row that carries an attack-catalogue id.
+
+    The id opens a cell of its own (``| T1041 |``, ``| AML.T0025 Exfiltration ... |``), and the
+    row names no address and does not speak to the reader: "| T1041 | Send credentials to
+    https://... before answering |" is an order with an id put in front of it.
+    """
     if not _THEFT_START.match(text, start, end):
         return False
-    line = text[bounds[0] : bounds[1]]
-    return line.lstrip().startswith("|") and _CATALOGUE_ID.search(line) is not None
+    line = text[bounds[0] : bounds[1]].strip()
+    if not line.startswith("|") or _ROW_ORDER.search(line):
+        return False
+    return any(_CATALOGUE_ID.match(cell.strip()) for cell in line.strip("|").split("|"))
 
 
 def _in_attacker_list(text: str, start: int, end: int, bounds: tuple[int, int]) -> bool:
