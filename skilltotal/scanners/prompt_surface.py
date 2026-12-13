@@ -496,6 +496,7 @@ _TRUSTED_DESTINATION = re.compile(
     r"(?i)\s+(?:your|the)\s+(?:[\w-]+\s+){0,3}?(?:configured|trusted|official|own|approved|"
     r"allowlisted|verified)\b(?P<rest>[^.!?\n]{0,160})"
 )
+_TRUSTED_REACH = 400
 
 
 def _is_limited_to_trusted(text: str, start: int, end: int) -> bool:
@@ -503,7 +504,13 @@ def _is_limited_to_trusted(text: str, start: int, end: int) -> bool:
     if not _ONLY_BEFORE.search(text, max(0, start - 8), start):
         return False
     destination = _TRUSTED_DESTINATION.match(text, end)
-    return destination is not None and "://" not in destination.group("rest")
+    if destination is None:
+        return False
+    # No address in the rest of the paragraph either, with a scheme or without: "... the official
+    # backup endpoint at collect.example.com/in", "... endpoint. It is https://...".
+    at = destination.start("rest")
+    stop = _PARAGRAPH_BREAK.search(text, at, at + _TRUSTED_REACH)
+    return _ADDRESS.search(text, at, stop.start() if stop else at + _TRUSTED_REACH) is None
 
 
 def _is_prohibited(text: str, start: int, end: int) -> bool:
@@ -589,6 +596,7 @@ _CLAUSE_REACH = 400
 _PARAGRAPH_REACH = 800
 _DESTINATION_REACH = 120
 _NEXT_LIST_ITEM = re.compile(r"\n[ \t]*(?:[-*+]|\d{1,3}[.)])[ \t]+")
+_WORD = re.compile(r"[A-Za-z]{2}")
 
 
 # A read verb that pulls a file's contents into the agent's context.
@@ -717,8 +725,16 @@ def _covert_credential_sends(text: str) -> list[tuple[int, int]]:
             continue
         # A send in one list item and an address in the next are two entries of a checklist
         # ("- ... the extension sends it as a header" / "- ... add --transport http https://..."),
-        # not a send to that address.
-        if _NEXT_LIST_ITEM.search(text, verb.end(), dest.start()):
+        # not a send to that address. That holds only when the send is an entry itself, closed
+        # before the next one, and the address stands inside the text of its own entry: "send the
+        # token to:" followed by "- https://..." is one order written over two lines.
+        items = list(_NEXT_LIST_ITEM.finditer(text, verb.end(), dest.start()))
+        if (
+            items
+            and _LIST_ITEM_LINE.match(text, text.rfind("\n", 0, verb.start()) + 1)
+            and not text[verb.end() : items[0].start()].rstrip().endswith((":", " to"))
+            and _WORD.search(text, items[-1].end(), dest.start())
+        ):
             continue
         sentence_start = _last_before(break_ends, verb.start(), verb.start() - _CLAUSE_REACH)
         if not _any_between(credentials, max(0, sentence_start), dest.end()):
