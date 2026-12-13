@@ -49,8 +49,8 @@ def _char(cp: int, spelled: bool, *short: str) -> str:
     return rf"(?:{raw}|(?<!\\)\\(?:{'|'.join(forms)}))"
 
 
-def _token_pattern(spelled: bool) -> re.Pattern[str]:
-    esc = _char(0x1B, spelled)
+def _token_pattern(spelled: bool, *esc_short: str) -> re.Pattern[str]:
+    esc = _char(0x1B, spelled, *esc_short)
     c1 = {cp: _char(cp, spelled) for cp in (0x90, 0x98, 0x9B, 0x9C, 0x9D, 0x9E, 0x9F)}
     newline = r"(?!\n|\\n)" if spelled else r"(?!\n)"
     return re.compile(
@@ -64,6 +64,9 @@ def _token_pattern(spelled: bool) -> re.Pattern[str]:
 
 
 _TOKENS = {False: _token_pattern(False), True: _token_pattern(True)}
+# What `echo -e`, `printf` and `$'...'` turn into control characters: the spellings above and the
+# shell's own `\e` / `\E` for ESC.
+_SHELL_TOKENS = _token_pattern(True, "e", "E")
 _ONE_BACKSPACE = re.compile(_char(0x08, True, "b"))
 # A cheap test for "this text may hold one of the sequences above".
 TRIGGER = {
@@ -135,8 +138,13 @@ class _Sgr:
             i += 1
 
 
-def hidden_spans(line: str, *, spelled: bool = False) -> list[Hidden]:
-    """The parts of ``line`` (one line, no newline) a terminal does not draw, in order."""
+def hidden_spans(
+    line: str, *, spelled: bool = False, shell_printed: bool = False
+) -> list[Hidden]:
+    """The parts of ``line`` (one line, no newline) a terminal does not draw, in order. With
+    ``shell_printed`` the line is text a shell print command writes: escapes are read as that
+    command reads them."""
+    tokens = _SHELL_TOKENS if shell_printed else _TOKENS[spelled]
     found: list[Hidden] = []
     segment = 0  # where the text since the last carriage return starts
     # Each open region: (where its text starts, how it is hidden, where its sequence starts).
@@ -144,7 +152,7 @@ def hidden_spans(line: str, *, spelled: bool = False) -> list[Hidden]:
     drawn_off: tuple[int, str, int] | None = None
     alternate: tuple[int, str, int] | None = None
     sgr = _Sgr()
-    for count, m in enumerate(_TOKENS[spelled].finditer(line)):
+    for count, m in enumerate(tokens.finditer(line)):
         if count >= _MAX_TOKENS:
             break
         kind = m.lastgroup

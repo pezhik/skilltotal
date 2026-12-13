@@ -43,7 +43,9 @@ invisible code points. We split these by how unambiguous the malice is:
   middle of a line, a run of backspaces. Each has an everyday use (a link, a progress line), so
   one is reported under ``ST-HIDDEN-ANSI`` only when the part a terminal does not draw holds a
   download-and-run command, an instruction-override phrase or a credential path. Read in the
-  same agent-facing text, and in shell scripts, which a person reviews with ``cat``.
+  same agent-facing text, and in shell scripts, which a person reviews with ``cat``. A shell
+  script is also read for what it prints with the sequences spelled out (``echo -e "\\x1b[8m"``,
+  ``printf '\\033[8m'``): the file shows them as text, the terminal obeys them when it runs.
 
 Evidence renders invisible characters as ``<U+XXXX>`` so they are visible in the report.
 """
@@ -53,7 +55,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import replace
-from itertools import permutations
+from itertools import islice, permutations
 from urllib.parse import unquote_plus
 
 from skilltotal import bounded_json
@@ -757,6 +759,99 @@ def _scan_overwrites(
     return noted
 
 
+# A shell script that prints text with the escape sequences spelled out: `echo -e "\x1b[8m..."`,
+# `printf '\033[8m...'`, `$'\e[8m...'`. In the file the sequence is plain text, so a person who
+# reads the script sees it; the terminal obeys it when the script runs, and an agent that reads
+# the output gets every byte. Only the quoted arguments of the print command are read (the rest
+# of the line is commands, not printed text), each on its own, and a span is reported only when
+# it carries a risky payload: concealing what the user types (`\033[8m` before a password prompt)
+# or redrawing a progress line is everyday use. A conversion (`%s`, `%b`) in a part of the format
+# that is not drawn stands for the arguments after it. Not read: text hidden by a sequence that
+# an earlier command printed, and a string handed to a function that prints it.
+_SHELL_PRINT_HEAD = re.compile(
+    r"(?<![\w./-])(?:echo[ \t]+-[neE]{0,3}e[neE]{0,3}|printf)(?=[ \t])"
+)
+_SHELL_ANSI_C_QUOTE = re.compile(r"\$'((?:[^'\\\n]|\\.){1,4000})'")
+_SHELL_PRINT_PART = re.compile(
+    r"""\$'((?:[^'\\\n]|\\.){0,4000})'|'([^'\n]{0,4000})'|"((?:[^"\\\n]|\\.){0,4000})\""""
+    r"""|(?P<stop>[;|&\n])|[^\s;|&'"]+|[ \t]+"""
+)
+_SHELL_ASSIGNED = re.compile(
+    r"""(?m)^[ \t]*(?:(?:export|local|readonly|declare)[ \t]+(?:-\w+[ \t]+)?)?[A-Za-z_]\w{0,60}="""
+    r"""(?:'([^'\n]{1,4000})'|"((?:[^"\\\n]|\\.){1,4000})")"""
+)
+_SHELL_ESCAPE = re.compile(r"(?<!\\)\\(?:[eE]|033|(?i:x1b|u001b|x9[bd]|u009[bd])|r|b)")
+_PRINTF_FILLED = re.compile(r"%[-0-9.]{0,8}[sb]")
+_MAX_PRINT_COMMANDS = 400
+_MAX_PRINT_PARTS = 40
+
+
+def _shell_printed_strings(text: str) -> list[list[tuple[int, int]]]:
+    """For each command of a shell script that turns spelled escapes into control characters,
+    the spans of its quoted arguments in order; a quoted value on its own counts as one command
+    (bounded)."""
+    commands: list[list[tuple[int, int]]] = []
+    prints = False
+    for head in islice(_SHELL_PRINT_HEAD.finditer(text), _MAX_PRINT_COMMANDS):
+        prints = True
+        pos = head.end()
+        strings: list[tuple[int, int]] = []
+        for _ in range(_MAX_PRINT_PARTS):
+            part = _SHELL_PRINT_PART.match(text, pos)
+            if part is None or part.group("stop") is not None:
+                break
+            if part.lastindex:
+                strings.append(part.span(part.lastindex))
+            pos = part.end()
+        if strings:
+            commands.append(strings)
+    if prints:
+        # A value the script keeps in a variable and prints later (`MSG="\033[8m..."` then
+        # `echo -e "$MSG"`): read wherever the script has such a print command at all.
+        for assign in islice(_SHELL_ASSIGNED.finditer(text), _MAX_PRINT_COMMANDS):
+            commands.append([assign.span(assign.lastindex)])
+    commands.extend(
+        [m.span(1)] for m in islice(_SHELL_ANSI_C_QUOTE.finditer(text), _MAX_PRINT_COMMANDS)
+    )
+    return commands
+
+
+def _scan_printed_escapes(f: IndexedFile, evidence: list[Evidence], hiding_lines: set[int]) -> None:
+    """Text a shell script prints that the terminal does not draw and that carries a risky
+    payload (see above)."""
+    text = f.text
+    if _SHELL_ESCAPE.search(text) is None:
+        return
+
+    def report(start: int, end: int, how: str, risk: str) -> None:
+        ev = f.evidence_for_span(start, end)
+        if ev.line_start in hiding_lines or len(evidence) >= MAX_EVIDENCE_SCANNED:
+            return
+        hiding_lines.add(ev.line_start)
+        evidence.append(replace(
+            ev, snippet=ev.snippet[:200]
+            + f"  [not drawn by a terminal when the script prints it ({how}): "
+              f"{text[start:end][:120]!r}, which holds {risk}]",
+        ))
+
+    for strings in _shell_printed_strings(text):
+        for k, (start, end) in enumerate(strings):
+            printed = text[start:end]
+            if _SHELL_ESCAPE.search(printed) is None or f.in_shell_comment(start):
+                continue
+            for span in hidden_spans(printed, shell_printed=True):
+                hidden = printed[span.start:span.end]
+                risk = _carried_risk(hidden)
+                if risk is not None:
+                    report(start + span.start, start + span.end, span.how, risk)
+                elif _PRINTF_FILLED.search(hidden):
+                    for arg_start, arg_end in strings[k + 1:]:
+                        risk = _carried_risk(text[arg_start:arg_end])
+                        if risk is not None:
+                            report(arg_start, arg_end, span.how, risk)
+                            break
+
+
 class InvisibleUnicodeScanner(Scanner):
     name = "invisible_unicode"
     rules = [
@@ -993,6 +1088,9 @@ class InvisibleUnicodeScanner(Scanner):
         # Escaped spellings (`\u001b`, `\r`) are control characters only inside a JSON or source
         # string; in prose and in a shell script they are the text they look like.
         spelled = not (instruction or script)
+        hiding_lines: set[int] = set()
+        if script and not instruction:
+            _scan_printed_escapes(f, evidence, hiding_lines)
         csi = _ANSI_CSI.search(f.text) is not None
         overwrite = TRIGGER[spelled].search(f.text) is not None
         if not (csi or overwrite):
@@ -1000,7 +1098,6 @@ class InvisibleUnicodeScanner(Scanner):
         mcp_code = code and exposes_mcp_surface(f.text)
         if code and not mcp_code:
             return
-        hiding_lines: set[int] = set()
         noted = False
         if overwrite:
             noted = _scan_overwrites(f, spelled, script and not instruction, mcp_code,
