@@ -838,10 +838,11 @@ def _skip_ws(text: str, i: int) -> int:
 
 def _net_client(
     f: IndexedFile, *, code_only: bool = False, lines: frozenset[int] | None = None,
+    outside: list[tuple[int, int]] | None = None,
 ) -> Evidence | None:
     """The first outbound network client of ``f`` (with ``code_only``, one that is not in a
     comment or a string literal, and whose response is not dropped on the spot; with ``lines``,
-    one that stands on one of those lines)."""
+    one that stands on one of those lines; with ``outside``, one in none of those spans)."""
     pattern = _NET_CLIENT_PY if f.suffix in (".py", ".pyw") else _NET_CLIENT
     dropped: frozenset[int] | None = None
     for m in pattern.finditer(f.text):
@@ -851,6 +852,8 @@ def _net_client(
         ):
             continue
         if m.group(0).startswith("fetch") and _fetch_to_loopback(f, m.end()):
+            continue
+        if outside and any(a <= at < b for a, b in outside):
             continue
         if code_only:
             if dropped is None:
@@ -932,6 +935,121 @@ def _local_imports(f: IndexedFile, by_path: dict[str, IndexedFile]) -> list[Inde
                 found.append(target)
                 break
     return found
+
+
+# `import { VERSION } from "../cli/src/cli"` takes a constant from a module: a client in the body
+# of a function of that module that nothing calls is not on the path from the importer to anything.
+_JS_NAMED_IMPORT = re.compile(r"\bimport\s+(?:type\s+)?\{([^{}]{0,2000})\}\s*$")
+_JS_IMPORTED_NAME = re.compile(r"\s*(?:type\s+)?([A-Za-z_$][\w$]{0,60})(?:\s+as\s+[\w$]+)?\s*$")
+_JS_OTHER_IMPORT = re.compile(r"\bimport\s*\(|(?<![\w$.])require\b")
+# A function declaration at the start of a line of the code view (a comment or a string, blanked
+# there, cannot spell one), up to the `(` of its parameters.
+_JS_FUNCTION_DECLARATION = re.compile(
+    r"(?m)^(?:export[ \t]+)?(?:async[ \t]+)?function[ \t]*\*?[ \t]*([A-Za-z_$][\w$]{0,60})"
+    r"[ \t]*(?:<[^<>(){}\n]{0,200}>)?[ \t]*\("
+)
+_JS_BODY_AFTER_PARAMS = re.compile(r"\s*(?::[^{};=]{0,200})?\{")
+# Text a module can turn into a call of any of its functions without naming it in code.
+_JS_RUNS_TEXT = re.compile(
+    r"(?<![\w$.])(?:eval|Function)\s*\(|\bnew\s+Function\b|(?<![\w$.])vm\."
+    r"|\bset(?:Timeout|Interval|Immediate)\s*\(\s*['\"`]"
+)
+_JS_BRACKET = re.compile(r"[()\[\]{}]")
+# What the lexer behind the code view does not read as JavaScript does (markup, an HTML-like
+# comment, line ends it does not know): its brackets may then be paired wrong.
+_JS_NOT_PLAIN = re.compile(r"</|/>|<!--|-->")
+_JS_OTHER_LINE_END = re.compile(r"[  ]|\r(?!\n)")
+
+
+def _js_imported_names(f: IndexedFile, g: IndexedFile) -> set[str] | None:
+    """The names ``f`` imports from the module ``g`` when every import of ``g`` in ``f`` is a
+    list of named bindings (`import { a, b as c } from "./g"`) and ``f`` loads no module in any
+    other way (`import(...)`, `require`). None otherwise: a default or namespace import, an
+    import for its side effects, or a re-export may reach any function of ``g``."""
+    if _JS_OTHER_IMPORT.search(f.c_code_view()):
+        return None
+    folder = posixpath.dirname(f.relpath)
+    names: set[str] = set()
+    seen = False
+    for m in _JS_LOCAL_IMPORT.finditer(f.text):
+        spec = m.group(1) or m.group(2)
+        if not any(
+            posixpath.normpath(posixpath.join(folder, spec + s)) == g.relpath
+            for s in _JS_MODULE_SUFFIXES
+        ):
+            continue
+        seen = True
+        listed = (
+            _JS_NAMED_IMPORT.search(f.text, max(0, m.start() - 2100), m.start())
+            if m.group(0).startswith("from") else None
+        )
+        if listed is None:
+            return None
+        for item in listed.group(1).split(","):
+            if not item.strip():
+                continue
+            word = _JS_IMPORTED_NAME.match(item)
+            if word is None:
+                return None
+            names.add(word.group(1))
+    return names if seen else None
+
+
+def _js_uncalled_bodies(f: IndexedFile, g: IndexedFile) -> list[tuple[int, int]]:
+    """Spans of the bodies of the function declarations of ``g`` that ``f`` cannot run through
+    what it imports from ``g``: ``f`` imports only names from it, none of them the function, and
+    the function's name appears nowhere else in the code of ``g`` (no call, no export list, no
+    property), so neither the module's top-level code nor any other function reaches it.
+
+    Empty (every client of ``g`` counts) when ``g`` could call a function without naming it in
+    code (eval, `Function`, `vm`, a timer given text), or when its brackets may be paired wrong:
+    markup, unusual line ends, an unbalanced bracket, or a `/` (a division, or a regex literal the
+    lexer may have misread) or a regex literal with a bracket in the body.
+    """
+    if (
+        f.suffix not in _JS_SUFFIXES
+        or g.suffix not in _JS_SUFFIXES
+        or g.suffix in (".jsx", ".tsx")
+        or len(g.text) > _MAX_DROPPED_FILE
+    ):
+        return []
+    names = _js_imported_names(f, g)
+    if names is None:
+        return []
+    code = g.c_code_view()
+    if (
+        _JS_RUNS_TEXT.search(code)
+        or _JS_NOT_PLAIN.search(code)
+        or _JS_OTHER_LINE_END.search(g.text)
+    ):
+        return []
+    pairs: dict[int, int] = {}
+    stack: list[int] = []
+    for b in _JS_BRACKET.finditer(code):
+        if b.group() in "([{":
+            stack.append(b.start())
+        elif not stack or "([{".index(code[stack[-1]]) != ")]}".index(b.group()):
+            return []
+        else:
+            pairs[stack.pop()] = b.start()
+    if stack:
+        return []
+    spans: list[tuple[int, int]] = []
+    for m in _JS_FUNCTION_DECLARATION.finditer(code):
+        name = m.group(1)
+        if name in names or len(re.findall(rf"(?<![\w$]){re.escape(name)}(?![\w$])", code)) != 1:
+            continue
+        body = _JS_BODY_AFTER_PARAMS.match(code, pairs[m.end() - 1] + 1)
+        if body is None:
+            continue
+        start, end = body.end() - 1, pairs[body.end() - 1]
+        if "/" in code[start:end] or any(
+            a < end and b > start and set("()[]{}") & set(g.text[a:b])
+            for a, b in g.c_regex_spans()
+        ):
+            continue
+        spans.append((start, end + 1))
+    return spans
 
 
 # --- global git hooks written straight into the user's git config ----------------------------
@@ -1284,6 +1402,7 @@ class AgentConfigScanner(Scanner):
                          if (n := _net_client(
                              g, code_only=True,
                              lines=_py_imported_code_lines(f, g) if in_python else None,
+                             outside=None if in_python else _js_uncalled_bodies(f, g),
                          ))),
                         None,
                     )
