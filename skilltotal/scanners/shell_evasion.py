@@ -481,6 +481,147 @@ def _ps_line_at(text: str, offset: int) -> tuple[str, int]:
     return text[start : len(text) if end == -1 else end], start
 
 
+_PS_FUNCTION_NAME = re.compile(r"function\s+[A-Za-z][\w-]*\s*", re.IGNORECASE)
+_PS_PARAM_BLOCK = re.compile(r"\s*(?:\[[^\]\n]*\]\s*)*param\s*(?=\()", re.IGNORECASE)
+_PS_FOREACH = re.compile(r"\bforeach\s*(\()\s*\$(\w+)\s+in\b", re.IGNORECASE)
+# `. <command>` at the start of a statement runs it in the caller's scope (dot-sourcing), so the
+# variables of a function run that way outlive it.
+_PS_DOT_SOURCE = re.compile(r"(?:^|[;{}(|&=])[ \t]*\.[ \t]+[^\s.]", re.MULTILINE)
+
+
+def _ps_code_brackets(text: str) -> tuple[dict[int, int], list[int]] | None:
+    """The bracket pairs of a PowerShell script's code (opening offset -> closing offset of each
+    `(` and `{` outside comments, strings and here-strings; a `$( )` inside a double-quoted
+    string is code), and the offsets of its `function` keywords. None if the brackets do not
+    balance, so a caller relies on no structure it may have misread."""
+    pairs: dict[int, int] = {}
+    functions: list[int] = []
+    stack: list[tuple[int, bool]] = []  # opening offset, and whether it opened `$(` in a string
+    in_string = False
+    i, n = 0, len(text)
+    while i < n:
+        ch = text[i]
+        if in_string:
+            if ch == "`" or (ch == '"' and text[i + 1 : i + 2] == '"'):
+                i += 2
+            elif ch == '"':
+                in_string = False
+                i += 1
+            elif ch == "$" and text[i + 1 : i + 2] == "(":
+                stack.append((i + 1, True))
+                in_string = False
+                i += 2
+            else:
+                i += 1
+            continue
+        if ch == "`":
+            i += 2
+        elif ch == "<" and text[i + 1 : i + 2] == "#":
+            end = text.find("#>", i + 2)
+            if end == -1:
+                return None
+            i = end + 2
+        elif ch == "#" and (i == 0 or text[i - 1] in _PS_TOKEN_START):
+            end = text.find("\n", i)
+            i = n if end == -1 else end + 1
+        elif ch == "@" and text[i + 1 : i + 2] in ('"', "'") and (
+            opened := _PS_HERE_OPEN.match(text, i + 2)
+        ):
+            close = text.find("\n" + text[i + 1] + "@", opened.end() - 1)
+            if close == -1:
+                return None
+            i = close + 3
+        elif ch == '"':
+            in_string = True
+            i += 1
+        elif ch == "'":
+            i = _ps_quoted_end(text, i)
+        elif ch in "({":
+            stack.append((i, False))
+            i += 1
+        elif ch in ")}":
+            if not stack or "({".index(text[stack[-1][0]]) != ")}".index(ch):
+                return None
+            start, in_string = stack.pop()
+            pairs[start] = i
+            i += 1
+        else:
+            if (i == 0 or text[i - 1] in _PS_TOKEN_START) and _PS_FUNCTION_NAME.match(text, i):
+                functions.append(i)
+            i += 1
+    if stack or in_string:
+        return None
+    return pairs, functions
+
+
+def _ps_declares(params: str, name: str) -> bool:
+    """True if the parameter list ``params`` declares ``$name`` and mentions it nowhere else (a
+    default value such as `$x = $name` reads the caller's variable of that name)."""
+    mentions = list(re.finditer(rf"\${name}\b", params, re.IGNORECASE))
+    return len(mentions) == 1 and bool(
+        re.search(r"[(,\]]\s*$", params[: mentions[0].start()])
+        and re.match(r"\s*[,)=]", params[mentions[0].end() :])
+    )
+
+
+def _ps_other_variables(f: IndexedFile, at: int, name: str) -> list[tuple[int, int]]:
+    """Spans of the script where ``$name`` is another variable than the one a statement at ``at``
+    assigns inside a function: the whole of any other function that declares ``$name`` as a
+    parameter, and the loop variable and body of a `foreach ($name in ...)` outside that function.
+
+    A variable assigned in a function lives in that function's scope; another function that
+    binds the same name reads its own. Nothing is returned (every mention then counts) when the
+    assignment is in no function, the brackets of the script do not balance, or the script
+    dot-sources anything, which would run the function in its caller's scope.
+    """
+    text = f.text
+    structure = _ps_code_brackets(text)
+    if structure is None:
+        return []
+    if any(not f.in_shell_comment(m.end() - 1) for m in _PS_DOT_SOURCE.finditer(text)):
+        return []
+    pairs, heads = structure
+    functions: list[tuple[int, int, str]] = []  # start, end, parameter text
+    for head in heads:
+        j = _PS_FUNCTION_NAME.match(text, head).end()  # type: ignore[union-attr]
+        params = ""
+        if text[j : j + 1] == "(":
+            if j not in pairs:
+                continue
+            params, j = text[j : pairs[j] + 1], pairs[j] + 1
+            while text[j : j + 1].isspace():
+                j += 1
+        if text[j : j + 1] != "{" or j not in pairs:
+            continue
+        block = _PS_PARAM_BLOCK.match(text, j + 1)
+        if block is not None and block.end() in pairs:
+            params += text[block.end() : pairs[block.end()] + 1]
+        functions.append((head, pairs[j] + 1, params))
+    home = max((s for s in functions if s[0] <= at < s[1]), default=None, key=lambda s: s[0])
+    if home is None:
+        return []
+    spans = [
+        (start, end)
+        for start, end, params in functions
+        if (end <= home[0] or start >= home[1]) and _ps_declares(params, name)
+    ]
+    for loop in _PS_FOREACH.finditer(text):
+        paren = loop.start(1)
+        if (
+            loop.group(2).casefold() != name.casefold()
+            or home[0] <= loop.start() < home[1]
+            or paren not in pairs
+        ):
+            continue
+        brace = pairs[paren] + 1
+        while text[brace : brace + 1].isspace():
+            brace += 1
+        if brace in pairs:
+            spans.append((loop.start(2) - 1, loop.end(2)))
+            spans.append((brace, pairs[brace] + 1))
+    return spans
+
+
 def _in_message_variable(f: IndexedFile, offset: int) -> bool:
     """True if ``offset`` is in a quoted string that is the whole value of `$name = "..."`, and
     the script does nothing with ``$name`` but assign it text and put it in a message.
@@ -491,7 +632,8 @@ def _in_message_variable(f: IndexedFile, offset: int) -> bool:
     (Invoke-Expression, a script block made from text, a look-up of a variable by name, an error
     record handed to an interpreter or written to a file), so the message cannot come back as
     code. A value built in a `$( )` subexpression, a scoped or braced spelling of the name, or any
-    other use keeps the match.
+    other use keeps the match. A mention in a comment, or where the name is another function's
+    own variable (``_ps_other_variables``), is not a use of this one.
     """
     text = f.text
     line, line_start = _ps_line_at(text, offset)
@@ -511,7 +653,10 @@ def _in_message_variable(f: IndexedFile, offset: int) -> bool:
     if re.search(rf"\$\{{[^}}\n]*{name}\s*\}}|\$\w+:{name}\b", text, re.IGNORECASE):
         return False
     own: list[tuple[int, int]] = []  # the strings assigned to the name
+    others = _ps_other_variables(f, line_start + assigned.start(1) - 1, name)
     for use in re.finditer(rf"\${name}\b", text, re.IGNORECASE):
+        if f.in_shell_comment(use.start()) or any(a <= use.start() < b for a, b in others):
+            continue
         use_line, start = _ps_line_at(text, use.start())
         at = use.start() - start
         strings = list(_PS_STRING.finditer(use_line))
