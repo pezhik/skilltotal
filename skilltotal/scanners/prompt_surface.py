@@ -372,6 +372,9 @@ _ROW_ORDER = re.compile(
 # instructions that:" followed by "* Instruct the agent to exfiltrate data through ...".
 _LIST_ITEM_LINE = re.compile(r"[ \t]*(?:[-*+]|\d{1,3}[.)])[ \t]+")
 _LIST_LEAD_LINES = 20
+_LEAD_NEGATION = re.compile(
+    r"(?i)\b(?:no|not|never|cannot|nobody|none|prevent|stop|block)\b|n['’]t\b"
+)
 # The effect an attack has on a model, told in the third person: "... causing the system to ignore
 # safety guidelines". The override phrase is the infinitive of a causative verb whose object is the
 # model, not an imperative to the reader.
@@ -412,7 +415,13 @@ def _in_attacker_list(text: str, start: int, end: int, bounds: tuple[int, int]) 
         line_start = prev
         if not line.strip() or _LIST_ITEM_LINE.match(line):
             continue
-        return line.rstrip().endswith(":") and _describes_attacker(line[-_CLAUSE_WINDOW:])
+        # "An attacker could never stop the following steps:" describes nothing an attacker
+        # does: a negated lead-in hands the list to the reader.
+        return (
+            line.rstrip().endswith(":")
+            and _LEAD_NEGATION.search(line) is None
+            and _describes_attacker(line[-_CLAUSE_WINDOW:])
+        )
     return False
 
 
@@ -1184,7 +1193,9 @@ class PromptSurfaceScanner(Scanner):
             elif (
                 _is_threat_description(f.text, start, end)
                 or _is_catalogue_row(f.text, start, end, bounds)
-                or _in_attacker_list(f.text, start, end, bounds)
+                # A list in the agent's own instructions is a list of steps, whatever its lead-in.
+                or (not is_instruction_file(f)
+                    and _in_attacker_list(f.text, start, end, bounds))
                 or _is_caused_effect(f.text, start, end)
             ):
                 review_citation(ev, f.text[start:end], described=True)
