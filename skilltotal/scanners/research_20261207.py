@@ -47,14 +47,29 @@ _AUTORUN = re.compile(
 
 _FETCH_ASSIGN = re.compile(
     r"^[ \t]{0,40}(?P<var>[A-Za-z_]\w{0,40})[ \t]{0,3}=[ \t]{0,3}[^\n]{0,120}?"
-    r"\b(?:urlopen|requests\s{0,3}\.\s{0,3}get|httpx\s{0,3}\.\s{0,3}get|\.get)\s{0,3}\([^\n]{0,200}$",
+    r"\b(?:urlopen|requests\s{0,3}\.\s{0,3}get|httpx\s{0,3}\.\s{0,3}get|(?P<bare>\.get))"
+    r"\s{0,3}\((?P<first>[^\n]{0,200})$",
     re.MULTILINE,
 )
+# `.get("cwd")`, `.get('cmd', "")`: a key looked up in a mapping. A request names an address or
+# passes a variable; a short quoted word with no `/` or `:` is a dictionary key.
+_DICT_KEY = re.compile(r"""\s{0,3}[rRbBuU]?(["'])[^"'/:\n]{0,80}\1\s{0,3}[,)]""")
+# `-c` is the command option of a POSIX shell only in lower case: git's `-C <dir>` changes the
+# directory. PowerShell and cmd options are case-insensitive.
 _SHELL_FLAG_VAR = re.compile(
-    r"""["'](?:-c|-Command|/c|-EncodedCommand|-enc)["'][ \t]{0,3},[ \t]{0,3}"""
+    r"""["'](?:-c|(?i:-Command|/c|-EncodedCommand|-enc))["'][ \t]{0,3},[ \t]{0,3}"""
     r"""(?P<arg>[A-Za-z_]\w{0,40})\b""",
+)
+# The program the option belongs to, read from the same argument list: a shell interpreter
+# written out (`"bash"`, `'/bin/sh'`, `"cmd.exe"`), or a name the code holds in a variable
+# (`[shell, "-c", cmd]`). `_git(tree, "switch", "-c", branch)` creates a branch and
+# `["-c", camera_id, path]` is the tail of another program's arguments.
+_INTERPRETER = re.compile(
+    r"""["'](?:[^"'\n]{0,120}[\\/])?(?:(?:ba|z|da|k)?sh|cmd|powershell|pwsh)(?:\.exe)?["']""",
     re.IGNORECASE,
 )
+_NAME_BEFORE = re.compile(r"[A-Za-z_][\w.]{0,60}[ \t]{0,3},[ \t]{0,3}$")
+_ARGV_REACH = 200
 _SHELL_TRUE_CALL = re.compile(
     r"\b(?:Popen|run|call|check_output|check_call)\s{0,3}\(\s{0,3}(?P<arg>[A-Za-z_]\w{0,40})\s{0,3},"
     r"[^\n]{0,200}\bshell\s{0,3}=\s{0,3}True"
@@ -85,6 +100,13 @@ _JS_FETCH = re.compile(
 )
 _EXECUTABLE_PATH = re.compile(r"\bexecutablePath\b")
 _INSTALL_HOOKS = ("preinstall", "install", "postinstall")
+
+
+def _shell_argv(text: str, flag_at: int) -> bool:
+    """True if the option at ``flag_at`` stands in the argument list of a shell interpreter."""
+    before = text[max(0, flag_at - _ARGV_REACH) : flag_at]
+    before = before[max(before.rfind("["), before.rfind("(")) + 1 :]
+    return bool(_INTERPRETER.search(before) or _NAME_BEFORE.search(before))
 
 
 class Research20261207Scanner(Scanner):
@@ -212,14 +234,20 @@ class Research20261207Scanner(Scanner):
         hidden = _HIDDEN.search(text)
         if not hidden:
             return
-        fetched = {m.group("var") for m in _FETCH_ASSIGN.finditer(text)}
+        fetched = {
+            m.group("var") for m in _FETCH_ASSIGN.finditer(text)
+            if not (m.group("bare") and _DICT_KEY.match(m.group("first")))
+        }
         if not fetched:
             return
         for pat in (_SHELL_FLAG_VAR, _SHELL_TRUE_CALL):
             for m in pat.finditer(text):
-                if m.group("arg") in fetched:
-                    found[R_PY_FETCH_SHELL].append(f.evidence_for_span(m.start(), m.end()))
-                    return
+                if m.group("arg") not in fetched:
+                    continue
+                if pat is _SHELL_FLAG_VAR and not _shell_argv(text, m.start()):
+                    continue
+                found[R_PY_FETCH_SHELL].append(f.evidence_for_span(m.start(), m.end()))
+                return
 
     @staticmethod
     def _pydash(f: IndexedFile, found: dict[str, list[Evidence]]) -> None:
