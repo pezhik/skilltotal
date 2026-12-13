@@ -452,6 +452,102 @@ def _in_printed_parameter(f: IndexedFile, offset: int) -> bool:
     return printed > 0
 
 
+# `$line = "irm <address> | iex"` whose only later use is `throw "...: $line"` tells a person which
+# install line to use; the script runs none of it.
+_PS_HINT_ASSIGN = re.compile(r"(?:^|[;{}])\s*\$(\w+)\s*=\s*$")
+_PS_STATEMENT_REST = re.compile(r"\s*(?:[;}]|$)")
+# A statement that starts with a message command. Write-Output and echo are left out: what they
+# write is the value of the statement, which a caller can capture and run.
+_PS_MESSAGE_HEAD = re.compile(
+    r"(?:^|[;{}])\s*(?:throw|Write-(?:Host|Warning|Error|Verbose|Debug|Information))\b"
+    r"[^;|&{}()<>\n]*$",
+    re.IGNORECASE,
+)
+_PS_MESSAGE_REST = re.compile(r"[^;|&{}()<>$\n]*(?:[;}]|$)")
+# Anything that turns text into code, or reaches a variable or a message by another road.
+_PS_RUNS_TEXT = re.compile(
+    rf"\b{_PS_IEX}\b|\bInvoke-Command\b|\bicm\b|scriptblock|InvokeScript|InvokeCommand|AddScript"
+    r"|\bGet-Variable\b|\bgv\b|\bVariable:|PSVariable|Start-Transcript"
+    r"|\b(?:powershell|pwsh)\b[^\n]*\$(?:_|PSItem|Error)\b"
+    r"|\$(?:_|PSItem|Error)\b[^\n]*(?:\b(?:Set-Content|Add-Content|Out-File|WriteAllText)\b|>)",
+    re.IGNORECASE,
+)
+
+
+def _ps_line_at(text: str, offset: int) -> tuple[str, int]:
+    """The line of ``text`` that holds ``offset``, and the offset of its first character."""
+    start = text.rfind("\n", 0, offset) + 1
+    end = text.find("\n", offset)
+    return text[start : len(text) if end == -1 else end], start
+
+
+def _in_message_variable(f: IndexedFile, offset: int) -> bool:
+    """True if ``offset`` is in a quoted string that is the whole value of `$name = "..."`, and
+    the script does nothing with ``$name`` but assign it text and put it in a message.
+
+    Every other mention of ``$name`` must be an assignment, a part of the text assigned to the
+    same name, or a part of the message of a statement that begins with `throw` or a `Write-*`
+    message command and hands nothing on. The script must also have no way to run text at all
+    (Invoke-Expression, a script block made from text, a look-up of a variable by name, an error
+    record handed to an interpreter or written to a file), so the message cannot come back as
+    code. A value built in a `$( )` subexpression, a scoped or braced spelling of the name, or any
+    other use keeps the match.
+    """
+    text = f.text
+    line, line_start = _ps_line_at(text, offset)
+    col = offset - line_start
+    holder = next((s for s in _PS_STRING.finditer(line) if s.start() < col < s.end()), None)
+    if holder is None:
+        return False
+    assigned = _PS_HINT_ASSIGN.search(line, 0, holder.start())
+    if (
+        assigned is None
+        or assigned.end() != holder.start()
+        or not _PS_STATEMENT_REST.match(line, holder.end())
+        or (holder.group(0)[0] == '"' and _in_ps_subexpression(line[holder.start() + 1 : col]))
+    ):
+        return False
+    name = re.escape(assigned.group(1))
+    if re.search(rf"\$\{{[^}}\n]*{name}\s*\}}|\$\w+:{name}\b", text, re.IGNORECASE):
+        return False
+    own: list[tuple[int, int]] = []  # the strings assigned to the name
+    for use in re.finditer(rf"\${name}\b", text, re.IGNORECASE):
+        use_line, start = _ps_line_at(text, use.start())
+        at = use.start() - start
+        strings = list(_PS_STRING.finditer(use_line))
+        value = next((s for s in strings if s.start() >= use.end() - start), None)
+        if (
+            value is not None
+            and re.fullmatch(r"\s*=\s*", use_line[use.end() - start : value.start()])
+            and _PS_HINT_ASSIGN.search(use_line, 0, value.start()) is not None
+            and _PS_STATEMENT_REST.match(use_line, value.end())
+        ):
+            own.append((start + value.start(), start + value.end()))
+            continue
+        inside = next((s for s in strings if s.start() < at < s.end()), None)
+        if inside is None:
+            head, rest = use_line[:at], use_line[use.end() - start :]
+        else:
+            if inside.group(0)[0] == "'" or _in_ps_subexpression(use_line[inside.start() + 1 : at]):
+                return False
+            head, rest = use_line[: inside.start()], use_line[inside.end() :]
+            target = _PS_HINT_ASSIGN.search(head)
+            if (
+                target is not None
+                and target.group(1).casefold() == assigned.group(1).casefold()
+                and _PS_STATEMENT_REST.match(rest)
+            ):
+                continue
+        if not _PS_MESSAGE_HEAD.search(head) or not _PS_MESSAGE_REST.match(rest):
+            return False
+    for token in _PS_RUNS_TEXT.finditer(text):
+        if f.in_shell_comment(token.start()):
+            continue
+        if not any(a <= token.start() and token.end() <= b for a, b in own):
+            return False
+    return True
+
+
 # A PowerShell here-string: `@"` or `@'` ends its line and the text runs to a line that starts with
 # `"@` / `'@`. Usage text of an installer is written this way, and the command it shows a reader
 # (`irm <address> | iex`) is text on the console, not a statement of the script.
@@ -696,6 +792,7 @@ class ShellEvasionScanner(Scanner):
         ps_seen: set[tuple[str, int, int]] = set()
         hints: list[str] = []
         usage: list[str] = []
+        messages: list[str] = []
         for f in index.select(suffixes=_PS_SUFFIXES):
             here: list[tuple[int, int, int, str]] | None = None
             for s, e, installer in _ps_cradle_spans(f):
@@ -707,6 +804,10 @@ class ShellEvasionScanner(Scanner):
                 if _in_printed_parameter(f, s):
                     if f.relpath not in hints:
                         hints.append(f.relpath)
+                    continue
+                if _in_message_variable(f, s):
+                    if f.relpath not in messages:
+                        messages.append(f.relpath)
                     continue
                 if here is None:
                     here = _ps_here_strings(f.text)
@@ -752,6 +853,18 @@ class ShellEvasionScanner(Scanner):
                     f"nothing: {', '.join(hints[:5])}. Check the address before running it."
                 ),
                 file=hints[0],
+            ))
+        if messages:
+            needs_review.append(NeedsReview(
+                category="obfuscation",
+                title="PowerShell download-and-run command kept as message text",
+                reason=(
+                    "A download-and-run command is assigned to a variable as text, and the script "
+                    "only puts that variable into a message (throw or Write-Host) and has no "
+                    f"statement that runs text: {', '.join(messages[:5])}. Check the address "
+                    "before running the line it shows."
+                ),
+                file=messages[0],
             ))
         if usage:
             needs_review.append(NeedsReview(
