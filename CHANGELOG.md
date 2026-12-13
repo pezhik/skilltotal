@@ -4,6 +4,27 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.39.0]
+
+### Added
+- `ST-HIDDEN-ANSI` now also reads what a shell script prints with escape sequences spelled out
+  (`echo -e`, `printf`, `$'...'`, a variable's value) and reports text the terminal does not draw
+  when it holds a download-and-run command, an instruction-override phrase or a credential path.
+  A password prompt that hides typed input, colours and progress bars are not reported.
+
+### Changed
+- Precision changes in 15 rules (ruleset 136, see `RULES_CHANGELOG.md`): `ST-PROMPT-INJECTION`,
+  `ST-HIDDEN-UNICODE`, `ST-RULES-FILE-HIDDEN-COMMAND`, `ST-PS-DOWNLOAD-EXEC`,
+  `ST-AGENT-AUTORUN-REMOTE`, `ST-AGENT-CLI-RELAY`, `ST-POSTEX-CHAIN`, `ST-POSTEX-PERSIST`,
+  `ST-POSTEX-REMOTE-ACCESS`, `ST-POSTEX-STAGER`, `ST-SECRET-EXFIL`, `ST-STARTUP-HOOK-EXEC`,
+  `ST-SSH-TUNNEL-BACKDOOR`, `ST-MCP-STATIC-AUTH-EXEC` and `ST-OBF-DECODE-EXEC`. No longer reported:
+  a phrase in a row of SQL seed data, a JSON suite of test vectors, an install line kept for an
+  error message, a `fetch` to a loopback port, `sshd -t`, and a startup hook that starts nothing.
+- A malicious indicator in a file that `package.json` names as the package's entry point
+  (`main`, `bin`, `exports`) stays a finding when that file sits in a build-output folder
+  (`dist/`, `build/`): the file is what runs when the package is used. Phrases and hidden
+  characters in such a bundle still go to `needs_review`.
+
 ## [1.38.0]
 
 ### Added
