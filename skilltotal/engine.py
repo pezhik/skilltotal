@@ -596,6 +596,15 @@ def analyze_directory(
 # Rule id -> threat class, from the single source of truth (RuleSpec via the registry).
 _THREAT_CLASS_BY_ID = {r.id: r.threat_class for r in get_rules()}
 
+# Rules that read words, not code: a phrase in prompt or instruction text, hidden characters. In a
+# bundled entry point any string of any origin sits beside the package's own code (an MCP tool's
+# description that honestly says it writes to CLAUDE.md read as an injection on the benign sweep,
+# 2026-12-13), so only the code rules keep their entry-point evidence in build output.
+_TEXT_RULE_CATEGORIES = frozenset(
+    {"prompt_surface", "prompt_injection", "agent_instructions", "hidden_unicode"}
+)
+_TEXT_RULE_IDS = frozenset(r.id for r in get_rules() if r.category in _TEXT_RULE_CATEGORIES)
+
 # Rule id -> Python code-context policy, for rules that need string/comment demotion.
 _CODE_CTX_POLICY = {r.id: r.code_context for r in get_rules() if r.code_context != "any"}
 
@@ -2210,7 +2219,11 @@ def _split_build_output_evidence(
             kept.append(finding)
             continue
         demoted = not_own_code if finding.id in _BUILD_OUTPUT_OWN_CODE_RULES else built_output
-        runs = executed if threat_class == ThreatClass.MALICIOUS_INDICATOR else frozenset()
+        runs = (
+            executed
+            if threat_class == ThreatClass.MALICIOUS_INDICATOR and finding.id not in _TEXT_RULE_IDS
+            else frozenset()
+        )
         prod = [e for e in finding.evidence if e.file in runs or not demoted(e)]
         built = [e for e in finding.evidence if e.file not in runs and demoted(e)]
         if prod:
