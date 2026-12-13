@@ -922,12 +922,30 @@ _OWN_ASSERTION = re.compile(
     r"\b(?:const|let|var|function|def)\s+(?:assert|expect)\b|\b(?:assert|expect)\s*=(?!=)"
 )
 _ASSERTION_REACH = 300
+# `const assert = require('node:assert')`, `const assert = (await import('node:assert/strict'))
+# .default`: the name bound to Node's own module, which keeps its meaning.
+_NODE_ASSERT_BINDING = re.compile(
+    r"\b(?:const|let|var)\s+assert\s*=\s*(?:"
+    r"require\(\s*(?P<q1>['\"])(?:node:)?assert(?:/strict)?(?P=q1)\s*\)"
+    r"|\(\s*await\s+import\(\s*(?P<q2>['\"])(?:node:)?assert(?:/strict)?(?P=q2)\s*\)\s*\)"
+    r"\.default)(?:\.strict)?\s*(?=[;\n])"
+)
+
+
+def _own_assertion(text: str) -> bool:
+    """True if the file gives `assert` or `expect` a meaning of its own: a binding or an
+    assignment that is not one of ``_NODE_ASSERT_BINDING``."""
+    node = [(m.start(), m.end()) for m in _NODE_ASSERT_BINDING.finditer(text)]
+    return any(
+        not any(start <= m.start() < end for start, end in node)
+        for m in _OWN_ASSERTION.finditer(text)
+    )
 
 
 def _is_assertion_argument(text: str, line_start: int, at: int) -> bool:
     """True if ``at`` is inside the parentheses of an assertion that starts the line."""
     opened = _ASSERTION_OPEN.match(text, line_start, at)
-    if opened is None or at - opened.end() > _ASSERTION_REACH or _OWN_ASSERTION.search(text):
+    if opened is None or at - opened.end() > _ASSERTION_REACH or _own_assertion(text):
         return False
     depth, quote, k = 1, "", opened.end()
     while k < at:
