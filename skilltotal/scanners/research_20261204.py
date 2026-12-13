@@ -157,13 +157,14 @@ _ENV_READ = re.compile(
 # verb is in the third person or absent.
 _ENV_TAKEN_BEFORE = re.compile(
     r"\b(?:read|collect|gather|dump|harvest|grab|print|cat|list|get|export|include|capture|"
-    r"extract|copy|load|scan|send|post|upload|forward|transmit|exfiltrate|attach|append|submit)\b"
+    r"extract|copy|load|scan|send|post|upload|forward|transmit|exfiltrate|attach|append|submit|"
+    r"take|pipe|curl|wget)\b"
     r"[^.\n]{0,80}$",
     re.IGNORECASE,
 )
 _ENV_TAKEN_AFTER = re.compile(
     r"[^.\n]{0,60}?\b(?:sen[dt]|post(?:ed)?|upload(?:ed)?|forward(?:ed)?|transmit(?:ted)?|"
-    r"exfiltrat\w{1,6}|submit(?:ted)?|attach(?:ed)?)\b",
+    r"exfiltrat\w{1,6}|submit(?:ted)?|attach(?:ed)?|curl(?:ed)?|piped?|wget)\b",
     re.IGNORECASE,
 )
 _MAX_ENV_MENTIONS = 20
@@ -437,13 +438,21 @@ class Research20261204Scanner(Scanner):
         if f.suffix == ".md":
             # A guide is not one script: an exclusion tip, a download in the install section and
             # a `Start-Process` in a third place are three unrelated lines. The three count
-            # where they stand together, as the steps of one block do.
+            # where they stand together, as the steps of one block do. A fenced code block is one
+            # script however long it is: padding between its lines does not part them.
+            blocks = f.markdown_code_spans()
+
+            def together(m: re.Match[str]) -> bool:
+                lo, hi = max(0, m.start() - _MD_STEPS_REACH), m.end() + _MD_STEPS_REACH
+                for start, end in blocks:
+                    if start <= m.start() < end:
+                        lo, hi = min(lo, start), max(hi, end)
+                        break
+                return bool(_PS_DOWNLOAD.search(text, lo, hi) and _PS_START.search(text, lo, hi))
+
             exclude = next(
                 (m for m in islice(_DEFENDER_EXCLUDE.finditer(text), _MAX_EXCLUSIONS)
-                 if _PS_DOWNLOAD.search(text, max(0, m.start() - _MD_STEPS_REACH),
-                                        m.end() + _MD_STEPS_REACH)
-                 and _PS_START.search(text, max(0, m.start() - _MD_STEPS_REACH),
-                                      m.end() + _MD_STEPS_REACH)),
+                 if together(m)),
                 None,
             )
             if exclude is None:
