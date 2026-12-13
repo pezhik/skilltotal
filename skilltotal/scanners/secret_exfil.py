@@ -702,6 +702,26 @@ def _js_env_dumps(f: IndexedFile) -> list[Evidence]:
     return _js_env_sends(f)[0]
 
 
+_JS_RECEIVER = re.compile(r"(?<![\w$.])([A-Za-z_$][\w$]{0,60})\s{0,3}$")
+
+
+def _sends_to_forked_child(text: str, send: re.Match[str]) -> bool:
+    """True if ``.send(`` is called on a name the file assigns from ``fork(...)`` and from
+    nothing else: `const child = fork(script); child.send({...})` is the message channel to the
+    component's own child process on this machine, not a request or a socket."""
+    if not send.group(0).startswith(".send"):
+        return False
+    receiver = _JS_RECEIVER.search(text, max(0, send.start() - 64), send.start())
+    if receiver is None:
+        return False
+    name = re.escape(receiver.group(1))
+    assigned = [
+        m.end() for m in re.finditer(rf"(?<![\w$.]){name}\s{{0,3}}=(?![=>])\s{{0,3}}", text)
+    ]
+    fork = re.compile(r"(?:await\s{1,3})?(?:[\w$]{1,40}\.)?fork\s{0,3}\(")
+    return bool(assigned) and all(fork.match(text, at) for at in assigned)
+
+
 def _js_env_sends(f: IndexedFile) -> tuple[list[Evidence], bool]:
     """Calls in a JavaScript file that send the whole environment, and whether a bound for a
     crafted file stopped the search short (a file padded with uses or calls before the real one).
@@ -813,8 +833,9 @@ def _js_env_sends(f: IndexedFile) -> tuple[list[Evidence], bool]:
                 break
             if not _code_offset(f, m.start()):
                 continue
-            if pattern is _JS_SEND and _JS_LOCAL_STREAM.search(
-                text, max(0, m.start() - 40), m.start()
+            if pattern is _JS_SEND and (
+                _JS_LOCAL_STREAM.search(text, max(0, m.start() - 40), m.start())
+                or _sends_to_forked_child(text, m)
             ):
                 continue
             close = _call_args(text, open_at)
@@ -1561,25 +1582,52 @@ def _statements(line: str) -> list[str]:
     return [s for s in out if s.strip()]
 
 
+# A line that is only `cat <<'EOF'` (to the terminal, with no file or pipe after it): the lines up
+# to the closing word are a message for the person running the script, whatever paths and tool
+# names it mentions. A here-document written to a file or piped on is still read as commands.
+_PRINTED_HEREDOC = re.compile(
+    r"""[ \t]*cat[ \t]*<<-?[ \t]*(?P<q>["']?)(?P<word>[A-Za-z_]\w{0,40})(?P=q)"""
+    r"""(?:[ \t]*(?:1?>&2|>[ \t]*/dev/(?:stderr|tty)))?[ \t]*"""
+)
+# The pattern list that opens a branch of `case`: `git | cat | curl | nc) return 0 ;;`. Three or
+# more bare names joined by `|` and closed by a `)` nothing opened are names the script compares a
+# word against, not a pipeline; what follows the `)` is the branch's command and is still read.
+_CASE_PATTERN = re.compile(
+    r"^[ \t]*[\w.*?+\[\]-]{1,60}(?:[ \t]*\|[ \t]*[\w.*?+\[\]-]{1,60}){2,200}[ \t]*\)"
+)
+
+
 def _command_lines(text: str, first_line: int = 1) -> list[tuple[int, int, str]]:
     """``(first line, last line, command)`` for each shell statement of ``text``, with
     backslash-newline continuations joined the way the shell joins them."""
     out: list[tuple[int, int, str]] = []
     parts: list[str] = []
     began = first_line
+    printed_until = ""  # the closing word of a here-document `cat` only prints
     for no, raw in enumerate(text.split("\n")[:_MAX_STAGED_LINES], start=first_line):
         raw = raw.rstrip("\r")
+        if printed_until:
+            if raw.strip() == printed_until:
+                printed_until = ""
+            continue
         if not parts:
             began = no
             if raw.lstrip().startswith("#"):
+                continue
+            printed = _PRINTED_HEREDOC.fullmatch(raw)
+            if printed is not None:
+                printed_until = printed.group("word")
                 continue
         if raw.endswith("\\") and not raw.endswith("\\\\"):
             parts.append(raw[:-1])
             continue
         parts.append(raw)
-        out.extend((began, no, s) for s in _statements(" ".join(parts)))
+        out.extend(
+            (began, no, _CASE_PATTERN.sub("", s, count=1))
+            for s in _statements(" ".join(parts))
+        )
         parts = []
-    return out
+    return [c for c in out if c[2].strip()]
 
 
 def _commands_upload(
