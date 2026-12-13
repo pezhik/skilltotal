@@ -318,11 +318,17 @@ def _listed_lines(f: IndexedFile) -> set[int]:
     return lines
 
 
+def _commented(f: IndexedFile, offset: int) -> bool:
+    """True if ``offset`` is in a comment of the file's language: Python, shell or C-family.
+    `# root / sshd / the tunnel client are not affected` in a firewall script starts neither."""
+    return f.in_comment(offset) or f.in_shell_comment(offset) or f.in_c_comment(offset)
+
+
 def _ssh_tunnel(f: IndexedFile) -> list[Evidence]:
     text = f.text
     # Both patterns must match outside a comment before the keyword lists matter: parsing every
     # Python file for them cost more than the patterns themselves.
-    if not all(any(not f.in_comment(m.start()) for m in p.finditer(text))
+    if not all(any(not _commented(f, m.start()) for m in p.finditer(text))
                for p in (_SSH_SERVER, _TUNNEL_CLIENT)):
         return []
     listed = _listed_lines(f)
@@ -330,7 +336,7 @@ def _ssh_tunnel(f: IndexedFile) -> list[Evidence]:
     def first(pattern: re.Pattern[str]) -> re.Match[str] | None:
         # A name a log query looks for (`message CONTAINS 'sshd'`) starts nothing either.
         return next((m for m in pattern.finditer(text)
-                     if not f.in_comment(m.start()) and f.line_of_offset(m.start()) not in listed
+                     if not _commented(f, m.start()) and f.line_of_offset(m.start()) not in listed
                      and not searched_for(text, m.start() + (text[m.start()] in "\"'/ "))),
                     None)
 

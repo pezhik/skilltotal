@@ -29,6 +29,32 @@ R_EXTCONF = "ST-GEM-EXTCONF-CRED-EXFIL"  # nosec B105 - rule id, not a credentia
 R_STORE_SINK = "ST-STEALER-STORE-WEBHOOK-SINK"  # nosec B105 - rule id, not a credential
 
 _PY_TEST_GUARD = re.compile(r"""(?:environ|getenv)[^\n]{0,40}['"]PYTEST_CURRENT_TEST['"]""")
+# `full_name = os.environ["PYTEST_CURRENT_TEST"]` followed by `full_name.split(...)`: a test
+# framework reads the id of the running test from the variable's text. A guard only asks whether
+# the variable is set (`.get(...)`, `getenv(...)`, a bare subscript in a condition).
+_PY_TEST_NAME = re.compile(
+    r"""(?P<name>[A-Za-z_]\w{0,40})[ \t]{0,3}=[ \t]{0,3}os\.environ\[\s{0,3}$"""
+)
+_PY_TEST_NAME_REACH = 400
+
+
+def _reads_test_name(text: str, guard: re.Match[str]) -> bool:
+    """True if the matched lookup stores the variable's text in a name whose text is then read."""
+    line_start = text.rfind("\n", 0, guard.start()) + 1
+    head = text[line_start : guard.start()] + "environ["
+    if not guard.group(0).startswith("environ["):
+        return False
+    stored = _PY_TEST_NAME.fullmatch(head.strip())
+    if stored is None:
+        return False
+    name = re.escape(stored.group("name"))
+    used = re.compile(
+        rf"\b{name}\.(?:split|rsplit|partition|rpartition|replace|strip|startswith|endswith|find)"
+        rf"\s{{0,3}}\(|\bin\s{{1,3}}{name}\b|\b{name}\["
+    )
+    return used.search(text, guard.end(), guard.end() + _PY_TEST_NAME_REACH) is not None
+
+
 _PY_B64 = re.compile(r"\b(?:b64decode|b64_decode|urlsafe_b64decode|decodebytes)\s*\(")
 _PY_PROC = re.compile(
     r"\b(?:subprocess\.(?:Popen|run|call|check_call|check_output)|os\.system)\s*\("
@@ -176,7 +202,10 @@ class Research20261212Scanner(Scanner):
                 continue
             text = f.text
             if f.suffix == ".py" and "PYTEST_CURRENT_TEST" in text:
-                g = _PY_TEST_GUARD.search(text)
+                g = next(
+                    (m for m in _PY_TEST_GUARD.finditer(text) if not _reads_test_name(text, m)),
+                    None,
+                )
                 if g and _PY_B64.search(text) and _PY_PROC.search(text):
                     ev[R_STAGE_ONCE].append(f.evidence_for_span(g.start(), g.end()))
             is_js = f.suffix in (".js", ".mjs", ".cjs", ".ts")

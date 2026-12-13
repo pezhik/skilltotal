@@ -880,12 +880,21 @@ def _compared_to_request(text: str, name_at: int, name: str) -> bool:
     return re.search(assigned, text[max(0, name_at - _AUTH_EXEC_REACH) : name_at]) is not None
 
 
+# An argument of an assertion: `assert.equal(sent.authorization, 'Bearer k_selftest', '...')` in a
+# server's self-test states the header a call is expected to send. A server that refuses a request
+# compares and answers; it does not assert.
+_ASSERTION_ARG = re.compile(r"\b(?:assert(?:\.\w{1,40})?|expect)\s{0,3}\([^\n;]{0,300}$")
+
+
 def _is_static_credential(f: IndexedFile, auth: re.Match[str]) -> bool:
     """True if this match of ``_STATIC_AUTH`` is live code holding a hard-coded credential."""
     bearer = auth.group("bearer")
     group = "bearer" if bearer else "name" if auth.group("name") else "name2"
     at = auth.start(group)
     if f.in_comment(at) or f.in_c_comment(at):
+        return False
+    line_start = f.text.rfind("\n", 0, auth.start()) + 1
+    if _ASSERTION_ARG.search(f.text, line_start, auth.start()):
         return False
     if bearer:
         return _plain_literal(bearer)
