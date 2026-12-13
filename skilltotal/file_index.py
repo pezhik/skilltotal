@@ -1109,6 +1109,22 @@ _HTML_ID = re.compile(r"""\bid\s*=\s*["']?([\w-]{1,80})""", re.IGNORECASE)
 # The opening of an attribute value on a line: ` placeholder="`, ` onclick='`.
 _HTML_ATTRIBUTE_OPEN = re.compile(r"""\s(?P<name>[A-Za-z][\w:-]{0,40})\s*=\s*(?P<quote>["'])""")
 _HTML_ATTRIBUTE_REACH = 4000
+# Inline event handlers: the attributes whose value is JavaScript. Any other attribute that
+# starts with "on" (`one=`, `online=`) holds text.
+_HTML_EVENT_HANDLERS = frozenset(
+    "on" + event for event in (
+        "click", "dblclick", "auxclick", "contextmenu", "mousedown", "mouseup", "mouseover",
+        "mouseout", "mouseenter", "mouseleave", "mousemove", "wheel", "keydown", "keyup",
+        "keypress", "change", "input", "submit", "reset", "select", "focus", "blur", "focusin",
+        "focusout", "load", "error", "toggle", "scroll", "copy", "cut", "paste", "drag",
+        "dragstart", "dragend", "dragover", "dragenter", "dragleave", "drop", "touchstart",
+        "touchend", "touchmove", "pointerdown", "pointerup", "pointermove", "pointerover",
+        "pointerout", "pointerenter", "pointerleave",
+    )
+)
+# The call a script looks an element up with, right before its string argument: by id (group 1)
+# or by selector.
+_HTML_ID_LOOKUP = re.compile(r"(?:(getElementById)|querySelector(?:All)?|\$)\s*\(\s*$")
 _HTML_TAG_NAME = re.compile(r"[A-Za-z][A-Za-z0-9-]{0,40}")
 
 
@@ -1873,6 +1889,10 @@ class IndexedFile:
     _md_code_spans_cache: list[tuple[int, int]] | None = field(
         default=None, repr=False, compare=False
     )
+    # Lazily-computed ids of the elements an HTML page's scripts look up.
+    _html_read_ids_cache: frozenset[str] | None = field(
+        default=None, repr=False, compare=False
+    )
     # Lazily-computed char-spans of inline Rust test code (#[cfg(test)] / #[test] blocks).
     _rust_test_spans_cache: list[tuple[int, int]] | None = field(
         default=None, repr=False, compare=False
@@ -2489,7 +2509,7 @@ class IndexedFile:
         name = opened.group("name").lower()
         if name == "placeholder":
             return tag.group(0).lower() in ("input", "textarea")
-        if not name.startswith("on"):
+        if name not in _HTML_EVENT_HANDLERS:
             return False
         # Inside the handler's JavaScript: an odd number of the other quote marks is an open string.
         inner = "'" if opened.group("quote") == '"' else '"'
@@ -2515,9 +2535,27 @@ class IndexedFile:
         ident = _HTML_ID.search(block.group(1))
         if kind is None or kind.group(1).lower() not in _HTML_MARKDOWN_TYPES or ident is None:
             return False
-        self._ensure_c_code_spans()
-        names = {ident.group(1), "#" + ident.group(1)}
-        return any(text[a:b].strip("'\"`") in names for a, b in self._c_string_spans_cache or ())
+        return ident.group(1) in self._html_read_ids()
+
+    def _html_read_ids(self) -> frozenset[str]:
+        """Ids a script of the page looks an element up by: the string argument of
+        ``getElementById('md')``, ``querySelector('#md')`` or ``$('#md')``, found once per file.
+        A string that merely equals an id (``const label = 'md'``) reads nothing."""
+        if self._html_read_ids_cache is None:
+            self._ensure_c_code_spans()
+            text = self.text
+            ids = set()
+            for a, b in self._c_string_spans_cache or ():
+                lookup = _HTML_ID_LOOKUP.search(text, max(0, a - 40), a)
+                value = text[a:b].strip("'\"`")
+                if lookup is None:
+                    continue
+                if lookup.group(1):
+                    ids.add(value)
+                elif value.startswith("#"):
+                    ids.add(value[1:])
+            self._html_read_ids_cache = frozenset(ids)
+        return self._html_read_ids_cache
 
     def in_sql_comment(self, offset: int) -> bool:
         """True if ``offset`` sits after an unquoted ``--`` on its line in a ``.sql`` file."""
