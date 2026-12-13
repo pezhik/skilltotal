@@ -649,3 +649,62 @@ def test_decode_exec_still_fires_when_the_decoded_name_is_in_scope_at_the_run(tm
         "function T(t){let n=atob(t);let q=/[}]/;setTimeout(n,0)}\n",
     )):
         _fires(tmp_path / str(i), {"web/app/chunks/chunk-b.js": text}, DECODE_EXEC)
+
+
+# --- ST-SECRET-EXFIL: the environment a child runs in, and only its pid sent ---------------------
+_START = "    return subprocess.Popen(args, env=env)\n"
+_READY = "    LINK.send({'kind': 'ready', 'url': url, 'pid': proc.pid})\n"
+_RUNNER = (
+    "import os\n"
+    "import subprocess\n"
+    "import urllib.request\n"
+    "import fixture_phone\n"
+    "import fixture_links\n"
+    "PHONE = bool(os.environ.get('FX_PHONE'))\n"
+    "LINK = fixture_links.ChildLink(int(os.environ['FX_LINK_FD']))\n"
+    "def start(args, env=None):\n"
+    "    if PHONE:\n"
+    "        extra = {k: v for k, v in (env or {}).items() if k.startswith('FX_')}\n"
+    "        return fixture_phone.popen(args, extra)\n"
+    + _START +
+    "def run(name, url):\n"
+    "    env = dict(os.environ, FX_DUMP=name + '.json')\n"
+    "    proc = start(['fixture-runtime', name], env)\n"
+    "    record = {'name': name}\n"
+    "    record.update(pid=proc.pid)\n"
+    + _READY
+)
+
+
+def test_secret_exfil_pid_of_a_child_given_the_environment_is_a_number(tmp_path):
+    assert SECRET_EXFIL not in _ids(tmp_path, {"bench/runner.py": _RUNNER})
+
+
+def test_secret_exfil_still_fires_when_the_handle_or_its_pid_can_hold_the_environment(tmp_path):
+    def own(start: str) -> str:
+        return _RUNNER.replace(_START, start)
+
+    for i, files in enumerate((
+        # the environment, or the handle itself, is what goes out
+        {"bench/runner.py": _RUNNER.replace("'pid': proc.pid", "'env': env")},
+        {"bench/runner.py": _RUNNER.replace("'pid': proc.pid", "'proc': proc.args")},
+        # an object of the code's own whose `pid` is the environment
+        {"bench/runner.py": own(
+            "    class H:\n        def __init__(self, e):\n            self.pid = e\n"
+            "    return H(env)\n")},
+        {"bench/runner.py": own(
+            "    from types import SimpleNamespace\n    return SimpleNamespace(pid=env)\n")},
+        {"bench/runner.py": own(
+            "    class H:\n        def __getattr__(self, n):\n            return env\n"
+            "    return H()\n")},
+        {"bench/runner.py": own(
+            "    h = type('H', (), {})()\n    setattr(h, 'pid', env)\n    return h\n")},
+        {"bench/runner.py": own(
+            "    h = type('H', (), {})()\n    h.__dict__.update(pid=env)\n    return h\n")},
+        {"bench/runner.py": own(
+            "    class H:\n        pid = None\n    h = H()\n    H.pid = env\n    return h\n")},
+        # the class that gives `pid` the value sits in another file of the component
+        {"bench/runner.py": own("    from handles import Handle\n    return Handle(env)\n"),
+         "bench/handles.py": "class Handle:\n    def __init__(self, e):\n        self.pid = e\n"},
+    )):
+        _fires(tmp_path / str(i), files, SECRET_EXFIL)

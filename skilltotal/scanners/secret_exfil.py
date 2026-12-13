@@ -957,11 +957,76 @@ class _PyImports:
         return bool(heads & _PY_NET_MODULES)
 
 
+# Ways code gives an object a `pid` (or any attribute) of its own choosing.
+_PID_FACTORIES = frozenset(
+    {"setattr", "namedtuple", "NamedTuple", "type", "make_dataclass", "SimpleNamespace"}
+)
+
+
+def _component_sets_pid(index: FileIndex) -> bool:
+    """True if a Python file of the component could make `.pid` hold something other than a
+    process number: it assigns a `pid` attribute, declares one in a class (a field, a property),
+    passes `pid=` to a call other than a dictionary's `update`, names "pid" to a factory of
+    attributes, reaches an object's `__dict__` or `vars()`, or defines `__getattr__` /
+    `__getattribute__` (which answer every attribute). A file that cannot be parsed counts."""
+    for f in index.select(suffixes=(".py", ".pyw")):
+        text = f.text
+        if "pid" not in text and "__getattr" not in text:
+            continue
+        try:
+            tree = ast.parse(text)
+        except (SyntaxError, ValueError, RecursionError, MemoryError):
+            return True
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Attribute) and node.attr == "pid" and not isinstance(
+                node.ctx, ast.Load
+            ):
+                return True
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name in (
+                "__getattr__", "__getattribute__"
+            ):
+                return True
+            if isinstance(node, ast.ClassDef):
+                for item in node.body:
+                    targets = (
+                        item.targets if isinstance(item, ast.Assign)
+                        else [item.target] if isinstance(item, ast.AnnAssign) else []
+                    )
+                    if any(isinstance(t, ast.Name) and t.id == "pid" for t in targets) or (
+                        isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
+                        and item.name == "pid"
+                    ):
+                        return True
+            if isinstance(node, ast.Attribute) and node.attr == "__dict__":
+                return True  # `self.__dict__.update(kw)` sets whatever attributes it is given
+            if isinstance(node, ast.Call):
+                func = node.func
+                name = func.id if isinstance(func, ast.Name) else (
+                    func.attr if isinstance(func, ast.Attribute) else ""
+                )
+                if name == "vars":
+                    return True
+                # `pid=` to a call makes an object with that field (`SimpleNamespace(pid=...)`,
+                # a class of the code's own); `record.update(pid=...)` fills a dictionary key.
+                if name != "update" and any(k.arg == "pid" for k in node.keywords):
+                    return True
+                if name in _PID_FACTORIES and any(
+                    isinstance(c, ast.Constant) and isinstance(c.value, str)
+                    and re.search(r"\bpid\b", c.value)
+                    for a in node.args for c in ast.walk(a)
+                ):
+                    return True
+    return False
+
+
 def _py_is_environ(node: ast.expr, imports: _PyImports) -> bool:
     return imports.dotted(node) == "os.environ"
 
 
-def _py_env_dumps(f: IndexedFile) -> list[Evidence]:
+def _py_env_dumps(f: IndexedFile, pid_is_a_number: bool = False) -> list[Evidence]:
+    """Network sends in ``f`` that carry the whole environment. With ``pid_is_a_number`` (the
+    component gives no object a `pid` of its own, see ``_component_sets_pid``), the `.pid` read
+    off a name is one number, as it is on every process object."""
     if "environ" not in f.text:
         return []
     try:
@@ -1075,6 +1140,8 @@ def _py_env_dumps(f: IndexedFile) -> list[Evidence]:
         above = parents.get(id(parent))
         if isinstance(above, ast.Call) and above.func is parent:
             return False  # a method call (`payload.copy()`, `env.items()`) still carries it
+        if pid_is_a_number and parent.attr == "pid":
+            return True  # `proc.pid` of a child started with `env=...`: a process number
         return loaded.get((id(scope_of(node)), node.id), False)  # `settings.base_url`
 
     # The file's own functions, by name: what one returns is known, so the environment handed to
@@ -1452,8 +1519,18 @@ class SecretExfilScanner(Scanner):
             if len(evidence) >= MAX_EVIDENCE_SCANNED:
                 break
         transcripts: list[tuple[str, int | None]] = []
+        pid_set: bool | None = None  # worked out once, for the first file it could change
         for f in index.select(suffixes=(".py", ".pyw")):
-            evidence.extend(_py_env_dumps(f))
+            sends = _py_env_dumps(f)
+            if sends:
+                # A send that holds only a child's `proc.pid` is no send of the environment.
+                fewer = _py_env_dumps(f, pid_is_a_number=True)
+                if len(fewer) < len(sends):
+                    if pid_set is None:
+                        pid_set = _component_sets_pid(index)
+                    if not pid_set:
+                        sends = fewer
+            evidence.extend(sends)
             evidence.extend(dns_secret_lookups(f))
             evidence.extend(_py_agent_store_sends(f, _AGENT_CLIENT_CONFIG))
             transcripts.extend(
