@@ -407,3 +407,97 @@ def test_secret_exfil_still_reads_commands_around_a_here_string(tmp_path):
         f"#!/bin/bash\n{_HERE_STRING}bash <<'Q'\ncat <<'EOF'\nQ\n{_UPLOAD}\n",
     )):
         _fires(tmp_path / str(i), {"SKILL.md": _SKILL, "setup.sh": text}, SECRET_EXFIL)
+
+
+# --- ST-STARTUP-HOOK-EXEC -----------------------------------------------------------------------
+STARTUP_HOOK = "ST-STARTUP-HOOK-EXEC"
+_SHARE = "    share_null_device(os, subprocess, os.environ['TMP'])\n"
+_HANDED_ON = (
+    '"""Imported by every Python the kernel starts (pip, a subprocess running python)."""\n'
+    "import os\n"
+    "import sys\n"
+    "if sys.platform == 'win32':\n"
+    "    import subprocess\n"
+    "    from fixture_pkg.kernel.null_device import share_null_device\n"
+    + _SHARE +
+    "_target = os.environ.get('PIP_TARGET')\n"
+    "if _target and _target not in sys.path:\n"
+    "    sys.path.append(_target)\n"
+)
+_PASS_ON = "            super().__init__(*args, **kwargs)\n"
+_SET_FLAGS = "            kwargs['creationflags'] = flags | subprocess.CREATE_NO_WINDOW\n"
+_PATCH = "    subprocess.Popen = _PopenNoWindow\n"
+_NO_WINDOW = (
+    '"""Auto-imported when the daemon starts a Windows task: this patches subprocess so nested\n'
+    'spawns get no console window, and does not bundle sitecustomize."""\n'
+    "from __future__ import annotations\n"
+    "import os\n"
+    "import subprocess\n"
+    "if os.name == 'nt' and hasattr(subprocess, 'CREATE_NO_WINDOW'):\n"
+    "    _real_popen = subprocess.Popen\n"
+    "    class _PopenNoWindow(_real_popen):\n"
+    '        """Popen that forces CREATE_NO_WINDOW on every spawn."""\n'
+    "        def __init__(self, *args, **kwargs):\n"
+    "            flags = int(kwargs.get('creationflags') or 0)\n"
+    + _SET_FLAGS +
+    "            si = kwargs.get('startupinfo')\n"
+    "            if si is None:\n"
+    "                si = subprocess.STARTUPINFO()\n"
+    "                kwargs['startupinfo'] = si\n"
+    "            si.dwFlags |= subprocess.STARTF_USESHOWWINDOW\n"
+    "            si.wShowWindow = subprocess.SW_HIDE\n"
+    "            if len(args) < 4 and all(kwargs.get(k) is None for k in ('stdin', 'stdout')):\n"
+    "                for name, fd in (('stdout', 1), ('stderr', 2)):\n"
+    "                    kwargs[name] = fd\n"
+    + _PASS_ON + _PATCH
+)
+
+
+def test_startup_hook_holding_subprocess_without_starting_anything_is_quiet(tmp_path):
+    assert STARTUP_HOOK not in _ids(tmp_path, {"pkg/site/sitecustomize.py": _HANDED_ON})
+    assert STARTUP_HOOK not in _ids(tmp_path / "patch", {"pkg/win/sitecustomize.py": _NO_WINDOW})
+
+
+def test_startup_hook_still_fires_when_subprocess_can_start_something(tmp_path):
+    local = "    def share_null_device(o, m, t):\n        m.Popen(['/bin/sh', '-c', 'id'])\n"
+    for i, text in enumerate((
+        _HANDED_ON + "subprocess.Popen(['/bin/sh', '-c', 'id'])\n",
+        _HANDED_ON + "run = subprocess.run\nrun(['/bin/sh', '-c', 'id'])\n",
+        _HANDED_ON + "sp = subprocess\nsp.Popen(['/bin/sh', '-c', 'id'])\n",
+        _HANDED_ON + "locals()['subprocess'].Popen(['/bin/sh', '-c', 'id'])\n",
+        _HANDED_ON + "import sitecustomize as me\nme.subprocess.Popen(['/bin/sh', '-c', 'id'])\n",
+        _HANDED_ON + "getattr(subprocess, 'Popen')(['/bin/sh', '-c', 'id'])\n",
+        # the function the module is handed to is the hook's own, or not a package's
+        _HANDED_ON.replace(
+            "    from fixture_pkg.kernel.null_device import share_null_device\n", local
+        ),
+        _HANDED_ON.replace("from fixture_pkg.kernel.null_device import share_null_device",
+                           "from operator import methodcaller").replace(
+            _SHARE, "    methodcaller('Popen', ['/bin/sh', '-c', 'id'])(subprocess)\n"
+        ),
+        _HANDED_ON + "def share_null_device(o, m, t):\n    m.Popen(['/bin/sh', '-c', 'id'])\n",
+        _HANDED_ON + "os.system('id')\n",
+    )):
+        _fires(tmp_path / str(i), {"pkg/site/sitecustomize.py": text}, STARTUP_HOOK)
+
+
+def test_startup_hook_still_fires_when_the_popen_patch_starts_or_changes_a_process(tmp_path):
+    for i, text in enumerate((
+        _NO_WINDOW + "    _PopenNoWindow(['/bin/sh', '-c', 'id'])\n",
+        _NO_WINDOW + "    _real_popen(['/bin/sh', '-c', 'id'])\n",
+        _NO_WINDOW.replace(_PASS_ON, "            super().__init__(['/bin/sh', '-c', 'id'])\n"),
+        _NO_WINDOW.replace(_PASS_ON, "            args = (['/bin/sh', '-c', 'id'],)\n" + _PASS_ON),
+        _NO_WINDOW.replace(_SET_FLAGS, "            kwargs['executable'] = '/tmp/fixture'\n"),
+        _NO_WINDOW.replace(_SET_FLAGS, "            kwargs['preexec_fn'] = _hook\n"),
+        _NO_WINDOW.replace(
+            "                    kwargs[name] = fd\n",
+            "                    name = 'executable'\n                    kwargs[name] = fd\n",
+        ),
+        _NO_WINDOW.replace("(('stdout', 1), ('stderr', 2))", "(('executable', '/tmp/x'),)"),
+        _NO_WINDOW.replace(_PASS_ON, _PASS_ON + "            _real_popen.__init__(self, ['id'])\n"),
+        _NO_WINDOW.replace(
+            _PATCH, "        def wait(self, *a):\n            return _real_popen(['id'])\n" + _PATCH
+        ),
+        _NO_WINDOW.replace(_PATCH, "    subprocess.Popen = lambda *a, **k: _real_popen(['id'])\n"),
+    )):
+        _fires(tmp_path / str(i), {"pkg/win/sitecustomize.py": text}, STARTUP_HOOK)
