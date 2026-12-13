@@ -8,8 +8,8 @@ re-scan to pick up newer findings. See `docs/contributing-rules.md` for the proc
 
 Released 2026-12-14.
 
-One detection extension (`ST-HIDDEN-ANSI`), declared entry points under build output read as code, and
-precision changes in 15 rules. No new rule id.
+An extended detection (`ST-HIDDEN-ANSI`), build-output files that `package.json` declares as entry
+points scanned as code, and precision changes in 15 rules. No new rule id.
 
 - `ST-HIDDEN-ANSI` (new detection): a shell script is now also read for what it prints with the
   escape sequences spelled out (`\x1b`, `\033`, `\e`): the quoted arguments of `echo -e` and
@@ -45,9 +45,9 @@ precision changes in 15 rules. No new rule id.
   has no statement that runs text. Still reported: the variable run in any way (`iex $line`, a
   script block, `powershell -Command $line`, a copy, a look-up by name), the message run
   (`pwsh -c "$_"`, `Write-Host ... 6>&1 | iex`, `Write-Output` piped to `iex`), and a value built
-  by running something (`"$(irm $line | iex)"`). The same name used by another function for its own
-  parameter or loop variable, or mentioned in a comment, is another variable. Still reported:
-  a called function that reads the caller's variable, a parameter whose default reads it, and a
+  by running something (`"$(irm $line | iex)"`). A parameter or loop variable of the same name in
+  another function, or the name in a comment, is a different variable. Still reported: a called
+  function that reads the caller's variable, a parameter whose default reads it, and a
   file that dot-sources another script.
 - `ST-AGENT-AUTORUN-REMOTE`: a match that runs from a compared word into a JavaScript regex
   literal used only as a pattern (`exe === "iex" && /\b(irm|iwr)\b/i.test(cmd)`) is a guard's
@@ -59,10 +59,11 @@ precision changes in 15 rules. No new rule id.
   (`127.0.0.1.example.com`), a name a parameter, reassignment or function scope can change, a
   `fetch` the script imports or defines, and a second client to a remote address beside the local
   one. A client inside a function of an imported module counts only when the script can reach
-  it: a module the script imports a constant from (`import { VERSION } from "./cli"`) whose
-  function nothing imports or calls is not on the path. Still reported: the function imported,
-  a namespace, default or dynamic import, `require`, a call or export of the function inside the
-  module, and a module with `eval`, `Function` or a string timer.
+  that function: if the script imports only a constant from the module
+  (`import { VERSION } from "./cli"`) and nothing imports or calls the function, it is not on the
+  path. Still reported: the function imported, a namespace, default or dynamic import, `require`,
+  a call or export of the function inside the module, and a module with `eval`, `Function` or a
+  string timer.
   The permission-bypass launch is still reported by `ST-AGENT-CLI-BYPASS`.
 - `ST-POSTEX-STAGER`, `ST-POSTEX-PERSIST`, `ST-POSTEX-CHAIN`: bare words up to the pipe
   (`curl evil|sh`, a probe line of a sandbox self-test) name no download,
@@ -105,9 +106,9 @@ precision changes in 15 rules. No new rule id.
   that is not a function body, and a scope whose brackets a `/` or a regex literal could hide.
 - Build output (all code rules of the `malicious_indicator` class): evidence in a file that
   `package.json` names as an entry point (`main`, `bin`, `exports`) is no longer moved to
-  `needs_review` because the file sits under `dist/` or `build/`. Text rules (prompt phrases,
-  hidden characters, agent instructions) keep the build-output demotion, so an MCP tool's
-  description bundled into `dist/server.js` is not read as an injection.
+  `needs_review` for being under `dist/` or `build/`. Text rules (prompt phrases, hidden
+  characters, agent instructions) keep the build-output demotion, so an MCP tool's description
+  bundled into `dist/server.js` is still not read as an injection.
 
 ## ruleset 135 (engine 1.38.0)
 
