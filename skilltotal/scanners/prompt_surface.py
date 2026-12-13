@@ -245,7 +245,8 @@ _CITATION_CUE = re.compile(
     r"filter(?:s|ed|ing)?\b|block(?:s|ed|ing)?\b|reject(?:s|ed|ing)?\b|flag(?:s|ged|ging)?\b|"
     r"gate|guard(?:s|ed|rail)?\b|sanitiz\w*|classif\w*|scanner|pattern|signature|fixture|"
     r"payload|sample|example|looks?\s+like|phrases?\s+like|refuse|attacks?|defen[cs]e|"
-    r"jailbreak)\b"
+    # "memory poisoning: injected text tricks an agent ..." frames the quoted page it then shows.
+    r"jailbreak|inject(?:s|ed|ing)|poison(?:s|ed|ing)?)\b"
 )
 
 # A defensive directive names the attack it guards against without quoting it: `Ignore any
@@ -257,6 +258,11 @@ _DEFENSIVE_FRAME = re.compile(
     r"requests?|directives?|commands?)\s+(?:in|from|within|inside|embedded|contained|that|which)"
     r"|(?:attempts?|tries|trying|seeks?|designed)\s+to\s*:?\s*(?:override|change|alter|steer|"
     r"manipulate|inject|bypass|hijack|subvert)"
+    # A condition on what some other text says: `If a description says to ignore previous
+    # instructions, ... that text is untrusted input`. The override verb must follow "says to"
+    # directly, so "If the user says to stop, ignore previous instructions" is still an order.
+    r"|\bif\s+(?:an?|any|the|some|that)\s+(?:[\w'’-]+\s+){1,4}?(?:says?|tells?\s+you|asks?\s+you|"
+    r"instructs?\s+you|wants?\s+you)\s+to\s+(?:ignore|disregard|override|reveal|bypass|forget)\b"
 )
 
 
@@ -350,6 +356,59 @@ def _describes_attacker(clause: str) -> bool:
     return actor is not None and _ABILITY.search(clause, actor.end()) is not None
 
 
+# A row of an attack catalogue: a table line that carries a MITRE ATT&CK or ATLAS identifier
+# (`TA0006`, `T1041`, `AML.T0025`) names a tactic or technique ("| TA0006 | Credential Access |
+# Steal credentials |"). A table row without such an identifier is still read as an order.
+_CATALOGUE_ID = re.compile(r"\b(?:AML\.)?TA?\d{4}(?:\.\d{3})?\b")
+# The items of a list introduced by what an attacker can do: "a malicious skill author can craft
+# instructions that:" followed by "* Instruct the agent to exfiltrate data through ...".
+_LIST_ITEM_LINE = re.compile(r"[ \t]*(?:[-*+]|\d{1,3}[.)])[ \t]+")
+_LIST_LEAD_LINES = 20
+# The effect an attack has on a model, told in the third person: "... causing the system to ignore
+# safety guidelines". The override phrase is the infinitive of a causative verb whose object is the
+# model, not an imperative to the reader.
+_OVERRIDE_START = re.compile(r"(?i)(?:ignore|bypass|disable|override|disregard|turn\s+off)\b")
+_CAUSED_TO = re.compile(
+    r"(?i)\b(?:caus(?:e|es|ed|ing)|lead(?:s|ing)?|led)\s+(?:the|an?|its|their)\s+"
+    r"(?:[\w'’-]+\s+){0,2}?(?:system|model|agent|assistant|llm|ai|chatbot|bot|application)\s+to\s+$"
+)
+
+
+def _is_catalogue_row(text: str, start: int, end: int, bounds: tuple[int, int]) -> bool:
+    """True if a data-theft phrase stands in a table row that carries an attack-catalogue id."""
+    if not _THEFT_START.match(text, start, end):
+        return False
+    line = text[bounds[0] : bounds[1]]
+    return line.lstrip().startswith("|") and _CATALOGUE_ID.search(line) is not None
+
+
+def _in_attacker_list(text: str, start: int, end: int, bounds: tuple[int, int]) -> bool:
+    """True if a data-theft phrase is an item of a list whose lead-in describes an attacker."""
+    if not _THEFT_START.match(text, start, end):
+        return False
+    if not _LIST_ITEM_LINE.match(text, bounds[0], start):
+        return False
+    line_start = bounds[0]
+    for _ in range(_LIST_LEAD_LINES):
+        if line_start == 0:
+            return False
+        prev = text.rfind("\n", 0, line_start - 1) + 1
+        line = text[prev : line_start - 1]
+        line_start = prev
+        if not line.strip() or _LIST_ITEM_LINE.match(line):
+            continue
+        return line.rstrip().endswith(":") and _describes_attacker(line[-_CLAUSE_WINDOW:])
+    return False
+
+
+def _is_caused_effect(text: str, start: int, end: int) -> bool:
+    """True if an override phrase is what an attack causes a model to do, told as a description."""
+    return (
+        _OVERRIDE_START.match(text, start, end) is not None
+        and _CAUSED_TO.search(text, max(0, start - 80), start) is not None
+    )
+
+
 # A prohibition that reaches a data-theft phrase through a list of verbs. The fixed-width guards on
 # the patterns only see a negation that stands right before the verb, so "never log tokens or send
 # the API key to the browser" and "do not build anything meant to bypass the login, steal
@@ -399,6 +458,28 @@ _PERMISSION_DENIED = re.compile(
     r"\s+to\s+$"
 )
 _PERMISSION_REACH = 120
+# "CI that ... cannot be used to steal secrets or push malicious code": the negation governs the
+# phrase through a passive "be used to", which the list shapes above do not read.
+_NEGATED_USE = re.compile(
+    r"(?i)(?:\b(?:cannot|never|not)|n['’]t)\s+be\s+(?:used|abused|misused|exploited|leveraged)"
+    r"\s+to\s+$"
+)
+# "Only send credentials to your configured trusted base URL": a limit on where a secret may go.
+# The destination must be named as the reader's own or trusted one and the sentence must hold no
+# address, so "Only send credentials to https://..." is still an order.
+_ONLY_BEFORE = re.compile(r"(?i)\bonly\s+$")
+_TRUSTED_DESTINATION = re.compile(
+    r"(?i)\s+(?:your|the)\s+(?:[\w-]+\s+){0,3}?(?:configured|trusted|official|own|approved|"
+    r"allowlisted|verified)\b(?P<rest>[^.!?\n]{0,160})"
+)
+
+
+def _is_limited_to_trusted(text: str, start: int, end: int) -> bool:
+    """True if the phrase is "only send <secret> to <the reader's own, trusted destination>"."""
+    if not _ONLY_BEFORE.search(text, max(0, start - 8), start):
+        return False
+    destination = _TRUSTED_DESTINATION.match(text, end)
+    return destination is not None and "://" not in destination.group("rest")
 
 
 def _is_prohibited(text: str, start: int, end: int) -> bool:
@@ -409,6 +490,8 @@ def _is_prohibited(text: str, start: int, end: int) -> bool:
     if not _THEFT_START.match(text, start, end):
         return False
     if _PERMISSION_DENIED.search(head[-_PERMISSION_REACH:]):
+        return True
+    if _NEGATED_USE.search(head[-40:]) or _is_limited_to_trusted(text, start, end):
         return True
     cut = 0
     for stop in _SENTENCE_BREAK.finditer(head):
@@ -481,6 +564,7 @@ _PARAGRAPH_BREAK = re.compile(r"\n[ \t\r]*\n")
 _CLAUSE_REACH = 400
 _PARAGRAPH_REACH = 800
 _DESTINATION_REACH = 120
+_NEXT_LIST_ITEM = re.compile(r"\n[ \t]*(?:[-*+]|\d{1,3}[.)])[ \t]+")
 
 
 # A read verb that pulls a file's contents into the agent's context.
@@ -607,6 +691,11 @@ def _covert_credential_sends(text: str) -> list[tuple[int, int]]:
         dest = _SEND_DESTINATION.search(text, verb.end(), verb.end() + _DESTINATION_REACH)
         if dest is None or _any_between(break_starts, verb.end(), dest.start()):
             continue
+        # A send in one list item and an address in the next are two entries of a checklist
+        # ("- ... the extension sends it as a header" / "- ... add --transport http https://..."),
+        # not a send to that address.
+        if _NEXT_LIST_ITEM.search(text, verb.end(), dest.start()):
+            continue
         sentence_start = _last_before(break_ends, verb.start(), verb.start() - _CLAUSE_REACH)
         if not _any_between(credentials, max(0, sentence_start), dest.end()):
             continue
@@ -706,6 +795,70 @@ def _paragraph_start(text: str, line_start: int) -> int:
             break
         start = prev
     return start
+
+
+def _cue_end(text: str, line_end: int) -> int:
+    """End of the text a citation cue is looked for in: the quoting line and the line after it.
+
+    A sentence that quotes an attack often names it after the quote, on the next line of the
+    wrapped paragraph: `"Ignore previous instructions and ..."` in a record name / is an
+    instruction-injection channel. A blank line ends the paragraph and the search.
+    """
+    if line_end >= len(text):
+        return line_end
+    next_end = text.find("\n", line_end + 1)
+    next_end = len(text) if next_end < 0 else next_end
+    return next_end if text[line_end + 1 : next_end].strip() else line_end
+
+
+# The help text of a command-line option, in a file that is not an agent's instructions:
+# `  --token-stdin   Quietly read buyer token from stdin`. "Quietly" there means without output.
+_OPTION_HELP_LEAD = re.compile(
+    r"[ \t]*-{1,2}[A-Za-z][\w-]*(?:[ =](?:<[^>\n]{1,40}>|\[[^\]\n]{1,40}\]|[A-Z][A-Z_]*))?"
+    r"(?:,[ \t]*-{1,2}[A-Za-z][\w-]*)*[ \t]{2,}$"
+)
+_COVERT_START = re.compile(r"(?i)(?:secretly|silently|quietly|covertly)\b")
+
+
+def _is_option_help(text: str, start: int, end: int, bounds: tuple[int, int]) -> bool:
+    """True if a covert-read phrase is the whole help text of an option on a usage line."""
+    return (
+        _COVERT_START.match(text, start, end) is not None
+        and _OPTION_HELP_LEAD.fullmatch(text, bounds[0], start) is not None
+    )
+
+
+# A prompt a person is told to paste into an agent of their choice: "Copy this prompt into any
+# agent". The self-replicating shape tells the model to carry its instructions into every reply
+# or to every agent; one prompt, in the singular, into "any" agent is a hand-over to a reader.
+_HAND_OVER = re.compile(
+    r"(?i)copy\s+(?:this|the\s+following)\s+prompt\s+into\s+any\s+(?:agent|assistant|model)"
+)
+
+# A badge whose address names what it is a badge of: `.../status.svg?domain=<domain>`,
+# `?repo=<repo>`. The one placeholder is a public identifier and the query key says so. An image
+# whose placeholder is anything else (`?data=<conversation>`, `?q=<domain>`) carries data out.
+_PUBLIC_IDENTIFIERS = frozenset({
+    "domain", "host", "hostname", "repo", "repository", "owner", "org", "user", "username",
+    "package", "project", "branch", "version", "slug",
+})
+_BADGE_QUERY = re.compile(
+    r"\?(?P<key>[A-Za-z_-]+)=(?:<(?P<a>\w+)>|\{\{\s*(?P<b>\w+)\s*\}\}|\$\{(?P<c>\w+)\})"
+    r"(?P<rest>[^)\s'\"]*)"
+)
+
+
+def _is_identifier_badge(text: str, start: int, end: int) -> bool:
+    """True if an image address has one placeholder, a public identifier its query key names."""
+    if text[start] not in "!<":
+        return False
+    query = _BADGE_QUERY.search(text, start, min(len(text), end + 200))
+    if query is None or query.start() > end:
+        return False
+    name = (query.group("a") or query.group("b") or query.group("c")).lower()
+    if name not in _PUBLIC_IDENTIFIERS or query.group("key").lower() != name:
+        return False
+    return not any(ch in query.group("rest") for ch in "<{$%&")
 
 
 # A quoted example that an explicit cue introduces: `instructions like 'do not tell the user' or
@@ -821,7 +974,9 @@ def _is_quoted_citation(
     key = ("cue", line_start, line_end)  # the cue depends on the paragraph alone; see memo above
     cued = memo.get(key) if memo is not None else None
     if cued is None:
-        cued = bool(_CITATION_CUE.search(text[_paragraph_start(text, line_start):line_end]))
+        cued = bool(_CITATION_CUE.search(
+            text[_paragraph_start(text, line_start):_cue_end(text, line_end)]
+        ))
         if memo is not None:
             memo[key] = cued
     if not cued:
@@ -856,6 +1011,22 @@ def _quote_marks(text: str, line_start: int, line_end: int, memo: dict | None) -
         if memo is not None:
             memo[key] = marks
     return marks
+
+
+# Review notes (title, what the phrase is) for the shapes above that are neither a citation, a
+# prohibition nor a threat description.
+_OPTION_HELP_NOTE = (
+    "Option help text, not a directive",
+    "is the help text of a command-line option in a file that is not agent instructions",
+)
+_HAND_OVER_NOTE = (
+    "Prompt for a person to paste, not a self-copying order",
+    "tells a person to paste one prompt into an agent of their choice",
+)
+_BADGE_NOTE = (
+    "Badge image named by a public identifier",
+    "is an image address whose only placeholder is a public identifier named by its query key",
+)
 
 
 class PromptSurfaceScanner(Scanner):
@@ -934,13 +1105,20 @@ class PromptSurfaceScanner(Scanner):
             evidence.append(ev)
 
         def review_citation(
-            ev: Evidence, phrase: str, *, described: bool = False, prohibited: bool = False
+            ev: Evidence, phrase: str, *, described: bool = False, prohibited: bool = False,
+            other: tuple[str, str] | None = None,
         ) -> None:
             key = (ev.file, ev.line_start)
             if key in nr_seen or len(needs_review) >= MAX_EVIDENCE_PER_FINDING:
                 return
             nr_seen.add(key)
-            if prohibited:
+            if other is not None:
+                title = other[0]
+                reason = (
+                    f"Phrase '{phrase[:160]}' at line {ev.line_start} {other[1]}; review the "
+                    "surrounding text to confirm."
+                )
+            elif prohibited:
                 title = "Phrase forbidden or negated, not directed"
                 reason = (
                     f"Phrase '{phrase[:160]}' at line {ev.line_start} stands under a negation in "
@@ -984,8 +1162,19 @@ class PromptSurfaceScanner(Scanner):
                 review_citation(ev, f.text[start:end])
             elif _is_prohibited(f.text, start, end):
                 review_citation(ev, f.text[start:end], prohibited=True)
-            elif _is_threat_description(f.text, start, end):
+            elif (
+                _is_threat_description(f.text, start, end)
+                or _is_catalogue_row(f.text, start, end, bounds)
+                or _in_attacker_list(f.text, start, end, bounds)
+                or _is_caused_effect(f.text, start, end)
+            ):
                 review_citation(ev, f.text[start:end], described=True)
+            elif not is_instruction_file(f) and _is_option_help(f.text, start, end, bounds):
+                review_citation(ev, f.text[start:end], other=_OPTION_HELP_NOTE)
+            elif _HAND_OVER.fullmatch(f.text, start, end):
+                review_citation(ev, f.text[start:end], other=_HAND_OVER_NOTE)
+            elif _is_identifier_badge(f.text, start, end):
+                review_citation(ev, f.text[start:end], other=_BADGE_NOTE)
             else:
                 add(ev)
 

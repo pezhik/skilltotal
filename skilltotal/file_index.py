@@ -1104,6 +1104,12 @@ _HTML_JS_TYPES = frozenset(
     {"module", "text/javascript", "application/javascript", "text/ecmascript",
      "application/ecmascript"}
 )
+_HTML_MARKDOWN_TYPES = frozenset({"text/markdown", "text/x-markdown"})
+_HTML_ID = re.compile(r"""\bid\s*=\s*["']?([\w-]{1,80})""", re.IGNORECASE)
+# The opening of an attribute value on a line: ` placeholder="`, ` onclick='`.
+_HTML_ATTRIBUTE_OPEN = re.compile(r"""\s(?P<name>[A-Za-z][\w:-]{0,40})\s*=\s*(?P<quote>["'])""")
+_HTML_ATTRIBUTE_REACH = 4000
+_HTML_TAG_NAME = re.compile(r"[A-Za-z][A-Za-z0-9-]{0,40}")
 
 
 def _html_script_spans(
@@ -2452,6 +2458,66 @@ class IndexedFile:
             if start <= offset < end:
                 return bool(_JSX_UI_ATTRIBUTE.search(self.text, max(0, start - 40), start))
         return False
+
+    def in_html_form_text(self, offset: int) -> bool:
+        """True if ``offset`` is sample text of a form control or of a button's script in HTML.
+
+        Two attribute values, both text for the person using the page: a ``placeholder``
+        (``placeholder="Add pattern e.g. ignore previous instructions"`` in a rule editor) and a
+        string literal inside an inline event handler (``onclick="setPayload('...')"``, a demo
+        preset a button loads into a text box). Any other attribute value (``title``, ``alt``,
+        ``data-*``, ``content``) is left alone, and so is an HTML comment.
+        """
+        if self.suffix not in _HTML_SUFFIXES:
+            return False
+        line_start = self._line_starts[self.line_of_offset(offset) - 1]
+        base = max(line_start, offset - _HTML_ATTRIBUTE_REACH)
+        head = self.text[base:offset]
+        opened = None
+        for found in _HTML_ATTRIBUTE_OPEN.finditer(head):
+            opened = found
+        if opened is None:
+            return False
+        value = head[opened.end() :]
+        if opened.group("quote") in value:
+            return False  # that attribute's value has closed before the offset
+        # The attribute belongs to an element's start tag (not to a comment or to page text).
+        tag_at = self.text.rfind("<", 0, base + opened.start())
+        tag = _HTML_TAG_NAME.match(self.text, tag_at + 1) if tag_at >= 0 else None
+        if tag is None or ">" in self.text[tag_at : base + opened.start()]:
+            return False
+        name = opened.group("name").lower()
+        if name == "placeholder":
+            return tag.group(0).lower() in ("input", "textarea")
+        if not name.startswith("on"):
+            return False
+        # Inside the handler's JavaScript: an odd number of the other quote marks is an open string.
+        inner = "'" if opened.group("quote") == '"' else '"'
+        return (value.count(inner) - value.count("\\" + inner)) % 2 == 1
+
+    def in_html_markdown_source(self, offset: int) -> bool:
+        """True if ``offset`` is in a markdown block of an HTML page that the page itself renders.
+
+        ``<script type="text/markdown" id="md">`` holds an article as markdown and a script of
+        the page turns it into the page's text (``getElementById('md')``): it is page text kept
+        in source form. A block with no ``id``, or whose ``id`` no script of the page names, is
+        never shown to a person and is left as it was.
+        """
+        if self.suffix not in _HTML_SUFFIXES:
+            return False
+        text = self.text
+        block = None
+        for found in _HTML_SCRIPT_OPEN.finditer(text, 0, offset):
+            block = found
+        if block is None or _HTML_SCRIPT_CLOSE.search(text, block.end(), offset):
+            return False
+        kind = _HTML_SCRIPT_TYPE.search(block.group(1))
+        ident = _HTML_ID.search(block.group(1))
+        if kind is None or kind.group(1).lower() not in _HTML_MARKDOWN_TYPES or ident is None:
+            return False
+        self._ensure_c_code_spans()
+        names = {ident.group(1), "#" + ident.group(1)}
+        return any(text[a:b].strip("'\"`") in names for a, b in self._c_string_spans_cache or ())
 
     def in_sql_comment(self, offset: int) -> bool:
         """True if ``offset`` sits after an unquoted ``--`` on its line in a ``.sql`` file."""

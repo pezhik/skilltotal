@@ -2491,6 +2491,12 @@ def _is_noncode_context(
         or f.in_jsx_ui_attribute(e.match_offset)
     ):
         return True
+    # For the rules about text aimed at a model: sample text of an HTML form (a placeholder, a
+    # demo preset in a button's handler) and a markdown block the page renders are page text too.
+    if rule_id in _AGENT_TEXT_RULES and (
+        f.in_html_form_text(e.match_offset) or f.in_html_markdown_source(e.match_offset)
+    ):
+        return True
     # Markdown prose states what a component does; a fenced block is what it actually ships.
     # A credential path in a sentence ("credentials live in ~/.aws/credentials") or an
     # illustrative key ("example values (Stripe's docs `sk_live_…`)") is documentation, and
