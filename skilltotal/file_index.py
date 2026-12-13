@@ -883,6 +883,55 @@ def _offset_in_spans(spans: list[tuple[int, int]] | None, offset: int) -> bool:
     return i >= 0 and offset < ends[i]
 
 
+# Rows of data in a ``.sql`` file: the string literals of ``INSERT INTO <table> [(columns)] VALUES
+# (...), (...);``. A seed or dump file fills tables with them, and a phrase in a product
+# description there is a value, like one in a JSON record. Not a row: any other statement, an
+# ``INSERT ... SELECT``, a comment, a dollar-quoted body, and an insert into a table or column
+# named for text a model is given (``agent_prompts``, ``system_prompt``, ``instructions``), which
+# is how a component stores its own prompts. Every run is bounded and the walk stops at a quote
+# it cannot close, so a crafted file costs one pass and yields no span past that point.
+_SQL_INSERT_HEAD = (
+    r"(?:INSERT(?:\s+IGNORE)?|REPLACE)\s+INTO\s+(?P<table>[\w.\"`\[\]]{1,200})\s*"
+    r"(?:\((?P<columns>[^()]{0,4000})\)\s*)?"
+    r"(?:OVERRIDING\s+(?:SYSTEM|USER)\s+VALUE\s+)?VALUES\b"
+)
+_SQL_TOKEN = re.compile(
+    r"--[^\n]*"
+    r"|/\*.{0,20000}?\*/"
+    r"|\$(?P<tag>\w{0,40})\$.{0,20000}?\$(?P=tag)\$"
+    r"|(?P<string>'(?:[^'\\]|''|\\.){0,20000}')"
+    r"|(?P<end>;)"
+    r"|\b(?P<insert>" + _SQL_INSERT_HEAD + r")"
+    r"|(?P<stray>'|/\*|\$\w{0,40}\$)",
+    re.IGNORECASE | re.DOTALL,
+)
+_SQL_MODEL_TEXT_NAME = re.compile(
+    r"prompt|instruction|system|agent|assistant|tool|skill|rule|persona|memor|directive"
+    r"|message|template|chat|llm|model",
+    re.IGNORECASE,
+)
+_MAX_SQL_ROWS_BYTES = 8_000_000
+
+
+def _sql_data_row_spans(text: str) -> list[tuple[int, int]]:
+    """Char-spans of the string literals in the ``VALUES`` rows of ``text`` (see above)."""
+    spans: list[tuple[int, int]] = []
+    if len(text) > _MAX_SQL_ROWS_BYTES:
+        return spans
+    in_rows = False
+    for m in _SQL_TOKEN.finditer(text):
+        if m.group("stray") is not None:
+            break
+        if m.group("end") is not None:
+            in_rows = False
+        elif m.group("insert") is not None:
+            named = f"{m.group('table')} {m.group('columns') or ''}"
+            in_rows = _SQL_MODEL_TEXT_NAME.search(named) is None
+        elif in_rows and m.group("string") is not None:
+            spans.append((m.start(), m.end()))
+    return spans
+
+
 # C-family languages whose `//` and `/* */` comments are demotable code-context (a pattern that
 # only appears in a comment is a doc/description, not executed behavior). String literals are NOT
 # demoted for these by default (unlike Python) — a credential path passed as a string argument is
@@ -1855,6 +1904,10 @@ class IndexedFile:
     _lua_text_spans_cache: list[tuple[int, int]] | None = field(
         default=None, repr=False, compare=False
     )
+    # Lazily-computed char-spans of the string literals in a ``.sql`` file's rows of data.
+    _sql_row_spans_cache: list[tuple[int, int]] | None = field(
+        default=None, repr=False, compare=False
+    )
     # Lazily-computed char-spans of JavaScript-family regex literals (/…/flags).
     _c_regex_spans_cache: list[tuple[int, int]] | None = field(
         default=None, repr=False, compare=False
@@ -2571,6 +2624,15 @@ class IndexedFile:
             elif not in_quote and line.startswith("--", k):
                 return True
         return False
+
+    def in_sql_data_row(self, offset: int) -> bool:
+        """True if ``offset`` is inside a string literal of an ``INSERT ... VALUES`` row of a
+        ``.sql`` file (see ``_sql_data_row_spans``)."""
+        if self.suffix != ".sql":
+            return False
+        if self._sql_row_spans_cache is None:
+            self._sql_row_spans_cache = _sql_data_row_spans(self.text)
+        return _offset_in_spans(self._sql_row_spans_cache, offset)
 
     def in_shell_quoted(self, offset: int) -> bool:
         """True if ``offset`` is inside a quoted argument on a shell or Makefile line.

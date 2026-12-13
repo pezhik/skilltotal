@@ -2311,19 +2311,57 @@ def _split_structured_data_evidence(
             return False
         return _is_structured_data_file(e.file) and not is_listing(e.file)
 
+    named_sql: set[str] | None = None
+
+    def is_sql_row(e: Evidence) -> bool:
+        """A string in an ``INSERT ... VALUES`` row of a ``.sql`` file (a seed or a dump): a
+        value of a record, as in JSON. Kept when an instruction file of the component names the
+        file: then the agent is sent to read it."""
+        nonlocal named_sql
+        f = by_path.get(e.file)
+        if f is None or e.match_offset is None or not f.in_sql_data_row(e.match_offset):
+            return False
+        if named_sql is None:
+            named_sql = _sql_files_named_by_instructions(index) if index is not None else set()
+        return e.file not in named_sql
+
     kept: list[Finding] = []
     review: list[NeedsReview] = []
     for finding in findings:
         if finding.id not in _STRUCTURED_DATA_DEMOTABLE:
             kept.append(finding)
             continue
-        real = [e for e in finding.evidence if not is_data(e)]
+        rows = finding.id in _SQL_ROW_DEMOTABLE
         data = [e for e in finding.evidence if is_data(e)]
+        sql = [e for e in finding.evidence if rows and e not in data and is_sql_row(e)]
+        real = [e for e in finding.evidence if e not in data and e not in sql]
         if real:
             kept.append(_finding_with_evidence(finding, real))
         if data:
             review.append(_demoted_review(finding, data, "a structured-data (JSON/YAML) value"))
+        if sql:
+            review.append(_demoted_review(finding, sql, "a row of data in a SQL file"))
     return kept, review
+
+
+# The one rule whose match inside a row of SQL data is a value (see ``is_sql_row`` above). A
+# credential path or a decode-and-run token in a row stays scored: nothing showed those as honest.
+_SQL_ROW_DEMOTABLE = frozenset({"ST-PROMPT-INJECTION"})
+
+
+def _sql_files_named_by_instructions(index: FileIndex) -> set[str]:
+    """The ``.sql`` files whose name an instruction file of the component mentions."""
+    sql = {f.relpath: f.name.lower() for f in index.files if f.suffix == ".sql"}
+    if not sql:
+        return set()
+    named: set[str] = set()
+    for f in index.files:
+        if not (f.agent_read or is_instruction_path(f.relpath)
+                or _INSTRUCTION_FILE.search(f.relpath)):
+            continue
+        text = f.text.lower()
+        named.update(relpath for relpath, name in sql.items() if name in text)
+    return named
 
 
 def _split_example_evidence(
