@@ -1630,8 +1630,10 @@ _PRINTED_HEREDOC = re.compile(
 # The pattern list that opens a branch of `case`: `git | cat | curl | nc) return 0 ;;`. Three or
 # more bare names joined by `|` and closed by a `)` nothing opened are names the script compares a
 # word against, not a pipeline; what follows the `)` is the branch's command and is still read.
+# A name may be quoted (`'[' | '[['`): one word with no space in it, so never a command line.
+_CASE_NAME = r"""(?:[\w.*?+\[\]-]{1,60}|'[\w.*?+\[\]-]{1,60}'|"[\w.*?+\[\]-]{1,60}")"""
 _CASE_PATTERN = re.compile(
-    r"^[ \t]*[\w.*?+\[\]-]{1,60}(?:[ \t]*\|[ \t]*[\w.*?+\[\]-]{1,60}){2,200}[ \t]*\)"
+    rf"^[ \t]*{_CASE_NAME}(?:[ \t]*\|[ \t]*{_CASE_NAME}){{2,400}}[ \t]*\)"
 )
 
 
@@ -1647,9 +1649,10 @@ _SH_DIVERT = r"(?:\|(?!\|)|(?<!2)>(?!&2\b|[ \t]*/dev/null\b)|<\()"
 _BLOCK_END_DIVERTED = re.compile(rf"(?:[}})]|\b(?:done|fi|esac)\b)[^;\n]*?{_SH_DIVERT}")
 _CAPTURE_OPEN = re.compile(r"\$\(|[<>]\(|^[ \t]*exec\b[^\n]*>")
 _BLOCK_CLOSE = re.compile(r"(?:^|[;&|])[ \t]*\}")
+# `<<<` is a here-string (`read -r a b <<< "$version"`): one word of input, no document follows.
 _HEREDOC_OPEN = re.compile(
-    r"""<<(-?)[ \t]*(?:\\?([A-Za-z_]\w{0,40})|'([A-Za-z_]\w{0,40})'|"([A-Za-z_]\w{0,40})")"""
-    r"""(?=[\s;|&)<>]|$)"""
+    r"""(?<!<)<<(?!<)(-?)[ \t]*(?:\\?([A-Za-z_]\w{0,40})|'([A-Za-z_]\w{0,40})'"""
+    r"""|"([A-Za-z_]\w{0,40})")(?=[\s;|&)<>]|$)"""
 )
 _SH_FUNCTION = re.compile(
     r"(?m)^[ \t]*(?:function[ \t]+([A-Za-z_][\w-]{0,60})|([A-Za-z_][\w-]{0,60})[ \t]*\([ \t]*\))"
@@ -1741,7 +1744,7 @@ def _command_lines(text: str, first_line: int = 1) -> list[tuple[int, int, str]]
             depth += rest.count("{") - (0 if in_body else len(_BLOCK_CLOSE.findall(rest)))
             if not in_body and "<<" in raw:
                 opened = _HEREDOC_OPEN.findall(raw)
-                if len(opened) != raw.count("<<") - 2 * raw.count("<<<"):
+                if len(opened) != raw.count("<<") - raw.count("<<<"):
                     blind = True
                 pending.extend((dash, a or b or c) for dash, a, b, c in opened)
         if raw.endswith("\\") and not raw.endswith("\\\\"):
