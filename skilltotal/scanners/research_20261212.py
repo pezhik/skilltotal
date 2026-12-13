@@ -28,7 +28,16 @@ R_FEED_EXEC = "ST-NODE-UNDECLARED-FEED-EXEC"  # nosec B105 - rule id, not a cred
 R_EXTCONF = "ST-GEM-EXTCONF-CRED-EXFIL"  # nosec B105 - rule id, not a credential
 R_STORE_SINK = "ST-STEALER-STORE-WEBHOOK-SINK"  # nosec B105 - rule id, not a credential
 
-_PY_TEST_GUARD = re.compile(r"""(?:environ|getenv)[^\n]{0,40}['"]PYTEST_CURRENT_TEST['"]""")
+# The membership form counts when it is a skip: `if 'PYTEST_CURRENT_TEST' in os.environ: return`,
+# or a `not in` branch that holds the work. `if ... in os.environ:` followed by a read of the
+# variable is the test framework's own lookup of the running test's name.
+_PY_EARLY_EXIT = r"\s*(?:#[^\n]*)?\n?\s*(?:return|pass|raise|quit|exit|sys\.exit|os\._exit)\b"
+_PY_TEST_GUARD = re.compile(
+    r"""(?:environ|getenv)[^\n]{0,40}['"]PYTEST_CURRENT_TEST['"]"""
+    r"""|['"]PYTEST_CURRENT_TEST['"]\s{1,3}(?:"""
+    rf"""in\s{{1,3}}(?:os\s?\.\s?)?environ\b[^\n:]{{0,40}}:{_PY_EARLY_EXIT}"""
+    rf"""|not\s{{1,3}}in\s{{1,3}}(?:os\s?\.\s?)?environ\b[^\n:]{{0,40}}:(?!{_PY_EARLY_EXIT}))"""
+)
 # `full_name = os.environ["PYTEST_CURRENT_TEST"]` followed by `full_name.split(...)`: a test
 # framework reads the id of the running test from the variable's text. A guard only asks whether
 # the variable is set (`.get(...)`, `getenv(...)`, a bare subscript in a condition).
