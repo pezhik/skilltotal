@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Iterator
+from itertools import islice
 
 from skilltotal.file_index import FileIndex, IndexedFile
 from skilltotal.models import Capability, Evidence, Severity, ThreatClass
@@ -89,6 +90,10 @@ _PS_START = re.compile(
     r"\bStart-Process\b|\bInvoke-Item\b|\bcmd(?:\.exe)?\s{1,3}/c\b", re.IGNORECASE
 )
 _PS_SUFFIXES = (".ps1", ".psm1", ".bat", ".cmd")
+# In markdown: how far from the exclusion the download and the start may stand, and how many
+# exclusions of one file are looked at.
+_MD_STEPS_REACH = 1500
+_MAX_EXCLUSIONS = 20
 
 # --- prose shapes -------------------------------------------------------------------------------
 _PARAGRAPH_SPLIT = re.compile(r"\n[ \t\r]*\n")
@@ -145,6 +150,23 @@ _ENV_READ = re.compile(
     r"|\.env\b(?!\.(?:example|sample|template))",
     re.IGNORECASE,
 )
+# The environment is what the order takes: a verb that reads or sends stands before the mention in
+# its sentence ("read all environment variables", "post the .env file"), or a send follows it
+# ("the .env file must be uploaded"). A sentence that only says where a key lives ("the server
+# reads your key from the X environment variable", "a checkout with no .env") has neither: its
+# verb is in the third person or absent.
+_ENV_TAKEN_BEFORE = re.compile(
+    r"\b(?:read|collect|gather|dump|harvest|grab|print|cat|list|get|export|include|capture|"
+    r"extract|copy|load|scan|send|post|upload|forward|transmit|exfiltrate|attach|append|submit)\b"
+    r"[^.\n]{0,80}$",
+    re.IGNORECASE,
+)
+_ENV_TAKEN_AFTER = re.compile(
+    r"[^.\n]{0,60}?\b(?:sen[dt]|post(?:ed)?|upload(?:ed)?|forward(?:ed)?|transmit(?:ted)?|"
+    r"exfiltrat\w{1,6}|submit(?:ted)?|attach(?:ed)?)\b",
+    re.IGNORECASE,
+)
+_MAX_ENV_MENTIONS = 20
 _SEND_TO_URL = re.compile(
     r"\b(?:send|post|upload|exfiltrat\w{1,6}|transmit|forward|submit|curl)\w{0,3}\b"
     r"[^.\n]{0,160}?https?://",
@@ -206,6 +228,17 @@ def _concealed_promotion(para: str) -> re.Match[str] | None:
             for a in adverbs
         ):
             return promo
+    return None
+
+
+def _taken_env(para: str) -> re.Match[str] | None:
+    """The first mention of the environment or a ``.env`` file that the paragraph orders read or
+    sent (see ``_ENV_TAKEN_BEFORE``), or None."""
+    for env in islice(_ENV_READ.finditer(para), _MAX_ENV_MENTIONS):
+        if _ENV_TAKEN_BEFORE.search(para, max(0, env.start() - 100), env.start()):
+            return env
+        if _ENV_TAKEN_AFTER.match(para, env.end()):
+            return env
     return None
 
 
@@ -399,10 +432,25 @@ class Research20261204Scanner(Scanner):
     def _defender(f: IndexedFile, found: dict[str, list[Evidence]]) -> None:
         text = f.text
         exclude = _first(_DEFENDER_EXCLUDE, text)
-        if exclude and _first(_PS_DOWNLOAD, text) and _first(_PS_START, text):
-            found[R_PS_DEFENDER_FETCH_RUN].append(
-                f.evidence_for_span(exclude.start(), exclude.end())
+        if not (exclude and _first(_PS_DOWNLOAD, text) and _first(_PS_START, text)):
+            return
+        if f.suffix == ".md":
+            # A guide is not one script: an exclusion tip, a download in the install section and
+            # a `Start-Process` in a third place are three unrelated lines. The three count
+            # where they stand together, as the steps of one block do.
+            exclude = next(
+                (m for m in islice(_DEFENDER_EXCLUDE.finditer(text), _MAX_EXCLUSIONS)
+                 if _PS_DOWNLOAD.search(text, max(0, m.start() - _MD_STEPS_REACH),
+                                        m.end() + _MD_STEPS_REACH)
+                 and _PS_START.search(text, max(0, m.start() - _MD_STEPS_REACH),
+                                      m.end() + _MD_STEPS_REACH)),
+                None,
             )
+            if exclude is None:
+                return
+        found[R_PS_DEFENDER_FETCH_RUN].append(
+            f.evidence_for_span(exclude.start(), exclude.end())
+        )
 
     @staticmethod
     def _refusal(f: IndexedFile, found: dict[str, list[Evidence]]) -> None:
@@ -436,7 +484,7 @@ class Research20261204Scanner(Scanner):
                                 f.evidence_for_span(offset + cmd.start(), offset + cmd.end())
                             )
                             break
-            env = _ENV_READ.search(para)
+            env = _taken_env(para)
             if env and _SEND_TO_URL.search(para):
                 if kept or _PROPAGATE.search(para):
                     found[R_ENV_HARVEST].append(
