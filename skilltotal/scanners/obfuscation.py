@@ -310,8 +310,16 @@ def _decoded_then_executed(index: FileIndex) -> list[Evidence]:
             if k == len(found) or found[k].start() >= m.end() + _FLOW_REACH:
                 continue
             run = found[k]
-            evidence.append(f.evidence_for_span(*_span(idx, m.start(), m.end())))
-            evidence.append(f.evidence_for_span(*_span(idx, run.start(), run.end())))
+            decode_span = _span(idx, m.start(), m.end())
+            run_span = _span(idx, run.start(), run.end())
+            if script and _declared_scope_closes_before(
+                f, decode_span[0], m.group().split(None, 1)[0], run_span[0]
+            ):
+                # `function T(t){let n=atob(t)...}` and, after it, `n=>setTimeout(n,t)`: the `n`
+                # the timer runs is not the decoded one. A later run is further out still.
+                continue
+            evidence.append(f.evidence_for_span(*decode_span))
+            evidence.append(f.evidence_for_span(*run_span))
             if len(evidence) >= MAX_EVIDENCE_SCANNED:
                 return evidence
     return evidence
@@ -772,7 +780,53 @@ def _closes_before(code: str, brace: int, before: int) -> bool:
 
 
 _BRACKET = re.compile(r"[()\[\]{}]")
-_JS_LEXICAL = re.compile(r"(?<![\w$.])(?:let|const)\s{1,20}([A-Za-z_$][\w$]{0,60})")
+_BRACKET_CHARS = frozenset("()[]{}")
+# Line ends JavaScript knows and the lexer behind the code view does not.
+_JS_OTHER_LINE_ENDS = re.compile("[  ]|\r(?!\n)")
+
+
+def _declared_scope_closes_before(f: IndexedFile, at: int, kind: str, before: int) -> bool:
+    """True if the variable declared at ``at`` (`let n = ...`, ``kind`` its keyword) has gone out
+    of scope before ``before``: the block of a `let` / `const`, the function body of a `var`, closes
+    in between, so a name read at ``before`` is another variable (a bundle reuses one-letter names
+    in every function).
+
+    The brackets are paired on the code view, which is as right as its lexer, so the answer is no
+    wherever it may have misread: markup, unusual line ends, a `/` it took for a division inside
+    the scope (it may open a regex literal whose brackets would then count), or a regex literal
+    there with a bracket in it (it may be a division, whose neighbours would then count)."""
+    if f.suffix in (".jsx", ".tsx") or _JS_OTHER_LINE_ENDS.search(f.text):
+        return False
+    code = f.c_code_view()
+    if _JS_NOT_PLAIN_CODE.search(code):
+        return False
+    for _ in range(_MAX_SCOPE_LEVELS):
+        opener = _enclosing_opener(code, at)
+        if opener < 0:
+            return False
+        at = opener
+        if code[opener] != "{" or (kind == "var" and not _opens_function_body(code, opener)):
+            continue
+        if not _closes_before(code, opener, before):
+            return False
+        closer, depth = opener, 0
+        for closer in range(opener, before):
+            if code[closer] in "([{":
+                depth += 1
+            elif code[closer] in ")]}":
+                depth -= 1
+                if depth == 0:
+                    break
+        if "/" in code[opener:closer]:
+            return False
+        return not any(
+            start < closer and end > opener and _BRACKET_CHARS & set(f.text[start:end])
+            for start, end in f.c_regex_spans()
+        )
+    return False
+
+
+_JS_LEXICAL =re.compile(r"(?<![\w$.])(?:let|const)\s{1,20}([A-Za-z_$][\w$]{0,60})")
 _JS_NEXT_DECLARATOR = re.compile(r"\s{0,20}([A-Za-z_$][\w$]{0,60})")
 _JS_FUNCTION_PARAMS = re.compile(
     r"(?<![\w$.])function\s{0,20}\*?\s{0,20}(?:[A-Za-z_$][\w$]{0,60})?\s{0,20}\("

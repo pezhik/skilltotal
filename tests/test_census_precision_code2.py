@@ -611,3 +611,41 @@ def test_static_auth_still_fires_for_an_own_assert_or_a_gate_beside_the_node_one
         _AUDIO_SERVER + _GATE,
     )):
         _fires(tmp_path / str(i), {"server.mjs": text}, STATIC_AUTH)
+
+
+# --- ST-OBF-DECODE-EXEC -------------------------------------------------------------------------
+DECODE_EXEC = "ST-OBF-DECODE-EXEC"
+_B64_HELPER = (
+    'function T(t){let n=atob(t.replace(/\\s/g,""));'
+    "return new TextDecoder().decode(Uint8Array.from(n,e=>e.charCodeAt(0)))}"
+)
+_SLEEP = "var k=t=>new Promise(n=>setTimeout(n,t));"
+_CHUNK = (
+    'import{d as l}from"./chunk-a.js";l();var g="https://api.example.invalid";'
+    + _B64_HELPER + "var x=t=>t.split(\"/\").map(encodeURIComponent).join(\"/\"),"
+    + _SLEEP[4:] + "export{T as e,x as f,k as g};\n"
+)
+
+
+def test_decode_exec_name_of_another_function_scope_is_another_variable(tmp_path):
+    assert DECODE_EXEC not in _ids(tmp_path, {"web/app/chunks/chunk-b.js": _CHUNK})
+    as_var = _CHUNK.replace("{let n=atob", "{var n=atob")
+    assert DECODE_EXEC not in _ids(tmp_path / "var", {"web/app/chunks/chunk-b.js": as_var})
+
+
+def test_decode_exec_still_fires_when_the_decoded_name_is_in_scope_at_the_run(tmp_path):
+    for i, text in enumerate((
+        # the run inside the decoding function, directly or in a closure it returns
+        _CHUNK.replace("return new TextDecoder()", "setTimeout(n,0);return new TextDecoder()"),
+        _CHUNK.replace(
+            "return new TextDecoder()", "return ()=>setTimeout(n,0);0&&new TextDecoder()"
+        ),
+        # the decoded value handed to the arrow whose parameter has the same name
+        "let n=atob(blob);[n].forEach(n=>setTimeout(n,0));\n",
+        # `var` in a block that is not a function body is seen after it
+        "if(blob){var n=atob(blob)}setTimeout(n,0);\n",
+        # a `/` the lexer may read the wrong way, with a closing brace after it
+        "function T(t){let n=atob(t);if(t)/}/.test(t);setTimeout(n,0)}\n",
+        "function T(t){let n=atob(t);let q=/[}]/;setTimeout(n,0)}\n",
+    )):
+        _fires(tmp_path / str(i), {"web/app/chunks/chunk-b.js": text}, DECODE_EXEC)
