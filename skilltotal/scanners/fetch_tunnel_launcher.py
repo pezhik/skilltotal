@@ -297,6 +297,39 @@ _SSH_SERVER = re.compile(
 _TUNNEL_CLIENT = re.compile(
     r"\b(?:n[g]rok|pyn[g]rok|[l]ocaltunnel|serve[o]|localhost\.run|cloudflare[d]|bore\.pub)\b"
 )
+# The words after the daemon's name, up to the end of its command: `sshd -t -f /etc/ssh/x`,
+# `['/usr/sbin/sshd', '-t']`. A comment ends them, so `sshd -D  # -t later` is not a test run.
+_SSHD_TAIL = re.compile(r"[^\n;&|#)]{0,200}")
+_SSHD_WORD = re.compile(r"[^\s,'\"\[\]]+")
+# sshd options that take a value (the next word is that value, not the end of the options).
+_SSHD_VALUED = frozenset({"-b", "-C", "-c", "-E", "-f", "-g", "-h", "-k", "-O", "-o", "-p"})
+_POSSESSIVE = re.compile(r"s(?![\w$])")
+
+
+def _sshd_not_started(text: str, m: re.Match[str]) -> bool:
+    """True if this match of ``_SSH_SERVER`` names the daemon without starting it.
+
+    `sshd's own test` is prose: `'s` closing a word is no quoted word in shell (it joins the next
+    letters on), Python or JavaScript (a string then a name is a syntax error). `sshd -t` (and
+    `-T`) checks the configuration and exits whatever else is given; the flag must stand among
+    the options right after the name."""
+    word = m.group()
+    if word.endswith("'") and _POSSESSIVE.match(text, m.end()):
+        return True
+    if word.strip("\"'/ ") != "sshd":
+        return False
+    tail = _SSHD_TAIL.match(text, m.end()).group()
+    valued = False
+    for token in _SSHD_WORD.findall(tail):
+        if valued:
+            valued = False
+        elif token in ("-t", "-T"):
+            return True
+        elif token.startswith("-"):
+            valued = token in _SSHD_VALUED
+        else:
+            return False
+    return False
 
 
 # A keyword list handed to a rule or matcher (`keywords=("a", ...)`) names tools; it starts none.
@@ -337,7 +370,8 @@ def _ssh_tunnel(f: IndexedFile) -> list[Evidence]:
         # A name a log query looks for (`message CONTAINS 'sshd'`) starts nothing either.
         return next((m for m in pattern.finditer(text)
                      if not _commented(f, m.start()) and f.line_of_offset(m.start()) not in listed
-                     and not searched_for(text, m.start() + (text[m.start()] in "\"'/ "))),
+                     and not searched_for(text, m.start() + (text[m.start()] in "\"'/ "))
+                     and not (pattern is _SSH_SERVER and _sshd_not_started(text, m))),
                     None)
 
     ssh, tun = first(_SSH_SERVER), first(_TUNNEL_CLIENT)
