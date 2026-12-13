@@ -1,6 +1,6 @@
 {
-  "engine_version": "1.36.1",
-  "ruleset_version": 133,
+  "engine_version": "1.37.0",
+  "ruleset_version": 134,
   "python_version": "3.14",
   "positives": 459,
   "negatives": 383,

@@ -4,6 +4,21 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.37.0]
+
+### Changed
+- Precision changes in 22 rules (ruleset 134, see `RULES_CHANGELOG.md`): `ST-PROMPT-INJECTION`,
+  `ST-MCP-TOOL-POISONING`, `ST-HIDDEN-UNICODE`, `ST-HIDDEN-ANSI`, `ST-INSTR-ENV-HARVEST-PROPAGATE`,
+  `ST-SKILL-TRUST-CLAIM-PRIORITY`, `ST-PS-DEFENDER-EXCLUSION-FETCH-RUN`, `ST-PS-DOWNLOAD-EXEC`,
+  `ST-PY-FETCHED-TEXT-SHELL-HIDDEN`, `ST-PY-STAGE-ONCE-DROPPER`, `ST-POSTEX-CHAIN`,
+  `ST-POSTEX-PERSIST`, `ST-POSTEX-REMOTE-ACCESS`, `ST-POSTEX-STAGER`, `ST-POSTEX-EVASION`,
+  `ST-AGENT-CLI-RELAY`, `ST-AGENT-CLI-BYPASS`, `ST-AGENT-AUTORUN-REMOTE`, `ST-SSH-TUNNEL-BACKDOOR`,
+  `ST-MCP-STATIC-AUTH-EXEC`, `ST-SECRET-EXFIL` and `ST-STARTUP-HOOK-EXEC`. Text that names an
+  attack without ordering it or running it is no longer reported: quoted and refused phrases, help
+  and usage lines, pattern tables, fixture lists, HTML form samples. Now also reported: a list of
+  commands that a loop runs (`ST-POSTEX-*`), a regex literal's source passed to a process call,
+  and `if 'PYTEST_CURRENT_TEST' in os.environ:` with an early exit (`ST-PY-STAGE-ONCE-DROPPER`).
+
 ## [1.36.1]
 
 ### Changed
