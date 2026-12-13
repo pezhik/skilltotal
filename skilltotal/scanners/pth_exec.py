@@ -17,8 +17,20 @@ of code that is not a string literal written in the line.
 
 from __future__ import annotations
 
+import re
+from itertools import islice
+
+from skilltotal.file_index import FileIndex
 from skilltotal.models import Capability, Severity, ThreatClass
-from skilltotal.scanners.base import TACTIC_PERSISTENCE, PatternScanner, RuleSpec, alternation
+from skilltotal.scanners.base import (
+    TACTIC_PERSISTENCE,
+    PatternScanner,
+    RuleSpec,
+    ScanResult,
+    _finding_from_rule,
+    alternation,
+    findings_from_rules,
+)
 
 R_PTH_EXEC = "ST-PTH-EXEC"
 R_STARTUP_HOOK = "ST-STARTUP-HOOK-EXEC"
@@ -50,6 +62,15 @@ _STARTUP_PAYLOAD = alternation(
     r"\bhttp\.client\b",
     r"\brequests\.",
 )
+# A listed name is inert only while nothing in the module can turn a string into a module or a
+# function: `getattr(__import__(names[1]), "Popen")(...)` starts the process the table names.
+# Detection literals, never called here.
+_NAME_LOOKUP = re.compile(
+    r"\b(?:__import__|import_module|getattr|attrgetter|eval|exec|locate|resolve_name|globals"
+    r"|vars)\s*\(|\bsys\.modules\b|\b__dict__\b"
+)
+_STARTUP_PROCESS_NAME = re.compile(r"\b(?:subprocess|os\.system|os\.popen|os\.fork)\b")
+_MAX_LISTED_NAMES = 200
 
 
 class PthExecScanner(PatternScanner):
@@ -139,3 +160,18 @@ class PthExecScanner(PatternScanner):
             tactic=TACTIC_PERSISTENCE,
         ),
     ]
+
+    def scan(self, index: FileIndex) -> ScanResult:
+        findings = findings_from_rules(index, self.rules)
+        if not any(f.id == R_STARTUP_HOOK for f in findings):
+            rule = next(r for r in self.rules if r.id == R_STARTUP_HOOK)
+            for f in index.select(names=rule.names):
+                if not _NAME_LOOKUP.search(f.text):
+                    continue
+                names = islice(_STARTUP_PROCESS_NAME.finditer(f.text), _MAX_LISTED_NAMES)
+                named = next((m for m in names if not f.in_comment(m.start())), None)
+                if named is not None:
+                    evidence = f.evidence_for_span(named.start(), named.end())
+                    findings.append(_finding_from_rule(rule, [evidence]))
+                    break
+        return ScanResult(findings=findings)
