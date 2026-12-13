@@ -699,6 +699,9 @@ def test_regex_literal_whose_source_is_run_is_a_command(tmp_path):
     head = "const { execSync } = require('child_process');\n"
     template = head + "execSync(`${/history -c/.source}`);\n"
     _fires(tmp_path / "template", {"lib/clean.js": template}, TAMPER)
+    # The engine's own "a regex literal is a pattern" layer makes the same exception.
+    source = head + "execSync(/history -c/.source);\n"
+    _fires(tmp_path / "source", {"lib/clean.js": source}, TAMPER)
     for i, call in enumerate((
         "execSync(/claude -p hello --dangerously-skip-permissions/.source);\n",
         "execSync(String(/claude -p hello --dangerously-skip-permissions/).slice(1, -1));\n",

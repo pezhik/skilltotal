@@ -99,6 +99,7 @@ from skilltotal.scanners.disguised_script import (
     disguised_runs,
 )
 from skilltotal.scanners.mcp import is_mcp_listing
+from skilltotal.scanners.postex import regex_literal_is_pattern
 from skilltotal.scanners.skill_fetch_exec import _INSTRUCTION_FILE
 from skilltotal.scoring import compute_score, is_own_provider_read, risk_level
 from skilltotal.traits import build_trait_profile
@@ -2486,7 +2487,7 @@ def _is_noncode_context(
     # literal is a pattern the code matches, and rendered HTML/JSX page text or a UI text attribute
     # (`placeholder="Paste ~/.codex/auth.json here"`) is prose for the person using the page.
     if policy not in _COMMENT_ONLY_POLICIES and (
-        f.in_js_regex(e.match_offset)
+        regex_literal_is_pattern(f, e.match_offset)
         or f.in_rendered_markup_text(e.match_offset)
         or f.in_jsx_ui_attribute(e.match_offset)
     ):
