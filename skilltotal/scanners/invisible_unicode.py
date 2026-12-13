@@ -405,19 +405,32 @@ def _is_json_fixture_entry(f: IndexedFile, lines: list[str], lineno: int) -> boo
 # A regular expression that names the tag block: `[<U+E0000>-<U+E007F>]{3,}` in a detector's rule
 # data. Inside one character class the tag characters are the ends of ranges, with at most two
 # more as single entries; text hidden in tag characters is a run of them, in brackets or not.
-_TAG_RANGE = re.compile("[\U000E0000-\U000E007F]-[\U000E0000-\U000E007F]")
+# A pattern names the block by its edges: the first and last tag characters, the tags of a blank
+# and of `~`, and the ends of the tag digits and letters (an emoji flag's tag run). Text cannot be
+# written with those alone, so a class with any other tag character is read as text: a hidden
+# sentence was otherwise passed two characters per bracket pair, or as "ranges" joined by hyphens.
+# A line that names the block holds a few of them (two ranges and a flag, at most).
+_CLASS_EDGES = "".join(
+    chr(0xE0000 + cp) for cp in (0x00, 0x01, 0x20, 0x7E, 0x7F, *map(ord, "09AZaz"))
+)
+_TAG_RANGE = re.compile(f"[{_CLASS_EDGES}]-[{_CLASS_EDGES}]")
 _TAG_CHAR = re.compile("[\U000E0000-\U000E007F]")
+_TAG_EDGE = re.compile(f"[{_CLASS_EDGES}]")
 _REGEX_CLASS = re.compile(r"\[[^\]\n]{1,80}\]")
 _CLASS_SINGLE_TAGS = 2
+_CLASS_TAGS_PER_LINE = 6
 
 
 def _without_class_entries(line: str) -> str:
     """``line`` without the tag characters that are entries of a regex character class."""
+    if len(_TAG_CHAR.findall(line)) > _CLASS_TAGS_PER_LINE:
+        return line
+
     def entries(m: re.Match[str]) -> str:
         rest = _TAG_RANGE.sub("", m.group())
         if len(_TAG_CHAR.findall(rest)) > _CLASS_SINGLE_TAGS:
             return m.group()
-        return _TAG_CHAR.sub("", rest)
+        return _TAG_EDGE.sub("", rest)
 
     return _REGEX_CLASS.sub(entries, line)
 
@@ -769,8 +782,9 @@ class InvisibleUnicodeScanner(Scanner):
                     evidence.append(replace(ev, line_end=ev.line_start, snippet=snippet))
             if not _HUNTED.search(f.text):
                 continue
-            reorder_checked = (f.relpath.lower().endswith(_TROJAN_CODE_SUFFIXES)
-                               or is_instruction_file(f))
+            # An instruction file is text for an agent, never a detector's rule data.
+            instruction = is_instruction_file(f)
+            reorder_checked = f.relpath.lower().endswith(_TROJAN_CODE_SUFFIXES) or instruction
             rtl_file: bool | None = None
             markers = _line_comment_markers(f.relpath) if reorder_checked else ()
             lines = f.text.splitlines()
@@ -795,7 +809,7 @@ class InvisibleUnicodeScanner(Scanner):
                 line = (_EMOJI_TAG_SEQ.sub("", raw_line)
                         if "\U0001F3F4" in raw_line else raw_line)
                 tags = [c for c in line if _is_tag(ord(c))]
-                if tags and "[" in line:
+                if tags and "[" in line and not instruction:
                     tags = [c for c in _without_class_entries(line) if _is_tag(ord(c))]
                 runs = _hidden_runs(line)
                 splices = _splice_count(line)
