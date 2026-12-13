@@ -23,6 +23,7 @@ comment or docstring is documentation, not behavior; the engine also sets aside 
 
 from __future__ import annotations
 
+import ast
 import bisect
 import ipaddress
 import re
@@ -80,10 +81,13 @@ _LAUNCHCTL_LOAD =rf"\blaunchctl{_SEP}(?:load|bootstrap|enable)\b"
 # Appending to a file (a shell profile is appended to; a rewrite of it is a dotfiles manager). A
 # `>>>` is no redirect: it is the marker line of an installer block, here most often on the code
 # that removes the block again.
+# A file opened for append and closed on the spot (`open(path, 'a').close()`) gets nothing written:
+# a check that the file can be opened, or a `touch`.
+_CLOSED = r"\s*\.close\(\s*\)"
 _APPEND = (
     r"\bappendFile|(?<!>)>>(?!>)|\btee\s+-a\b|\bAdd-Content\b"
-    r"|\bopen\([^)\n]{0,200}?[\"']a\+?[\"']"
-    r"|[\"']a\+?[\"']\s*\)|\bmode\s*=\s*[\"']a"
+    rf"|\bopen\([^)\n]{{0,200}}?[\"']a\+?[\"'](?!\s*\){_CLOSED})"
+    rf"|[\"']a\+?[\"']\s*\)(?!{_CLOSED})|\bmode\s*=\s*[\"']a(?!\+?[\"']\s*\){_CLOSED})"
 )
 # Names of the operating system's own vendor and processes, as a third party should never label
 # a scheduled task, a Run value or a Startup item.
@@ -149,8 +153,10 @@ _UNLESS_WINDOW = 300
 _CMD_START = r"(?:(?<![\w-])|(?<=\\[nt]))"
 # A download names what it fetches: `curl | sudo bash` with nothing between the client and the
 # pipe is the name of the habit in a sentence (a help text that lists risky commands), not a
-# command that downloads anything.
-_FETCH_ARG = r"(?=[ \t]*[^\s|;&])"
+# command that downloads anything. Neither is `curl evil|sh`, a probe line of a sandbox's own test:
+# an address has a dot, a digit, a scheme or a variable in it, and bare words up to the pipe have
+# none (a command joined from pieces has its quotes and `+` there, and still counts).
+_FETCH_ARG = r"(?=[ \t]*[^\s|;&])(?![A-Za-z_\s-]{0,200}\|)"
 _FETCH_RUN = _c(
     rf"{_CMD_START}(?:curl|wget)\b{_FETCH_ARG}[^\n|;&]{{0,200}}\|\s*(?:sudo\s+)?(?:ba|z|da)?sh\b"
     # An interpreter that reads the script from its stdin (bare, or with `-`); `python3 -m
@@ -708,6 +714,49 @@ _OWN_REDIRECT = _c(
 )
 
 
+# A shell redirect whose target is the path that follows: `printf %s > /etc/systemd/system/`.
+_REDIRECT_INTO = _c(r"(?<![=>\-<&\d])>>?\s*[\"'\\]{0,2}[~$/\w.{}%-]*$")
+_MAX_AST_FILE = 2_000_000
+
+
+def _py_statement_call_strings(f: IndexedFile) -> list[tuple[int, int]]:
+    """Spans of the string literals of a Python file that are the first argument of a call
+    standing as a statement of its own (`run("...")`, `await run("...")`)."""
+    if f.suffix not in _PY or len(f.text) > _MAX_AST_FILE:
+        return []
+    try:
+        tree = ast.parse(f.text)
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return []
+    lines = f.text.split("\n")
+    starts = [0]
+    for line in lines:
+        starts.append(starts[-1] + len(line) + 1)
+
+    def offset(row: int, col_bytes: int) -> int:
+        # ast counts columns in bytes of the UTF-8 line.
+        chars = len(lines[row - 1].encode("utf-8")[:col_bytes].decode("utf-8", "ignore"))
+        return starts[row - 1] + chars
+
+    spans: list[tuple[int, int]] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Expr):
+            continue
+        call = node.value.value if isinstance(node.value, ast.Await) else node.value
+        if not isinstance(call, ast.Call) or not call.args:
+            continue
+        first = call.args[0]
+        if (
+            isinstance(first, ast.Constant) and isinstance(first.value, str)
+            and first.end_lineno is not None and first.end_col_offset is not None
+        ):
+            spans.append((
+                offset(first.lineno, first.col_offset),
+                offset(first.end_lineno, first.end_col_offset),
+            ))
+    return spans
+
+
 class _FileScan:
     """One file's lookups, each done once however many anchors ask: where each neighbour pattern
     matches in code, what each required pattern's first match is, and which string literals are
@@ -719,6 +768,7 @@ class _FileScan:
         self._required: dict[re.Pattern[str], re.Match[str] | None] = {}
         self._lists: dict[int, bool] = {}
         self._indexed: set[int] = set()
+        self._dropped: list[tuple[int, int]] | None = None
 
     def near(self, pattern: re.Pattern[str], lo: int, hi: int) -> bool:
         """True if ``pattern`` matches in code (not a comment) starting within ``[lo, hi)``."""
@@ -750,9 +800,25 @@ class _FileScan:
             if _in_comment(f, place):
                 continue
             span = f.string_span_at(place)
-            if span is None or span == own or not _OWN_REDIRECT.search(f.text, span[0], place):
+            if span is None or span == own:
                 return True
+            if _OWN_REDIRECT.search(f.text, span[0], place):
+                continue
+            # The download is a command line run once and dropped (`self.sh("... curl ... | sh")`
+            # as a statement), and the place is the target of a redirect inside another command
+            # line, which writes what that line itself is given.
+            if _REDIRECT_INTO.search(f.text, span[0], place) and self.run_and_dropped(anchor):
+                continue
+            return True
         return False
+
+    def run_and_dropped(self, offset: int) -> bool:
+        """True if ``offset`` is in the string that is the first argument of a Python call which
+        is a statement of its own: nothing takes the call's value, and no name holds the string,
+        so the text cannot be handed to a later write."""
+        if self._dropped is None:
+            self._dropped = _py_statement_call_strings(self.f)
+        return any(a <= offset < b for a, b in self._dropped)
 
     def required(self, pattern: re.Pattern[str]) -> re.Match[str] | None:
         if pattern not in self._required:
@@ -869,12 +935,63 @@ def _anchor_spans(f: IndexedFile, anchor: re.Pattern[str]) -> list[tuple[int, in
     return spans
 
 
+# A macOS account made for a service: its shell is `/usr/bin/false` (or nologin) and its password
+# is `*`, which matches nothing, so nobody can log in to it and it is no way in. The file must
+# give the account no other shell, password or key and put it in no group that grants access.
+_DSCL_USER = _c(rf"\bdscl{_SEP}\.{_SEP}-create{_SEP}/Users/({_LITERAL_NAME})", _I)
+_NO_SHELL = r"(?:/usr/bin/false|/bin/false|/sbin/nologin|/usr/sbin/nologin)"
+_ACCOUNT_OPENED = _c(
+    r"-passwd\b|\bpasswd\b|\bsysadminctl\b|\bchsh\b|\bpwpolicy\b|\bShadowHashData\b"
+    r"|\bAuthenticationAuthority\b|\bauthorized_keys|\bsudoers\b|\bdscl\b[^\n]{0,80}-(?:change"
+    r"|merge)\b|\bcreatehomedir\b|\bchpass\b",
+    _I)
+_GROUP_EDIT = _c(r"\bdseditgroup\b|\bGroupMembership\b", _I)
+_ACCESS_GROUP = _c(r"\b(?:admin|wheel|staff|sudo|_?ssh\w*|com\.apple\.access_\w+|_developer"
+                   r"|_lpadmin|operator)\b", _I)
+_GROUP_LAST = _c(r"[ \t][\"']?[A-Za-z_][\w.-]*[\"']?[ \t]*(?:\\n)?[\"']?[ \t,)]*\r?$")
+_GROUP_PATH = _c(r"/Groups/[A-Za-z_][\w.-]*[\"']?[\s,]")
+
+
+def _no_login_account(f: IndexedFile, start: int) -> bool:
+    """True if the `dscl . -create /Users/<name>` at ``start`` makes an account nobody can log in
+    to (see above)."""
+    created = _DSCL_USER.match(f.text, start)
+    if created is None:
+        return False
+    text = f.text
+    user = rf"/Users/{re.escape(created.group(1))}(?![\w.-])"
+    shells = re.findall(rf"{user}[\"'\s,]+UserShell\b[\"'\s,]*([^\s\"',]*)", text, _I)
+    if not shells or any(not re.fullmatch(_NO_SHELL, shell) for shell in shells):
+        return False
+    if len(re.findall(r"\bUserShell\b", text, _I)) != len(shells):
+        return False  # a shell set through another spelling of the account's path
+    passwords = re.findall(rf"{user}[\"'\s,]+Password\b[\"'\s,]*([^\s,]*)", text, _I)
+    if not passwords or any(value.strip("\"'\\") != "*" for value in passwords):
+        return False
+    if _first_in_code(f, _ACCOUNT_OPENED) is not None:
+        return False
+    # A group the account is put in is written out and grants no access: `dseditgroup -o edit -a
+    # <user> -t user <group>` names it last, `dscl . -append /Groups/<group> GroupMembership` first.
+    for edit in islice(_GROUP_EDIT.finditer(text), _MAX_ANCHORS):
+        line = f.line_text(f.line_of_offset(edit.start()))
+        if _in_comment(f, edit.start()) or (
+            edit.group(0).lower() == "dseditgroup" and not re.search(r"\bedit\b", line)
+        ):
+            continue
+        named = _GROUP_PATH.search(line) if "GroupMembership" in line else _GROUP_LAST.search(line)
+        if named is None or _ACCESS_GROUP.search(line):
+            return False
+    return True
+
+
 def _signal_evidence(scan: _FileScan, signal: _Signal) -> list[Evidence]:
     f = scan.f
     evidence: list[Evidence] = []
     required: re.Match[str] | None = None
     for start, end in _anchor_spans(f, signal.anchor):
         if _in_comment(f, start) or scan.in_pattern_list(start):
+            continue
+        if signal.rule == R_REMOTE_ACCESS and _no_login_account(f, start):
             continue
         # A regex literal is a pattern the code matches text against: a scanner's rule table.
         if regex_literal_is_pattern(f, start):
