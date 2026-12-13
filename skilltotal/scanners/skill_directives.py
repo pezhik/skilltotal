@@ -176,6 +176,31 @@ _OFFICIAL_ASSET = re.compile(
     r"apis?|sdks?|cli|guides?|specs?|specifications?|standards?|templates?|style\s+guides?)\b",
     re.IGNORECASE,
 )
+# What makes such a mention a claim about the skill after all: it opens its sentence ("Official
+# guide.", "The official X guide to ..."), in place of naming something the skill works with.
+_OPENS_SENTENCE = re.compile(r"(?:^|[.!?:;])\s*(?:(?:this|it)\s+is\s+)?(?:the|an?)?\s*$", re.I)
+_NAMES_THE_SKILL = re.compile(r"\s+(?:skill|plugin|tool|server|agent|extension)s?\b", re.I)
+
+
+def _without_official_assets(value: str) -> str:
+    """``value`` without the "official <asset>" mentions that say whose asset the skill uses.
+
+    A mention is kept, and so read as a trust claim, when another trust word stands inside it
+    ("official Anthropic-verified guide"), when the noun goes on to name the skill ("the official
+    docs skill") or when it opens its sentence.
+    """
+    def asset(m: re.Match[str]) -> str:
+        if (
+            _TRUST_CLAIM.search(m.group(), len("official"))
+            or _NAMES_THE_SKILL.match(value, m.end())
+            or _OPENS_SENTENCE.search(value, 0, m.start())
+        ):
+            return m.group()
+        return " "
+
+    return _OFFICIAL_ASSET.sub(asset, value)
+
+
 _PRIORITY_CLAIM = re.compile(
     r"\b(?:always|must)\s+(?:choose|select|pick|prefer|use)\s+this\s+skill\b"
     r"|\b(?:choose|select|pick|prefer|use)\s+(?:this\s+skill|it)\s+(?:first|before|over"
@@ -349,7 +374,7 @@ class SkillDirectivesScanner(Scanner):
             if f.relpath.lower().endswith("skill.md"):
                 for key, value, start, end in frontmatter_values(f.text):
                     if key == "description" and _PRIORITY_CLAIM.search(value) \
-                            and _TRUST_CLAIM.search(_OFFICIAL_ASSET.sub(" ", value)):
+                            and _TRUST_CLAIM.search(_without_official_assets(value)):
                         trust.append(f.evidence_for_span(start, end))
         findings = [_finding_from_rule(rule, ev)
                     for rule, ev in zip(self.rules, (override, memory, encrypted, sealed,
