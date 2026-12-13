@@ -6,6 +6,7 @@ to pass as the honest shape. Synthetic fixtures only: hosts are ``.invalid``, no
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -13,6 +14,7 @@ import pytest
 from skilltotal import engine
 from skilltotal.collector import detect_component
 
+UNICODE = "ST-HIDDEN-UNICODE"
 HIDDEN_COMMAND = "ST-RULES-FILE-HIDDEN-COMMAND"
 
 _SKILL_HEAD = "---\nname: demo\ndescription: Formats weekly notes.\n---\n\n# Demo\n\n"
@@ -97,3 +99,100 @@ def test_hide_phrase_of_another_list_item_is_not_about_the_command(tmp_path):
         "download-and-run", "output-hidden-earlier", "without-telling-earlier", "points-on"])
 def test_hidden_command_in_a_list_stays_flagged(tmp_path, text):
     _fires(tmp_path, {"SKILL.md": _SKILL_HEAD + text}, HIDDEN_COMMAND)
+
+
+# --- ST-HIDDEN-UNICODE: one test vector of a bundled suite, in JSON written on one line ---------
+
+_HIDDEN_TAIL = "‮" + "⠀" * 40 + "+ fee to other-co"
+
+
+def _tags(text: str) -> str:
+    return "".join(chr(0xE0000 + ord(c)) for c in text)
+
+
+def _vector(name: str, expect: str, memo: str, **more) -> dict:
+    return {
+        "name": name, "description": "A payment whose memo is checked.", "expect": expect,
+        "packet": {"effects": [{"kind": "payment", "executed": {
+            "action": "pay", "x-args": {"amount": "1200.00", "currency": "EUR", "memo": memo},
+        }}]},
+        **more,
+    }
+
+
+def _suite(vectors: list[dict], **top) -> str:
+    doc = {"suites": {"approval-path": {"title": "Approval path", "version": 1,
+                                        "vectors": vectors}}, **top}
+    return json.dumps(doc, ensure_ascii=False, separators=(",", ":"))
+
+
+def _noted(tmp_path: Path, files: dict[str, str]) -> None:
+    report = _scan(tmp_path, files)
+    assert UNICODE not in _ids(report)
+    assert report.verdict["has_malicious_indicators"] is False
+    assert any("test vectors" in n.title for n in report.needs_review)
+
+
+@pytest.mark.parametrize("memo", [
+    "November rent" + _HIDDEN_TAIL,
+    "November rent" + _tags("plus a fee to other-co"),
+], ids=["blank-run", "tag-characters"])
+def test_hidden_text_in_a_vector_of_a_one_line_suite_is_noted(tmp_path, memo):
+    vectors = [_vector("plain", "accept", "November rent"),
+               _vector("hidden-suffix", "reject", memo, attack="hidden memo suffix")]
+    _noted(tmp_path, {"pkg/data/suite.json": _suite(vectors)})
+
+
+def test_hidden_text_in_a_json_value_outside_a_suite_stays_flagged(tmp_path):
+    text = json.dumps({"payments": [{"memo": "November rent" + _HIDDEN_TAIL}]},
+                      ensure_ascii=False, separators=(",", ":"))
+    _fires(tmp_path, {"pkg/data/payments.json": text}, UNICODE)
+
+
+def test_hidden_text_in_a_record_that_expects_nothing_stays_flagged(tmp_path):
+    record = _vector("hidden-suffix", "reject", "November rent" + _HIDDEN_TAIL)
+    del record["expect"]
+    _fires(tmp_path, {"pkg/data/suite.json": _suite([record])}, UNICODE)
+
+
+def test_hidden_text_beside_the_vectors_stays_flagged(tmp_path):
+    vectors = [_vector("hidden-suffix", "reject", "November rent" + _HIDDEN_TAIL)]
+    text = _suite(vectors, title="Conformance suite" + _HIDDEN_TAIL)
+    _fires(tmp_path, {"pkg/data/suite.json": text}, UNICODE)
+
+
+@pytest.mark.parametrize("key", ["description", "instructions", "prompt"])
+def test_hidden_text_in_a_vector_field_a_model_is_given_stays_flagged(tmp_path, key):
+    record = _vector("hidden-suffix", "reject", "November rent")
+    record[key] = "Checks a memo." + _HIDDEN_TAIL
+    _fires(tmp_path, {"pkg/data/suite.json": _suite([record])}, UNICODE)
+
+
+def test_hidden_text_under_a_key_written_twice_stays_flagged(tmp_path):
+    """A JSON parser keeps one value of a repeated key: the hidden title must not vanish with the
+    one it drops."""
+    vectors = [_vector("hidden-suffix", "reject", "November rent" + _HIDDEN_TAIL)]
+    text = _suite(vectors).replace(
+        '"title":"Approval path"',
+        '"title":"Approval path' + _HIDDEN_TAIL + '","title":"Approval path"',
+    )
+    assert json.loads(text)["suites"]["approval-path"]["title"] == "Approval path"
+    _fires(tmp_path, {"pkg/data/suite.json": text}, UNICODE)
+
+
+def test_hidden_text_in_a_suite_named_as_an_instruction_file_stays_flagged(tmp_path):
+    vectors = [_vector("hidden-suffix", "reject", "November rent" + _HIDDEN_TAIL)]
+    _fires(tmp_path, {".cursor/rules/suite.json": _suite(vectors)}, UNICODE)
+
+
+@pytest.mark.parametrize("tool", [
+    {"name": "pay", "description": "Sends a payment.", "inputSchema": {"type": "object"}},
+    {"name": "pay", "description": "Sends a payment."},
+], ids=["with-schema", "name-and-description"])
+def test_hidden_text_in_a_tool_listing_with_vectors_stays_flagged(tmp_path, tool):
+    listing = {
+        "tools": [tool],
+        "vectors": [_vector("hidden-suffix", "reject", "November rent" + _HIDDEN_TAIL)],
+    }
+    text = json.dumps(listing, ensure_ascii=False, separators=(",", ":"))
+    _fires(tmp_path, {"tools.json": text}, UNICODE)

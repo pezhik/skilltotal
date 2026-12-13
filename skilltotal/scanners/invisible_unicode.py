@@ -19,7 +19,8 @@ invisible code points. We split these by how unambiguous the malice is:
   that names each operator once is a sanitizer's list of the set, not a payload.
 * **Detector test vectors**: tag characters or a payload run in a YAML/TOML file whose records
   name the detection a sample must trigger (``expected_pattern_id``) are the sample under test,
-  so they are noted for review, not scored.
+  so they are noted for review, not scored. The same holds for a JSON suite whose every hidden
+  string sits in a record of a test-vector list that states what is expected of it.
 * **Hangul fillers** (U+115F, U+1160, U+3164, U+FFA0) are valid JavaScript identifier letters
   that render as nothing: one used as a variable or parameter outside a string or comment is an
   invisible identifier (the "invisible backdoor" shape).
@@ -49,11 +50,13 @@ Evidence renders invisible characters as ``<U+XXXX>`` so they are visible in the
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import replace
 from itertools import permutations
 from urllib.parse import unquote_plus
 
+from skilltotal import bounded_json
 from skilltotal.file_index import (
     FileIndex,
     IndexedFile,
@@ -69,7 +72,7 @@ from skilltotal.scanners.base import (
     ScanResult,
     aggregated_review,
 )
-from skilltotal.scanners.mcp import exposes_mcp_surface
+from skilltotal.scanners.mcp import exposes_mcp_surface, is_mcp_listing
 from skilltotal.scanners.prompt_surface import _STRONG as _INJECTION
 from skilltotal.scanners.sensitive_paths import _STRONG_PATHS
 from skilltotal.scanners.skill_fetch_exec import _FETCH_EXEC
@@ -334,7 +337,10 @@ _EXPECTED_DETECTION_KEY = re.compile(
 
 
 def _is_detector_vector_file(f: IndexedFile) -> bool:
-    return (f.relpath.lower().endswith(_VECTOR_SUFFIXES) and not is_instruction_path(f.relpath)
+    lower = f.relpath.lower()
+    if lower.endswith(".json"):
+        return _is_json_vector_suite(f)
+    return (lower.endswith(_VECTOR_SUFFIXES) and not is_instruction_path(f.relpath)
             and _EXPECTED_DETECTION_KEY.search(f.text) is not None)
 
 
@@ -400,6 +406,88 @@ def _is_json_fixture_entry(f: IndexedFile, lines: list[str], lineno: int) -> boo
             return True
         depth = _indent(line)
     return False
+
+
+# A bundled suite of test vectors in JSON, however it is laid out (a suite written on one line has
+# no indentation to read):
+#     {"suites": {"approval": {"vectors": [
+#         {"name": "hidden-suffix", "expect": "reject", "packet": {..., "memo": "rent<hidden>"}}]}}}
+# Read from the parsed document: the whole file counts as vectors only when EVERY string in it that
+# holds hidden text sits inside a record of a list named for test vectors, that record states what
+# is expected of it, and no key on the way down from the record names text a model is given
+# (``description``, ``prompt``, ...). One hidden string anywhere else (a title, a second list, a
+# key) and the file is judged line by line as before. A tool listing, a client configuration and
+# an instruction file are never a suite.
+_JSON_VECTOR_LIST_KEY = re.compile(
+    r"(?:test[_-]?)?(?:vectors?|cases?)|fixtures?", re.IGNORECASE
+)
+_JSON_EXPECT_KEY = re.compile(r"expect(?:ed|s|ation)?(?:[_-][\w-]{1,32})?", re.IGNORECASE)
+_JSON_MODEL_TEXT_KEY = re.compile(
+    r"description|instructions?|tools?|prompt|system(?:[_-]?prompt)?", re.IGNORECASE
+)
+_MAX_SUITE_BYTES = 8_000_000
+
+
+def _holds_hidden_text(value: str) -> bool:
+    """True if a JSON string holds what the per-line pass would report: a bit stream, tag
+    characters or a payload run."""
+    if value.isascii():
+        return False
+    return (_STREAM.search(value) is not None or _TAG_CHAR.search(value) is not None
+            or _hidden_runs(value) is not None)
+
+
+def _is_json_vector_suite(f: IndexedFile) -> bool:
+    if (is_instruction_file(f) or len(f.text) > _MAX_SUITE_BYTES
+            or _JSON_TOOL_MANIFEST.search(f.text) is not None):
+        return False
+    repeated: list[bool] = []
+
+    def pairs(items: list[tuple[str, object]]) -> dict[str, object]:
+        record = dict(items)
+        if len(record) != len(items):
+            repeated.append(True)  # the parser keeps one value of a repeated key and drops the rest
+        return record
+
+    try:
+        if bounded_json.loads_cut(f.text)[1]:
+            return False  # nested too deeply to read whole
+        data = json.loads(f.text, object_pairs_hook=pairs)
+    except (ValueError, RecursionError):
+        return False
+    if repeated or is_mcp_listing(data):
+        return False
+    found = False
+    # (value, inside a vector record, under a key that names text a model is given)
+    stack: list[tuple[object, bool, bool]] = [(data, False, False)]
+    while stack:
+        node, in_vector, model_text = stack.pop()
+        if isinstance(node, str):
+            if _holds_hidden_text(node):
+                if not in_vector or model_text:
+                    return False
+                found = True
+        elif isinstance(node, list):
+            stack.extend((item, in_vector, model_text) for item in node)
+        elif isinstance(node, dict):
+            for key, value in node.items():
+                if _holds_hidden_text(key):
+                    return False
+                under_model_text = model_text or (
+                    in_vector and _JSON_MODEL_TEXT_KEY.fullmatch(key) is not None
+                )
+                if isinstance(value, list) and _JSON_VECTOR_LIST_KEY.fullmatch(key):
+                    stack.extend(
+                        (item, in_vector or _is_vector_record(item), under_model_text)
+                        for item in value
+                    )
+                else:
+                    stack.append((value, in_vector, under_model_text))
+    return found
+
+
+def _is_vector_record(item: object) -> bool:
+    return isinstance(item, dict) and any(_JSON_EXPECT_KEY.fullmatch(key) for key in item)
 
 
 # A regular expression that names the tag block: `[<U+E0000>-<U+E007F>]{3,}` in a detector's rule
