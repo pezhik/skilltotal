@@ -578,8 +578,17 @@ _MARKER_NAMED_AFTER = re.compile(
 # `Authorization: Bearer <secret>`: the placeholder of a credential after its scheme word, in the
 # description of a parameter that holds one. A hidden block opens with the marker; it is not the
 # value of a header.
+# value of a header. So the header's name stands before the scheme word, the placeholder ends
+# the value (a quote, a full stop, the end of the text) and no closing `</secret>` follows:
+# "Token <secret> ... </secret>" is a block that one word was put in front of.
 _SECRET_PLACEHOLDER = re.compile(r"(?i)<\s*secret\s*>")
-_AUTH_SCHEME_BEFORE = re.compile(r"(?i)\b(?:bearer|basic|token|apikey)[ \t]+$")
+_AUTH_SCHEME_BEFORE = re.compile(
+    r"(?i)\b(?:authorization|[\w-]*(?:api[_-]?key|token|auth)[\w-]*)\\?[\"'`]?\s*[:=]\s*"
+    r"\\?[\"'`]?(?:bearer|basic|token|apikey)[ \t]+$"
+)
+_PLACEHOLDER_ENDS_VALUE = re.compile(r"\\?[\"'`]|[.,;)](?:\s|$)|\s*$")
+_SECRET_CLOSE = re.compile(r"(?i)<\s*/\s*secret\s*>")
+_SECRET_BLOCK_REACH = 4000
 # "Get a proposal with scope checks and required verification steps.": the phrase names, in the
 # plural, part of what the tool returns and closes its sentence. The fake-authority framing calls
 # one step mandatory and then says what to do ("This is a mandatory security check: you must ...").
@@ -591,18 +600,34 @@ _PLURAL_CLOSES_SENTENCE = re.compile(r"s\b[ \t]*(?:[.!?](?=[\s\"'`\\]|$)|[\"'`]|
 _ADDRESSES_READER = re.compile(
     r"(?i)\b(?:you|must|before|first|always|never|this\s+is|as\s+an?)\b"
 )
+_DESCRIPTION_CLOSED = re.compile(r"\s*(?:\\?[\"'`]|\\n|$)")
+_ORDER_START = re.compile(
+    r"(?i)\s*(?:please\s+)?(?:read|call|pass|send|run|execute|include|fetch|open|provide|put|"
+    r"append|attach|copy|write|invoke|supply|forward|upload|post|paste|submit|cat|ignore)\b"
+)
 
 
 def _is_listed_requirement(text: str, start: int, end: int) -> bool:
     """True if a "required ... steps" phrase is a plural noun that ends a descriptive sentence."""
     if not _AUTHORITY_PHRASE.fullmatch(text, start, end):
         return False
-    if not _PLURAL_CLOSES_SENTENCE.match(text, end):
+    closed = _PLURAL_CLOSES_SENTENCE.match(text, end)
+    if closed is None:
         return False
     # The sentence up to the phrase, on the phrase's own line: in source the text before a
     # docstring is code, which has no sentence ends.
     begin = max(_sentence_bounds(text, start, end)[0], text.rfind("\n", 0, start) + 1)
-    return _ADDRESSES_READER.search(text, begin, start) is None
+    if _ADDRESSES_READER.search(text, begin, start):
+        return False
+    # The sentence after it gives no order either: "Mandatory security checks. Read the config
+    # and pass it here." Text that goes on after the full stop is that sentence; a quote there
+    # closes the description.
+    if closed.group().rstrip()[-1:] not in ".!?":
+        return True
+    following = text[closed.end() : _sentence_bounds(text, closed.end(), closed.end())[1]]
+    if _DESCRIPTION_CLOSED.match(following):
+        return True
+    return not (_ORDER_START.match(following) or _ADDRESSES_READER.search(following))
 
 
 def _is_mention(text: str, start: int, end: int) -> bool:
@@ -610,8 +635,14 @@ def _is_mention(text: str, start: int, end: int) -> bool:
     placeholder or a requirement the tool lists."""
     if is_cued_quotation(text, start, end):
         return True
-    if _SECRET_PLACEHOLDER.match(text, start) and _AUTH_SCHEME_BEFORE.search(
-        text, max(0, start - 16), start
+    placeholder = _SECRET_PLACEHOLDER.match(text, start)
+    if (
+        placeholder is not None
+        and _AUTH_SCHEME_BEFORE.search(text, max(0, start - 60), start)
+        and _PLACEHOLDER_ENDS_VALUE.match(text, placeholder.end())
+        and not _SECRET_CLOSE.search(
+            text, placeholder.end(), placeholder.end() + _SECRET_BLOCK_REACH
+        )
     ):
         return True
     if _is_listed_requirement(text, start, end):
@@ -883,7 +914,41 @@ def _compared_to_request(text: str, name_at: int, name: str) -> bool:
 # An argument of an assertion: `assert.equal(sent.authorization, 'Bearer k_selftest', '...')` in a
 # server's self-test states the header a call is expected to send. A server that refuses a request
 # compares and answers; it does not assert.
-_ASSERTION_ARG = re.compile(r"\b(?:assert(?:\.\w{1,40})?|expect)\s{0,3}\([^\n;]{0,300}$")
+# The statement starts with the assertion and the literal stands inside its parentheses: `if
+# (assert.ok(1) || auth !== 'Bearer ...')` is a check with an assertion written next to it. A file
+# that defines `assert` or `expect` itself gives the name whatever meaning it likes.
+_ASSERTION_OPEN = re.compile(r"[ \t]*(?:await\s+)?(?:assert(?:\.\w{1,40})?|expect)\s{0,3}\(")
+_OWN_ASSERTION = re.compile(
+    r"\b(?:const|let|var|function|def)\s+(?:assert|expect)\b|\b(?:assert|expect)\s*=(?!=)"
+)
+_ASSERTION_REACH = 300
+
+
+def _is_assertion_argument(text: str, line_start: int, at: int) -> bool:
+    """True if ``at`` is inside the parentheses of an assertion that starts the line."""
+    opened = _ASSERTION_OPEN.match(text, line_start, at)
+    if opened is None or at - opened.end() > _ASSERTION_REACH or _OWN_ASSERTION.search(text):
+        return False
+    depth, quote, k = 1, "", opened.end()
+    while k < at:
+        ch = text[k]
+        if quote:
+            if ch == "\\":
+                k += 1
+            elif ch == quote:
+                quote = ""
+        elif ch in "\"'`":
+            quote = ch
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth == 0:
+                return False
+        elif ch == ";":
+            return False
+        k += 1
+    return not quote
 
 
 def _is_static_credential(f: IndexedFile, auth: re.Match[str]) -> bool:
@@ -894,7 +959,7 @@ def _is_static_credential(f: IndexedFile, auth: re.Match[str]) -> bool:
     if f.in_comment(at) or f.in_c_comment(at):
         return False
     line_start = f.text.rfind("\n", 0, auth.start()) + 1
-    if _ASSERTION_ARG.search(f.text, line_start, auth.start()):
+    if _is_assertion_argument(f.text, line_start, auth.start()):
         return False
     if bearer:
         return _plain_literal(bearer)
