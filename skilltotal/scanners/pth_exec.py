@@ -28,6 +28,10 @@ R_STARTUP_HOOK = "ST-STARTUP-HOOK-EXEC"
 # A ``sitecustomize.py`` / ``usercustomize.py`` carries these only when it is weaponized. Unlike a
 # .pth line, a site hook may legitimately `import socket` to set a default timeout, so only a
 # connection counts there.
+# A dotted name that closes a string and is followed by the next element of a collection
+# (`"subprocess.Popen",` in a set of audit-event names a monitor watches for) is a name in a table.
+# A name handed to a call (`__import__("subprocess")`, `eval("os.system")`) closes on `)`.
+_NOT_A_LISTED_NAME = r"""(?!(?:\.\w{1,40})?["'][ \t]*(?:,[ \t]*(?:#[^\n]*)?\n|\n?[ \t]*[}\]]))"""
 _STARTUP_PAYLOAD = alternation(
     r"\bbase64\b",
     r"\bb64decode\b",
@@ -35,10 +39,10 @@ _STARTUP_PAYLOAD = alternation(
     r"\bcodecs\.decode\b",
     r"\bmarshal\b",
     r"\bpickle\b",
-    r"\bsubprocess\b",
-    r"\bos\.system\b",
-    r"\bos\.popen\b",
-    r"\bos\.fork\b",
+    rf"\bsubprocess\b{_NOT_A_LISTED_NAME}",
+    rf"\bos\.system\b{_NOT_A_LISTED_NAME}",
+    rf"\bos\.popen\b{_NOT_A_LISTED_NAME}",
+    rf"\bos\.fork\b{_NOT_A_LISTED_NAME}",
     r"\.(?:system|popen|fork|exec(?:l|le|lp|lpe|v|ve|vp|vpe)|spawn(?:l|le|lp|lpe|v|ve|vp|vpe)"
     r"|posix_spawnp?|startfile)\s*\(",
     r"\bsocket\.(?:socket|create_connection)\s*\(",

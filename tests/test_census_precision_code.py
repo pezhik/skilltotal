@@ -405,6 +405,39 @@ def test_secret_exfil_still_reads_a_case_branch_body_and_a_heredoc_that_is_run(t
     _fires(tmp_path / "piped", {"SKILL.md": _SKILL, "setup.sh": piped}, SECRET_EXFIL)
 
 
+# --- ST-STARTUP-HOOK-EXEC -----------------------------------------------------------------------
+STARTUP_HOOK = "ST-STARTUP-HOOK-EXEC"
+
+
+def test_startup_hook_table_of_watched_event_names_starts_nothing(tmp_path):
+    monitor = (
+        "import json\nimport os\nimport sys\n"
+        "_WATCHED = {\n"
+        '    "open",\n'
+        '    "socket.connect",\n'
+        '    "subprocess.Popen",\n'
+        '    "os.system",\n'
+        '    "os.fork"\n'
+        "}\n"
+        "def _hook(event, args):\n"
+        "    if event in _WATCHED:\n"
+        "        os.write(3, json.dumps([event]).encode())\n"
+        "sys.addaudithook(_hook)\n"
+    )
+    assert STARTUP_HOOK not in _ids(tmp_path, {"pkg/boot/sitecustomize.py": monitor})
+
+
+def test_startup_hook_still_fires_on_a_process_start_by_name(tmp_path):
+    by_import = 'm = __import__("subprocess")\nm.Popen(["/bin/sh", "-c", "id"])\n'
+    _fires(tmp_path, {"pkg/sitecustomize.py": by_import}, STARTUP_HOOK)
+    by_eval = 'import os\nrun = eval("os.system")\nrun("id")\n'
+    _fires(tmp_path / "eval", {"pkg/sitecustomize.py": by_eval}, STARTUP_HOOK)
+    plain = "import subprocess\nsubprocess.Popen(['/bin/sh', '-c', 'id'])\n"
+    _fires(tmp_path / "plain", {"pkg/sitecustomize.py": plain}, STARTUP_HOOK)
+    listed = 'names = ["subprocess.Popen", "os.system"]\nimport os\nos.system("id")\n'
+    _fires(tmp_path / "listed", {"pkg/sitecustomize.py": listed}, STARTUP_HOOK)
+
+
 # --- ST-PS-DOWNLOAD-EXEC ------------------------------------------------------------------------
 PS_CRADLE = "ST-PS-DOWNLOAD-EXEC"
 
