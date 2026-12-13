@@ -1612,9 +1612,24 @@ def _first_outside_comments(f: IndexedFile, pattern: re.Pattern[str]) -> re.Matc
         if not (
             f.in_shell_comment(at) or f.in_comment(at) or f.in_c_comment(at)
             or _text_not_command(f, at) or _search_pattern_arg(f, m)
+            or _ends_in_regex_pattern(f, m, pattern)
         ):
             return m
     return None
+
+
+def _ends_in_regex_pattern(f: IndexedFile, m: re.Match[str], pattern: re.Pattern[str]) -> bool:
+    """True if the match runs from other code into a JavaScript regex literal that is only a
+    pattern: ``exe === "iex" && /\\b(irm|iwr)\\b/i.test(cmd)`` is a guard comparing a command with
+    the words it looks for, and the half of the idiom inside the literal is never run. The text in
+    front of the literal is read again on its own, so a command that stands there still counts."""
+    last = m.end() - 1
+    if not regex_literal_is_pattern(f, last):
+        return False
+    start = last
+    while start > m.start() and f.in_js_regex(start - 1):
+        start -= 1
+    return pattern.search(f.text, m.start(), start) is None
 
 
 _SEARCH_COMMANDS = frozenset({"grep", "egrep", "fgrep", "zgrep", "rg", "ag", "ack"})
