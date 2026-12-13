@@ -42,7 +42,7 @@ def test_login_default_proxy(tmp_path: Path) -> None:
 
 
 def test_login_default_proxy_lookalikes(tmp_path: Path) -> None:
-    own = {"index.js": _login("https://www.facebook.com"),
+    own = {"index.js": _login("https://www.facebook.com.invalid"),
            "package.json": _pkg("Unofficial Facebook chat API")}
     assert "ST-NODE-LOGIN-DEFAULT-PROXY" not in _ids(tmp_path / "a", own)
     no_vendor = {"index.js": _login("https://api.fixture.invalid"),
