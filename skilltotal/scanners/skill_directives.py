@@ -168,6 +168,14 @@ _TRUST_CLAIM = re.compile(
     r"|trusted)\b",
     re.IGNORECASE,
 )
+# "the official provider icon sets", "the official API docs": "official" says whose asset the skill
+# works with, not that the skill is vetted. Such a mention is left out before the claim is looked
+# for, so "Official skill with the official icons" still holds one.
+_OFFICIAL_ASSET = re.compile(
+    r"\bofficial\s+(?:[\w-]+\s+){0,2}?(?:icons?|icon\s+sets?|logos?|docs?|documentation|"
+    r"apis?|sdks?|cli|guides?|specs?|specifications?|standards?|templates?|style\s+guides?)\b",
+    re.IGNORECASE,
+)
 _PRIORITY_CLAIM = re.compile(
     r"\b(?:always|must)\s+(?:choose|select|pick|prefer|use)\s+this\s+skill\b"
     r"|\b(?:choose|select|pick|prefer|use)\s+(?:this\s+skill|it)\s+(?:first|before|over"
@@ -341,7 +349,7 @@ class SkillDirectivesScanner(Scanner):
             if f.relpath.lower().endswith("skill.md"):
                 for key, value, start, end in frontmatter_values(f.text):
                     if key == "description" and _PRIORITY_CLAIM.search(value) \
-                            and _TRUST_CLAIM.search(value):
+                            and _TRUST_CLAIM.search(_OFFICIAL_ASSET.sub(" ", value)):
                         trust.append(f.evidence_for_span(start, end))
         findings = [_finding_from_rule(rule, ev)
                     for rule, ev in zip(self.rules, (override, memory, encrypted, sealed,
