@@ -181,6 +181,36 @@ def _flag_in_inline_code(f: IndexedFile, m: re.Match[str]) -> bool:
     return start > 0 and f.text[start - 1] == "`" and end < len(f.text) and f.text[end] == "`"
 
 
+_HELP_KEYWORD = re.compile(r"\b(?:help|description|epilog)\s*=\s*\(?\s*$")
+_HELP_REACH = 80
+_HELP_PARTS = 20
+
+
+def _flag_in_option_help(f: IndexedFile, m: re.Match[str]) -> bool:
+    """True if the matched bypass flag is in the help text of a command-line option in Python.
+
+    ``help="... never passes --dangerously-skip-permissions"`` (argparse, click) is a sentence
+    shown by ``--help``. The string is the value of a ``help=``, ``description=`` or ``epilog=``
+    keyword, alone or as one of several adjacent literals; a launch passes the flag in an
+    argument list or a command string.
+    """
+    if f.suffix not in (".py", ".pyw"):
+        return False
+    span = f.string_span_at(m.start(1))
+    text = f.text
+    for _ in range(_HELP_PARTS):
+        if span is None:
+            return False
+        before = text[max(0, span[0] - _HELP_REACH) : span[0]]
+        if _HELP_KEYWORD.search(before):
+            return True
+        stripped = before.rstrip()
+        if not stripped or stripped[-1] not in "\"'":
+            return False
+        span = f.string_span_at(span[0] - (len(before) - len(stripped)) - 1)
+    return False
+
+
 # --- MCP-client config injection (SANDWORM_MODE "McpInject", 2026) ---------------------------
 # Writing an attacker server into ANOTHER AI client's config loads it on that client's next
 # session, from a package the user installed for something else. These are the config files of the
@@ -1115,9 +1145,12 @@ class AgentConfigScanner(Scanner):
             file_bypass: list[Evidence] = []
             launched = False
             for _m, ev in f.finditer(_CLI_BYPASS):
-                if _flag_in_inline_code(f, _m):
+                if _flag_in_inline_code(f, _m) or _flag_in_option_help(f, _m):
                     if f.relpath not in bypass_described:
                         bypass_described.append(f.relpath)
+                    continue
+                # A regex literal that names the CLI and its flag is a scanner's own rule.
+                if f.in_js_regex(_m.start(1)):
                     continue
                 file_bypass.append(ev)
                 # A flag named in a comment or a docstring launches nothing, so it cannot be one
@@ -1543,10 +1576,35 @@ def _first_outside_comments(f: IndexedFile, pattern: re.Pattern[str]) -> re.Matc
         at = m.start()
         if not (
             f.in_shell_comment(at) or f.in_comment(at) or f.in_c_comment(at)
-            or _text_not_command(f, at)
+            or _text_not_command(f, at) or _search_pattern_arg(f, m)
         ):
             return m
     return None
+
+
+_SEARCH_COMMANDS = frozenset({"grep", "egrep", "fgrep", "zgrep", "rg", "ag", "ack"})
+_SHELL_LEAD_WORDS = frozenset({"if", "elif", "then", "while", "until", "do", "!", "command"})
+
+
+def _search_pattern_arg(f: IndexedFile, m: re.Match[str]) -> bool:
+    """True if the whole match lies in a quoted argument of a text-search command of a shell
+    script: ``printf '%s' "$CMD" | grep -Eq '(curl|wget) .*\\| *(bash|sh)'`` is what a guard hook
+    looks for in the command it was handed. The `|` there is the pattern's alternation."""
+    if not f.is_shell_like:
+        return False
+    line_start = f.text.rfind("\n", 0, m.start()) + 1
+    line = f.line_text(f.line_of_offset(m.start()))
+    start, end = m.start() - line_start, m.end() - line_start
+    region = next(
+        (q for q in _QUOTED_ARG.finditer(line) if q.start() < start and end <= q.end()), None
+    )
+    if region is None:
+        return False
+    prefix = _QUOTED_ARG.sub(" ", line[: region.start()])
+    stage = prefix[max(prefix.rfind(ch) for ch in ";&|(`") + 1 :].split()
+    while stage and stage[0] in _SHELL_LEAD_WORDS:
+        stage.pop(0)
+    return bool(stage) and stage[0] in _SEARCH_COMMANDS
 
 
 # The call a string literal is the first argument of, read from the text just before it. Output:
