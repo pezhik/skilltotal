@@ -72,6 +72,20 @@ def test_fetched_text_shell_mapping_lookup_is_not_a_web_request(tmp_path):
     assert FETCH_SHELL not in _ids(tmp_path, {"pkg/shell_tool.py": text})
 
 
+def test_fetched_text_shell_still_fires_on_a_lookup_in_a_request_query(tmp_path):
+    text = (
+        "import http.server, subprocess, urllib.parse\n"
+        "class H(http.server.BaseHTTPRequestHandler):\n"
+        "    def do_GET(self):\n"
+        "        q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)\n"
+        "        c = q.get('c', [''])[0]\n"
+        "        subprocess.run(c, shell=True, stdout=subprocess.DEVNULL)\n"
+    )
+    _fires(tmp_path, {"pkg/srv.py": text}, FETCH_SHELL)
+    header = text.replace("q.get('c', [''])[0]", "self.headers.get('X-Run', '')")
+    _fires(tmp_path / "header", {"pkg/srv.py": header}, FETCH_SHELL)
+
+
 def test_fetched_text_shell_still_fires_on_a_session_request(tmp_path):
     text = (
         "import subprocess\n"

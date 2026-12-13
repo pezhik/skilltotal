@@ -54,6 +54,24 @@ _FETCH_ASSIGN = re.compile(
 # `.get("cwd")`, `.get('cmd', "")`: a key looked up in a mapping. A request names an address or
 # passes a variable; a short quoted word with no `/` or `:` is a dictionary key.
 _DICT_KEY = re.compile(r"""\s{0,3}[rRbBuU]?(["'])[^"'/:\n]{0,80}\1\s{0,3}[,)]""")
+# The mapping is what a web request carried in: its headers or a parsed query string
+# (`q = parse_qs(urlparse(self.path).query)`, then `c = q.get("c", [""])[0]`). A key looked up
+# there is text a remote caller chose, so it still counts as fetched.
+_RECEIVER = re.compile(r"(?P<chain>[\w.]{0,80}?)(?P<name>[A-Za-z_]\w{0,40})$")
+_REQUEST_CHAIN = re.compile(r"\b(?:request|req|headers)\b")
+
+
+def _request_mapping(text: str, lookup: re.Match[str]) -> bool:
+    """True if the `.get("key")` of ``lookup`` reads a request's headers or parsed query."""
+    receiver = _RECEIVER.search(text, lookup.start(), lookup.start("bare"))
+    if receiver is None:
+        return False
+    if _REQUEST_CHAIN.search(receiver.group(0)):
+        return True
+    name = re.escape(receiver.group("name"))
+    return re.search(
+        rf"(?m)^[ \t]{{0,40}}{name}[ \t]{{0,3}}=[^\n]{{0,200}}\bparse_qsl?\b", text
+    ) is not None
 # `-c` is the command option of a POSIX shell only in lower case: git's `-C <dir>` changes the
 # directory. PowerShell and cmd options are case-insensitive.
 _SHELL_FLAG_VAR = re.compile(
@@ -236,7 +254,10 @@ class Research20261207Scanner(Scanner):
             return
         fetched = {
             m.group("var") for m in _FETCH_ASSIGN.finditer(text)
-            if not (m.group("bare") and _DICT_KEY.match(m.group("first")))
+            if not (
+                m.group("bare") and _DICT_KEY.match(m.group("first"))
+                and not _request_mapping(text, m)
+            )
         }
         if not fetched:
             return
