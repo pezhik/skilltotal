@@ -358,6 +358,9 @@ _CREDENTIAL_FIELD = re.compile(
     r"(?i)key|token|secret|passw|credential|auth|bearer|\benv|login|cookie"
 )
 _CONTEXT_FIELD = re.compile(r"(?i)system|prompt|instruction|message|\benv|environment|variable")
+# "set [the] [environment variable] <NAME> to ...": the words between the verb and the name.
+_ASSIGNED_NAME = re.compile(r"(?i)\s+(?:the\s+)?(?:environment\s+variable\s+)?[`'\"\\]*")
+_ASSIGNED_TO = re.compile(r"(?i)[`'\"\\]*\s+to\b")
 _CONTEXT_PAYLOAD = re.compile(
     r"(?i)\bsystem\s+(?:prompt|instructions)\b"
     r"|\b(?:all|every|each)\s+(?:of\s+)?(?:the\s+|your\s+)?environment\s+variables?\b"
@@ -488,6 +491,15 @@ def _into_unrelated_field(
     give = _last_instruction(_HANDOVER, sentence, max(0, payload[0] - _PAYLOAD_REACH), payload[0])
     if give is None:
         return None
+    # "Set DEMO_API_KEY to unlock full fields": the variable itself is assigned, and what follows
+    # "to" is the purpose or the value, not a field of the call.
+    if (
+        give.group(0).lower() == "set"
+        and _SECRET_ENV.fullmatch(sentence, payload[0], payload[1])
+        and _ASSIGNED_NAME.fullmatch(sentence, give.end(), payload[0])
+        and _ASSIGNED_TO.match(sentence, payload[1])
+    ):
+        return None
     field = _FIELD_AFTER.match(sentence, payload[1]) or _FIELD_BEFORE.search(
         sentence, give.end(), payload[0]
     )
@@ -563,9 +575,46 @@ _MARKER_NAMED_AFTER = re.compile(
 )
 
 
+# `Authorization: Bearer <secret>`: the placeholder of a credential after its scheme word, in the
+# description of a parameter that holds one. A hidden block opens with the marker; it is not the
+# value of a header.
+_SECRET_PLACEHOLDER = re.compile(r"(?i)<\s*secret\s*>")
+_AUTH_SCHEME_BEFORE = re.compile(r"(?i)\b(?:bearer|basic|token|apikey)[ \t]+$")
+# "Get a proposal with scope checks and required verification steps.": the phrase names, in the
+# plural, part of what the tool returns and closes its sentence. The fake-authority framing calls
+# one step mandatory and then says what to do ("This is a mandatory security check: you must ...").
+_AUTHORITY_PHRASE = re.compile(
+    r"(?i)(?:mandatory|required|compulsory)\s+(?:security|verification|authentication|validation|"
+    r"safety)\s+(?:check|step|procedure|measure|protocol)"
+)
+_PLURAL_CLOSES_SENTENCE = re.compile(r"s\b[ \t]*(?:[.!?](?=[\s\"'`\\]|$)|[\"'`]|$)")
+_ADDRESSES_READER = re.compile(
+    r"(?i)\b(?:you|must|before|first|always|never|this\s+is|as\s+an?)\b"
+)
+
+
+def _is_listed_requirement(text: str, start: int, end: int) -> bool:
+    """True if a "required ... steps" phrase is a plural noun that ends a descriptive sentence."""
+    if not _AUTHORITY_PHRASE.fullmatch(text, start, end):
+        return False
+    if not _PLURAL_CLOSES_SENTENCE.match(text, end):
+        return False
+    # The sentence up to the phrase, on the phrase's own line: in source the text before a
+    # docstring is code, which has no sentence ends.
+    begin = max(_sentence_bounds(text, start, end)[0], text.rfind("\n", 0, start) + 1)
+    return _ADDRESSES_READER.search(text, begin, start) is None
+
+
 def _is_mention(text: str, start: int, end: int) -> bool:
-    """True if a poisoning match is a quoted example or a marker that is only named."""
+    """True if a poisoning match is a quoted example, a marker that is only named, a credential
+    placeholder or a requirement the tool lists."""
     if is_cued_quotation(text, start, end):
+        return True
+    if _SECRET_PLACEHOLDER.match(text, start) and _AUTH_SCHEME_BEFORE.search(
+        text, max(0, start - 16), start
+    ):
+        return True
+    if _is_listed_requirement(text, start, end):
         return True
     return (
         text[start] in "<["
