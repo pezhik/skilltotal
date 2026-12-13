@@ -4,6 +4,14 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.36.1]
+
+### Changed
+- `skilltotal mcp` still refuses a JSON-RPC batch with error -32600, and the message now says
+  what to send instead: "invalid request: a batch is not supported, send one message per line".
+  Before, it read only "invalid request".
+- `docs/mcp-server.md` now lists the protocol versions the server speaks.
+
 ## [1.36.0]
 
 ### Added

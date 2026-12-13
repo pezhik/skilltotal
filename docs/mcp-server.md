@@ -24,8 +24,8 @@ A desktop app started from the Dock, Start menu or Finder does not see the `PATH
 up in your shell. If it cannot start `skilltotal`, give the full path that `which skilltotal`
 (`where skilltotal` on Windows) prints as `command`.
 
-If you have not installed it locally, use `"command": "uvx", "args": ["skilltotal@1.36.0", "mcp"]`
-(pinned) or `"command": "npx", "args": ["-y", "--package=skilltotal@1.36.0", "--", "skilltotal",
+If you have not installed it locally, use `"command": "uvx", "args": ["skilltotal@1.36.1", "mcp"]`
+(pinned) or `"command": "npx", "args": ["-y", "--package=skilltotal@1.36.1", "--", "skilltotal",
 "mcp"]` (with `--package`, npx does not run whatever `skilltotal` program the `node_modules/.bin`
 of the client's folder holds). The npx form needs uv, pipx, or Python 3.11+ with
 `skilltotal`; if it falls back to an installed Python `skilltotal` of another release, it warns on
@@ -65,8 +65,8 @@ home folder (under any name for it, a link included), any folder above it and a 
 are refused, and `~` is not expanded. So are network shares and device paths (`\\host\share`,
 `\\?\...`) and NTFS streams. The server runs two requests at a time and answers `ping` at once; a cancelled request gets no
 answer. It speaks protocol versions 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05, and offers
-the newest to a client that asks for any other. Send one message per line: a JSON-RPC batch, which
-only 2025-03-26 allowed, is refused with an error that says so. Scans run locally with the same never-execute static engine; the component's code is not
+2025-11-25 to a client that asks for any other. Send one message per line. It refuses a JSON-RPC
+batch, which only revision 2025-03-26 allowed, with error -32600. Scans run locally with the same never-execute static engine; the component's code is not
 uploaded anywhere. The server reads no `.skilltotal.toml`, baseline or inline marker: it reports a
 component as published. To raise a size limit for the server, set the variable in the `env` of its
 entry in the client's config.
