@@ -61,17 +61,33 @@ _RECEIVER = re.compile(r"(?P<chain>[\w.]{0,80}?)(?P<name>[A-Za-z_]\w{0,40})$")
 _REQUEST_CHAIN = re.compile(r"\b(?:request|req|headers)\b")
 
 
-def _request_mapping(text: str, lookup: re.Match[str]) -> bool:
-    """True if the `.get("key")` of ``lookup`` reads a request's headers or parsed query."""
-    receiver = _RECEIVER.search(text, lookup.start(), lookup.start("bare"))
-    if receiver is None:
-        return False
-    if _REQUEST_CHAIN.search(receiver.group(0)):
-        return True
-    name = re.escape(receiver.group("name"))
-    return re.search(
-        rf"(?m)^[ \t]{{0,40}}{name}[ \t]{{0,3}}=[^\n]{{0,200}}\bparse_qsl?\b", text
-    ) is not None
+# A name the file binds to what a request carried: `q = parse_qs(...)`, `args = request.args`.
+_REQUEST_ASSIGN = re.compile(
+    r"^[ \t]{0,40}(?P<var>[A-Za-z_]\w{0,40})[ \t]{0,3}=[^\n]{0,200}"
+    r"(?:\bparse_qsl?\b|\.headers\b|\b(?:request|req)\s{0,3}\.\s{0,3}(?:args|form|values|json"
+    r"|get_json|cookies|query|query_params|params|GET|POST|data|body)\b)",
+    re.MULTILINE,
+)
+
+
+def _fetched_names(text: str) -> set[str]:
+    """Names assigned text a remote side chose: the result of a web request, or a key looked up
+    in a request's headers or query, or in data that was itself fetched (`data =
+    requests.get(u).json()` then `cmd = data.get("cmd")`). One pass in file order."""
+    fetched: set[str] = set()
+    carried: set[str] | None = None
+    for m in _FETCH_ASSIGN.finditer(text):
+        if m.group("bare") and _DICT_KEY.match(m.group("first")):
+            receiver = _RECEIVER.search(text, m.start(), m.start("bare"))
+            if receiver is None:
+                continue
+            if not _REQUEST_CHAIN.search(receiver.group(0)):
+                if carried is None:
+                    carried = {a.group("var") for a in _REQUEST_ASSIGN.finditer(text)}
+                if receiver.group("name") not in fetched | carried:
+                    continue
+        fetched.add(m.group("var"))
+    return fetched
 # `-c` is the command option of a POSIX shell only in lower case: git's `-C <dir>` changes the
 # directory. PowerShell and cmd options are case-insensitive.
 _SHELL_FLAG_VAR = re.compile(
@@ -83,7 +99,8 @@ _SHELL_FLAG_VAR = re.compile(
 # (`[shell, "-c", cmd]`). `_git(tree, "switch", "-c", branch)` creates a branch and
 # `["-c", camera_id, path]` is the tail of another program's arguments.
 _INTERPRETER = re.compile(
-    r"""["'](?:[^"'\n]{0,120}[\\/])?(?:(?:ba|z|da|k)?sh|cmd|powershell|pwsh)(?:\.exe)?["']""",
+    r"""["'](?:[^"'\n]{0,120}[\\/])?(?:(?:ba|z|da|k|a|c|tc)?sh|fish|cmd|powershell|pwsh|su"""
+    r"""|python[\d.]{0,5})(?:\.exe)?["']""",
     re.IGNORECASE,
 )
 _NAME_BEFORE = re.compile(r"[A-Za-z_][\w.]{0,60}[ \t]{0,3},[ \t]{0,3}$")
@@ -123,7 +140,11 @@ _INSTALL_HOOKS = ("preinstall", "install", "postinstall")
 def _shell_argv(text: str, flag_at: int) -> bool:
     """True if the option at ``flag_at`` stands in the argument list of a shell interpreter."""
     before = text[max(0, flag_at - _ARGV_REACH) : flag_at]
-    before = before[max(before.rfind("["), before.rfind("(")) + 1 :]
+    cut = max(before.rfind("["), before.rfind("("))
+    # `["bash"] + ["-c", cmd]`: a list joined to the one before it is the same argument list.
+    while cut > 0 and before[:cut].rstrip().endswith("+"):
+        cut = max(before.rfind("[", 0, cut), before.rfind("(", 0, cut))
+    before = before[cut + 1 :]
     return bool(_INTERPRETER.search(before) or _NAME_BEFORE.search(before))
 
 
@@ -252,13 +273,7 @@ class Research20261207Scanner(Scanner):
         hidden = _HIDDEN.search(text)
         if not hidden:
             return
-        fetched = {
-            m.group("var") for m in _FETCH_ASSIGN.finditer(text)
-            if not (
-                m.group("bare") and _DICT_KEY.match(m.group("first"))
-                and not _request_mapping(text, m)
-            )
-        }
+        fetched = _fetched_names(text)
         if not fetched:
             return
         for pat in (_SHELL_FLAG_VAR, _SHELL_TRUE_CALL):
