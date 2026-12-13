@@ -147,11 +147,15 @@ _UNLESS_WINDOW = 300
 # into Invoke-Expression (either piped in or as its argument). Inside a string that holds a script
 # a command may follow a `\n` or `\t` escape (`'#!/bin/sh\ncurl ...'`).
 _CMD_START = r"(?:(?<![\w-])|(?<=\\[nt]))"
+# A download names what it fetches: `curl | sudo bash` with nothing between the client and the
+# pipe is the name of the habit in a sentence (a help text that lists risky commands), not a
+# command that downloads anything.
+_FETCH_ARG = r"(?=[ \t]*[^\s|;&])"
 _FETCH_RUN = _c(
-    rf"{_CMD_START}(?:curl|wget)\b[^\n|;&]{{0,200}}\|\s*(?:sudo\s+)?(?:ba|z|da)?sh\b"
+    rf"{_CMD_START}(?:curl|wget)\b{_FETCH_ARG}[^\n|;&]{{0,200}}\|\s*(?:sudo\s+)?(?:ba|z|da)?sh\b"
     # An interpreter that reads the script from its stdin (bare, or with `-`); `python3 -m
     # json.tool` and `perl -ne '...'` only process the output.
-    rf"|{_CMD_START}(?:curl|wget)\b[^\n|;&]{{0,200}}\|\s*(?:sudo\s+)?"
+    rf"|{_CMD_START}(?:curl|wget)\b{_FETCH_ARG}[^\n|;&]{{0,200}}\|\s*(?:sudo\s+)?"
     r"(?:python[\d.]{0,4}|perl|ruby|node)(?=(?:\s+-)?\s*(?:[\"'`)&;|\r\n]|$|\\[nt]))"
     rf"|{_CMD_START}(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b[^\n|;]{{0,200}}?"
     r"\|\s*(?:iex|Invoke-Expression)\b"
@@ -296,7 +300,10 @@ _SIGNALS: tuple[_Signal, ...] = (
         r"|\b(?:nc|ncat|netcat)(?:\.exe)?\b[^\n]{0,120}?\s-[a-z]*[ec]\s+[\"']?"
         r"(?:/bin/)?(?:ba|z)?sh\b"
         r"|\b(?:ba)?sh\s+-i\b[^\n]{0,80}?\|\s*(?:nc|ncat|netcat)\b"
-        r"|\bsocat\b[^\n]{0,200}?\b(?:exec|system):[\"']?[^\s\"',]{0,40}?(?:sh|cmd|powershell)\b",
+        # `EXEC:"sh ${0} --http-worker"` starts a script as the handler of each connection. A shell
+        # handed to the peer is bare or takes only options (`EXEC:/bin/bash`, `EXEC:"bash -li"`).
+        r"|\bsocat\b[^\n]{0,200}?\b(?:exec|system):[\"']?[^\s\"',]{0,40}?(?:sh|cmd|powershell)\b"
+        r"(?![ \t]+[^-\s\"'])",
         _I),
         keywords=("/dev/tcp", "/dev/udp", "nc", "netcat", "socat")),
     _Signal(R_REMOTE_ACCESS, _c(r"\bos\.dup2\(\s*(?!sys\.)[\w.]+\.fileno\(\)\s*,\s*[012]\s*\)"),
@@ -809,6 +816,9 @@ def _signal_evidence(scan: _FileScan, signal: _Signal) -> list[Evidence]:
     required: re.Match[str] | None = None
     for start, end in _anchor_spans(f, signal.anchor):
         if _in_comment(f, start) or scan.in_pattern_list(start):
+            continue
+        # A regex literal is a pattern the code matches text against: a scanner's rule table.
+        if f.in_js_regex(start):
             continue
         if signal.not_after_system and "System" in f.text[max(0, start - 16) : start]:
             continue

@@ -21,9 +21,10 @@ from skilltotal.scanners.base import (
     Scanner,
     ScanResult,
     _finding_from_rule,
+    _rule_matches,
     alternation,
-    findings_from_rules,
 )
+from skilltotal.scanners.postex import _FileScan
 
 # Where these idioms appear: shell, PowerShell, batch, and source that shells out.
 _EVASION_SUFFIXES = (
@@ -327,7 +328,7 @@ def _ps_cradle_spans(f: IndexedFile) -> list[tuple[int, int, bool]]:
     The flag is True when the cradle runs a published installer script (``_installer_cradle``)."""
     spans: list[tuple[int, int, bool]] = []
     for m in _PS_CRADLE.finditer(f.text):
-        if m.end() > m.start():
+        if m.end() > m.start() and not _cradle_as_text(f.text, m):
             # `iex (irm <url>)` ends the match at the download verb: its address follows, up to
             # the end of the statement.
             end = _PS_STATEMENT_END.search(f.text, m.end())
@@ -381,6 +382,35 @@ _PS_STRING = re.compile(r"\"(?:`.|[^\"`\n])*\"|'(?:''|[^'\n])*'")
 _PS_PRINT = re.compile(
     r"\b(?:Write-(?:Host|Output|Warning|Information|Verbose)|echo)\b[^;|\n]*$", re.IGNORECASE
 )
+
+
+# The right-hand operand of a comparison operator is a pattern: `$body -notmatch
+# '(invoke-webrequest|invoke-expression|downloadstring)'` checks a file for these words.
+_PS_COMPARE = re.compile(
+    r"-[ci]?(?:not)?(?:match|like|replace|split|contains|in)\s*$", re.IGNORECASE
+)
+_PS_ENDS_WITH_IEX = re.compile(rf"\|\s*{_PS_IEX}$", re.IGNORECASE)
+# Invoke-Expression takes one command and no further words: `irm <address> | iex   guided setup`
+# inside a string is a usage line (the command, then what it does), which would fail if run.
+_PS_WORD_AFTER = re.compile(r"[ \t]+[A-Za-z]")
+
+
+def _cradle_as_text(text: str, m: re.Match[str]) -> bool:
+    """True if the cradle match is a pattern being compared against, or a usage line."""
+    line_start = text.rfind("\n", 0, m.start()) + 1
+    line_end = text.find("\n", m.start())
+    line = text[line_start : len(text) if line_end == -1 else line_end]
+    start, end = m.start() - line_start, m.end() - line_start
+    holder = next((s for s in _PS_STRING.finditer(line) if s.start() < start < s.end()), None)
+    if holder is None:
+        return False
+    if _PS_COMPARE.search(line, 0, holder.start()):
+        return True
+    return bool(
+        end < holder.end() - 1
+        and _PS_ENDS_WITH_IEX.search(m.group(0))
+        and _PS_WORD_AFTER.match(line, end)
+    )
 
 
 def _in_printed_parameter(f: IndexedFile, offset: int) -> bool:
@@ -604,6 +634,33 @@ def _download_assigned(text: str) -> set[str]:
     return names
 
 
+def _tamper_evidence(index: FileIndex) -> list[Evidence]:
+    """Matches of the tamper rule, without the ones kept as data in JavaScript: an element of a
+    list of command lines (a reference of example commands: `["history", "history 20",
+    "history -c"]`) is text the program shows or matches, like the lists ST-POSTEX-* set aside.
+    A list one element of which is run by position keeps its matches."""
+    js = {f.relpath: f for f in index.select(suffixes=_JS_FAMILY)}
+    scans: dict[str, _FileScan] = {}
+    seen: set[tuple[str, int, int]] = set()
+    evidence: list[Evidence] = []
+    for ev in _rule_matches(index, _TAMPER_RULE):
+        key = (ev.file, ev.line_start, ev.line_end)
+        if key in seen:
+            continue
+        seen.add(key)
+        f = js.get(ev.file)
+        if f is not None and ev.match_offset is not None:
+            scan = scans.get(ev.file)
+            if scan is None:
+                scan = scans[ev.file] = _FileScan(f)
+            if scan.in_pattern_list(ev.match_offset):
+                continue
+        evidence.append(ev)
+        if len(evidence) >= MAX_EVIDENCE_SCANNED:
+            break
+    return evidence
+
+
 class ShellEvasionScanner(Scanner):
     name = "shell_evasion"
     rules = [_RULE, _PS_RULE, _TAMPER_RULE]
@@ -666,7 +723,9 @@ class ShellEvasionScanner(Scanner):
         findings = [_finding_from_rule(_RULE, evidence)] if evidence else []
         if ps_evidence:
             findings.append(_finding_from_rule(_PS_RULE, ps_evidence))
-        findings.extend(findings_from_rules(index, [_TAMPER_RULE]))
+        tamper = _tamper_evidence(index)
+        if tamper:
+            findings.append(_finding_from_rule(_TAMPER_RULE, tamper))
 
         needs_review = []
         if encoded_scripts:
