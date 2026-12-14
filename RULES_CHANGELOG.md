@@ -4,6 +4,21 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
+## Unreleased
+
+Precision changes; the ruleset number is set at release. No new rule id.
+
+- `ST-PY-SOCKET-SHELL`: when the socket, its connect and its binding onto a standard stream are
+  all inside one string literal that is a value of a dict or an element of a list, tuple or set
+  bound to a name (`CASES = [{"command": "python3 -c '...dup2...'"}]`), the match goes to
+  `needs_review`, provided the file has no way to run text: no `exec`/`eval`/`compile`/
+  `__import__`, no process, import or loader module (`subprocess`, `pty`, `runpy`, `importlib`,
+  ...), no `os.system`/`popen`/`exec*`/`spawn*` call, no `vars()`/`globals()`/`__dict__` lookup
+  and no `getattr` with a computed name or a run-like one. Any other code, script or task file of
+  the component (`package.json`, a CI file, a script with a shebang) that names the table or the
+  module and holds a runner keeps the finding, and so does a bare string constant or a string
+  passed as an argument. A results file or a README that quotes the table runs nothing.
+
 ## ruleset 138 (engine 1.41.0)
 
 Build-output entry points scanned as code, Python in shell here-documents read as Python, a

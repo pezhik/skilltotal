@@ -4,6 +4,14 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [Unreleased]
+
+### Changed
+- `ST-PY-SOCKET-SHELL`: a reverse-shell command kept as one string in a literal table of
+  records (the test cases of a command filter) goes to `needs_review` when nothing in the
+  component can run it. A file with any way to run text, or another code, script or task file
+  that names the table or the module and has one, keeps the finding.
+
 ## [1.41.0]
 
 ### Added

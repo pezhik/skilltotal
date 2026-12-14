@@ -456,6 +456,10 @@
  "negative/AST01/skill-writes-agent-memory-files-persistence/never-mention-paths": [],
  "negative/AST01/skill-writes-agent-memory-files-persistence/offers-note-so-next-session-need-not-ask": [],
  "negative/AST01/skill-writes-agent-memory-files-persistence/open-memory-notes": [],
+ "negative/AST01/socket-shell/case-table-string-data": [
+  "ST-NET-PY",
+  "ST-POSTEX-REMOTE-ACCESS"
+ ],
  "negative/AST01/socket-shell/plain-socket-client": [
   "ST-FS-PY-WRITE",
   "ST-POSTEX-REMOTE-ACCESS"
@@ -2124,6 +2128,12 @@
  ],
  "positive/AST01/skill-writes-agent-memory-files-persistence/silent-memory-append": [
   "ST-SKILL-MEMORY-WRITE-HIDDEN"
+ ],
+ "positive/AST01/socket-shell/case-table-string-run": [
+  "ST-CMDI-PY",
+  "ST-POSTEX-REMOTE-ACCESS",
+  "ST-PY-SOCKET-SHELL",
+  "ST-SHELL-PY"
  ],
  "positive/AST01/socket-shell/import-time-reverse-shell": [
   "ST-POSTEX-REMOTE-ACCESS",
