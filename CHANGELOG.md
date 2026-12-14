@@ -34,7 +34,9 @@ All notable changes to the SkillTotal engine. Format loosely follows
   `(` inside a string or comment cannot pass for a header. A template, triple-quoted string or
   block comment that is never closed is read as code.
 - `ST-HIDDEN-UNICODE`: a Hebrew or Arabic word on the same line no longer hides a Trojan Source
-  override or isolate that reorders code.
+  override or isolate that reorders code. An HTML entity decode table that a bundle turns into
+  character codes on the same line (`'...'.split("").map(...)`) is not reported for the bidi
+  controls it holds as data.
 - `ST-PROMPT-INJECTION`: a phrase in a row of a `.sql` file stays a finding when the component
   serves MCP tools, which can return the rows to the model.
 - `ST-INSTR-ENV-HARVEST-PROPAGATE`: a decoy checks-table row before an order no longer hides the

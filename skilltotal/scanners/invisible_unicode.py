@@ -204,6 +204,16 @@ _INERT_TAIL = re.compile(r"[\s,;)\]]*")
 # One-line string literals, and what would start a statement, a block or an assignment after one.
 _STRING_LITERAL = re.compile(r"""(["'`])(?:\\.|(?!\1)[^\\\n])*\1""")
 _STATEMENT_BOUNDARY = re.compile(r"[;{}=]")
+# A string literal turned into its character codes and nothing else on the line: the HTML entity
+# decode table (`'...'.split("").map(function(l) {`, the body on the next line, or
+# `.map((c) => c.charCodeAt(0)))`). The table holds bidi controls as data.
+_CHAR_CODE_TAIL = re.compile(
+    r"""\s*\.split\(\s*(?:""|'')\s*\)\s*\.map\(\s*"""
+    r"""(?:function\s*\(\s*\w+\s*\)\s*\{|\(?\s*\w+\s*\)?\s*=>\s*\w+\.charCodeAt\(\s*0?\s*\)\s*\)"""
+    r"""[\s,;)\]]*)\s*"""
+)
+_BIDI_OVERRIDES = "\u202d\u202e"
+_BIDI_ISOLATES = "\u2066\u2067\u2068"
 
 
 def _line_comment_markers(relpath: str) -> tuple[str, ...]:
@@ -223,6 +233,7 @@ def _inert_position(line: str, pos: int, markers: tuple[str, ...]) -> bool:
     comment explaining bidi spoofing and a Python fuzz payload ("<RLO>...",) scanned as
     malicious."""
     quote = ""
+    opened = 0
     i = 0
     while i < pos:
         c = line[i]
@@ -234,6 +245,7 @@ def _inert_position(line: str, pos: int, markers: tuple[str, ...]) -> bool:
                 quote = ""
         elif c in "\"'`":
             quote = c
+            opened = i
         elif any(line.startswith(mark, i) for mark in markers):
             return True
         i += 1
@@ -248,6 +260,16 @@ def _inert_position(line: str, pos: int, markers: tuple[str, ...]) -> bool:
             tail = "".join(ch for ch in line[j + 1:] if ch not in _BIDI_CONTROL)
             if _INERT_TAIL.fullmatch(tail) is not None:
                 return True
+            # A character-code table (see _CHAR_CODE_TAIL): what follows the string is that fixed
+            # call alone, written with no control of its own. When the string's controls leave
+            # the call shown in place or mirrored letter by letter, none of the string's text can
+            # stand after an intact call and read as code there (an open embedding or isolate, or
+            # a left-to-right run open inside a right-to-left override, can do that: still
+            # reported).
+            if _CHAR_CODE_TAIL.fullmatch(line[j + 1:]) is not None and (
+                _call_shown_in_place_or_mirrored(line[opened + 1:j])
+            ):
+                return True
             # One entry of a list of odd strings (`["bidi", "a<RLO>b"], ["zero-width", f(60)],`,
             # registry census 2026-11-28): the only bidi control on the line, and the rest of
             # the line is more entries of the same expression, with no statement, block or
@@ -260,6 +282,30 @@ def _inert_position(line: str, pos: int, markers: tuple[str, ...]) -> bool:
                     and not any(mark in rest for mark in markers))
         j += 1
     return False  # the string goes on past the line: not judged here
+
+
+def _call_shown_in_place_or_mirrored(text: str) -> bool:
+    """True if the bidi controls of string ``text`` leave the code after its closing quote shown
+    in place or mirrored letter by letter: at the end of ``text`` every embedding and isolate is
+    closed, and the overrides still open are left-to-right only (text in order) or end with a
+    right-to-left one (the call mirrored). A left-to-right run left open inside a right-to-left
+    one shows the call intact with text of the string after it, where it reads as code. A PDF
+    closes the last embedding or override unless an isolate is open after it; a PDI closes the
+    last isolate and all opened after it."""
+    stack: list[str] = []
+    for m in _BIDI_NESTING.finditer(text):
+        ch = m.group()
+        if ch in _BIDI_OPENERS:
+            stack.append(ch)
+        elif ch == "\u2069":
+            isolates = [k for k, opener in enumerate(stack) if opener in _BIDI_ISOLATES]
+            if isolates:
+                del stack[isolates[-1]:]
+        elif stack and stack[-1] not in _BIDI_ISOLATES:
+            stack.pop()
+    if not all(opener in _BIDI_OVERRIDES for opener in stack):
+        return False
+    return not stack or stack[-1] == _RTL_OVERRIDE or _RTL_OVERRIDE not in stack
 
 
 _BIDI_OPENERS = "\u202a\u202b\u202d\u202e\u2066\u2067\u2068"

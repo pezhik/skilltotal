@@ -122,12 +122,13 @@ def test_byte_channel_in_an_undeclared_dist_file_is_still_demoted(tmp_path):
 # An HTML entity decode table as bundlers inline it: entity values written as code units in one
 # string, so it holds standardized variation sequences (`&sqcaps;` is U+2293 U+FE00) and, as data,
 # bidi controls with no right-to-left text beside them (the table shape from a benign sweep hit,
-# 2026-12-14, here as a declared dist/ entry point).
+# 2026-12-14, here as a declared dist/ entry point). The string is joined to more text rather than
+# turned into character codes on its line, so the scanner still reads the bidi controls in it.
 _ENTITY_TABLE = (
     "const decodeTree = '" + "".join(chr(c) for c in (
         0x3B, 0xC000, 0x2293, 0xFE00, 0x70, 0x3B, 0xC000, 0x2294, 0xFE00, 0x75,
         0x202A, 0x202C, 0x61, 0x202E, 0x6C, 0x69, 0x67,
-    )) + "'.split('').map(c => c.charCodeAt(0));\nmodule.exports = decodeTree;\n"
+    )) + "' + SUFFIX;\nmodule.exports = decodeTree;\n"
 )
 
 
@@ -160,6 +161,6 @@ def test_entity_table_outside_build_output_is_still_reported(tmp_path):
 ], ids=["variation-selectors", "tag-characters", "short-supplementary-run"])
 def test_byte_channel_beside_an_entity_table_in_an_entry_point_stays_a_finding(tmp_path, carrier):
     # The standardized sequences do not hide a payload run on the same line.
-    table = _ENTITY_TABLE.replace("'.split", carrier + "'.split", 1)
+    table = _ENTITY_TABLE.replace("' + SUFFIX", carrier + "' + SUFFIX", 1)
     files = {"package.json": _PKG_DIST, "dist/index.js": table + _decoder(carrier)}
     assert HIDDEN_UNICODE in _ids(tmp_path, files, ctype="npm_package")

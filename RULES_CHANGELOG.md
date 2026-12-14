@@ -57,7 +57,14 @@ JavaScript lexing fix, and detection and precision changes in 5 rules. No new ru
 - `ST-HIDDEN-UNICODE`: a right-to-left letter on a line no longer covers every bidi control on
   it. A control is set aside only when the run it governs (to its PDF/PDI, or the line end) holds
   a right-to-left letter and no quote, comment marker, `;`, `{`, `}` or `=`, so a Hebrew comment
-  after a Trojan Source access check no longer hides it.
+  after a Trojan Source access check no longer hides it. Precision: a control inside a string
+  literal that the line turns into character codes and nothing else
+  (`'...'.split("").map(function(l) {`, or `.map((c) => c.charCodeAt(0)))`, the HTML entity
+  decode table of a bundled parser) is not a reordering when the string's controls leave the call
+  shown in place or mirrored letter by letter: no embedding or isolate still open at the closing
+  quote, and the overrides still open are left-to-right only or end with a right-to-left one.
+  Still reported: an isolate or embedding left open there, a left-to-right override left open
+  inside a right-to-left one, code after the call on the line, another call on the string.
 
 ## ruleset 137 (engine 1.40.0)
 

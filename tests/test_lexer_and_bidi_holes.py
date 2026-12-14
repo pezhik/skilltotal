@@ -140,6 +140,51 @@ def test_control_that_sets_right_to_left_text_is_not_a_reordering(line):
     assert not _reorders_line(line, markers=("#",))
 
 
+# An HTML entity decode table as a transpiled bundle writes it (benign sweep, 2026-12-14): entity
+# values as code units in one string, a Hebrew letter and bidi controls among them as data, and
+# the string turned into its character codes. Before 1.40.0 the Hebrew letter covered the line.
+_LRE, _LRO = chr(0x202A), chr(0x202D)
+_TABLE = "abc" + chr(0x05D0) + "lig;" + _LRE + _PDF + "x" + _RLO + "cute;" + chr(0x803B) + "rc;"
+_ENTITY_DECODE_TREE = (
+    "var htmlDecodeTree = new Uint16Array(\n    // prettier-ignore\n"
+    f"    '{_TABLE}'.split(\"\").map(function(l) {{\n"
+    "      return l.charCodeAt(0);\n    })\n);\nmodule.exports = htmlDecodeTree;\n"
+)
+
+
+@pytest.mark.parametrize("table", [_TABLE, _TABLE.replace(chr(0x05D0), "")],
+                         ids=["with-a-hebrew-letter", "no-right-to-left-letter"])
+def test_entity_decode_table_turned_into_char_codes_is_not_a_reordering(tmp_path, table):
+    text = _ENTITY_DECODE_TREE.replace(_TABLE, table)
+    assert HIDDEN_UNICODE not in _ids(tmp_path, {"lib/decode-data-html.js": text})
+    one_line = f"const t = new Uint16Array('{table}'.split('').map((c) => c.charCodeAt(0)));"
+    assert not _reorders_line(one_line, markers=("//",))
+
+
+@pytest.mark.parametrize("line", [
+    # The string's text shown as code after the call: an isolate left open at the closing quote.
+    f"    '{_TABLE}{_LRI}if (!isAdmin) throw denied;{_PDI}{_LRI}'.split(\"\").map(function(l) {{",
+    # The same with an embedding left open.
+    f"    '{_TABLE}{_LRE}if (!isAdmin) throw denied;{_PDF}{_LRE}'.split(\"\").map(function(l) {{",
+    # A left-to-right override left open inside the right-to-left one: the call shows intact and
+    # the text between the two overrides after it.
+    f"    '{_TABLE};denied throw (!isAdmin) if{_LRO}'.split(\"\").map(function(l) {{",
+    # Code after the call on the same line is shown out of order.
+    f"    '{_TABLE}'.split(\"\").map(function(l) {{ return grant(l); }});",
+    f"    '{_TABLE}'.split(\"\").map((c) => c.charCodeAt(0)); grant();",
+    # Another call on the string than the character-code split.
+    f"    '{_TABLE}'.replace(\"\", grant).map(function(l) {{",
+    # The classic stretched string beside a Hebrew word, before the character-code tail.
+    f'    if (accessLevel != "user{_RLO} {_LRI}// Check if admin{_PDI} {_LRI}") '
+    f"{{ x = '{chr(0x05D0)}'.split(\"\").map(function(l) {{",
+], ids=["isolate-open", "embedding-open", "ltr-override-inside-rtl-override",
+        "code-after-the-body-opener", "statement-after-arrow", "other-call",
+        "stretched-string-before-a-table"])
+def test_character_code_tail_does_not_cover_a_reordering(tmp_path, line):
+    assert _reorders_line(line, markers=("//",))
+    assert HIDDEN_UNICODE in _ids(tmp_path, {"lib/auth.js": line + "\n  grant();\n});\n"})
+
+
 # --- ST-OBF-DECODE-EXEC: a decode inside a template literal run by a timer or eval ------------
 @pytest.mark.parametrize("text", [
     _UNWRAP + _BLOB + "setTimeout(String.raw`${unwrap(blob)}`, 0);\n",
