@@ -2341,12 +2341,18 @@ def _split_structured_data_evidence(
         return _is_structured_data_file(e.file) and not is_listing(e.file)
 
     named_sql: set[str] | None = None
+    # An MCP server hands what its tools return to the model, and a loader that reads the seed
+    # into the database it queries never has to name the file (a glob built at run time, a folder
+    # walk): in such a component a row is not shown to be inert (boundary review, 2026-12-14).
+    serves_tools = any(f.id == "ST-MCP-DETECTED" for f in findings)
 
     def is_sql_row(e: Evidence) -> bool:
         """A string in an ``INSERT ... VALUES`` row of a ``.sql`` file (a seed or a dump): a
         value of a record, as in JSON. Kept when an instruction file of the component names the
-        file: then the agent is sent to read it."""
+        file (then the agent is sent to read it) and in a component that serves MCP tools."""
         nonlocal named_sql
+        if serves_tools:
+            return False
         f = by_path.get(e.file)
         if f is None or e.match_offset is None or not f.in_sql_data_row(e.match_offset):
             return False
