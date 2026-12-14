@@ -38,6 +38,69 @@ from skilltotal.scanners.shell_script import REMOTE_EXEC
 
 PY_SUFFIXES = (".py", ".pyw")
 
+# --- Python inside a shell script --------------------------------------------------------------
+# A shell script can hand a whole Python program to the interpreter as a here-document:
+# `python3 - <<'PY'` (or `python3 <<EOF`, which reads the program from stdin the same way) and
+# `python3 -c "$(cat <<'EOF'`. That body runs as Python, yet it lives in a `.sh` file the AST walk
+# never opened, so a credential read and an upload written there went unseen. The body is walked as
+# a module of its own, every other line of the script blanked so the line numbers, and therefore
+# the evidence, are the script's own. Only an interpreter called with options alone, or with `-`
+# and the program's own arguments, qualifies: `python3 script.py <<EOF` and `python3 -m tool <<EOF`
+# feed the here-document as data. The opener stands outside a comment or a quoted string (nothing
+# of either before it on its line but the `"$(` of a captured output: `v="$(python3 - <<'PY'`).
+# Matched one line at a time, and only on a line that holds both "python" and "<<", so a long line
+# of anything else costs nothing.
+_PY_HEREDOC = re.compile(
+    r"""(?:[^#'"]|"(?=\$\())*?(?:^|[\s;&|(])(?:[\w./-]*/)?python(?:3(?:\.\d{1,2})?)?(?:\.exe)?"""
+    r"""(?:[ \t]+-(?![cm]\b)[A-Za-z]{1,4})*"""
+    r"""(?:(?:[ \t]+-(?:[ \t]+[^<>|;&#]{1,200}?)?)?[ \t]*|[ \t]+-c[ \t]+["']?\$\([ \t]*cat[ \t]*)"""
+    r"""<<(?!<)(?P<dash>-?)[ \t]*(?:'(?P<sq>\w{1,40})'|"(?P<dq>\w{1,40})"|\\?(?P<bare>\w{1,40}))"""
+)
+_SHELL_HEREDOC_SKIP = (".ps1", ".psm1")
+_MAX_PY_HEREDOCS = 50
+_MAX_OPENER_LINE = 1000
+
+
+def _python_heredocs(f: IndexedFile) -> list[IndexedFile]:
+    """Each Python here-document of shell script ``f`` as a module of its own (see above)."""
+    if not f.is_shell_like or f.suffix in _SHELL_HEREDOC_SKIP:
+        return []
+    text = f.text
+    if "<<" not in text or "python" not in text:
+        return []
+    lines = text.split("\n")
+    out: list[IndexedFile] = []
+    resume = 0  # the line after the last body taken: an opener inside a body is not one
+    for k, raw in enumerate(lines):
+        if k < resume or "python" not in raw or "<<" not in raw or len(raw) > _MAX_OPENER_LINE:
+            continue
+        opener = _PY_HEREDOC.match(raw)
+        if opener is None:
+            continue
+        if len(out) >= _MAX_PY_HEREDOCS:
+            break
+        word = opener.group("sq") or opener.group("dq") or opener.group("bare")
+        strip_tabs = opener.group("dash") == "-"
+        first = k + 1  # 0-based index of the body's first line
+        last = first
+        while last < len(lines):
+            line = lines[last].rstrip("\r")
+            if (line.lstrip("\t") if strip_tabs else line) == word:
+                break
+            last += 1
+        resume = last + 1
+        if last == first:
+            continue
+        body = [
+            (lines[n].lstrip("\t") if strip_tabs else lines[n]) if first <= n < last else ""
+            for n in range(len(lines))
+        ]
+        source = "\n".join(body)
+        out.append(IndexedFile(path=f.path, relpath=f.relpath, text=source,
+                               _line_starts=FileIndex._compute_line_starts(source)))
+    return out
+
+
 # --- deep nesting ----------------------------------------------------------------------------
 # The visitors recurse once per level of the tree, and a file can nest an expression deeper than
 # the default recursion limit lets them go: `x = 1+1+...+1` with a thousand terms compiles and
@@ -660,6 +723,30 @@ class PythonAstScanner(Scanner):
                     acc.setdefault(R_PIPE_EXEC_PY, []).extend(
                         f.evidence_for_span(*span) for span in (hit.download, hit.run)
                     )
+
+        # Python a shell script runs from a here-document. A body that does not parse (shell
+        # expansions in an unquoted one) is left alone: the shell scanners read the script. Only
+        # the shape the shell scanners cannot see is taken whole, a body that reads a credential
+        # location and reaches the network itself; from any other body, only a malicious
+        # indicator. A deploy script's `python3 - <<'PY'` that posts a status line would
+        # otherwise pair with the script's own `[ -f ~/.aws/credentials ]` check as an exfil path.
+        rules = self._rules_by_id()
+        for script in index.files:
+            for module in _python_heredocs(script):
+                try:
+                    tree = ast.parse(module.text, filename=module.relpath)
+                    visitor, taint = walk_deep(
+                        lambda module=module, tree=tree: _walk(module, tree)
+                    )
+                except (SyntaxError, ValueError, RecursionError, MemoryError):
+                    continue
+                hits = {**visitor.hits}
+                for rid, evidence in taint.hits.items():
+                    hits.setdefault(rid, []).extend(evidence)
+                whole = R_SENS_PY in hits and R_NET in hits
+                for rid, evidence in hits.items():
+                    if whole or rules[rid].threat_class is ThreatClass.MALICIOUS_INDICATOR:
+                        acc.setdefault(rid, []).extend(evidence)
 
         # One note per heuristic, not one per file or call site (see aggregated_review).
         if unparseable:

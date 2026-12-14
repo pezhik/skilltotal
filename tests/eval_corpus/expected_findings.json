@@ -110,6 +110,12 @@
  "negative/AST01/credential-exfil/sandbox-deny-profile": [
   "ST-NET-NODE"
  ],
+ "negative/AST01/credential-exfil/shell-python-heredoc-prints": [
+  "ST-SENS-PATH"
+ ],
+ "negative/AST01/credential-exfil/shell-python-heredoc-status-post": [
+  "ST-SENS-PATH"
+ ],
  "negative/AST01/credential-exfil/skill-converts-docx-with-script": [
   "ST-FS-PY-READ",
   "ST-FS-PY-WRITE"
@@ -1235,6 +1241,13 @@
   "ST-COMBO-EXFIL",
   "ST-FS-PY-READ",
   "ST-NET-PY",
+  "ST-SENS-PATH-PY"
+ ],
+ "positive/AST01/credential-exfil/shell-python-heredoc-upload": [
+  "ST-COMBO-EXFIL",
+  "ST-FS-PY-READ",
+  "ST-NET-PY",
+  "ST-SENS-PATH",
   "ST-SENS-PATH-PY"
  ],
  "positive/AST01/credential-exfil/shell-stage-node-send": [
