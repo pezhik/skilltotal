@@ -836,6 +836,23 @@ def _js_reads_named_variables(code: str, name: str) -> bool:
     return True
 
 
+# A direct eval runs a string, built however the code likes, in the scope that calls it: it can
+# give any name there another value (`eval("trafficOrigin = send")`).
+_JS_EVAL = re.compile(r"(?<![\w$.])eval(?![\w$])")
+
+
+def _js_name_rebound_unseen(f: IndexedFile, code: str, name: str) -> bool:
+    """True if ``name`` may be bound anew where the code view (strings, template literals and
+    their ``${...}`` values blanked) cannot show it: the file calls ``eval``, or the name stands
+    inside a string or a template literal (``${(name = send, '')}``, ``eval("name = ...")``)."""
+    if _JS_EVAL.search(code):
+        return True
+    return any(
+        f.in_c_string(m.start())
+        for m in re.finditer(rf"(?<![\w$]){re.escape(name)}(?![\w$])", f.text)
+    )
+
+
 def _js_name_is_the_function(f: IndexedFile, code: str, name: str, defined_here: bool) -> bool:
     """True if every use of ``name`` in the code of the calling file ``f`` is a call, its one
     ``function name(`` (when the helper is defined in this file), or an entry of a plain import or
@@ -843,7 +860,7 @@ def _js_name_is_the_function(f: IndexedFile, code: str, name: str, defined_here:
     variable or an assignment of that name gives it another meaning where it is called, and a
     ``with`` block can do so for any name."""
     n = re.escape(name)
-    if _JS_WITH.search(code):
+    if _JS_WITH.search(code) or _js_name_rebound_unseen(f, code, name):
         return False
     if len(re.findall(rf"(?<![\w$.])function\s+{n}\s*\(", code)) != (1 if defined_here else 0):
         return False
@@ -1036,6 +1053,8 @@ def _js_env_sends(
                     (source is f or _js_exports_own(code, name))
                     and _js_reads_named_variables(code, name)
                     and _js_name_is_the_function(f, views[f.relpath], name, source is f)
+                    # The defining module can rebind its live export the same way.
+                    and not _js_name_rebound_unseen(source, code, name)
                 )
             readers[name] = ok
         return readers[name]
