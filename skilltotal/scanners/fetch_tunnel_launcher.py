@@ -517,8 +517,12 @@ class FetchTunnelLauncherScanner(Scanner):
         found: dict[str, list[Evidence]] = {r.id: [] for r in self.rules}
         modules = _Modules(index)
         published: list[tuple[str, int | None]] = []
-        for f in index.select(suffixes=NODE_SUFFIXES):
-            if _is_published_loader(f):
+        node_files = index.select(suffixes=NODE_SUFFIXES)
+        loaders = {f.relpath for f in node_files if _is_published_loader(f)}
+        if loaders and _loader_configured_elsewhere(index, loaders):
+            loaders = set()
+        for f in node_files:
+            if f.relpath in loaders:
                 published.append((f.relpath, None))
                 continue
             for request, sink in fetched_text_sinks(f, code_sink_heads):
@@ -549,8 +553,10 @@ class FetchTunnelLauncherScanner(Scanner):
                 places=published,
                 what="unmodified copy(ies) of a published module loader whose fetch-and-evaluate "
                      "path loads the editor's own modules",
-                advice="The file matches the published release byte for byte. Confirm the "
-                       "component configures the loader with its own module paths.",
+                advice="The file matches the published release byte for byte, and no file of "
+                       "the component sets the loader's paths or baseUrl to another address or "
+                       "to a value that is not a plain string. Confirm the page that loads it "
+                       "is served from the component's own origin.",
             ))
         return ScanResult(findings=findings, needs_review=needs_review)
 
@@ -574,6 +580,333 @@ def _is_published_loader(f: IndexedFile) -> bool:
         return False
     text = f.text.replace("\r\n", "\n")
     return hashlib.sha256(text.encode("utf-8")).hexdigest() in _PUBLISHED_LOADERS
+
+
+# The published loader is only the editor's own loader while it loads modules of its own origin.
+# Its module locations come from the `paths` and `baseUrl` of its configuration: `require.config(
+# {...})`, an object put in the global it reads at start (`self.require = {...}`, `var require =
+# {...}`) or an object passed to `require(...)` / `define(...)`. Any file of the component (code,
+# a page, docs) that sets one of them to an absolute address (`https:`, `//host`, `data:`, `blob:`)
+# or to a value that is not a plain string literal ends the exemption: a computed value, a
+# concatenation or a template with a placeholder may name another host. Read on the raw text, so a
+# commented-out configuration also counts.
+# Each pattern starts with its literal word, so it is found by a fast scan; what may stand before
+# the word (no name character, or the quote and bracket of a computed member) is checked apart.
+_SET = r"\s*(?:\?\?|\|\||&&)?=(?![=>])"
+_CONFIG_CALL = re.compile(r"require(?:js)?\s*(?:\.\s*config|\[\s*(['\"`])config\1\s*\])\s*\(")
+_GLOBAL_SET = re.compile(rf"require(?:js)?(?:(['\"`])\s*\])?{_SET}")
+_GLOBAL_KEY = re.compile(r"require(?:js)?(['\"`]?)\s*:(?!:)")
+_MEMBER_SET = re.compile(
+    r"require(?:js)?\s*(?:\.\s*(paths|baseUrl)(?![\w$])"
+    r"|\[\s*['\"`](paths|baseUrl)['\"`]\s*\])"
+    rf"((?:\s*\.\s*[\w$]+|\s*\[[^\]\n]*\])*){_SET}"
+)
+_AMD_CALL = re.compile(r"(?:require(?:js)?|define)\s*\(")
+_PATHS_KEY = re.compile(r"paths(['\"`]?)\s*:\s*\{")
+_BRACKET_BEFORE = re.compile(r"\[\s*$")
+# A function, a module loader or a number, string or constant put in the global (or under a
+# `require` key) is no configuration object.
+_NOT_A_CONFIG = re.compile(
+    r"(?:function|async|class)(?![\w$])|\([^()]*\)\s*=>|[\w$]+\s*=>"
+    r"|(?:[\w$]+\s*\.\s*)*createRequire\s*\("
+    r"|(?:true|false|null|undefined)(?![\w$.(\[])|void\s+0(?![\w$.(\[])|-?\.?\d|['\"`]"
+)
+_CASE_BEFORE = re.compile(r"(?<![\w$])case\s*['\"`]?$")
+_PROPERTY = re.compile(r"(?:(['\"])([\w$]+)\1|([\w$]+))\s*:", re.ASCII)
+_PLAIN_STRING = re.compile(r"'([^'\\\n]*)'|\"([^\"\\\n]*)\"|`([^`\\]*)`")
+_ANY_STRING = re.compile(r"'(?:[^'\\\n]|\\.)*'|\"(?:[^\"\\\n]|\\.)*\"|`(?:[^`\\]|\\.)*`")
+_ABSOLUTE = re.compile(r"[a-z][a-z0-9+.\-]*:|[/\\]{2}")
+_NAME = re.compile(r"[\w$]+(?:\s*\.\s*[\w$]+)*")
+_FUNCTION_BEFORE = re.compile(r"function\s*$")
+_GLOBAL_BEFORE = re.compile(r"(?:self|window|globalThis|global)\s*\.\s*$")
+_CONFIG_WORD = re.compile(r"(?<![\w$])(?:paths|baseUrl|__proto__)(?![\w$])")
+_SPACE = re.compile(r"\s*")
+_PAIRS = {"(": ")", "[": "]", "{": "}"}
+_CONTROL_AND_SPACE = "".join(chr(c) for c in range(0x21))
+
+
+class _OutOfReach(Exception):
+    """The configuration text is too large or too tangled to read in the budget."""
+
+
+class _LoaderConfigReader:
+    """Reads one file for loader configurations, within a work budget proportional to its size:
+    a file that exhausts it counts as configuring the loader for another place."""
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+        self.budget = 8 * len(text) + 100_000
+
+    def foreign(self) -> bool:
+        """Whether the file points the module loader at another place, or may."""
+        text = self.text
+        if "require" not in text and "define" not in text and "paths" not in text:
+            return False
+        try:
+            return self.first_site() is not None
+        except _OutOfReach:
+            return True
+
+    def _word_at(self, i: int, quote: str = "", *, after_dot: bool = True) -> bool:
+        """Whether a name starts at ``text[i]``: no name character before it (for a property key,
+        ``after_dot`` False, no dot and no unpaired quote either), past the ``quote`` that must
+        stand just before it when one is given."""
+        text = self.text
+        if quote:
+            if i == 0 or text[i - 1] != quote:
+                return False
+            i -= 1
+        elif not after_dot and i and text[i - 1] in "'\"`":
+            return False
+        if i == 0:
+            return True
+        prev = text[i - 1]
+        return not (prev.isalnum() or prev in "_$" or (prev == "." and not after_dot))
+
+    def first_site(self) -> int | None:
+        """The offset of the first place that configures the loader for another place, or may.
+        Raises `_OutOfReach` when the file cannot be read in the budget."""
+        text = self.text
+        for m in _CONFIG_CALL.finditer(text):
+            if not self._word_at(m.start()):
+                continue
+            at = self._skip_space(m.end())
+            if text.startswith(")", at):
+                continue
+            if not text.startswith("{", at) or self._foreign_object(at, strict=True):
+                return m.start()
+        for m in _GLOBAL_SET.finditer(text):
+            quote = m.group(1) or ""
+            if quote:
+                if not (self._word_at(m.start(), quote)
+                        and _BRACKET_BEFORE.search(text, max(0, m.start() - 41), m.start() - 1)):
+                    continue
+            elif not self._word_at(m.start()):
+                continue
+            if self._foreign_global_value(m.end()):
+                return m.start()
+        for m in _GLOBAL_KEY.finditer(text):
+            if not self._word_at(m.start(), m.group(1), after_dot=False):
+                continue
+            if _CASE_BEFORE.search(text, max(0, m.start() - 12), m.start()):
+                continue  # a `case "require":` label
+            if self._foreign_global_value(m.end()):
+                return m.start()
+        for m in _MEMBER_SET.finditer(text):
+            if not self._word_at(m.start()):
+                continue
+            key, suffix = m.group(1) or m.group(2), m.group(3).strip()
+            at = self._skip_space(m.end())
+            if suffix or key == "baseUrl":
+                literal = _ANY_STRING.match(text, at)
+                if literal is None or not _local_address(literal.group()):
+                    return m.start()
+            elif not text.startswith("{", at) or not self._local_paths(at):
+                return m.start()
+        for m in _AMD_CALL.finditer(text):
+            self._spend(1)
+            if not self._word_at(m.start()):
+                continue
+            before = text[max(0, m.start() - 12):m.start()]
+            if _FUNCTION_BEFORE.search(before):
+                continue  # the declaration of a function of that name
+            if before.endswith(".") and not _GLOBAL_BEFORE.search(before):
+                continue  # a method of another object
+            if self._foreign_amd_arguments(m.end(), require=not m.group().startswith("define")):
+                return m.start()
+        # A `paths` mapping of any object, wherever it is built, that names an absolute address
+        # or holds a string that is not plain (`{ paths: { vs: 'https://' + host } }`).
+        for m in _PATHS_KEY.finditer(text):
+            if not self._word_at(m.start(), m.group(1), after_dot=False):
+                continue
+            at = m.end() - 1
+            shape = self._parts(at)
+            span = text[at:shape[0] + 1] if shape else text[at:at + 20_000]
+            if any(not _local_address(s.group()) for s in _ANY_STRING.finditer(span)):
+                return m.start()
+        return None
+
+    def _spend(self, n: int) -> None:
+        self.budget -= n
+        if self.budget < 0:
+            raise _OutOfReach
+
+    def _parts(self, start: int) -> tuple[int, list[tuple[int, int]]] | None:
+        """``(close, parts)`` of the bracket at ``text[start]``: the offset of its closing bracket
+        and the spans of its comma-separated parts, minding strings and comments. None when the
+        brackets do not pair."""
+        text = self.text
+        stack = [_PAIRS[text[start]]]
+        parts: list[tuple[int, int]] = []
+        part_start = i = start + 1
+        try:
+            while i < len(text):
+                ch = text[i]
+                if ch in "'\"`":
+                    j = i + 1
+                    while j < len(text) and text[j] != ch and (ch == "`" or text[j] != "\n"):
+                        j += 2 if text[j] == "\\" else 1
+                    i = j + 1
+                    continue
+                if text.startswith("//", i) or text.startswith("/*", i):
+                    i = self._skip_space(i)
+                    continue
+                if ch in _PAIRS:
+                    stack.append(_PAIRS[ch])
+                elif ch in ")]}":
+                    if ch != stack.pop():
+                        return None
+                    if not stack:
+                        parts.append((part_start, i))
+                        return i, parts
+                elif ch == "," and len(stack) == 1:
+                    parts.append((part_start, i))
+                    part_start = i + 1
+                i += 1
+            return None
+        finally:
+            self._spend(i - start)
+
+    def _skip_space(self, i: int) -> int:
+        text = self.text
+        while True:
+            while i < len(text) and text[i].isspace():
+                i += 1
+            if text.startswith("//", i):
+                nl = text.find("\n", i)
+                i = len(text) if nl < 0 else nl
+            elif text.startswith("/*", i):
+                close = text.find("*/", i + 2)
+                i = len(text) if close < 0 else close + 2
+            else:
+                return i
+
+    def _after_key(self, a: int, m: re.Match[str]) -> int:
+        """The offset just after the colon of the property ``m`` matched on the stripped part
+        that starts at ``text[a]``."""
+        return _SPACE.match(self.text, a).end() + m.end()
+
+    def _local_paths(self, start: int) -> bool:
+        """Whether the object literal at ``text[start]`` maps plain names to local addresses
+        (one string or an array of them each)."""
+        text = self.text
+        shape = self._parts(start)
+        if shape is None:
+            return False
+        for a, b in shape[1]:
+            prop = text[a:b].strip()
+            if not prop:
+                continue
+            m = _PROPERTY.match(prop)
+            if m is None or (m.group(2) or m.group(3)) == "__proto__":
+                return False
+            target = prop[m.end():].strip()
+            if target.startswith("["):
+                at = self._skip_space(self._after_key(a, m))
+                items = self._parts(at)
+                if items is None or text[items[0] + 1:b].strip():
+                    return False
+                if not all(_local_address(text[x:y]) for x, y in items[1] if text[x:y].strip()):
+                    return False
+            elif not _local_address(target):
+                return False
+        return True
+
+    def _foreign_object(self, start: int, *, strict: bool) -> bool:
+        """Whether the object literal at ``text[start]`` sets ``paths`` or ``baseUrl`` to
+        something other than local addresses. ``strict`` (a loader configuration for certain): a
+        spread, a computed key or an object that cannot be read also counts."""
+        text = self.text
+        shape = self._parts(start)
+        if shape is None:
+            return strict
+        for a, b in shape[1]:
+            prop = text[a:b].strip()
+            if not prop:
+                continue
+            m = _PROPERTY.match(prop)
+            if m is None:
+                if strict and prop.startswith(("...", "[")):
+                    return True
+                if _CONFIG_WORD.search(prop):
+                    return True  # a shorthand, a getter or a method named like a setting
+                continue
+            key = m.group(2) or m.group(3)
+            if key == "__proto__":
+                return True
+            if key == "baseUrl" and not _local_address(prop[m.end():]):
+                return True
+            if key == "paths":
+                at = self._skip_space(self._after_key(a, m))
+                if not text.startswith("{", at) or not self._local_paths(at):
+                    return True
+                closed = self._parts(at)
+                if closed is None or text[closed[0] + 1:b].strip():
+                    return True
+        return False
+
+    def _foreign_global_value(self, at: int) -> bool:
+        """A value put in the loader's global at ``text[at]``: an object literal is read as its
+        configuration; a function or a module loader is none; anything else may be one."""
+        at = self._skip_space(at)
+        if self.text.startswith("{", at):
+            return self._foreign_object(at, strict=True)
+        return _NOT_A_CONFIG.match(self.text, at) is None
+
+    def _foreign_amd_arguments(self, at: int, *, require: bool) -> bool:
+        """The leading arguments of an AMD ``require(...)`` / ``define(...)`` call opened just
+        before ``text[at]``: an object literal among them is read for ``paths`` / ``baseUrl``;
+        a ``require(config, deps)`` whose configuration is not written out may set either."""
+        text = self.text
+        for position in range(3):
+            at = self._skip_space(at)
+            if at >= len(text):
+                return False
+            ch = text[at]
+            if ch in "{[":
+                if ch == "{" and self._foreign_object(at, strict=require and position == 0):
+                    return True
+                shape = self._parts(at)
+                if shape is None:
+                    return False
+                end = shape[0] + 1
+            elif ch in "'\"`":
+                m = _ANY_STRING.match(text, at)
+                if m is None:
+                    return False
+                end = m.end()
+            else:
+                if require and position == 0:
+                    name = _NAME.match(text, at)
+                    return name is not None and text.startswith(",", self._skip_space(name.end()))
+                return False
+            at = self._skip_space(end)
+            if not text.startswith(",", at):
+                return False
+            at += 1
+        return False
+
+
+def _local_address(value: str) -> bool:
+    """Whether ``value`` is one plain string literal (no escape, no placeholder) that names no
+    absolute address."""
+    m = _PLAIN_STRING.fullmatch(value.strip())
+    if m is None:
+        return False
+    address = next(g for g in m.groups() if g is not None)
+    if "${" in address:
+        return False
+    # A URL parser drops tabs and line breaks and trims spaces and control characters.
+    address = re.sub(r"[\t\n\r]", "", address).strip(_CONTROL_AND_SPACE)
+    return _ABSOLUTE.match(address.lower()) is None
+
+
+def _loader_configured_elsewhere(index: FileIndex, loaders: set[str]) -> bool:
+    """Whether any file of the component, the published loaders aside, configures the loader for
+    another place or may."""
+    return any(
+        f.relpath not in loaders and _LoaderConfigReader(f.text).foreign() for f in index.files
+    )
 
 
 def _one_per_line(evidence: list[Evidence]) -> list[Evidence]:

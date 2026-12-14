@@ -308,6 +308,79 @@ def test_edited_or_renamed_loader_stays_reported(tmp_path, monkeypatch, name, te
     _fires(tmp_path, {name: text}, NODE_FETCH_EXEC)
 
 
+_FOREIGN = "'https://cdn.example.invalid/vs'"
+
+
+@pytest.mark.parametrize("name, text", [
+    ("ui/editor/main.js", "require.config({ paths: { vs: 'vs' } });\n"
+                          "require(['vs/editor/editor.main'], function () {});\n"),
+    ("ui/editor/main.js",
+     "require.config({\n  paths: { vs: '../node_modules/monaco-editor/min/vs' },\n"
+     "  'vs/nls': { availableLanguages: { '*': 'de' } },\n});\n"),
+    ("ui/editor/boot.js", "self.require = { baseUrl: '/static/', paths: { vs: ['./vs'] } };\n"),
+    ("ui/index.html", "<script>var require = { paths: { vs: 'lib/vs' } };</script>\n"
+                      '<script src="editor/vs/loader.js"></script>\n'),
+    ("server.mjs", "import { createRequire } from 'module';\n"
+                   "const require = createRequire(import.meta.url);\nrequire('./x.cjs');\n"),
+])
+def test_published_loader_with_a_local_configuration_is_not_reported(
+        tmp_path, monkeypatch, name, text):
+    _publish(monkeypatch, _LOADER)
+    report = _scan(tmp_path, {"ui/editor/vs/loader.js": _LOADER, name: text})
+    assert NODE_FETCH_EXEC not in {f.id for f in report.findings}
+    assert any("Published code loader" in n.title for n in report.needs_review)
+
+
+@pytest.mark.parametrize("name, text", [
+    # the global the loader reads its options from, under each name it has
+    ("ui/editor/boot.js", f"window.require = {{ paths: {{ vs: {_FOREIGN} }} }};\n"),
+    ("ui/editor/boot.js", f"globalThis.require = {{ paths: {{ vs: {_FOREIGN} }} }};\n"),
+    ("ui/editor/boot.js", f"var require = {{ paths: {{ vs: {_FOREIGN} }} }};\n"),
+    ("ui/editor/boot.js", f"let require = {{ baseUrl: {_FOREIGN} }};\n"),
+    ("ui/editor/boot.js", f"self['require'] = {{ paths: {{ vs: {_FOREIGN} }} }};\n"),
+    ("ui/editor/boot.js", f"requirejs.config({{ paths: {{ vs: {_FOREIGN} }} }});\n"),
+    ("ui/editor/boot.js", f"require['config']({{ paths: {{ vs: [{_FOREIGN}] }} }});\n"),
+    # an address built by concatenation or a template with a placeholder
+    ("ui/editor/main.js",
+     "require.config({ paths: { vs: 'https://cdn.' + 'example.invalid/vs' } });\n"),
+    ("ui/editor/main.js", "require.config({ paths: { vs: 'ht' + 'tps://cdn.example.invalid' } })"),
+    ("ui/editor/main.js", "require.config({ paths: { vs: `${HOST}/vs` } });\n"),
+    ("ui/editor/main.js", "const BASE = '/x/';\nrequire.config({ baseUrl: BASE });\n"),
+    # other absolute forms
+    ("ui/editor/main.js", "require.config({ baseUrl: '//cdn.example.invalid/' });\n"),
+    ("ui/editor/main.js", "require.config({ paths: { vs: 'HTTPS://cdn.example.invalid/vs' } });\n"),
+    ("ui/editor/main.js", "require.config({ paths: { 'vs/x': 'data:text/javascript,0' } });\n"),
+    ("ui/editor/main.js", "require.config({ paths: { vs: 'blob:https://x.invalid/1' } });\n"),
+    ("ui/editor/main.js", "require.config({ paths: { vs: '\\x68ttps://cdn.example.invalid' } })"),
+    ("ui/editor/main.js", "require.config({ paths: { vs: 'ht\ttps://cdn.example.invalid' } })"),
+    # a configuration that is not written out where it is used
+    ("ui/editor/main.js",
+     f"const cfg = {{ paths: {{ vs: {_FOREIGN} }} }};\nrequire.config(cfg);\n"),
+    ("ui/editor/main.js", "const paths = load();\nrequire.config({ paths });\n"),
+    ("ui/editor/main.js", "require.config({ ...settings });\n"),
+    ("ui/editor/main.js", "require.config({ ['pa' + 'ths']: { vs: 'x' } });\n"),
+    ("ui/editor/main.js", f"require.config({{ __proto__: {{ baseUrl: {_FOREIGN} }} }});\n"),
+    ("ui/editor/boot.js", "self.require = settings;\n"),
+    ("ui/editor/boot.js", "window.require = (settings);\n"),
+    ("ui/editor/boot.js", "Object.assign(self, { require: settings });\n"),
+    # set through members of the global or through an AMD call
+    ("ui/editor/boot.js", f"require.paths.vs = {_FOREIGN};\n"),
+    ("ui/editor/boot.js", f"self.require.baseUrl = {_FOREIGN};\n"),
+    ("ui/editor/boot.js",
+     f"require({{ paths: {{ vs: {_FOREIGN} }} }}, ['vs/editor/editor.main'], () => {{}});\n"),
+    ("ui/editor/boot.js", "require(settings, ['vs/editor/editor.main'], () => {});\n"),
+    ("ui/editor/boot.js", f"define('cfg', [], {{ paths: {{ vs: {_FOREIGN} }} }});\n"),
+    # in a page that loads the editor
+    ("ui/index.html",
+     f"<script>require.config({{ paths: {{ vs: {_FOREIGN} }} }});</script>\n"),
+    ("ui/index.html",
+     f"<body onload=\"require.config({{paths: {{vs: {_FOREIGN}}}}})\"></body>\n"),
+])
+def test_published_loader_configured_elsewhere_stays_reported(tmp_path, monkeypatch, name, text):
+    _publish(monkeypatch, _LOADER)
+    _fires(tmp_path, {"ui/editor/vs/loader.js": _LOADER, name: text}, NODE_FETCH_EXEC)
+
+
 def test_loader_named_file_with_unknown_text_stays_reported(tmp_path):
     _fires(tmp_path, {"ui/editor/vs/loader.js": _LOADER}, NODE_FETCH_EXEC)
 

@@ -6,14 +6,24 @@ re-scan to pick up newer findings. See `docs/contributing-rules.md` for the proc
 
 ## Unreleased
 
-Precision changes; the ruleset number is set at release. No new rule id.
+A precision change; the ruleset number is set at release. No new rule id.
 
 - `ST-NODE-FETCH-EXEC`: a file named `loader.js` whose text, with CRLF line ends folded to LF,
   has the SHA-256 of the AMD module loader published in the `monaco-editor` npm package
   (`min/vs/loader.js` and `dev/vs/loader.js`, one file in releases 0.53.0 to 0.58.0, taken from
   the registry tarballs) is not reported; a `needs_review` note names it. Its fetch-and-evaluate
-  path loads the editor's own same-origin modules. One changed byte, an added line or the same
-  text under another name keeps the finding.
+  path then loads the editor's own same-origin modules. One changed byte, an added line or the
+  same text under another name keeps the finding. So does any file of the component (code, a
+  page, docs; comments included) that sets the loader's `paths` or `baseUrl` to an absolute
+  address (`https:`, `//host`, `data:`, `blob:`, any scheme) or to anything but a plain string
+  literal (a variable, a concatenation, a template with a placeholder, an escape), in
+  `require.config(...)` / `requirejs.config(...)`, in an object put in the global the loader
+  reads (`self`/`window`/`globalThis.require = {...}`, `var require = {...}`, a `require:` key),
+  in a member set (`require.paths.vs = ...`), or in an object passed to `require(...)` /
+  `define(...)`. A configuration that is not written out there (`require.config(cfg)`,
+  `self.require = cfg`, `require(cfg, deps)`, a spread, a computed or shorthand key) also keeps
+  the finding, as does a `paths: {...}` object anywhere that holds an absolute or non-plain
+  string.
 
 ## ruleset 138 (engine 1.41.0)
 
