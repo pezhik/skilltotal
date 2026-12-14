@@ -16,7 +16,6 @@ Detection is parsing and pattern matching only; nothing here runs.
 from __future__ import annotations
 
 import ast
-import hashlib
 import json
 import posixpath
 import re
@@ -32,7 +31,6 @@ from skilltotal.scanners.base import (
     Scanner,
     ScanResult,
     _finding_from_rule,
-    aggregated_review,
     searched_for,
 )
 from skilltotal.scanners.node_fetch_exec import NODE_SUFFIXES, code_sink_heads, fetched_text_sinks
@@ -516,11 +514,7 @@ class FetchTunnelLauncherScanner(Scanner):
     def scan(self, index: FileIndex) -> ScanResult:
         found: dict[str, list[Evidence]] = {r.id: [] for r in self.rules}
         modules = _Modules(index)
-        published: list[tuple[str, int | None]] = []
         for f in index.select(suffixes=NODE_SUFFIXES):
-            if _is_published_loader(f):
-                published.append((f.relpath, None))
-                continue
             for request, sink in fetched_text_sinks(f, code_sink_heads):
                 found[R_NODE_FETCH_EXEC] += [
                     f.evidence_for_span(*span) for span in (request, sink)
@@ -541,39 +535,7 @@ class FetchTunnelLauncherScanner(Scanner):
         findings = [
             _finding_from_rule(r, _one_per_line(found[r.id])[:6]) for r in self.rules if found[r.id]
         ]
-        needs_review = []
-        if published:
-            needs_review.append(aggregated_review(
-                category="dynamic_code",
-                title="Published code loader that evaluates fetched modules",
-                places=published,
-                what="unmodified copy(ies) of a published module loader whose fetch-and-evaluate "
-                     "path loads the editor's own modules",
-                advice="The file matches the published release byte for byte. Confirm the "
-                       "component configures the loader with its own module paths.",
-            ))
-        return ScanResult(findings=findings, needs_review=needs_review)
-
-
-# The AMD module loader the monaco-editor npm package ships as both `min/vs/loader.js` and
-# `dev/vs/loader.js`: in a browser it fetches a module of its own origin and evaluates the text,
-# which is the loader's job, not a download of foreign code. Recognized only as the exact published
-# file: the sha256 of its text with CRLF line ends folded to LF (the index already drops a BOM).
-# One copy, identical in monaco-editor 0.53.0, 0.54.0, 0.55.0, 0.55.1, 0.56.0, 0.57.0 and
-# 0.58.0. Source: https://registry.npmjs.org/monaco-editor/-/monaco-editor-<version>.tgz, each
-# tarball checked against the registry's `dist.integrity`, read without installing, 2026-12-14.
-# Any edited copy (one changed byte, an added line) does not match and stays a finding.
-_PUBLISHED_LOADERS = frozenset({
-    "35b59df80b41a8b73bf1ceb159b44f040567c2ab53f4e77a3d002d9dc39d55d1",
-})
-_PUBLISHED_LOADER_NAMES = frozenset({"loader.js"})
-
-
-def _is_published_loader(f: IndexedFile) -> bool:
-    if f.name not in _PUBLISHED_LOADER_NAMES:
-        return False
-    text = f.text.replace("\r\n", "\n")
-    return hashlib.sha256(text.encode("utf-8")).hexdigest() in _PUBLISHED_LOADERS
+        return ScanResult(findings=findings)
 
 
 def _one_per_line(evidence: list[Evidence]) -> list[Evidence]:

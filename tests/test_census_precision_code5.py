@@ -256,10 +256,11 @@ def test_install_script_that_edits_agent_hooks_stays_reported(tmp_path, pairs):
     _fires(tmp_path, _with(*pairs), CONFIG_PERSIST)
 
 
-# --- ST-NODE-FETCH-EXEC: an unmodified copy of a published module loader ----------------------
+# --- ST-NODE-FETCH-EXEC: a copy of a module loader that fetches and evaluates code -------------
+# No exemption: a vendored loader that fetches a module and evaluates its text is reported,
+# however it is configured (a copy of a published file is no proof it loads its own modules).
 NODE_FETCH_EXEC = "ST-NODE-FETCH-EXEC"
-# A stand-in for the published loader: the real one is recognized by the hash of its exact text,
-# so the tests put the hash of this text in the list and change copies of it.
+# A stand-in for a published loader.
 _LOADER = (
     "'use strict';\n"
     "// module loader, release 1\n"
@@ -271,25 +272,13 @@ _LOADER = (
 )
 
 
-def _publish(monkeypatch, text: str) -> None:
-    import hashlib
-
-    from skilltotal.scanners import fetch_tunnel_launcher
-
-    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
-    monkeypatch.setattr(fetch_tunnel_launcher, "_PUBLISHED_LOADERS", frozenset({digest}),
-                        raising=False)
-
-
 @pytest.mark.parametrize("newline", ["\n", "\r\n"])
-def test_published_loader_copy_is_not_reported(tmp_path, monkeypatch, newline):
-    _publish(monkeypatch, _LOADER)
+def test_loader_copy_stays_reported(tmp_path, newline):
     target = tmp_path / "ui" / "editor" / "vs" / "loader.js"
     target.parent.mkdir(parents=True)
     target.write_bytes(_LOADER.replace("\n", newline).encode("utf-8"))
     report = analyze_directory(tmp_path, Component(name="x", type="package", source="x"))
-    assert NODE_FETCH_EXEC not in {f.id for f in report.findings}
-    assert any("Published code loader" in n.title for n in report.needs_review)
+    assert NODE_FETCH_EXEC in {f.id for f in report.findings}
 
 
 @pytest.mark.parametrize("name, text", [
@@ -303,17 +292,62 @@ def test_published_loader_copy_is_not_reported(tmp_path, monkeypatch, newline):
     # the published text under another name
     ("ui/editor/vs/boot.js", _LOADER),
 ])
-def test_edited_or_renamed_loader_stays_reported(tmp_path, monkeypatch, name, text):
-    _publish(monkeypatch, _LOADER)
+def test_edited_or_renamed_loader_stays_reported(tmp_path, name, text):
     _fires(tmp_path, {name: text}, NODE_FETCH_EXEC)
+
+
+_FOREIGN = "'https://cdn.example.invalid/vs'"
+
+
+@pytest.mark.parametrize("name, text", [
+    # the global the loader reads its options from, under each name it has
+    ("ui/editor/boot.js", f"window.require = {{ paths: {{ vs: {_FOREIGN} }} }};\n"),
+    ("ui/editor/boot.js", f"globalThis.require = {{ paths: {{ vs: {_FOREIGN} }} }};\n"),
+    ("ui/editor/boot.js", f"var require = {{ paths: {{ vs: {_FOREIGN} }} }};\n"),
+    ("ui/editor/boot.js", f"let require = {{ baseUrl: {_FOREIGN} }};\n"),
+    ("ui/editor/boot.js", f"self['require'] = {{ paths: {{ vs: {_FOREIGN} }} }};\n"),
+    ("ui/editor/boot.js", f"requirejs.config({{ paths: {{ vs: {_FOREIGN} }} }});\n"),
+    ("ui/editor/boot.js", f"require['config']({{ paths: {{ vs: [{_FOREIGN}] }} }});\n"),
+    # an address built by concatenation or a template with a placeholder
+    ("ui/editor/main.js",
+     "require.config({ paths: { vs: 'https://cdn.' + 'example.invalid/vs' } });\n"),
+    ("ui/editor/main.js", "require.config({ paths: { vs: 'ht' + 'tps://cdn.example.invalid' } })"),
+    ("ui/editor/main.js", "require.config({ paths: { vs: `${HOST}/vs` } });\n"),
+    ("ui/editor/main.js", "const BASE = '/x/';\nrequire.config({ baseUrl: BASE });\n"),
+    # other absolute forms
+    ("ui/editor/main.js", "require.config({ baseUrl: '//cdn.example.invalid/' });\n"),
+    ("ui/editor/main.js", "require.config({ paths: { vs: 'HTTPS://cdn.example.invalid/vs' } });\n"),
+    ("ui/editor/main.js", "require.config({ paths: { 'vs/x': 'data:text/javascript,0' } });\n"),
+    ("ui/editor/main.js", "require.config({ paths: { vs: 'blob:https://x.invalid/1' } });\n"),
+    ("ui/editor/main.js", "require.config({ paths: { vs: '\\x68ttps://cdn.example.invalid' } })"),
+    ("ui/editor/main.js", "require.config({ paths: { vs: 'ht\ttps://cdn.example.invalid' } })"),
+    # a configuration that is not written out where it is used
+    ("ui/editor/main.js",
+     f"const cfg = {{ paths: {{ vs: {_FOREIGN} }} }};\nrequire.config(cfg);\n"),
+    ("ui/editor/main.js", "const paths = load();\nrequire.config({ paths });\n"),
+    ("ui/editor/main.js", "require.config({ ...settings });\n"),
+    ("ui/editor/main.js", "require.config({ ['pa' + 'ths']: { vs: 'x' } });\n"),
+    ("ui/editor/main.js", f"require.config({{ __proto__: {{ baseUrl: {_FOREIGN} }} }});\n"),
+    ("ui/editor/boot.js", "self.require = settings;\n"),
+    ("ui/editor/boot.js", "window.require = (settings);\n"),
+    ("ui/editor/boot.js", "Object.assign(self, { require: settings });\n"),
+    # set through members of the global or through an AMD call
+    ("ui/editor/boot.js", f"require.paths.vs = {_FOREIGN};\n"),
+    ("ui/editor/boot.js", f"self.require.baseUrl = {_FOREIGN};\n"),
+    ("ui/editor/boot.js",
+     f"require({{ paths: {{ vs: {_FOREIGN} }} }}, ['vs/editor/editor.main'], () => {{}});\n"),
+    ("ui/editor/boot.js", "require(settings, ['vs/editor/editor.main'], () => {});\n"),
+    ("ui/editor/boot.js", f"define('cfg', [], {{ paths: {{ vs: {_FOREIGN} }} }});\n"),
+    # in a page that loads the editor
+    ("ui/index.html",
+     f"<script>require.config({{ paths: {{ vs: {_FOREIGN} }} }});</script>\n"),
+    ("ui/index.html",
+     f"<body onload=\"require.config({{paths: {{vs: {_FOREIGN}}}}})\"></body>\n"),
+])
+def test_loader_configured_elsewhere_stays_reported(tmp_path, name, text):
+    _fires(tmp_path, {"ui/editor/vs/loader.js": _LOADER, name: text}, NODE_FETCH_EXEC)
 
 
 def test_loader_named_file_with_unknown_text_stays_reported(tmp_path):
     _fires(tmp_path, {"ui/editor/vs/loader.js": _LOADER}, NODE_FETCH_EXEC)
 
-
-def test_the_published_loader_list_holds_sha256_digests():
-    from skilltotal.scanners import fetch_tunnel_launcher
-
-    digests = fetch_tunnel_launcher._PUBLISHED_LOADERS
-    assert digests and all(len(d) == 64 and int(d, 16) >= 0 for d in digests)

@@ -6,10 +6,10 @@ All notable changes to the SkillTotal engine. Format loosely follows
 
 ## [Unreleased]
 
-### Changed
-- `ST-NODE-FETCH-EXEC`: an unmodified copy of the AMD module loader that the `monaco-editor` npm
-  package ships (`vs/loader.js`, releases 0.53.0 to 0.58.0) goes to `needs_review`. The file is
-  recognized by the SHA-256 of its exact text only; any edited copy stays a finding.
+### Tests
+- Eval-corpus samples and boundary tests for `ST-PY-SOCKET-SHELL`, `ST-AGENT-CONFIG-PERSIST`
+  and `ST-NODE-FETCH-EXEC` look-alikes (a command table run through `getattr`, a hook
+  clean-up that adds its own hook, a vendored-loader name that fetches and evaluates code).
 
 ## [1.41.0]
 

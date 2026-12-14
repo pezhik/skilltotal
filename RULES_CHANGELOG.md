@@ -4,17 +4,6 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
-## Unreleased
-
-Precision changes; the ruleset number is set at release. No new rule id.
-
-- `ST-NODE-FETCH-EXEC`: a file named `loader.js` whose text, with CRLF line ends folded to LF,
-  has the SHA-256 of the AMD module loader published in the `monaco-editor` npm package
-  (`min/vs/loader.js` and `dev/vs/loader.js`, one file in releases 0.53.0 to 0.58.0, taken from
-  the registry tarballs) is not reported; a `needs_review` note names it. Its fetch-and-evaluate
-  path loads the editor's own same-origin modules. One changed byte, an added line or the same
-  text under another name keeps the finding.
-
 ## ruleset 138 (engine 1.41.0)
 
 Build-output entry points scanned as code, Python in shell here-documents read as Python, a
