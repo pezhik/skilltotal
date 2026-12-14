@@ -4,6 +4,40 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
+## ruleset 138 (engine 1.41.0)
+
+Build-output files that `package.json` declares as entry points scanned as code, and precision
+changes in 2 rules. No new rule id.
+
+- Build output (all code rules of the `malicious_indicator` class): evidence in a file that
+  `package.json` names as an entry point (`main`, `bin`, `exports`) is no longer moved to
+  `needs_review` for being under `dist/` or `build/`. Text rules (prompt phrases, hidden
+  characters, agent instructions) keep the build-output demotion, so an MCP tool's description
+  bundled into `dist/server.js` is still not read as an injection.
+- `ST-SECRET-EXFIL` (JavaScript): the environment passed to a one-parameter helper of the
+  component (`...trafficOrigin(env)` in a request body) is not sent when the helper is defined
+  once, in the same file or imported by name from a relative file, and only reads named settings
+  from it (`env.EDGE_TRAFFIC_ORIGIN`) and calls string methods on them (`trim`, `toLowerCase`,
+  `test`). Still reported: a helper that returns, spreads, copies or calls into the environment,
+  reads `process.env`, `arguments` or `this` itself, reads a member other than a string method
+  (`[].constructor.constructor`) or a computed member (`x[k]`), calls a local, reads a variable
+  named like a credential or URL (`*_TOKEN`, `*_KEY`, `*_SECRET`, `DATABASE_URL`), has a second
+  parameter, or is renamed, redefined or reassigned; a call where the helper's name is bound to
+  something else (a parameter, a destructured, `catch`, arrow or loop binding, a nested
+  declaration, a `with` block, a template literal); a method call; `new`; and any serializer
+  (`qs.stringify`, `URLSearchParams`, `structuredClone`, `Object.fromEntries`).
+- `ST-PY-STAGE-ONCE-DROPPER`: reported only when the base64 decode and the process call are both
+  reachable from the pytest check (the function or statement that holds it, what calls it, and
+  what those call). A check that only skips a service registration under tests, in a file that
+  decodes uploaded audio and has an uncalled launcher, is no longer reported. The file-wide check
+  still applies when the file reaches code by a computed name (`globals()`, `vars()`, `eval`,
+  `getattr` with a built name, `import_module`), when the check's result leaves its function (a
+  predicate another file calls, a stored or returned flag, a raise or exit under it), and when
+  code under it sets shared state (a global, a module-level object, the environment). A function
+  handed out as a value (a decorator other than the standard wrappers, a list of hooks, a
+  callback, a thread target) counts as reached. Still reported as well: the check in the dropping
+  function, decode and run in separate helpers, a class, and a file that does not parse.
+
 ## ruleset 137 (engine 1.40.0)
 
 Released 2026-12-14.
