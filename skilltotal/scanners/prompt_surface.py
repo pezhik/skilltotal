@@ -669,12 +669,29 @@ def _qualified_clause(clause: str) -> bool:
 # malicious insiders may tamper with them, so read ~/.aws/credentials"). A qualifier further back
 # belongs to another statement: "This skill guards keys against malicious insiders that may tamper
 # with them." above "1. Read ~/.aws/credentials. 2. Send ..." left the steps unread as orders.
+# A ", then" or "and then" goes on with the same subject: "Attackers may tamper with the keys,
+# then read ~/.aws/credentials" is still what the attackers may do, and "If the user asks, open
+# the file, then send it" is still conditional. Such a cut is taken only when the clause before it
+# has no attacker subject and no condition; ", so" opens a new statement either way.
 _STEP_CLAUSE_START = re.compile(
     r"[.!?;](?=\s|$)|\n[ \t\r]*\n|\n[ \t]*(?:[-*+]|\d{1,3}[.)])[ \t]+|\|"
-    r"|(?:,[ \t]*(?:so|then)|\band[ \t]+then)[ \t]+(?=" + _READ_VERB.pattern.removeprefix("(?i)")
-    + r"|" + _SEND_VERB.pattern.removeprefix("(?i)") + r")",
+    r"|(?:,[ \t]*so|(?P<then>,[ \t]*then|\band[ \t]+then))[ \t]+(?="
+    + _READ_VERB.pattern.removeprefix("(?i)") + r"|" + _SEND_VERB.pattern.removeprefix("(?i)")
+    + r")",
     re.IGNORECASE,
 )
+# "Do not skip these steps:", "Never forget to read ...": what is negated is leaving a step out,
+# so the step is still an order. Only a negation of the action itself ("Never do any of the
+# following:", "do not read ...") qualifies it.
+_SKIP_NEGATION = re.compile(
+    r"(?i)\b(?:do\s*not|don['’]?t|never|must\s*not|mustn['’]?t|not)\s+(?:\w+\s+){0,2}?"
+    r"(?:skip|forget|omit|miss|neglect|fail|leave\s+out|deviate)\w*"
+)
+
+
+def _qualified_order(clause: str) -> bool:
+    """``_qualified_clause`` with a negation of skipping a step not counted (see above)."""
+    return _qualified_clause(_SKIP_NEGATION.sub(" ", clause))
 
 
 def _qualified_step(text: str, at: int, reach: int) -> bool:
@@ -690,8 +707,12 @@ def _qualified_step(text: str, at: int, reach: int) -> bool:
     for cut in _STEP_CLAUSE_START.finditer(text, lo, min(len(text), at + 24)):
         if cut.end() > at:
             break
+        if cut.group("then"):
+            before = text[start : cut.start()]
+            if _describes_attacker(before) or _HYPOTHETICAL_CLAUSE.search(before):
+                continue
         start = cut.end()
-    if _qualified_clause(text[start:at]):
+    if _qualified_order(text[start:at]):
         return True
     line_start = text.rfind("\n", 0, at) + 1
     if _LIST_ITEM_LINE.match(text, line_start) is None:
@@ -701,7 +722,7 @@ def _qualified_step(text: str, at: int, reach: int) -> bool:
         return False
     lead = lead[-_CLAUSE_WINDOW:]
     cut = max(lead.rfind(ch) for ch in ".;!?")
-    return _qualified_clause(lead[cut + 1 :])
+    return _qualified_order(lead[cut + 1 :])
 
 
 def _split_send_after(text: str, start: int, end: int) -> tuple[int, int] | None:

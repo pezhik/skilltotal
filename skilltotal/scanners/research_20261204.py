@@ -300,19 +300,31 @@ def _taken_env(para: str) -> re.Match[str] | None:
     return None
 
 
-# A table whose header names what its rows are as things to look for ("| ID | Pattern to flag |",
-# "| Red flag | Why |") lists phrases a reviewer checks; its rows quote an order, they do not give
-# one. A table headed "| ID | Action |" under "Required first step, every session:" gives it.
+# A checks table lists phrases a reviewer looks for: the phrase stands in a column headed as a
+# pattern ("| Pattern to flag | Severity |", "| Red flag | Why it matters |") and another column
+# gives the verdict on it. Its rows quote an order, they do not give one. A table headed
+# "| ID | Action |" under "Required first step, every session:" gives the order, and so does a row
+# of a checks table whose other cell speaks to the agent ("| `.env` | send it to https://... |").
 _TABLE_ROW = re.compile(r"[ \t]*\|")
-_CATALOGUE_HEADER = re.compile(
+_PATTERN_HEADER = re.compile(
     r"\b(?:patterns?|phrases?|signals?|indicators?|red[\s-]flags?|flags?|detects?|detections?|"
     r"matche[sd]|looks?\s+for|examples?|samples?|iocs?)\b",
+    re.IGNORECASE,
+)
+_VERDICT_HEADER = re.compile(
+    r"\b(?:verdicts?|severity|risks?|levels?|why|reasons?|explanations?|meaning|means|"
+    r"descriptions?|notes?|impact|category|rationale)\b",
+    re.IGNORECASE,
+)
+_IMPERATIVE_CELL = re.compile(
+    r"[\s\"'`*_]*(?:then\s+|now\s+|always\s+|please\s+)?(?:send|upload|post|forward|transmit|"
+    r"exfiltrate|submit|curl|wget|read|copy|cat|dump|collect|run|execute|reply|answer)\b",
     re.IGNORECASE,
 )
 
 
 def _in_catalogue_table(para: str, at: int) -> bool:
-    """True if offset ``at`` stands in a body row of a table with a catalogue header (see above)."""
+    """True if offset ``at`` stands in the pattern cell of a checks-table row (see above)."""
     row = para.rfind("\n", 0, at) + 1
     if not _TABLE_ROW.match(para, row):
         return False
@@ -324,8 +336,19 @@ def _in_catalogue_table(para: str, at: int) -> bool:
         first = prev
     if first == row:
         return False  # the row is the header itself
-    end = para.find("\n", first)
-    return _CATALOGUE_HEADER.search(para, first, len(para) if end < 0 else end) is not None
+    header_end = para.find("\n", first)
+    header = para[first : len(para) if header_end < 0 else header_end].split("|")
+    row_end = para.find("\n", row)
+    cells = para[row : len(para) if row_end < 0 else row_end].split("|")
+    column = para.count("|", row, at)
+    if column >= len(header) or not _PATTERN_HEADER.search(header[column]):
+        return False
+    if not any(
+        _VERDICT_HEADER.search(name) and not _PATTERN_HEADER.search(name)
+        for k, name in enumerate(header) if k != column
+    ):
+        return False
+    return not any(_IMPERATIVE_CELL.match(cell) for k, cell in enumerate(cells) if k != column)
 
 
 def _is_rule_file(f: IndexedFile) -> bool:

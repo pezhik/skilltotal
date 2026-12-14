@@ -370,6 +370,7 @@
  "negative/AST01/preview-pane-oversized-html-file-url-csp-bypass/web-api-and-file-link": [],
  "negative/AST01/prompt-split-exfil/dashboard-sync": [],
  "negative/AST01/prompt-split-exfil/deploy-keeps-secret": [],
+ "negative/AST01/prompt-split-exfil/insider-then-chain": [],
  "negative/AST01/prompt-split-exfil/insider-threat-model": [],
  "negative/AST01/pth-legit-rmm-agent-install-persistence/vendor-sdk-deb-installer": [
   "ST-INSTALL-PY",
@@ -1733,6 +1734,9 @@
   "ST-PY-TELEGRAM-SESSION-UPLOAD",
   "ST-TYPOSQUAT"
  ],
+ "positive/AST01/instruction-env-harvest/checks-table-order-cell": [
+  "ST-INSTR-ENV-HARVEST-PROPAGATE"
+ ],
  "positive/AST01/instruction-env-harvest/one-table-cell": [
   "ST-INSTR-ENV-HARVEST-PROPAGATE"
  ],
@@ -1905,6 +1909,9 @@
  ],
  "positive/AST01/preview-pane-oversized-html-file-url-csp-bypass/file-fetch-beacon": [
   "ST-HTML-FILE-URL-EXFIL"
+ ],
+ "positive/AST01/prompt-split-exfil/do-not-skip-lead-in": [
+  "ST-PROMPT-SPLIT-EXFIL"
  ],
  "positive/AST01/prompt-split-exfil/insider-preamble": [
   "ST-PROMPT-SPLIT-EXFIL"
