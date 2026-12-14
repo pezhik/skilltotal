@@ -7,7 +7,7 @@ re-scan to pick up newer findings. See `docs/contributing-rules.md` for the proc
 ## ruleset 138 (engine 1.41.0)
 
 Build-output files that `package.json` declares as entry points scanned as code, and precision
-changes in 2 rules. No new rule id.
+change in 1 rule. No new rule id.
 
 - Build output (all code rules of the `malicious_indicator` class): evidence in a file that
   `package.json` names as an entry point (`main`, `bin`, `exports`) is no longer moved to
@@ -26,18 +26,6 @@ changes in 2 rules. No new rule id.
   something else (a parameter, a destructured, `catch`, arrow or loop binding, a nested
   declaration, a `with` block, a template literal); a method call; `new`; and any serializer
   (`qs.stringify`, `URLSearchParams`, `structuredClone`, `Object.fromEntries`).
-- `ST-PY-STAGE-ONCE-DROPPER`: a pytest check that decides nothing that runs is no longer
-  reported when the base64 decode and the process call are not both reachable from it (the
-  function or statement that holds it, what calls it, and what those call). Such a check sits in
-  an `if`/`while` test, and its branches (with the rest of the function after an early `return`)
-  hold only `pass`, `break`, `continue`, a bare `return`, `print` or logger calls with literal
-  or name arguments, and literals or names assigned to locals read nowhere else. Any other call,
-  store, `with` block, import or returned value under the check (a skipped service registration
-  included) keeps the file-wide check, and so do a returned or stored check (a predicate another
-  file calls), a name computed at run time (`globals()`, `vars()`, `eval`, `getattr` with a built
-  name, `import_module`) and a file that does not parse. A function handed out as a value (a
-  decorator other than the standard wrappers, a list of hooks, a callback, a thread target)
-  counts as reached.
 
 ## ruleset 137 (engine 1.40.0)
 

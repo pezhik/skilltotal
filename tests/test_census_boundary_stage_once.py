@@ -1,11 +1,11 @@
-"""ST-PY-STAGE-ONCE-DROPPER: the guard-reach walk fails closed when names do not show the path.
+"""ST-PY-STAGE-ONCE-DROPPER: shapes any narrowing of the rule must keep reporting.
 
-The reach walk (tests/test_census_precision_code4.py) clears a file whose pytest guard cannot
-reach the decode and the process call. These samples skip a decode-and-run step under pytest
-through a path the name-following walk does not see: a decorator registry, a predicate another
-file of the package calls, `globals()` or `getattr` with a built name, a function stored as data,
-a flag in shared state. Each must keep the file-wide check. All samples are synthetic and inert
-(the decoded text is `echo fixture-only`).
+A guard-reach exemption (a pytest check that cannot reach the decode and the process call) was
+tried and withdrawn after a boundary review. These samples skip a decode-and-run step under
+pytest through paths a name-following walk does not see: a decorator registry, a predicate
+another file of the package calls, `globals()` or `getattr` with a built name, a function stored
+as data, a flag in shared state, a marker file. Each must stay reported. All samples are
+synthetic and inert (the decoded text is `echo fixture-only`).
 """
 
 from __future__ import annotations
@@ -136,23 +136,6 @@ def test_marker_file_written_under_the_guard_still_fires(tmp_path):
         "        with open(MARK) as fh:\n            pass\n" + stage,
     }
     assert not _missed(tmp_path, shapes)
-
-
-def test_control_guard_that_only_logs_keeps_the_reach_walk(tmp_path):
-    # A guard that only logs, passes or sets an unread local decides nothing that runs: a decode
-    # in an unrelated handler and an uncalled launcher are not one step.
-    unrelated = (
-        "def launcher():\n    subprocess.Popen(['/bin/true'])\n"
-        "def handler(data):\n    return base64.b64decode(data)\n"
-    )
-    for label, branch in {
-        "log": "        logger.info('tests', port)\n",
-        "print": "        print('tests')\n",
-        "pass": "        pass\n",
-        "unread_local": "        note = 'tests'\n",
-    }.items():
-        body = unrelated + f"def serve(port):\n    if {_GUARD}:\n" + branch + "    return None\n"
-        assert STAGE_ONCE not in _ids(tmp_path / label, {"pkg/boot.py": _IMPORTS + body}), label
 
 
 def test_stage_reached_by_a_computed_name_still_fires(tmp_path):
