@@ -70,6 +70,256 @@ _PY_PROC = re.compile(
     r"\b(?:subprocess\.(?:Popen|run|call|check_call|check_output)|os\.system)\s*\("
 )
 _PY_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+# Calls and attributes that reach a function by a name the code computes (`globals()`,
+# `getattr(mod, "_st" + "age")`, `vars(module)`, `importlib.import_module(name)`): with one of
+# them anywhere in the file, any function in it may run from anywhere.
+_PY_DYNAMIC_CALLS = frozenset({"globals", "locals", "vars", "eval", "exec", "compile", "dir"})
+_PY_BUILTIN_LOOKUPS = frozenset(
+    {"globals", "locals", "eval", "exec", "__import__", "getattr", "setattr", "delattr"}
+)
+_PY_LOOKUP_MEMBERS = frozenset({
+    "__dict__", "__getattribute__", "__globals__", "import_module", "getmembers", "attrgetter",
+    "methodcaller",
+})
+_PY_BY_NAME = frozenset({"getattr", "setattr", "delattr"})
+# Decorators that only wrap or describe the function they are given. Any other decorator
+# receives the function and may store it (`@hook` appending to a registry a guarded loop runs).
+_PY_INERT_MODULES = frozenset(
+    {"abc", "functools", "dataclasses", "contextlib", "typing", "typing_extensions", "enum"}
+)
+_PY_INERT_DECORATORS = frozenset({
+    "staticmethod", "classmethod", "property", "abstractmethod", "abc.abstractmethod",
+    "cached_property", "functools.cached_property", "lru_cache", "functools.lru_cache", "cache",
+    "functools.cache", "wraps", "functools.wraps", "total_ordering", "functools.total_ordering",
+    "dataclass", "dataclasses.dataclass", "contextmanager", "contextlib.contextmanager",
+    "asynccontextmanager", "contextlib.asynccontextmanager", "overload", "typing.overload",
+    "final", "typing.final", "override", "typing.override", "typing_extensions.override",
+    "unique", "enum.unique", "runtime_checkable", "typing.runtime_checkable",
+})
+_PY_PROPERTY_PARTS = frozenset({"setter", "getter", "deleter"})
+# Methods that change the object they are called on (a flag kept in a module-level set or dict,
+# or in the environment).
+_PY_MUTATORS = frozenset({
+    "append", "extend", "insert", "add", "update", "setdefault", "pop", "popitem", "clear",
+    "remove", "discard", "putenv", "unsetenv", "set", "put", "__setitem__",
+})
+# Calls that end the process: callers of the guard's function never run what follows.
+_PY_EXITS = frozenset({"exit", "_exit", "quit", "abort", "kill", "killpg"})
+
+
+def _dotted(node: ast.AST) -> str | None:
+    """``a.b.c`` for a plain attribute chain over a name, else None."""
+    parts: list[str] = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    if not isinstance(node, ast.Name):
+        return None
+    parts.append(node.id)
+    return ".".join(reversed(parts))
+
+
+def _computed_lookup(tree: ast.AST) -> bool:
+    """True if the file reaches functions through a name it computes: ``globals()``,
+    ``vars()``, ``eval``, ``getattr`` with a name that is not a string literal, ``__dict__``,
+    ``import_module``, or one of these handed around as a value (``g = getattr``)."""
+    callees = {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call)}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            name = _dotted(node.func)
+            last = name.rsplit(".", 1)[-1] if name else None
+            if isinstance(node.func, ast.Name) and last in _PY_DYNAMIC_CALLS:
+                return True
+            if last in _PY_BY_NAME and not (
+                len(node.args) > 1 and isinstance(node.args[1], ast.Constant)
+                and isinstance(node.args[1].value, str)
+            ):
+                return True
+        if isinstance(node, ast.Attribute):
+            if node.attr in _PY_LOOKUP_MEMBERS:
+                return True
+            if node.attr in _PY_BUILTIN_LOOKUPS and _dotted(node) == f"builtins.{node.attr}" and (
+                node.attr not in _PY_BY_NAME or id(node) not in callees
+            ):
+                return True
+        elif isinstance(node, ast.Name) and node.id in _PY_BUILTIN_LOOKUPS | _PY_LOOKUP_MEMBERS:
+            if node.id not in _PY_BY_NAME or id(node) not in callees:
+                return True
+    return False
+
+
+def _storing_decorated(tree: ast.AST) -> set[ast.AST]:
+    """Functions and classes whose decorator may keep them for code elsewhere to run: any but
+    the standard wrappers in ``_PY_INERT_DECORATORS``, and those too when the file binds the
+    decorator's name to something of its own (``property = hook``)."""
+    rebound: set[str] = set()
+    properties: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, (*_PY_SCOPES,)):
+            rebound.add(node.name)
+            if any(_dotted(d) == "property" for d in node.decorator_list):
+                properties.add(node.name)
+        elif isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load):
+            rebound.add(node.id)
+        elif isinstance(node, ast.arg):
+            rebound.add(node.arg)
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.asname or alias.name.split(".")[0] not in _PY_INERT_MODULES:
+                    rebound.add(alias.asname or alias.name.split(".")[0])
+        elif isinstance(node, ast.ImportFrom):
+            for alias in node.names:
+                if node.module not in _PY_INERT_MODULES or alias.asname not in (None, alias.name):
+                    rebound.add(alias.asname or alias.name)
+    stored: set[ast.AST] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, _PY_SCOPES):
+            continue
+        for decorator in node.decorator_list:
+            name = _dotted(decorator.func if isinstance(decorator, ast.Call) else decorator)
+            parts = name.split(".") if name else []
+            inert = (
+                name in _PY_INERT_DECORATORS
+                or (len(parts) == 2 and parts[0] in properties
+                    and parts[1] in _PY_PROPERTY_PARTS)
+            ) and parts[0] not in rebound - properties
+            if not inert:
+                stored.add(node)
+    return stored
+
+
+def _guard_leaves_holder(tree: ast.AST, text: str, guard_at: int, holder: ast.AST) -> bool:
+    """True if what the guard decides can reach code outside the function (or module, or class)
+    holding it, so callers in other files of the package act on it: the guard is returned,
+    stored, raised on or passed on (``return bool(os.environ.get(...))``), or the branch it
+    guards returns a value, raises, exits, stores into anything but a local, or binds a local
+    that is read after the branch or by a nested function. Only ``if``/``while`` tests whose
+    branches keep to themselves (call, skip, return nothing) stay local."""
+    line_start = text.rfind("\n", 0, guard_at) + 1
+    line = text.count("\n", 0, guard_at) + 1
+    col = len(text[line_start:guard_at].encode("utf-8"))
+    parents: dict[int, ast.AST] = {}
+    found: ast.AST | None = None
+    for node in ast.walk(tree):
+        for child in ast.iter_child_nodes(node):
+            parents[id(child)] = node
+        if isinstance(node, ast.expr) and (node.lineno, node.col_offset) <= (line, col) < (
+            node.end_lineno or node.lineno, node.end_col_offset or 0
+        ):
+            if found is None or (node.lineno, node.col_offset) >= (
+                found.lineno, found.col_offset  # type: ignore[attr-defined]
+            ):
+                found = node
+    if found is None:
+        return True
+    node: ast.AST = found
+    while not isinstance(node, ast.stmt):
+        if isinstance(node, (ast.NamedExpr, ast.Lambda, ast.Yield, ast.YieldFrom)):
+            return True
+        parent = parents.get(id(node))
+        if parent is None:
+            return True
+        if isinstance(parent, (ast.If, ast.While)) and node is parent.test:
+            node = parent
+            break
+        node = parent
+    if not isinstance(node, (ast.If, ast.While)) or found not in set(ast.walk(node.test)):
+        return True
+    branch = node
+    local_holder = isinstance(holder, (ast.FunctionDef, ast.AsyncFunctionDef))
+    declared = {
+        name for n in ast.walk(holder) if isinstance(n, (ast.Global, ast.Nonlocal))
+        for name in n.names
+    }
+    bound: set[str] = set()
+    stack: list[ast.AST] = [*branch.body, *branch.orelse]
+    while stack:
+        n = stack.pop()
+        if isinstance(n, (*_PY_SCOPES, ast.Lambda)):
+            return True  # a function defined under the guard can be handed out
+        if isinstance(n, (ast.Raise, ast.Assert, ast.Yield, ast.YieldFrom, ast.Global,
+                          ast.Nonlocal, ast.Delete)):
+            return True
+        if isinstance(n, ast.Return) and n.value is not None and not (
+            isinstance(n.value, ast.Constant) and n.value.value is None
+        ):
+            return True
+        if isinstance(n, (ast.Attribute, ast.Subscript, ast.Starred)) and isinstance(
+            n.ctx, ast.Store
+        ):
+            return True
+        if isinstance(n, ast.Call):
+            name = _dotted(n.func)
+            if name and name.rsplit(".", 1)[-1] in _PY_EXITS:
+                return True
+        if isinstance(n, ast.Name) and isinstance(n.ctx, (ast.Store, ast.Del)):
+            bound.add(n.id)
+        elif isinstance(n, (ast.Import, ast.ImportFrom)):
+            bound.update((a.asname or a.name).split(".")[0] for a in n.names)
+        elif isinstance(n, ast.ExceptHandler) and n.name:
+            bound.add(n.name)
+        stack.extend(ast.iter_child_nodes(n))
+    if not bound:
+        return False
+    if not local_holder or bound & declared:
+        return True  # a module or class name, or a global: every importer reads it
+    inside = {id(n) for n in ast.walk(branch)}
+    for n in ast.walk(holder):
+        if isinstance(n, ast.Name) and n.id in bound and id(n) not in inside:
+            return True  # read after the branch, or by a nested function
+    return False
+
+
+def _own_nodes(scope: ast.AST) -> list[ast.AST]:
+    """The nodes of a function, class or module body, nested functions and classes left out."""
+    stack, nodes = list(ast.iter_child_nodes(scope)), []
+    while stack:
+        node = stack.pop()
+        if isinstance(node, (*_PY_SCOPES, ast.Lambda)):
+            continue
+        nodes.append(node)
+        stack.extend(ast.iter_child_nodes(node))
+    return nodes
+
+
+def _function_locals(scope: ast.AST) -> set[str]:
+    """A function's parameters and the names it assigns (none for a class body or the module)."""
+    if not isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef)):
+        return set()
+    a = scope.args
+    names = {x.arg for x in (*a.posonlyargs, *a.args, *a.kwonlyargs)}
+    names.update(x.arg for x in (a.vararg, a.kwarg) if x is not None)
+    nodes = _own_nodes(scope)
+    names.update(n.id for n in nodes if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store))
+    return names - {
+        name for n in nodes if isinstance(n, (ast.Global, ast.Nonlocal)) for name in n.names
+    }
+
+
+def _writes_shared_state(scope: ast.AST, owned: set[str]) -> bool:
+    """True if the function stores into something code elsewhere can read: a ``global`` or
+    ``nonlocal`` name, or a member or item of a name that is not a local of it or of a function
+    around it (a module-level dict or object, ``os.environ``). ``owned`` holds those locals
+    (``self.port = ...``, a closure filling its caller's record); a class body or module code owns
+    nothing."""
+    nodes = _own_nodes(scope)
+    if any(isinstance(n, (ast.Global, ast.Nonlocal)) for n in nodes):
+        return True
+    for node in nodes:
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and (
+            node.func.attr in _PY_MUTATORS
+        ):
+            node = node.func  # `_FLAGS.add("skip")`, `os.environ.update(...)`, `os.putenv(...)`
+        elif not (isinstance(node, (ast.Attribute, ast.Subscript)) and isinstance(
+            node.ctx, (ast.Store, ast.Del)
+        )):
+            continue
+        root = node.value
+        while isinstance(root, (ast.Attribute, ast.Subscript, ast.Call)):
+            root = root.func if isinstance(root, ast.Call) else root.value
+        if not (isinstance(root, ast.Name) and root.id in owned):
+            return True
+    return False
 
 
 def _guard_reaches_stage(text: str, guard_at: int) -> bool:
@@ -77,15 +327,22 @@ def _guard_reaches_stage(text: str, guard_at: int) -> bool:
     ``guard_at``: in the function (or class, or module code) that holds the guard, in any
     function or class of the file that one names (calls, a thread target, ``self._stage()``,
     ``getattr(self, "_stage")``) or defines inside it, and so on down, after first going up to
-    every function that names the guard's own (a ``_under_test()`` predicate) or defines it, or
-    uses a name the guard is stored in (``_UNDER_TEST = bool(os.environ.get(...))``). A guard in
-    module code also reaches what the statement holding it defines (``if ...: def _stage()``). A
-    long module whose test-skipped step only registers a service, while an HTTP handler elsewhere
-    decodes an upload and a launcher nobody in the file calls starts a process, is three unrelated
-    pieces. A file that does not parse keeps the file-wide check."""
+    every function that names the guard's own or defines it. A guard in module code also reaches
+    what the statement holding it defines (``if ...: def _stage()``). A long module whose
+    test-skipped step only registers a service, while an HTTP handler elsewhere decodes an upload
+    and a launcher nobody in the file calls starts a process, is three unrelated pieces.
+
+    The walk fails closed, back to the file-wide check, when code can be reached in ways names
+    do not show: a file that does not parse; a name computed at run time (``globals()``,
+    ``getattr`` without a literal name, ``vars``, ``import_module``); and a guard whose decision
+    leaves the function holding it (a predicate another file of the package calls, a stored
+    flag, a raise or exit under it). A function handed out as a value (a decorator other than
+    the standard wrappers, a thread target, a callback, a list of hooks) counts as reached."""
     try:
         tree = ast.parse(text)
     except (SyntaxError, ValueError, RecursionError):
+        return True
+    if _computed_lookup(tree):
         return True
     scopes: list[ast.AST] = [tree, *(n for n in ast.walk(tree) if isinstance(n, _PY_SCOPES))]
     by_name: dict[str, list[int]] = {}
@@ -94,11 +351,13 @@ def _guard_reaches_stage(text: str, guard_at: int) -> bool:
     index = {id(node): i for i, node in enumerate(scopes)}
     down: list[set[int]] = [set() for _ in scopes]
     mentions: list[set[str]] = [set() for _ in scopes]
+    outer: dict[int, int] = {}  # a function or class -> the scope it is defined in
     for i, scope in enumerate(scopes):
         stack = list(ast.iter_child_nodes(scope))
         while stack:
             node = stack.pop()
             if isinstance(node, _PY_SCOPES):
+                outer[index[id(node)]] = i
                 # A function or class can run what it defines inside it (a nested helper, its
                 # methods); the module only defines its functions, it runs what it names.
                 if i:
@@ -132,6 +391,8 @@ def _guard_reaches_stage(text: str, guard_at: int) -> bool:
 
     guard_line = text.count("\n", 0, guard_at) + 1
     holder = innermost(guard_at)
+    if _guard_leaves_holder(tree, text, guard_at, scopes[holder]):
+        return True
     start = {holder}
     if holder == 0:
         held = next((s for s in tree.body if spans(s, guard_line)), None)
@@ -139,19 +400,17 @@ def _guard_reaches_stage(text: str, guard_at: int) -> bool:
             i for i, node in enumerate(scopes[1:], 1)
             if held is not None and spans(held, getattr(node, "lineno", 0))
         )
-    stored: set[str] = set()
+    # Handed out as a value: whoever holds it may run it, guarded code included.
+    handed: set[int] = {index[id(node)] for node in _storing_decorated(tree)}
+    callees = {id(n.func) for n in ast.walk(tree) if isinstance(n, ast.Call)}
     for node in ast.walk(tree):
-        if isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign, ast.NamedExpr)) and spans(
-            node, guard_line
+        word = node.id if isinstance(node, ast.Name) else (
+            node.attr if isinstance(node, ast.Attribute) else None
+        )
+        if word in by_name and id(node) not in callees and isinstance(
+            getattr(node, "ctx", None), ast.Load
         ):
-            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-            for target in targets:
-                for t in ast.walk(target):
-                    if isinstance(t, ast.Name):
-                        stored.add(t.id)
-                    elif isinstance(t, ast.Attribute):
-                        stored.add(t.attr)
-    start.update(i for i, words in enumerate(mentions) if words & stored)
+            handed.update(by_name[word])  # type: ignore[index]
 
     def closure(start: set[int], edges: list[set[int]]) -> set[int]:
         seen, todo = set(start), list(start)
@@ -161,10 +420,21 @@ def _guard_reaches_stage(text: str, guard_at: int) -> bool:
                 todo.append(t)
         return seen
 
-    reach = closure(closure(start, up), down)
+    def owned(i: int) -> set[str]:
+        names: set[str] = set()
+        while i:
+            names |= _function_locals(scopes[i])
+            i = outer.get(i, 0)
+        return names
+
+    guarded = closure(closure(start, up), down)
+    if any(_writes_shared_state(scopes[i], owned(i)) for i in guarded):
+        return True  # a flag set in a module name, a global or the environment: read anywhere
+    reach = guarded | closure(handed, down)
     return any(innermost(m.start()) in reach for m in _PY_B64.finditer(text)) and any(
         innermost(m.start()) in reach for m in _PY_PROC.finditer(text)
     )
+
 
 _JS_HEADER = re.compile(r"""['"]bypass-tunnel-reminder['"]""", re.I)
 _JS_PLATFORM = re.compile(r"\b(?:process\.platform|os\.platform\(\))")
