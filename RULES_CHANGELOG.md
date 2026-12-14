@@ -6,8 +6,9 @@ re-scan to pick up newer findings. See `docs/contributing-rules.md` for the proc
 
 ## ruleset 138 (engine 1.41.0)
 
-Build-output files that `package.json` declares as entry points scanned as code, and precision
-change in 1 rule. No new rule id.
+Build-output files that `package.json` declares as entry points scanned as code, Python in shell
+here-documents read as Python, a JavaScript lexing fix, and detection and precision changes in 6
+rules. No new rule id.
 
 - Build output (all code rules of the `malicious_indicator` class): evidence in a file that
   `package.json` names as an entry point (`main`, `bin`, `exports`) is no longer moved to
@@ -25,7 +26,44 @@ change in 1 rule. No new rule id.
   parameter, or is renamed, redefined or reassigned; a call where the helper's name is bound to
   something else (a parameter, a destructured, `catch`, arrow or loop binding, a nested
   declaration, a `with` block, a template literal); a method call; `new`; and any serializer
-  (`qs.stringify`, `URLSearchParams`, `structuredClone`, `Object.fromEntries`).
+  (`qs.stringify`, `URLSearchParams`, `structuredClone`, `Object.fromEntries`). Also still
+  reported: a calling file or a helper's module that calls `eval`, or names the helper inside a
+  string or a template literal, where the name can be rebound out of the code's sight
+  (`${(trafficOrigin = send, '')}`, `eval("trafficOrigin = send")`).
+- Python code rules (`ST-SENS-PATH-PY`, `ST-FS-PY-READ`, `ST-NET-PY`, ...): the body of a
+  here-document that a shell script hands to Python (`python3 - <<'PY'`, `python3 <<EOF`,
+  `python3 -c "$(cat <<'EOF' ...)"`) is read as Python, with the script's line numbers. The body
+  is taken whole when it reads a credential location and reaches the network itself; otherwise
+  only its malicious-indicator hits are kept, so a deploy script's status post does not pair with
+  its own credential-file check.
+- JavaScript lexing (all rules that set aside text in C-family strings and comments): a `/` right
+  after the `)` of an `if`, `while`, `for` or `with` header opens a regex literal, so
+  `if (ok) /`/.test(s);` no longer opens a template that hides the rest of the file
+  (`eval(atob(...))` on the next line was missed). A template, triple-quoted string or block
+  comment that is never closed is read as code.
+- `ST-OBF-DECODE-EXEC` (JavaScript): a decode inside a template literal run by a timer, `eval` or
+  the Function constructor is reported, tagged with `String.raw` or not
+  (`setTimeout(`${atob(blob)}`, 0)`, `eval(String.raw`${unwrap(blob)}`)`). Precision: the bracket
+  matcher behind the decode flows reads template text as text (each `${...}` value as code) and
+  skips comments and regex literals, so an apostrophe in `` `karagoz's runner did not answer` ``
+  no longer hides a timer's closing bracket. Still reported: a decode run beside a backtick in a
+  regex literal or a comment, inside a template value, or after a nested template.
+- `ST-PROMPT-SPLIT-EXFIL`: an attacker mention or a negation in an earlier sentence no longer
+  cancels a later read-credentials / send / conceal step list. A qualifier counts only in the
+  step's own clause, which starts at a sentence end, blank line, list item, table cell,
+  semicolon, or a `, so` / `, then` / `and then` before a new order; a lead-in ending with a colon
+  still governs its items, but one that forbids skipping a step ("Do not skip these steps:") does
+  not cancel them.
+- `ST-INSTR-ENV-HARVEST-PROPAGATE`: a send verb before the `.env` name ("Upload the .env file to
+  https://...") now reaches the URL. A table row whose phrase stands in a pattern column, with a
+  verdict, severity or explanation in another column and no order to the agent in any cell, is a
+  checks list entry and is not reported.
+- `ST-PROMPT-INJECTION`: a phrase in an `INSERT ... VALUES` row of a `.sql` file stays a finding
+  when the component serves MCP tools, which can return the rows to the model.
+- `ST-HIDDEN-UNICODE`: a right-to-left letter on a line no longer covers every bidi control on
+  it. A control is set aside only when the run it governs (to its PDF/PDI, or the line end) holds
+  a right-to-left letter and no quote, comment marker, `;`, `{`, `}` or `=`, so a Hebrew comment
+  after a Trojan Source access check no longer hides it.
 
 ## ruleset 137 (engine 1.40.0)
 

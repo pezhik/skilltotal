@@ -6,14 +6,37 @@ All notable changes to the SkillTotal engine. Format loosely follows
 
 ## [1.41.0]
 
+### Added
+- Python that a shell script runs from a here-document (`python3 - <<'PY'`,
+  `python3 -c "$(cat <<'EOF' ...)"`) is now read as Python, with the script's line numbers.
+- `ST-OBF-DECODE-EXEC` now reports a decode inside a template literal that a timer, `eval` or the
+  Function constructor runs, with a `String.raw` tag or without one
+  (`setTimeout(String.raw`${unwrap(blob)}`, 0)`).
+
 ### Changed
-- Precision change in `ST-SECRET-EXFIL` (ruleset 137, see `RULES_CHANGELOG.md`). No longer
-  reported: a request that carries a setting a component helper reads from the environment by
-  name.
+- Detection and precision changes in 6 rules and in the Python code rules (ruleset 137, see
+  `RULES_CHANGELOG.md`): `ST-SECRET-EXFIL`, `ST-OBF-DECODE-EXEC`, `ST-PROMPT-SPLIT-EXFIL`,
+  `ST-INSTR-ENV-HARVEST-PROPAGATE`, `ST-PROMPT-INJECTION` and `ST-HIDDEN-UNICODE`. No longer
+  reported: a request that carries a setting a component helper reads from
+  the environment by name, and an apostrophe in a template literal's text that hid a timer's
+  closing bracket.
 - A malicious indicator in a file that `package.json` names as the package's entry point
   (`main`, `bin`, `exports`) stays a finding when that file is in a build-output folder
   (`dist/`, `build/`), because that file runs when the package is used. Phrases and hidden
   characters in such a bundle still go to `needs_review`.
+
+### Fixed
+- JavaScript lexing: a regex literal right after the `)` of an `if`, `while`, `for` or `with`
+  header (`if (ok) /`/.test(s);`) was read as a division, so its backtick opened a template that
+  hid the rest of the file from every rule. A template, triple-quoted string or block comment
+  that is never closed is now read as code.
+- `ST-HIDDEN-UNICODE`: a Hebrew or Arabic word on the same line no longer hides a Trojan Source
+  override or isolate that reorders code.
+- `ST-PROMPT-INJECTION`: a phrase in a row of a `.sql` file stays a finding when the component
+  serves MCP tools, which can return the rows to the model.
+- `ST-SECRET-EXFIL` (JavaScript): the helper exemption no longer holds when the helper's name
+  can be rebound where the code view cannot show it (by `eval`, or inside a string or a template
+  value).
 
 ## [1.40.0]
 
