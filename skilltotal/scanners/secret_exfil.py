@@ -52,7 +52,6 @@ Detection patterns below are string literals and parsing; nothing here runs or s
 from __future__ import annotations
 
 import ast
-import posixpath
 import re
 import sys
 from bisect import bisect_right
@@ -700,188 +699,6 @@ def _js_own_functions(text: str) -> frozenset[str]:
     )
 
 
-# A helper the component defines that reads only named variables from the environment it is
-# given: `function trafficOrigin(env = process.env) { const o = env.EDGE_ORIGIN?.trim(); ... }`.
-_JS_IMPORT_LIST = re.compile(
-    r"""\bimport\s*\{([^{}]{0,4000})\}\s*from\s*["'](\.{1,2}/[^"'\n]{1,300})["']"""
-)
-_JS_EXPORT_LIST = re.compile(r"\bexport\s*\{([^{}]{0,4000})\}(?!\s*from\b)")
-_JS_ARG_FIRST = re.compile(r"\(\s{0,200}$")
-_MAX_READERS = 20  # helpers read per file (a real file hands the environment to one or two)
-_JS_NEW_BEFORE = re.compile(r"(?<![\w$])new$")
-_JS_PLAIN_PARAM = re.compile(r"\s*([A-Za-z_$][\w$]{0,200})\s*(?:=\s*process\.env\s*)?")
-_JS_IDENT = re.compile(r"(?<![\w$])[A-Za-z_$][\w$]{0,200}")
-# `env.NAME` read as a value: a variable's name in capitals, not called (`env.valueOf()` is the
-# environment itself).
-_JS_NAMED_VARIABLE = re.compile(
-    r"\s{0,200}\??\.\s{0,200}([A-Z][A-Z0-9_]{0,200})(?![\w$])(?!\s{0,200}(?:\?\.\s{0,200})?\()"
-)
-# A variable whose name says it holds a credential (or a URL or DSN that can carry one): a helper
-# that hands these on is harvesting secrets, not reading its settings.
-_JS_CREDENTIAL_NAME = re.compile(
-    r"KEY|SECRET|TOKEN|PASS|PWD|CRED|AUTH|PRIVATE|SESSION|COOKIE|CERT|SIGN|BEARER|DSN|URL|URI"
-    r"|CONN"
-)
-# What the helper may read off its own string values: `origin?.trim().toLowerCase()`. Any other
-# member (`[].constructor.constructor`) can reach a function that returns the environment.
-_JS_STRING_MEMBERS = frozenset({
-    "trim", "trimStart", "trimEnd", "toLowerCase", "toUpperCase", "length", "test",
-    "startsWith", "endsWith", "includes", "slice", "split", "replace",
-})
-# What may stand before `[` when it opens an array literal, not a computed member read
-# (`x[k]`, `''[k]`, `f()[k]`, `a?.[k]` reach any member by a name the code builds).
-_JS_ARRAY_AFTER = frozenset("(,=:[{?!&|;+-*<>%")
-_JS_KEY_COLON = re.compile(r"\s{0,200}:")
-_JS_CALL_AFTER = re.compile(r"\s{0,200}\(")
-# A binding or scope that can give a name another meaning at a call: `with (obj) { name(env) }`.
-_JS_WITH = re.compile(r"(?<![\w$.])with\s*\(")
-# The value of an assignment that is the environment object itself, or a fallback to it:
-# `process.env`, `options.env ?? process.env`, `env || process.env`.
-_JS_CHAIN = r"[A-Za-z_$][\w$]{0,60}(?:[ \t]{0,3}\??\.[ \t]{0,3}[A-Za-z_$][\w$]{0,60}){0,10}"
-_JS_ENV_ALIAS = re.compile(
-    rf"[ \t]{{0,20}}(?:{_JS_CHAIN}[ \t]{{0,3}}(?:\?\?|\|\|)[ \t]{{0,3}}){{0,4}}process\.env"
-    rf"(?:[ \t]{{0,3}}(?:\?\?|\|\|)[ \t]{{0,3}}{_JS_CHAIN}){{0,4}}[ \t]{{0,20}}(?:;|\n|$)"
-)
-_JS_BODY_WORDS = frozenset({
-    "const", "let", "var", "return", "if", "else", "typeof", "void", "null", "undefined", "true",
-    "false",
-})
-
-
-def _js_import_source(
-    f: IndexedFile, name: str, by_path: dict[str, IndexedFile],
-) -> IndexedFile | None:
-    """The component file a relative ``import { name } from "./x.js"`` in ``f`` names, if any.
-    Only the plain form counts: an import renamed on either side (``a as name``) is not followed."""
-    for m in _JS_IMPORT_LIST.finditer(f.text):
-        if not _code_offset(f, m.start()):
-            continue
-        if name not in [part.strip() for part in m.group(1).split(",")]:
-            continue
-        folder = f.relpath.rsplit("/", 1)[0] if "/" in f.relpath else ""
-        target = posixpath.normpath(posixpath.join(folder, m.group(2)))
-        return by_path.get(target)
-    return None
-
-
-def _js_exports_own(code: str, name: str) -> bool:
-    """True if the file's code exports its own function ``name`` under that name."""
-    if re.search(rf"\bexport\s+function\s+{re.escape(name)}\s*\(", code):
-        return True
-    return any(
-        name in [part.strip() for part in m.group(1).split(",")]
-        for m in _JS_EXPORT_LIST.finditer(code)
-    )
-
-
-def _js_reads_named_variables(code: str, name: str) -> bool:
-    """True if the code (comments, strings and regex literals blanked) defines ``name`` once, as
-    ``function name(param) { ... }`` (or with the default ``param = process.env``), never assigns
-    the name anything else, and the body uses nothing but its own locals and ``param.NAME`` reads
-    of variables named in capitals: what it returns is built from those variables, never the
-    object it was given. Any other name in the body (a function, a module, ``process``,
-    ``arguments``, a template literal) could reach the whole environment, and then it is not one."""
-    n = re.escape(name)
-    defs = list(re.finditer(rf"(?<![\w$.])function\s+{n}\s*\(", code))
-    if len(defs) != 1 or re.search(
-        rf"(?<![\w$.]){n}\s*=(?![=>])|\b(?:const|let|var|class)\s+{n}(?![\w$])", code
-    ):
-        return False
-    open_at = defs[0].end() - 1
-    close = _call_args(code, open_at)
-    param = _JS_PLAIN_PARAM.fullmatch(code[open_at + 1 : close]) if close else None
-    if param is None or close is None:
-        return False
-    brace = re.compile(r"\s*\{").match(code, close + 1)
-    end = _call_args(code, brace.end() - 1) if brace else None
-    if brace is None or end is None:
-        return False
-    body = code[brace.end() : end]
-    if "`" in body:
-        return False
-    for bracket in re.finditer(r"\[", body):
-        before = body[max(0, bracket.start() - 400) : bracket.start()].rstrip()
-        word = re.search(r"[\w$]+$", before)
-        if before and before[-1] not in _JS_ARRAY_AFTER and not (
-            word and word.group(0) in _JS_BODY_WORDS
-        ):
-            return False
-    own = set(re.findall(r"\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)", body))
-    arg = param.group(1)
-    read_to = 0
-    for m in _JS_IDENT.finditer(body):
-        if m.start() < read_to:
-            continue  # the NAME of a `param.NAME` read
-        # What stands before the word (a longer run of spaces leaves it empty: not a property).
-        word, before = m.group(0), body[max(0, m.start() - 400) : m.start()].rstrip()
-        if before.endswith(".") and not before.endswith("..."):
-            if word in _JS_STRING_MEMBERS:
-                continue  # a string method; `...env` is a spread of the object
-            return False
-        if word in _JS_BODY_WORDS:
-            continue
-        if word in own and word != arg:
-            if _JS_CALL_AFTER.match(body, m.end()):
-                return False  # a local called: it holds a function
-            continue  # one of its own locals
-        variable = _JS_NAMED_VARIABLE.match(body, m.end()) if word == arg else None
-        if variable:
-            if _JS_CREDENTIAL_NAME.search(variable.group(1)):
-                return False
-            read_to = variable.end()
-            continue
-        if before.endswith(("{", ",")) and _JS_KEY_COLON.match(body, m.end()):
-            continue  # the key of an object literal
-        return False
-    return True
-
-
-# A direct eval runs a string, built however the code likes, in the scope that calls it: it can
-# give any name there another value (`eval("trafficOrigin = send")`).
-_JS_EVAL = re.compile(r"(?<![\w$.])eval(?![\w$])")
-
-
-def _js_name_rebound_unseen(f: IndexedFile, code: str, name: str) -> bool:
-    """True if ``name`` may be bound anew where the code view (strings, template literals and
-    their ``${...}`` values blanked) cannot show it: the file calls ``eval``, or the name stands
-    inside a string or a template literal (``${(name = send, '')}``, ``eval("name = ...")``)."""
-    if _JS_EVAL.search(code):
-        return True
-    return any(
-        f.in_c_string(m.start())
-        for m in re.finditer(rf"(?<![\w$]){re.escape(name)}(?![\w$])", f.text)
-    )
-
-
-def _js_name_is_the_function(f: IndexedFile, code: str, name: str, defined_here: bool) -> bool:
-    """True if every use of ``name`` in the code of the calling file ``f`` is a call, its one
-    ``function name(`` (when the helper is defined in this file), or an entry of a plain import or
-    export list. A parameter, a destructured or ``catch`` binding, an arrow parameter, a loop
-    variable or an assignment of that name gives it another meaning where it is called, and a
-    ``with`` block can do so for any name."""
-    n = re.escape(name)
-    if _JS_WITH.search(code) or _js_name_rebound_unseen(f, code, name):
-        return False
-    if len(re.findall(rf"(?<![\w$.])function\s+{n}\s*\(", code)) != (1 if defined_here else 0):
-        return False
-    lists = [
-        (m.start(1), m.end(1))
-        for pattern in (_JS_IMPORT_LIST, _JS_EXPORT_LIST)
-        for m in pattern.finditer(f.text)
-        if _code_offset(f, m.start())
-    ]
-    for m in re.finditer(rf"(?<![\w$]){n}(?![\w$])", code):
-        before = code[max(0, m.start() - 200) : m.start()].rstrip()
-        if before.endswith(".") and not before.endswith("..."):
-            continue  # a member of another object (`h.trafficOrigin`)
-        if _JS_CALL_AFTER.match(code, m.end()):
-            continue
-        if any(a <= m.start() < b for a, b in lists):
-            continue
-        return False
-    return True
-
-
 def _js_env_dumps(f: IndexedFile) -> list[Evidence]:
     return _js_env_sends(f)[0]
 
@@ -940,12 +757,9 @@ def _sends_to_forked_child(text: str, send: re.Match[str], children: frozenset[s
     return receiver is not None and receiver.group(1) in children
 
 
-def _js_env_sends(
-    f: IndexedFile, by_path: dict[str, IndexedFile] | None = None,
-) -> tuple[list[Evidence], bool]:
+def _js_env_sends(f: IndexedFile) -> tuple[list[Evidence], bool]:
     """Calls in a JavaScript file that send the whole environment, and whether a bound for a
     crafted file stopped the search short (a file padded with uses or calls before the real one).
-    ``by_path`` (the component's files) lets a helper imported from another file be read.
     """
     text = f.text
     if "process.env" not in text:
@@ -1017,74 +831,11 @@ def _js_env_sends(
         k = bisect_right(marks, open_at)
         return k < len(marks) and marks[k] < open_at + _ARGS_LIMIT
 
-    readers: dict[str, bool] = {}
-    views: dict[str, str] = {}
-
-    def named_reader_arg(pos: int) -> bool:
-        """True if the environment at ``pos`` is the first argument of a plain call
-        (``...trafficOrigin(env)``, not ``obj.f(env)`` or ``new F(env)``) to a function the
-        component defines that reads only named variables from its one parameter."""
-        opened = _JS_ARG_FIRST.search(text, max(0, pos - 201), pos)
-        if not opened:
-            return False
-        callee = _JS_CALLEE.search(text, max(0, opened.start() - 401), opened.start())
-        if not callee:
-            return False
-        before = text[max(0, callee.start() - 200) : callee.start()].rstrip()
-        if (before.endswith(".") and not before.endswith("...")) or _JS_NEW_BEFORE.search(before):
-            return False
-        name = callee.group(1)
-        if not _code_offset(f, callee.start()) or f.in_c_string(callee.start()):
-            return False  # inside a template's `${...}`, where the name may be bound anew
-        if name not in readers:
-            if len(readers) >= _MAX_READERS:
-                return False  # each name read costs a pass over a file: a crafted file pays none
-            source = f if name in own else (
-                _js_import_source(f, name, by_path) if by_path else None
-            )
-            ok = False
-            if source is not None and source.suffix in _JS_SUFFIXES:
-                if source.relpath not in views:
-                    views[source.relpath] = source.c_code_view()
-                code = views[source.relpath]
-                if f.relpath not in views:
-                    views[f.relpath] = f.c_code_view()
-                ok = (
-                    (source is f or _js_exports_own(code, name))
-                    and _js_reads_named_variables(code, name)
-                    and _js_name_is_the_function(f, views[f.relpath], name, source is f)
-                    # The defining module can rebind its live export the same way.
-                    and not _js_name_rebound_unseen(source, code, name)
-                )
-            readers[name] = ok
-        return readers[name]
-
-    def env_alias(name: str, pos: int) -> bool:
-        """True if every assignment of ``name`` in the blocks where it holds the environment at
-        ``pos`` gives it the environment object itself (``options.env ?? process.env``), not
-        something built around it (``{ENV: process.env}``), whose named members would hold it."""
-        assigned = re.compile(
-            rf"(?<![\w$.])(?:(?:const|let|var)\s+)?{re.escape(name)}\s*=(?![=>])"
-        )
-        seen = False
-        for a, b in scopes[name]:
-            if not a <= pos < b:
-                continue
-            for m in assigned.finditer(text, a, b):
-                if not _code_offset(f, m.start()):
-                    continue
-                if not _JS_ENV_ALIAS.match(text, m.end()):
-                    return False
-                seen = True
-        return seen
-
     def carries_env(start: int, end: int, url_end: int | None = None) -> bool:
-        def sent(pos: int, name: str | None = None) -> bool:
+        def sent(pos: int) -> bool:
             # In the address argument, the environment handed to the code's own URL builder
             # configures the request; it is not what the request carries.
-            if url_end is not None and pos < url_end and _config_lookup(text, start, pos):
-                return False
-            return not (named_reader_arg(pos) and (name is None or env_alias(name, pos)))
+            return url_end is None or pos >= url_end or not _config_lookup(text, start, pos)
 
         k = bisect_right(whole, start - 1)
         while k < len(whole) and whole[k] < end:
@@ -1096,7 +847,7 @@ def _js_env_sends(
         return any(
             _code_offset(f, m.start()) and not _JS_MEMBER_READ.match(text, m.end())
             and any(a <= m.start() < b for a, b in scopes[m.group(0)])
-            and sent(m.start(), m.group(0))
+            and sent(m.start())
             for m in names.finditer(text, start, end)
         )
 
@@ -1760,7 +1511,7 @@ class SecretExfilScanner(Scanner):
         evidence.extend(_code_command_evidence(index))
         partly: list[tuple[str, int | None]] = []
         for f in index.select(suffixes=_JS_SUFFIXES):
-            sends, truncated = _js_env_sends(f, by_path)
+            sends, truncated = _js_env_sends(f)
             evidence.extend(sends)
             evidence.extend(dns_secret_lookups(f))
             if truncated and not sends:

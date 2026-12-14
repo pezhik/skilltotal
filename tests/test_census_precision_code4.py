@@ -68,11 +68,15 @@ def _edge(origin: str, client: str = _CLIENT) -> dict[str, str]:
     return {"package.json": _PKG, "src/client.js": client, "src/origin.js": origin}
 
 
-def test_secret_exfil_imported_helper_reading_named_variables_is_not_the_environment(tmp_path):
-    assert SECRET_EXFIL not in _ids(tmp_path, _edge(_origin()))
+# The census sample (@getedge): the environment handed to a helper that reads one named setting.
+# A precision exemption for it was tried and dropped after three boundary rounds (a credential
+# named outside any list, the environment written into the named variable first, the helper
+# rebound in its module): the request is reported, as in 1.39.0.
+def test_secret_exfil_imported_helper_reading_named_variables_is_reported(tmp_path):
+    _fires(tmp_path, _edge(_origin()), SECRET_EXFIL)
 
 
-def test_secret_exfil_own_helper_reading_named_variables_is_not_the_environment(tmp_path):
+def test_secret_exfil_own_helper_reading_named_variables_is_reported(tmp_path):
     client = (
         _ORIGIN_READER
         + "export async function ping(id) {\n"
@@ -81,7 +85,7 @@ def test_secret_exfil_own_helper_reading_named_variables_is_not_the_environment(
         "  });\n"
         "}\n"
     )
-    assert SECRET_EXFIL not in _ids(tmp_path, {"package.json": _PKG, "src/client.js": client})
+    _fires(tmp_path, {"package.json": _PKG, "src/client.js": client}, SECRET_EXFIL)
 
 
 def _reader(body: str, params: str = "env = process.env") -> str:

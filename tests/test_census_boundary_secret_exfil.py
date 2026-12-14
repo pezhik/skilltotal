@@ -1,7 +1,8 @@
-"""ST-SECRET-EXFIL (JavaScript): the named-variable helper exemption holds only for the helper.
+"""ST-SECRET-EXFIL (JavaScript): bypasses of a dropped named-variable helper exemption.
 
-The exemption (tests/test_census_precision_code4.py) lets a request carry what a component helper
-reads from the environment by name. These samples meet its first reading while the request still
+A proposed exemption let a request carry what a component helper reads from the environment by
+name; it was dropped, and these samples stay as regression tests. They meet its reading while the
+request still
 carries the whole environment or named credentials: the helper's name rebound where it is
 called, a member chain or computed member that reaches the Function constructor, a local called,
 credentials read by name. All samples are synthetic; hosts are .invalid.
@@ -55,8 +56,8 @@ def _client(root: Path, client: str) -> set[str]:
     return _ids(root, {"package.json": _PKG, "src/client.js": client})
 
 
-def test_control_benign_reader_stays_quiet(tmp_path):
-    assert SECRET_EXFIL not in _client(tmp_path, _READER + _post("...trafficOrigin(env)"))
+def test_benign_looking_reader_is_reported_since_the_exemption_was_dropped(tmp_path):
+    assert SECRET_EXFIL in _client(tmp_path, _READER + _post("...trafficOrigin(env)"))
 
 
 def test_reader_name_rebound_at_the_call_still_fires(tmp_path):
