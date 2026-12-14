@@ -98,6 +98,7 @@ from skilltotal.scanners.disguised_script import (
     SOURCE_INSTALL,
     disguised_runs,
 )
+from skilltotal.scanners.invisible_unicode import _hidden_runs
 from skilltotal.scanners.mcp import is_mcp_listing
 from skilltotal.scanners.postex import regex_literal_is_pattern
 from skilltotal.scanners.skill_fetch_exec import _INSTRUCTION_FILE
@@ -2163,18 +2164,24 @@ _THIRD_PARTY_DIRS: frozenset[str] = frozenset(
 )
 
 
-# Variation selectors and tag characters: invisible code points that carry one byte or one ASCII
-# character each.
-_BYTE_CHANNEL = re.compile("[\ufe00-\ufe0f\U000e0000-\U000e007f\U000e0100-\U000e01ef]")
+# Tag characters carry one ASCII character each. Variation selectors carry one byte each, but a
+# single one after a symbol is a standardized variation sequence (HTML entity tables hold
+# `U+2293 U+FE00`), so they count only as a run the hidden-Unicode scanner reads as a payload.
+_TAG_CHARACTER = re.compile("[\U000e0000-\U000e007f]")
+_INVISIBLE_OPERATOR = re.compile("[\u2061-\u2064]")
 
 
 def _carries_byte_channel(f: IndexedFile | None, e: Evidence) -> bool:
-    """True if the lines of evidence ``e`` in file ``f`` hold a variation selector or a tag
-    character."""
+    """True if the lines of evidence ``e`` in file ``f`` hold a tag character or a
+    variation-selector payload run."""
     if f is None:
         return False
     last = min(e.line_end, e.line_start + 50, len(f._line_starts))
-    return any(_BYTE_CHANNEL.search(f._line_text(n)) for n in range(e.line_start, last + 1))
+    return any(
+        _TAG_CHARACTER.search(line)
+        or _hidden_runs(_INVISIBLE_OPERATOR.sub("", line)) is not None
+        for line in (f._line_text(n) for n in range(e.line_start, last + 1))
+    )
 
 
 def _split_build_output_evidence(

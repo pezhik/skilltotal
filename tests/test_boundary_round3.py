@@ -117,3 +117,49 @@ def test_byte_channel_in_an_undeclared_dist_file_is_still_demoted(tmp_path):
     files = {"package.json": _PKG_DIST, "dist/index.js": "module.exports = 1;\n",
              "dist/vendor.js": _decoder(_vs_run('console.log("fixture")'))}
     assert HIDDEN_UNICODE not in _ids(tmp_path, files, ctype="npm_package")
+
+
+# An HTML entity decode table as bundlers inline it: entity values written as code units in one
+# string, so it holds standardized variation sequences (`&sqcaps;` is U+2293 U+FE00) and, as data,
+# bidi controls with no right-to-left text beside them (the table shape from a benign sweep hit,
+# 2026-12-14, here as a declared dist/ entry point).
+_ENTITY_TABLE = (
+    "const decodeTree = '" + "".join(chr(c) for c in (
+        0x3B, 0xC000, 0x2293, 0xFE00, 0x70, 0x3B, 0xC000, 0x2294, 0xFE00, 0x75,
+        0x202A, 0x202C, 0x61, 0x202E, 0x6C, 0x69, 0x67,
+    )) + "'.split('').map(c => c.charCodeAt(0));\nmodule.exports = decodeTree;\n"
+)
+
+
+def _review_reasons(root: Path) -> str:
+    report = analyze_directory(root, Component(name="x", type="npm_package", source="x"))
+    return "\n".join(n.reason for n in report.needs_review)
+
+
+def test_entity_table_in_a_declared_entry_point_is_demoted(tmp_path):
+    # Single variation selectors after a symbol are no byte channel: the bidi reading of the
+    # table keeps the build-output demotion like any other bidi control there.
+    files = {"package.json": _PKG_DIST, "dist/index.js": _ENTITY_TABLE}
+    assert HIDDEN_UNICODE not in _ids(tmp_path, files, ctype="npm_package")
+    assert f"{HIDDEN_UNICODE} matched only in inside a published package's build output" in (
+        _review_reasons(tmp_path)
+    )
+
+
+def test_entity_table_outside_build_output_is_still_reported(tmp_path):
+    # The same text in a source file is reported: the scanner reads it, only the demotion moved.
+    files = {"package.json": '{"name": "fx", "version": "1.0.0", "main": "lib/index.js"}',
+             "lib/index.js": _ENTITY_TABLE}
+    assert HIDDEN_UNICODE in _ids(tmp_path, files, ctype="npm_package")
+
+
+@pytest.mark.parametrize("carrier", [
+    _vs_run('console.log("fixture")'),
+    _tag_run('console.log("fixture")'),
+    "x" + chr(0xE0100 + 0x41 - 16),  # one supplementary selector after a Latin letter: one byte
+], ids=["variation-selectors", "tag-characters", "short-supplementary-run"])
+def test_byte_channel_beside_an_entity_table_in_an_entry_point_stays_a_finding(tmp_path, carrier):
+    # The standardized sequences do not hide a payload run on the same line.
+    table = _ENTITY_TABLE.replace("'.split", carrier + "'.split", 1)
+    files = {"package.json": _PKG_DIST, "dist/index.js": table + _decoder(carrier)}
+    assert HIDDEN_UNICODE in _ids(tmp_path, files, ctype="npm_package")

@@ -14,9 +14,11 @@ JavaScript lexing fix, and detection and precision changes in 5 rules. No new ru
   `needs_review` for being under `dist/` or `build/`. Text rules (prompt phrases, hidden
   characters, agent instructions) keep the build-output demotion, so an MCP tool's description
   bundled into `dist/server.js` is still not read as an injection. One exception: an
-  `ST-HIDDEN-UNICODE` line of a declared entry point that holds a variation selector or a tag
-  character (a byte channel the code beside it can decode and run) stays a finding; the same in
-  an undeclared bundled file is still demoted.
+  `ST-HIDDEN-UNICODE` line of a declared entry point that holds a tag character or a run of
+  variation selectors the rule reads as a payload (a byte channel the code beside it can decode
+  and run) stays a finding; the same in an undeclared bundled file is still demoted. A single
+  variation selector after a symbol is a standardized variation sequence (an HTML entity decode
+  table holds `U+2293 U+FE00`), so a bidi control on such a line keeps the demotion.
 - Python code rules (`ST-SENS-PATH-PY`, `ST-FS-PY-READ`, `ST-NET-PY`, ...): the body of a
   here-document that a shell script hands to Python (`python3 - <<'PY'`, `python3 <<EOF`,
   `cat <<'PY' | python3 -`, `cat <<'PY' | sudo python3`, `python3 /dev/stdin <<'PY'`,

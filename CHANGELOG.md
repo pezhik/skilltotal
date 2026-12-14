@@ -23,7 +23,9 @@ All notable changes to the SkillTotal engine. Format loosely follows
   (`main`, `bin`, `exports`) stays a finding when that file is in a build-output folder
   (`dist/`, `build/`), because that file runs when the package is used, and so does hidden text
   carried one byte per invisible character (variation selectors, tag characters). Phrases and
-  other hidden characters in such a bundle still go to `needs_review`.
+  other hidden characters in such a bundle still go to `needs_review`, including a bidi control
+  in an HTML entity decode table, whose single variation selectors after a symbol carry no
+  hidden text.
 
 ### Fixed
 - JavaScript lexing: a regex literal right after the `)` of an `if`, `while`, `for` or `with`
