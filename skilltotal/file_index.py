@@ -18,7 +18,7 @@ import os
 import re
 import stat
 import tokenize
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Container, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -964,47 +964,32 @@ _JS_REGEX_KEYWORDS = frozenset(
 # The statements whose `(...)` header a statement follows: after its `)`, `/` opens a regex
 # literal (`if (ok) /`/.test(s);`), where after any other `)` it divides.
 _JS_HEADER_KEYWORDS = frozenset({"if", "while", "for", "with"})
-_JS_HEADER_REACH = 400
-_JS_HEADER_DEPTH = 8
 
 
-def _js_closes_statement_header(text: str, close: int) -> bool:
-    """True if the ``)`` at ``close`` ends the header of an ``if``/``while``/``for``/``with``.
-    The matching ``(`` is found by counting brackets back over at most ``_JS_HEADER_REACH``
-    characters (best effort: a bracket inside a string in the header is counted too)."""
-    floor = max(-1, close - _JS_HEADER_REACH)
-    depth = 0
-    k = close
-    while k > floor:
-        ch = text[k]
-        if ch == ")":
-            depth += 1
-            if depth > _JS_HEADER_DEPTH:
-                return False
-        elif ch == "(":
-            depth -= 1
-            if depth == 0:
-                break
-        k -= 1
-    else:
-        return False
-    j = k - 1
-    while j >= 0 and text[j].isspace():
+def _js_opens_statement_header(text: str, open_at: int) -> bool:
+    """True if the ``(`` at ``open_at`` (read as code) opens the header of an ``if``, ``while``,
+    ``for`` or ``with``: that keyword right before it, and not as a member (``obj.for(x)``)."""
+    j = open_at - 1
+    while j >= 0 and text[j] in " \t\r\n":
         j -= 1
     end = j + 1
-    while j >= 0 and (text[j].isalnum() or text[j] in "_$"):
+    while j >= 0 and end - j <= 5 and (text[j].isalnum() or text[j] in "_$"):
         j -= 1
-    if j >= 0 and text[j] == ".":
-        return False  # a method named like the keyword: `obj.for(x) / 2`
+    if j >= 0 and (text[j].isalnum() or text[j] in "_$."):
+        return False  # a longer name (`notif(`), or a member named like the keyword
     return text[j + 1 : end] in _JS_HEADER_KEYWORDS
 
 
-def _js_regex_end(text: str, i: int) -> int | None:
+def _js_regex_end(
+    text: str, i: int, header_closes: Container[int] = frozenset()
+) -> int | None:
     """End offset of a JS regex literal opening at ``text[i] == "/"``, or None if it is not one.
 
     A `/` opens a regex only where an expression may start: at the start of the file, after an
-    operator or opening bracket, or after a keyword such as ``return``. The literal ends at the
-    first unescaped `/` outside a ``[...]`` class; a newline first means it was a division.
+    operator or opening bracket, after a keyword such as ``return``, or after the ``)`` of a
+    statement header (``header_closes``: the offsets of those ``)``, which the lexer finds by
+    matching brackets as it reads the code). The literal ends at the first unescaped `/` outside a
+    ``[...]`` class; a newline first means it was a division.
     """
     j = i - 1
     while j >= 0 and text[j].isspace():
@@ -1013,7 +998,7 @@ def _js_regex_end(text: str, i: int) -> int | None:
     if j >= 0 and text[j] == "<" and (after.isalpha() or after == ">"):
         return None  # a JSX closing tag, `</div>` or `</>`
     if j >= 0 and text[j] == ")":
-        if not _js_closes_statement_header(text, j):
+        if j not in header_closes:
             return None
     elif j >= 0 and text[j] not in _JS_REGEX_PRECEDERS:
         k = j
@@ -1070,6 +1055,10 @@ def _c_code_spans(
     go = suffix == ".go"
     # Openers that ran to the end of the file unclosed once: every later one is read as code.
     never_closed: set[str] = set()
+    # JavaScript: one entry per open `(` (True when it opens an if/while/for/with header), and the
+    # offsets of the `)` that close such a header, after which a `/` opens a regex literal.
+    parens: list[bool] = []
+    header_closes: set[int] = set()
     i, n = 0, len(text)
     while i < n:
         c = text[i]
@@ -1145,11 +1134,17 @@ def _c_code_spans(
                 i = end + 2
                 continue
             if js:
-                end = _js_regex_end(text, i)
+                end = _js_regex_end(text, i, header_closes)
                 if end is not None:
                     regexes.append((i, end))
                     i = end
                     continue
+        if js and c == "(":
+            # Brackets are matched as the code is read (strings, comments, templates and regex
+            # literals are skipped above), so a `(` inside a string cannot pass for a header.
+            parens.append(_js_opens_statement_header(text, i))
+        elif js and c == ")" and parens and parens.pop():
+            header_closes.add(i)
         i += 1
     return comments, strings, regexes
 

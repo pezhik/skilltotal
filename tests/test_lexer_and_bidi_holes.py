@@ -15,12 +15,13 @@ All samples are synthetic and neutered: the "payload" is an argv value, nothing 
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import pytest
 
 from skilltotal.engine import analyze_directory
-from skilltotal.file_index import _c_code_spans, _js_regex_end
+from skilltotal.file_index import _c_code_spans
 from skilltotal.models import Component
 from skilltotal.scanners.invisible_unicode import _reorders_line
 
@@ -62,8 +63,19 @@ _BLOB = "const blob = process.argv[2];\n"
      "setTimeout(unwrap(blob), 0);\n"),
     # A block comment opened by a misread and never closed.
     ("run.js", "const re = /`/; /* note\neval(atob(process.argv[2]));\n"),
+    # An `if (` that is not code (in a string, a template, a comment or a regex literal) is no
+    # header: the `/` after the call's `)` divides, and the decode after it stays code.
+    ("run.js", 'const q = s => 1; const h = q("if (") / 1; eval(atob(process.argv[2]));'
+               " const z = 4 / 2;\n"),
+    ("run.js", "const q = s => 1; const h = q(`if (`) / 1; eval(atob(process.argv[2]));"
+               " const z = 4 / 2;\n"),
+    ("run.js", "const q = s => 1; const h = q(/* if ( */ 1) / 1; eval(atob(process.argv[2]));"
+               " const z = 4 / 2;\n"),
+    ("run.js", "const q = s => 1; const h = q(/if (/) / 1; eval(atob(process.argv[2]));"
+               " const z = 4 / 2;\n"),
 ], ids=["if-header", "while-header", "for-header", "nested-header", "helper-if-regex",
-        "stored-if-regex", "jsx-text-backtick", "unclosed-block-comment"])
+        "stored-if-regex", "jsx-text-backtick", "unclosed-block-comment", "if-paren-in-string",
+        "if-paren-in-template", "if-paren-in-comment", "if-paren-in-regex"])
 def test_decode_run_after_a_lexer_slip_stays_flagged(tmp_path, name, text):
     assert DECODE_EXEC in _ids(tmp_path, {name: text})
 
@@ -72,14 +84,19 @@ def test_decode_run_after_a_lexer_slip_stays_flagged(tmp_path, name, text):
     ("if (ok) /x/.test(s);", True),
     ("while (n--) /x/g.exec(s);", True),
     ("for (const k of ks) /x/.test(k);", True),
+    ("if (f(a) && (b)) /x/.test(s);", True),
+    ("if (s === ')') /x/.test(s);", True),
     ("const r = (a + b) / 2 / c;", False),
     ("const r = f(a) / 2 / c;", False),
     ("const r = obj.if(a) / 2 / c;", False),
     ("const r = notif(a) / 2 / c;", False),
+    ('const r = q("if (") / 2 / c;', False),
+    ("if (ok) { x = f(a) / 2 / c; }", False),
 ])
 def test_slash_after_a_closing_parenthesis(text, regex):
-    at = text.index("/", text.index(")"))
-    assert (_js_regex_end(text, at) is not None) is regex
+    at = re.search(r"\)\s*/", text).end() - 1  # the first `/` right after a `)`
+    _, _, regexes = _c_code_spans(text, ".js")
+    assert any(start == at for start, _ in regexes) is regex
 
 
 def test_closed_template_and_comment_still_lex_as_text():

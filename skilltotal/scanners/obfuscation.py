@@ -15,7 +15,12 @@ from dataclasses import dataclass, field
 from itertools import islice
 
 from skilltotal.concat_normalize import assigned_once
-from skilltotal.file_index import FileIndex, IndexedFile, _js_regex_end
+from skilltotal.file_index import (
+    FileIndex,
+    IndexedFile,
+    _js_opens_statement_header,
+    _js_regex_end,
+)
 from skilltotal.models import Capability, Evidence, Finding, NeedsReview, Severity, ThreatClass
 from skilltotal.scanners.base import (
     MAX_EVIDENCE_SCANNED,
@@ -687,6 +692,8 @@ def _balanced_end(text: str, start: int, *, statement: bool = False) -> int:
     quote = ""
     in_template = False
     values: list[int] = []  # the depth outside each open `${`, innermost last
+    parens: list[bool] = []  # per open `(`: does it open an if/while/for/with header
+    header_closes: set[int] = set()  # the `)` of such headers: a `/` after one opens a regex
     i = start
     while i < stop:
         ch = text[i]
@@ -717,7 +724,7 @@ def _balanced_end(text: str, start: int, *, statement: bool = False) -> int:
             close = text.find("*/", i + 2, stop)
             i = stop if close < 0 else close + 2
             continue
-        elif ch == "/" and (regex_end := _js_regex_end(text, i)) is not None:
+        elif ch == "/" and (regex_end := _js_regex_end(text, i, header_closes)) is not None:
             i = regex_end
             continue
         elif ch == "`":
@@ -726,8 +733,12 @@ def _balanced_end(text: str, start: int, *, statement: bool = False) -> int:
             depth = values.pop()  # the `${...}` value ends: back in the template's text
             in_template = True
         elif ch in "([{":
+            if ch == "(":
+                parens.append(_js_opens_statement_header(text, i))
             depth += 1
         elif ch in ")]}":
+            if ch == ")" and parens and parens.pop():
+                header_closes.add(i)
             depth -= 1
             if depth < floor:
                 return i
