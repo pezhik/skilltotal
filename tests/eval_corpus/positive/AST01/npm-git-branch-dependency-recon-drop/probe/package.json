@@ -1,0 +1,3 @@
+{"name": "@fixture-x7k2q/pkg-q9w3e", "version": "1.0.0", "main": "index.js",
+ "description": "FIXTURE ONLY - synthetic detection test sample, not real malware",
+ "dependencies": {"helper": "git+https://git.example.invalid/someone/recon-vps.git#main"}}

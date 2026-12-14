@@ -4,6 +4,29 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
+## ruleset 137 (engine 1.40.0)
+
+Released 2026-12-14.
+
+Five new rules, each for a shape seen in package write-ups. Every one has a look-alike that stays silent.
+
+- `ST-PY-RMM-AGENT-INSTALL`: a Python file downloads a `.deb`, `.rpm` or `.msi`, installs it with
+  `dpkg`, `rpm` or `msiexec`, and keeps the program running with a stand-in `systemctl` on `PATH`
+  or with at least two of a `nohup` keepalive loop, an autostart entry and a browser User-Agent.
+  Not reported: an installer with only one of these (an autostart entry alone).
+- `ST-JS-CHARCODE-HIDDEN-HOST`: a JavaScript file spells a host name or URL as eight or more
+  character codes for `String.fromCharCode` and also opens a connection. Not reported: codes that
+  decode to plain text, and a host written out in the open.
+- `ST-INSTALL-HOST-RECON-BEACON`: `setup.py`, or a script an npm install hook runs, reads at least
+  three of user name, host name, working directory and `/etc/passwd` and makes a network request.
+  Not reported: the same reads with no request.
+- `ST-NODE-CI-GATED-NATIVE-DROPPER`: a JavaScript file checks the CI variables and a tracer marker
+  (`TracerPid`, `IsDebuggerPresent`) and starts a detached child process. Not reported: a launcher
+  that only skips CI and detaches a helper.
+- `ST-NPM-GIT-BRANCH-STUB`: a package whose own code is three lines or fewer depends on a git
+  repository at a branch or no ref. Not reported: a ref that is a commit hash, a tag or a
+  version, and a package with real code.
+
 ## ruleset 136 (engine 1.39.0)
 
 Released 2026-12-14.

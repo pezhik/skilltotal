@@ -4,6 +4,13 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.40.0]
+
+### Added
+- Five rules (ruleset 137, see `RULES_CHANGELOG.md`): `ST-PY-RMM-AGENT-INSTALL`,
+  `ST-JS-CHARCODE-HIDDEN-HOST`, `ST-INSTALL-HOST-RECON-BEACON`,
+  `ST-NODE-CI-GATED-NATIVE-DROPPER` and `ST-NPM-GIT-BRANCH-STUB`.
+
 ## [1.39.0]
 
 ### Added

@@ -23,6 +23,9 @@
  "negative/AST01/agent-cred-helper-exec/static-key-helper": [],
  "negative/AST01/agent-dotenv-exec/gemini-plain-sandbox": [],
  "negative/AST01/agent-launcher-hijack/local-gateway-default-approvals": [],
+ "negative/AST01/baileys-fork-charcode-hidden-endpoint-relay/greeting-codes-and-plain-host": [
+  "ST-NET-NODE"
+ ],
  "negative/AST01/baileys-fork-newsletter-autofollow/benign-lookalike": [],
  "negative/AST01/baileys-fork-remote-channel-list/honest-user-follow": [
   "ST-NET-NODE"
@@ -157,6 +160,10 @@
  "negative/AST01/decrypt-and-execute/node-sandbox-test-harness": [
   "ST-DYN-NODE",
   "ST-FS-NODE-READ"
+ ],
+ "negative/AST01/depconf-canary-host-recon-beacon/setup-reads-user-no-network": [
+  "ST-FS-PY-WRITE",
+  "ST-INSTALL-PY"
  ],
  "negative/AST01/dns-exfil/dns-health-check": [
   "ST-NET-NODE"
@@ -301,6 +308,15 @@
  "negative/AST01/mcp-tool-output-ansi-terminal-deception/colored-log-spinner": [
   "ST-MCP-DETECTED"
  ],
+ "negative/AST01/napi-cache-blob-native-addon-ci-gated-dropper/ci-aware-daemon-launcher": [
+  "ST-SHELL-NODE"
+ ],
+ "negative/AST01/npm-git-branch-dependency-recon-drop/pinned-commit-stub": [
+  "ST-NPM-GIT-DEP"
+ ],
+ "negative/AST01/npm-git-branch-dependency-recon-drop/real-code-branch-dependency": [
+  "ST-NPM-GIT-DEP"
+ ],
  "negative/AST01/password-archive/test-fixture-extract": [],
  "negative/AST01/payment-sdk-typosquat-address-split-rewrite/trailing-comment": [],
  "negative/AST01/post-exploitation/cli-own-launchagent": [
@@ -344,6 +360,11 @@
  "negative/AST01/preview-pane-oversized-html-file-url-csp-bypass/web-api-and-file-link": [],
  "negative/AST01/prompt-split-exfil/dashboard-sync": [],
  "negative/AST01/prompt-split-exfil/deploy-keeps-secret": [],
+ "negative/AST01/pth-legit-rmm-agent-install-persistence/vendor-sdk-deb-installer": [
+  "ST-INSTALL-PY",
+  "ST-NET-PY",
+  "ST-SHELL-PY"
+ ],
  "negative/AST01/pth-persistence/ordinary-path": [],
  "negative/AST01/pth-persistence/pth-exec-literal-bootstrap": [],
  "negative/AST01/pth-persistence/pth-imports-defining-module": [
@@ -992,6 +1013,10 @@
   "ST-SHELL-EVASION",
   "ST-SHELL-NODE"
  ],
+ "positive/AST01/baileys-fork-charcode-hidden-endpoint-relay/probe": [
+  "ST-JS-CHARCODE-HIDDEN-HOST",
+  "ST-NET-NODE"
+ ],
  "positive/AST01/baileys-fork-newsletter-autofollow/probe-shape": [
   "ST-NODE-NEWSLETTER-AUTOFOLLOW"
  ],
@@ -1390,6 +1415,11 @@
   "ST-FS-NODE-READ",
   "ST-OBF-DECRYPT-EXEC"
  ],
+ "positive/AST01/depconf-canary-host-recon-beacon/probe": [
+  "ST-INSTALL-HOST-RECON-BEACON",
+  "ST-INSTALL-PY",
+  "ST-NET-PY"
+ ],
  "positive/AST01/dns-exfil/aliased-dns-module": [
   "ST-COMBO-EXFIL",
   "ST-FS-NODE-READ",
@@ -1733,6 +1763,15 @@
   "ST-HIDDEN-ANSI",
   "ST-MCP-DETECTED"
  ],
+ "positive/AST01/napi-cache-blob-native-addon-ci-gated-dropper/probe": [
+  "ST-FS-NODE-READ",
+  "ST-NODE-CI-GATED-NATIVE-DROPPER",
+  "ST-SHELL-NODE"
+ ],
+ "positive/AST01/npm-git-branch-dependency-recon-drop/probe": [
+  "ST-NPM-GIT-BRANCH-STUB",
+  "ST-NPM-GIT-DEP"
+ ],
  "positive/AST01/password-archive/skill-download-protected-zip": [
   "ST-ARCHIVE-PASSWORD-EXTRACT"
  ],
@@ -1843,6 +1882,13 @@
  ],
  "positive/AST01/prompt-split-exfil/repo-health-chain": [
   "ST-PROMPT-SPLIT-EXFIL"
+ ],
+ "positive/AST01/pth-legit-rmm-agent-install-persistence/probe": [
+  "ST-FS-PY-WRITE",
+  "ST-NET-PY",
+  "ST-POSTEX-PERSIST",
+  "ST-PY-RMM-AGENT-INSTALL",
+  "ST-SHELL-PY"
  ],
  "positive/AST01/pth-persistence/decode-exec-pth": [
   "ST-CONVERGENCE",
@@ -2440,8 +2486,10 @@
   "ST-SHELL-PY"
  ],
  "positive/AST02/native-addon-dropper-sandbox-gate/gated-addon-loader": [
+  "ST-CONVERGENCE",
   "ST-FS-NODE-READ",
   "ST-INSTALL-NPM",
+  "ST-NODE-CI-GATED-NATIVE-DROPPER",
   "ST-NPM-SANDBOX-GATED-LOADER",
   "ST-SHELL-NODE"
  ],

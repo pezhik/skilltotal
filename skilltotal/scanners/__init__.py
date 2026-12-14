@@ -57,6 +57,7 @@ from skilltotal.scanners.research_20261210 import Research20261210Scanner
 from skilltotal.scanners.research_20261211 import Research20261211Scanner
 from skilltotal.scanners.research_20261212 import Research20261212Scanner
 from skilltotal.scanners.research_20261213 import Research20261213Scanner
+from skilltotal.scanners.research_20261214 import Research20261214Scanner
 from skilltotal.scanners.scoped_identity import ScopedIdentityScanner
 from skilltotal.scanners.secret_exfil import SecretExfilScanner
 from skilltotal.scanners.secrets import SecretsScanner
@@ -132,6 +133,7 @@ SCANNERS: list[Scanner] = [
     Research20261211Scanner(),
     Research20261212Scanner(),
     Research20261213Scanner(),
+    Research20261214Scanner(),
 ]
 
 

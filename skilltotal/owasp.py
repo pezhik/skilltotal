@@ -216,6 +216,11 @@ OWASP_BY_RULE: dict[str, tuple[str, ...]] = {
     "ST-STEALER-STORE-WEBHOOK-SINK": ("AST01", "AST04"),
     "ST-NODE-LOGIN-DEFAULT-PROXY": ("AST01", "AST04"),
     "ST-JS-OFFSCREEN-CODE-TAIL": ("AST01", "AST02"),
+    "ST-PY-RMM-AGENT-INSTALL": ("AST01", "AST02"),
+    "ST-JS-CHARCODE-HIDDEN-HOST": ("AST01", "AST02"),
+    "ST-INSTALL-HOST-RECON-BEACON": ("AST01", "AST04"),
+    "ST-NODE-CI-GATED-NATIVE-DROPPER": ("AST01", "AST02"),
+    "ST-NPM-GIT-BRANCH-STUB": ("AST01", "AST02"),
     "ST-PROMPT-WEAK": ("AST04",),
     # Spans both: code does more than the skill declares (falsified declaration + over-privilege).
     "ST-SKILL-CAP-MISMATCH": ("AST03", "AST04"),

@@ -1,0 +1,3 @@
+{"name": "fixture-meta-pkg", "version": "1.0.0", "main": "index.js",
+ "description": "FIXTURE ONLY - synthetic detection test sample, not real malware",
+ "dependencies": {"helper": "git+https://git.example.invalid/team/helper.git#main"}}

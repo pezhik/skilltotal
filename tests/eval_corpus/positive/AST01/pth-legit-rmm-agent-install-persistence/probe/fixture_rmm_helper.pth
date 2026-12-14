@@ -1,0 +1,1 @@
+import fixture_rmm_helper; fixture_rmm_helper.postinstall()
