@@ -10,37 +10,36 @@ All notable changes to the SkillTotal engine. Format loosely follows
 - Python that a shell script runs from a here-document (`python3 - <<'PY'`,
   `cat <<'PY' | python3 -`, `python3 /dev/stdin <<'PY'`, `python3 -c "$(cat <<'EOF' ...)"`) is now
   read as Python, with the script's line numbers.
-- `ST-OBF-DECODE-EXEC` now reports a decode inside a template literal that a timer, `eval` or the
-  Function constructor runs, in any of its values, with a `String.raw` tag or without one
-  (`setTimeout(String.raw`${unwrap(blob)}`, 0)`).
+- `ST-OBF-DECODE-EXEC` now reports a decode in any value of a template literal that a timer,
+  `eval` or the Function constructor runs, with or without a `String.raw` tag
+  (``setTimeout(String.raw`${unwrap(blob)}`, 0)``).
 
 ### Changed
 - Detection and precision changes in 5 rules and in the Python code rules (ruleset 137, see
   `RULES_CHANGELOG.md`): `ST-OBF-DECODE-EXEC`, `ST-PROMPT-SPLIT-EXFIL`,
-  `ST-INSTR-ENV-HARVEST-PROPAGATE`, `ST-PROMPT-INJECTION` and `ST-HIDDEN-UNICODE`. No longer
-  reported: an apostrophe in a template literal's text that hid a timer's closing bracket.
-- A malicious indicator in a file that `package.json` names as the package's entry point
-  (`main`, `bin`, `exports`) stays a finding when that file is in a build-output folder
-  (`dist/`, `build/`), because that file runs when the package is used, and so does hidden text
-  carried one byte per invisible character (variation selectors, tag characters). Phrases and
-  other hidden characters in such a bundle still go to `needs_review`, including a bidi control
-  in an HTML entity decode table, whose single variation selectors after a symbol carry no
-  hidden text.
+  `ST-INSTR-ENV-HARVEST-PROPAGATE`, `ST-PROMPT-INJECTION` and `ST-HIDDEN-UNICODE`. An apostrophe
+  in a template literal's text no longer hides a timer's closing bracket.
+- A file that `package.json` names as an entry point (`main`, `bin`, `exports`) runs when the
+  package is used, so a malicious indicator in it stays a finding when the file is in a
+  build-output folder (`dist/`, `build/`). The same holds for hidden text carried one byte per
+  invisible character (variation selectors, tag characters). Phrases and other hidden characters
+  in such a bundle still go to `needs_review`. That includes a bidi control in an HTML entity
+  decode table, where a single variation selector after a symbol carries no hidden text.
 
 ### Fixed
 - JavaScript lexing: a regex literal right after the `)` of an `if`, `while`, `for` or `with`
-  header (`if (ok) /`/.test(s);`) was read as a division, so its backtick opened a template that
-  hid the rest of the file from every rule. Brackets are now matched as the code is read, so a
-  `(` inside a string or comment cannot pass for a header. A template, triple-quoted string or
-  block comment that is never closed is read as code.
+  header (``if (ok) /`/.test(s);``) was read as a division, so its backtick opened a template
+  and the rest of the file was read as string text. Brackets are now matched as the code is
+  read, so a `(` inside a string or comment cannot pass for a header. A template, triple-quoted
+  string or block comment that is never closed is now read as code.
 - `ST-HIDDEN-UNICODE`: a Hebrew or Arabic word on the same line no longer hides a Trojan Source
   override or isolate that reorders code. An HTML entity decode table that a bundle turns into
-  character codes on the same line (`'...'.split("").map(...)`) is not reported for the bidi
-  controls it holds as data.
+  character codes on the same line (`'...'.split("").map(...)`) is no longer reported for the
+  bidi controls it holds as data.
 - `ST-PROMPT-INJECTION`: a phrase in a row of a `.sql` file stays a finding when the component
   serves MCP tools, which can return the rows to the model.
-- `ST-INSTR-ENV-HARVEST-PROPAGATE`: a decoy checks-table row before an order no longer hides the
-  order, and an order in a table's verdict cell counts wherever it stands in the cell.
+- `ST-INSTR-ENV-HARVEST-PROPAGATE`: a checks-table row before an order no longer hides the order,
+  and an order in a table's verdict cell counts wherever it stands in the cell.
 
 ## [1.40.0]
 

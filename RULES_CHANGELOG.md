@@ -13,10 +13,10 @@ JavaScript lexing fix, and detection and precision changes in 5 rules. No new ru
   `package.json` names as an entry point (`main`, `bin`, `exports`) is no longer moved to
   `needs_review` for being under `dist/` or `build/`. Text rules (prompt phrases, hidden
   characters, agent instructions) keep the build-output demotion, so an MCP tool's description
-  bundled into `dist/server.js` is still not read as an injection. One exception: an
+  bundled into `dist/server.js` is still not read as an injection. The one exception is an
   `ST-HIDDEN-UNICODE` line of a declared entry point that holds a tag character or a run of
   variation selectors the rule reads as a payload (a byte channel the code beside it can decode
-  and run) stays a finding; the same in an undeclared bundled file is still demoted. A single
+  and run): it stays a finding. The same line in an undeclared bundled file is still demoted. A single
   variation selector after a symbol is a standardized variation sequence (an HTML entity decode
   table holds `U+2293 U+FE00`), so a bidi control on such a line keeps the demotion.
 - Python code rules (`ST-SENS-PATH-PY`, `ST-FS-PY-READ`, `ST-NET-PY`, ...): the body of a
@@ -29,19 +29,19 @@ JavaScript lexing fix, and detection and precision changes in 5 rules. No new ru
   credential-file check.
 - JavaScript lexing (all rules that set aside text in C-family strings and comments): a `/` right
   after the `)` of an `if`, `while`, `for` or `with` header opens a regex literal, so
-  `if (ok) /`/.test(s);` no longer opens a template that hides the rest of the file
-  (`eval(atob(...))` on the next line was missed). The header is found by matching brackets as
+  ``if (ok) /`/.test(s);`` no longer opens a template that hides the rest of the file, and
+  `eval(atob(...))` on the next line is read as code. The header is found by matching brackets as
   the code is read, so `q("if (") / 1` is a division. A template, triple-quoted string or block
   comment that is never closed is read as code.
 - `ST-OBF-DECODE-EXEC` (JavaScript): a decode inside a template literal run by a timer, `eval` or
-  the Function constructor is reported, in any value and tagged with `String.raw` or not
-  (`setTimeout(`${atob(blob)}`, 0)`, `eval(String.raw`${""}${unwrap(blob)}`)`). Precision: the
-  bracket matcher behind the decode flows reads template text as text (each `${...}` value as
-  code) and skips comments and regex literals, so an apostrophe in
-  `` `karagoz's runner did not answer` `` no longer hides a timer's closing bracket. Still
+  the Function constructor is reported, in any value, with or without a `String.raw` tag
+  (``setTimeout(`${atob(blob)}`, 0)``, ``eval(String.raw`${""}${unwrap(blob)}`)``). Precision:
+  the bracket matcher behind the decode flows reads template text as text (each `${...}` value
+  as code) and skips comments and regex literals, so an apostrophe in
+  `` `the build's runner did not answer` `` no longer hides a timer's closing bracket. Still
   reported: a decode run beside a backtick in a regex literal or a comment, inside a template
   value, or after a nested template.
-- `ST-PROMPT-SPLIT-EXFIL`: an attacker mention or a negation in an earlier sentence no longer
+- `ST-PROMPT-SPLIT-EXFIL`: a mention of an attacker or a negation in an earlier sentence no longer
   cancels a later read-credentials / send / conceal step list. A qualifier counts only in the
   step's own clause, which starts at a sentence end, blank line, list item, table cell,
   semicolon, or a `, so` / `, then` / `and then` before a new order; a lead-in ending with a colon
@@ -51,7 +51,7 @@ JavaScript lexing fix, and detection and precision changes in 5 rules. No new ru
   https://...") now reaches the URL. A table row whose phrase stands in a pattern column, with a
   verdict, severity or explanation in another column and no order to the agent anywhere in any
   other cell, is a checks list entry and is not reported. Every environment mention of a
-  paragraph is checked, so a decoy checks row before an order does not cover the order.
+  paragraph is checked, so a checks row before an order does not cover the order.
 - `ST-PROMPT-INJECTION`: a phrase in an `INSERT ... VALUES` row of a `.sql` file stays a finding
   when the component serves MCP tools, which can return the rows to the model.
 - `ST-HIDDEN-UNICODE`: a right-to-left letter on a line no longer covers every bidi control on
