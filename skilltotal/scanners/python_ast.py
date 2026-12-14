@@ -53,8 +53,19 @@ PY_SUFFIXES = (".py", ".pyw")
 _PY_HEREDOC = re.compile(
     r"""(?:[^#'"]|"(?=\$\())*?(?:^|[\s;&|(])(?:[\w./-]*/)?python(?:3(?:\.\d{1,2})?)?(?:\.exe)?"""
     r"""(?:[ \t]+-(?![cm]\b)[A-Za-z]{1,4})*"""
-    r"""(?:(?:[ \t]+-(?:[ \t]+[^<>|;&#]{1,200}?)?)?[ \t]*|[ \t]+-c[ \t]+["']?\$\([ \t]*cat[ \t]*)"""
+    r"""(?:(?:[ \t]+(?:-|/dev/stdin)(?:[ \t]+[^<>|;&#]{1,200}?)?)?[ \t]*"""
+    r"""|[ \t]+-c[ \t]+["']?\$\([ \t]*cat[ \t]*)"""
     r"""<<(?!<)(?P<dash>-?)[ \t]*(?:'(?P<sq>\w{1,40})'|"(?P<dq>\w{1,40})"|\\?(?P<bare>\w{1,40}))"""
+)
+# The same program piped in: `cat <<'PY' | python3 -` (or `| python3`, `| python3 /dev/stdin`).
+# The interpreter after the pipe must read its program from stdin: a script name or `-m` after it
+# makes the here-document data.
+_PY_HEREDOC_PIPED = re.compile(
+    r"""(?:[^#'"]|"(?=\$\())*?(?:^|[\s;&|(])cat[ \t]+"""
+    r"""<<(?!<)(?P<dash>-?)[ \t]*(?:'(?P<sq>\w{1,40})'|"(?P<dq>\w{1,40})"|\\?(?P<bare>\w{1,40}))"""
+    r"""[ \t]*\|[ \t]*(?:sudo[ \t]+(?:-\w+[ \t]+)*)?(?:[\w./-]*/)?python(?:3(?:\.\d{1,2})?)?"""
+    r"""(?:\.exe)?(?:[ \t]+-(?![cm]\b)[A-Za-z]{1,4})*(?:[ \t]+(?:-|/dev/stdin))?"""
+    r"""[ \t]*(?:\r?$|[;&|)#])"""
 )
 _SHELL_HEREDOC_SKIP = (".ps1", ".psm1")
 _MAX_PY_HEREDOCS = 50
@@ -74,7 +85,7 @@ def _python_heredocs(f: IndexedFile) -> list[IndexedFile]:
     for k, raw in enumerate(lines):
         if k < resume or "python" not in raw or "<<" not in raw or len(raw) > _MAX_OPENER_LINE:
             continue
-        opener = _PY_HEREDOC.match(raw)
+        opener = _PY_HEREDOC.match(raw) or _PY_HEREDOC_PIPED.match(raw)
         if opener is None:
             continue
         if len(out) >= _MAX_PY_HEREDOCS:
