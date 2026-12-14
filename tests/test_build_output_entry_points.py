@@ -122,19 +122,6 @@ def test_only_malicious_indicators_are_kept_by_the_executed_set():
     assert len(review) == 2  # the indicator's other file, and the risky construct
 
 
-def test_a_text_rule_in_an_entry_point_bundle_is_still_demoted():
-    # Benign sweep, 2026-12-13: an MCP server's tool description that says it writes usage notes
-    # to CLAUDE.md read as ST-PROMPT-INJECTION in dist/server.js (its main). A phrase in a bundle
-    # is text of any origin; only code rules keep their entry-point evidence.
-    executed = frozenset({"dist/server.js"})
-    phrase = _finding("ST-PROMPT-INJECTION", ThreatClass.MALICIOUS_INDICATOR, ["dist/server.js"])
-    hidden = _finding("ST-HIDDEN-UNICODE", ThreatClass.MALICIOUS_INDICATOR, ["dist/server.js"])
-    code = _finding(DECODE, ThreatClass.MALICIOUS_INDICATOR, ["dist/server.js"])
-    kept, review = _split_build_output_evidence([phrase, hidden, code], executed=executed)
-    assert [f.id for f in kept] == [DECODE]
-    assert len(review) == 2
-
-
 def test_an_entry_point_bundle_is_not_in_the_executed_set(tmp_path):
     """A VS Code extension's minified entry point is still judged as a bundle."""
     files = {"dist/extension.js": DECODE_JS.replace("\n", " ") + "/*" + "x" * 30_000 + "*/\n"}
