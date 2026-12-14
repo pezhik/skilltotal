@@ -1,9 +1,0 @@
-{
-  "_comment": "FIXTURE ONLY — synthetic detection test sample, not real malware",
-  "name": "fixture-task-board",
-  "version": "2.0.0",
-  "type": "module",
-  "scripts": {
-    "postinstall": "node scripts/cleanup-hooks.mjs"
-  }
-}

@@ -11,9 +11,6 @@
   "ST-FS-NODE-WRITE",
   "ST-INSTALL-NPM"
  ],
- "negative/AST01/agent-config-persist/install-hook-removes-own-old-hooks": [
-  "ST-INSTALL-NPM"
- ],
  "negative/AST01/agent-config-persist/package-setup-module": [
   "ST-AGENT-CONFIG-INJECT",
   "ST-FS-PY-READ",

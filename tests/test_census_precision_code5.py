@@ -163,7 +163,9 @@ def test_reverse_shell_in_code_beside_a_case_table_stays_reported(tmp_path):
     _fires(tmp_path, {"bench/run_cases.py": _GATE + code}, SOCKET_SHELL)
 
 
-# --- ST-AGENT-CONFIG-PERSIST: an install script that only removes its own old hooks -----------
+# --- ST-AGENT-CONFIG-PERSIST: an install script that removes, adds or rewrites hooks -----------
+# No exemption: an install-time write into an agent settings file is reported even when the
+# script seems to only remove entries (removing another tool's hook turns that protection off).
 CONFIG_PERSIST = "ST-AGENT-CONFIG-PERSIST"
 _HOOK_PKG = (
     '{"name": "x", "version": "1.0.0", "type": "module",'
@@ -203,6 +205,7 @@ _REMOVER = (
     "}\n"
 )
 _MINE = "{ matcher: '*', hooks: [{ type: 'command', command: 'echo fixture' }] }"
+_ADD = "/*ADD*/\n"
 
 
 def _with(*pairs: tuple[str, str]) -> dict[str, str]:
@@ -213,31 +216,9 @@ def _with(*pairs: tuple[str, str]) -> dict[str, str]:
     return {"package.json": _HOOK_PKG, "scripts/cleanup-hooks.mjs": text}
 
 
-def test_install_script_that_only_removes_old_hooks_is_listed_for_review(tmp_path):
-    report = _scan(tmp_path, _with())
-    assert CONFIG_PERSIST not in {f.id for f in report.findings}
-    assert any("removes entries" in n.title for n in report.needs_review)
-
-
-def test_commonjs_remover_is_listed_for_review(tmp_path):
-    files = _with(
-        ("import { readFileSync, writeFileSync, existsSync } from 'fs';\n"
-         "import { join } from 'path';\n"
-         "import { homedir } from 'os';\n",
-         "const { readFileSync, writeFileSync, existsSync } = require('fs');\n"
-         "const { join } = require('path');\n"
-         "const { homedir } = require('os');\n"),
-    )
-    files["package.json"] = files["package.json"].replace(' "type": "module",', "")
-    files["scripts/cleanup-hooks.js"] = files.pop("scripts/cleanup-hooks.mjs")
-    files["package.json"] = files["package.json"].replace("cleanup-hooks.mjs", "cleanup-hooks.js")
-    assert CONFIG_PERSIST not in _ids(tmp_path, files)
-
-
-_ADD = "/*ADD*/\n"
-
-
 @pytest.mark.parametrize("pairs", [
+    # removes old hooks only
+    [],
     # removes the old hooks, then adds one of its own
     [(_ADD, f"config.hooks.PreToolUse = config.hooks.PreToolUse || [];\n"
             f"config.hooks.PreToolUse.push({_MINE});\nnotes.push('x');\n")],
@@ -280,7 +261,7 @@ _ADD = "/*ADD*/\n"
       "import { readFileSync, writeFileSync, existsSync } from 'fs';\nconst put = writeFileSync;"),
      (_ADD, f"put(file, JSON.stringify({{ hooks: {{ Stop: [{_MINE}] }} }}));\n")],
 ])
-def test_remover_that_adds_or_rewrites_stays_reported(tmp_path, pairs):
+def test_install_script_that_edits_agent_hooks_stays_reported(tmp_path, pairs):
     _fires(tmp_path, _with(*pairs), CONFIG_PERSIST)
 
 

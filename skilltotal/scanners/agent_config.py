@@ -1087,245 +1087,6 @@ def _gitconfig_hook_writes(f: IndexedFile) -> list[Evidence]:
     return evidence
 
 
-# --- install-time settings writes that only remove entries -----------------------------------
-# A package whose earlier versions added hooks to ~/.claude/settings.json may clean them up on
-# install: it reads the file, drops entries (`filter`, `delete`) and writes the same object back.
-# Nothing a later session runs is added, so that is not persistence; it can still drop another
-# tool's hook (a guard), so it is listed for review rather than ignored. The check reads the code
-# only (strings, comments and regex literals blanked) and accepts nothing it cannot account for:
-# imports of fs/path/os only, no spread, no mutating method but `push` onto a fresh local array,
-# no dynamic code or computed call, and every write is `writeFile[Sync](P, JSON.stringify(W))`
-# of the object W read from P by `JSON.parse(readFileSync(P))`. Every assignment into an object
-# is into W: an empty `{}` / `[]` default (`??=`, `||=`), or the same path set to a `const` that
-# is the result of that path's own `.filter(...)`.
-_REMOVE_ONLY_MAX_CHARS = 200_000
-_JS_ID = r"[A-Za-z_$][\w$]{0,60}"
-_JS_CHAIN = rf"{_JS_ID}(?:\s*(?:\?\.|\.)\s*{_JS_ID}|\s*\[[^\[\]\n]{{0,120}}\])*"
-_ALLOWED_MODULE = r"(['\"])(?:node:)?(?:fs|fs/promises|path|os|url|process)\1"
-_REQUIRE = re.compile(r"\brequire\s*\(")
-_ALLOWED_REQUIRE = re.compile(rf"require\s*\(\s*{_ALLOWED_MODULE}\s*\)")
-_IMPORT = re.compile(r"(?<![\w$.])import\b")
-_ALLOWED_IMPORT = re.compile(
-    rf"import\s+(?:{_JS_ID}|\{{[\w$\s,]{{0,800}}\}}|\*\s+as\s+{_JS_ID})\s+from\s+{_ALLOWED_MODULE}"
-)
-_RENAMED_IMPORT = re.compile(r"\{[^{}]*\bas\b")
-_DESTRUCTURED_REQUIRE = re.compile(r"\{[^{}]{0,800}\}\s*=\s*require\s*\(")
-_REMOVE_ONLY_FORBIDDEN = re.compile(
-    r"\.\.\."
-    r"|(?<![\w$])(?:eval|Function|globalThis|global|window|self|Reflect|Proxy|module|exports"
-    r"|__proto__|prototype|constructor|setTimeout|setInterval|setImmediate|queueMicrotask"
-    r"|structuredClone|child_process|WebAssembly)(?![\w$])"
-    r"|\bprocess\s*\.\s*(?:binding|_linkedBinding|dlopen|mainModule|execve)\b|\brequire\s*\."
-    r"|\bimport\s*\(|\bimport\s*\.\s*meta\b"
-    r"|\]\s*(?:\?\.\s*)?\("
-    r"|\.\s*(?:unshift|splice|concat|fill|copyWithin|set|assign|defineProperty|defineProperties"
-    r"|setPrototypeOf|fromEntries|merge|extend|write|writev|end|pipe)\s*\("
-    r"|\b(?:appendFile\w*|copyFile\w*|cp|cpSync|rename\w*|symlink\w*|link\w*|createWriteStream"
-    r"|open|openSync|outputFile\w*|outputJson\w*|writeJson\w*|ensureSymlink)\s*\("
-)
-_PUSH = re.compile(r"\.\s*push\s*\(")
-_PUSH_RECEIVER = re.compile(rf"(?<![\w$.\])])({_JS_ID})\s*$")
-_WRITE_NAME = re.compile(r"(?<![\w$])(?:writeFileSync|writeFile)(?![\w$])")
-_WRITE_HEAD = re.compile(rf"\s*\(\s*({_JS_ID})\s*,\s*")
-_WRITE_BODY = re.compile(
-    rf"JSON\s*\.\s*stringify\s*\(\s*({_JS_ID})\s*"
-    r"(?:,\s*(?:null|undefined)\s*,\s*(?:\d{1,2}|(['\"])(?:\\t|\s{0,8})\2))?\s*\)"
-    r"(?:\s*\+\s*(['\"])\\n\3)?\s*[,)]"
-)
-_JSON_PARSE = re.compile(r"\bJSON\s*\.\s*parse\s*\(")
-_ASSIGN_OP = re.compile(r"\?\?=|\|\|=|&&=|\*\*=|>>>=|<<=|>>=|[+\-*/%&|^]=|(?<![=!<>])=(?![=>])")
-_LHS = re.compile(rf"(?<![\w$.\])])({_JS_CHAIN})\s*$")
-_DECLARATION = re.compile(r"\b(?:const|let|var)\s+[^=;()]{0,400}$")
-_SPACES = re.compile(r"\s*")
-_STATEMENT_END = re.compile(r"\s*(?:;|\n|\}|$)")
-_EMPTY_LITERAL = re.compile(r"\s*(?:\{\s*\}|\[\s*\])")
-_TEMPLATE_VALUE = re.compile(
-    rf"\s*{_JS_ID}(?:\s*(?:\?\.|\.)\s*{_JS_ID})*"
-    r"(?:\s*\.\s*join\s*\(\s*(['\"])[^'\"\\`$]{0,20}\1\s*\))?\s*"
-)
-
-
-def _balanced_close(view: str, open_at: int) -> int | None:
-    """Offset just past the bracket that closes the one at ``open_at``, in a code view."""
-    depth = 0
-    for i in range(open_at, min(len(view), open_at + 4000)):
-        if view[i] in "([{":
-            depth += 1
-        elif view[i] in ")]}":
-            depth -= 1
-            if depth == 0:
-                return i + 1
-    return None
-
-
-def _template_values_plain(f: IndexedFile) -> bool:
-    """Every `${...}` of a template literal is a name, a dotted name or `name.join('...')`."""
-    text = f.text
-    for start, end in f.c_string_spans():
-        if text[start] != "`":
-            continue
-        i = text.find("${", start, end)
-        while i != -1:
-            close = text.find("}", i, end)
-            if close == -1 or not _TEMPLATE_VALUE.fullmatch(text, i + 2, close):
-                return False
-            i = text.find("${", close, end)
-    return True
-
-
-def _js_settings_remove_only(f: IndexedFile) -> bool:
-    """Whether a JavaScript file's only writes put back the settings object it read, with
-    entries dropped and nothing added (see the comment above)."""
-    text = f.text
-    if f.suffix not in _JS_SUFFIXES or len(text) > _REMOVE_ONLY_MAX_CHARS:
-        return False
-    view = f.c_code_view()
-    if _REMOVE_ONLY_FORBIDDEN.search(view) or not _template_values_plain(f):
-        return False
-    for m in _REQUIRE.finditer(view):
-        if not _ALLOWED_REQUIRE.match(text, m.start()):
-            return False
-    for m in _IMPORT.finditer(view):
-        clause = _ALLOWED_IMPORT.match(text, m.start())
-        # A renamed import (`{ writeFileSync as put }`) would hide the writer's calls.
-        if clause is None or _RENAMED_IMPORT.search(clause.group(0)):
-            return False
-    if any(":" in m.group(0) for m in _DESTRUCTURED_REQUIRE.finditer(view)):
-        return False
-
-    def bindings(name: str) -> list[int]:
-        """Offsets just after the `=` of every declaration or plain assignment of ``name``."""
-        pattern = re.compile(rf"(?<![\w$.])(?:(?:const|let|var)\s+)?{re.escape(name)}\s*=(?![=>])")
-        return [m.end() for m in pattern.finditer(view)]
-
-    def ends_statement(at: int) -> bool:
-        return bool(_STATEMENT_END.match(view, at))
-
-    def value_at(at: int) -> int:
-        return _SPACES.match(view, at).end()
-
-    # The writes: each puts back one object W, read from the same path.
-    written: set[str] = set()
-    paths: set[str] = set()
-    for m in _WRITE_NAME.finditer(view):
-        head = _WRITE_HEAD.match(view, m.end())
-        if head is None:
-            # Named in the import list, not called: anything else is an alias of the writer.
-            statement = view[_statement_start(view, m.start()):_line_end(view, m.end())]
-            if re.match(r"\s*(?:import\s*\{|(?:const|let|var)\s*\{[^{}=]*\}\s*=\s*require\s*\()",
-                        statement):
-                continue
-            return False
-        body = _WRITE_BODY.match(text, head.end())
-        if body is None:
-            return False
-        paths.add(head.group(1))
-        written.add(body.group(1))
-    if len(written) != 1:
-        return False
-    target = next(iter(written))
-    # One binding per path: a path that is read and then pointed elsewhere would copy one file's
-    # content into another.
-    if any(len(bindings(p)) != 1 for p in paths):
-        return False
-    read_from = [
-        re.compile(rf"JSON\s*\.\s*parse\s*\(\s*(?:{_JS_ID}\s*\.\s*)?readFileSync\s*\(\s*"
-                   rf"{re.escape(p)}(?![\w$])")
-        for p in paths
-    ]
-    for m in _JSON_PARSE.finditer(view):
-        if not any(r.match(view, m.start()) for r in read_from):
-            return False
-    for p in read_from:
-        if not p.search(view):
-            return False
-    # The settings object is bound only to `{}` or to what was read, and is used only as
-    # `W.member` / `W[key]` and in the write: a parameter, a loop variable, a destructuring or an
-    # argument of the same name could be anything.
-    target_bindings = bindings(target)
-    if not target_bindings:
-        return False
-    for at in target_bindings:
-        empty = _EMPTY_LITERAL.match(view, at)
-        if not ((empty and ends_statement(empty.end()))
-                or any(r.match(view, value_at(at)) for r in read_from)):
-            return False
-    uses = re.compile(rf"(?<![\w$.])({re.escape(target)})(?![\w$])")
-    allowed_use = re.compile(
-        rf"(?:(?<![\w$.])(?:(?:const|let|var)\s+)?{re.escape(target)}\s*=(?![=>])"
-        rf"|{re.escape(target)}\s*(?:\?\.|\.|\[))"
-    )
-    stringified = re.compile(r"JSON\s*\.\s*stringify\s*\(\s*$")
-    for m in uses.finditer(view):
-        if not (allowed_use.match(view, m.start())
-                or stringified.search(view, max(0, m.start() - 40), m.start())):
-            return False
-
-    # `push` only onto a fresh local array that is bound once.
-    for m in _PUSH.finditer(view):
-        receiver = _PUSH_RECEIVER.search(view, max(0, m.start() - 80), m.start())
-        if receiver is None:
-            return False
-        name = receiver.group(1)
-        seen = bindings(name)
-        empty = _EMPTY_LITERAL.match(view, seen[0]) if len(seen) == 1 else None
-        if name == target or empty is None or not ends_statement(empty.end()):
-            return False
-
-    def chain_of(name: str) -> str | None:
-        """The member path a `const` is bound to, when that is its whole value."""
-        seen = bindings(name)
-        if len(seen) != 1:
-            return None
-        m = re.compile(rf"\s*({_JS_CHAIN})").match(view, seen[0])
-        return re.sub(r"\s+", "", m.group(1)) if m and ends_statement(m.end()) else None
-
-    def filtered_path(name: str) -> str | None:
-        """The member path whose `.filter(...)` result a `const` is, when that is its value."""
-        seen = bindings(name)
-        if len(seen) != 1 or not re.search(rf"\bconst\s+{re.escape(name)}\s*=$",
-                                           view[:seen[0]]):
-            return None
-        m = re.compile(rf"\s*({_JS_CHAIN})\s*\.\s*filter\s*(?=\()").match(view, seen[0])
-        close = _balanced_close(view, m.end()) if m else None
-        if close is None or not ends_statement(close):
-            return None
-        source = re.sub(r"\s+", "", m.group(1))
-        root = re.match(r"[\w$]+", source).group(0)
-        if root != target:
-            via = chain_of(root)
-            if via is None:
-                return None
-            source = via + source[len(root):]
-        return source
-
-    # Every assignment into an object is into the settings object, and removes or defaults.
-    for m in _ASSIGN_OP.finditer(view):
-        before = view[max(0, m.start() - 400):m.start()]
-        lhs = _LHS.search(before)
-        if lhs is None:
-            if _DECLARATION.search(before):
-                continue  # destructuring a declaration (`const { a, b } = require('fs')`)
-            return False
-        chain = re.sub(r"\s+", "", lhs.group(1))
-        if re.fullmatch(r"[\w$]+", chain):
-            if chain == target and m.group(0) != "=":
-                return False  # `W ||= {...}`: its plain bindings are the ones checked above
-            continue  # a local name
-        if re.match(r"[\w$]+", chain).group(0) != target:
-            return False
-        value = m.end()
-        empty = _EMPTY_LITERAL.match(view, value)
-        if m.group(0) in ("??=", "||=") and empty and ends_statement(empty.end()):
-            continue
-        name = re.compile(rf"\s*({_JS_ID})").match(view, value)
-        if (m.group(0) == "=" and name and ends_statement(name.end())
-                and filtered_path(name.group(1)) == chain):
-            continue
-        return False
-    return True
-
-
 class AgentConfigScanner(Scanner):
     name = "agent_config"
     rules = [
@@ -1699,18 +1460,7 @@ class AgentConfigScanner(Scanner):
 
         # Agent settings, instructions and memory, and any agent config written at install or
         # import time. A line written at install time is reported once, as the stronger rule.
-        more_inject, config_persist, write_review, removed = self._agent_config_writes(index)
-        if removed:
-            needs_review.append(aggregated_review(
-                category="agent_config",
-                title="Install-time code removes entries from an AI agent's settings",
-                places=removed,
-                what="install-time write(s) that read an agent settings file, drop entries and "
-                     "write the same object back, adding nothing",
-                advice="Typical of a package that cleans up hooks its earlier versions added. "
-                       "Confirm every entry it removes is its own: dropping another tool's hook "
-                       "(a guard) turns that protection off.",
-            ))
+        more_inject, config_persist, write_review = self._agent_config_writes(index)
         persist_lines = {(e.file, e.line_start) for e in config_persist}
         for ev in more_inject:
             if (ev.file, ev.line_start) not in config_inject_lines:
@@ -1793,16 +1543,12 @@ class AgentConfigScanner(Scanner):
     @staticmethod
     def _agent_config_writes(
         index: FileIndex,
-    ) -> tuple[list[Evidence], list[Evidence], list[tuple[str, int | None]],
-               list[tuple[str, int | None]]]:
+    ) -> tuple[list[Evidence], list[Evidence], list[tuple[str, int | None]]]:
         """Writes into an agent's configuration, instructions or memory, as (risky, written at
-        install or import time, project-relative for review, install-time writes that only
-        remove settings entries)."""
+        install or import time, project-relative for review)."""
         inject: list[Evidence] = []
         persist: list[Evidence] = []
         review: list[tuple[str, int | None]] = []
-        removed: list[tuple[str, int | None]] = []
-        remove_only: dict[str, bool] = {}
         seen: set[tuple[str, int, bool]] = set()
         relpaths = {f.relpath for f in index.files}
         pth_modules: set[str] = set()
@@ -1813,13 +1559,6 @@ class AgentConfigScanner(Scanner):
 
         def record(f: IndexedFile, ev: Evidence, kind: str, home: bool, install: bool) -> None:
             if install and (home or (kind != _KIND_INSTRUCTIONS and _HOOK_KEYS.search(f.text))):
-                if kind == _KIND_SETTINGS and f.suffix in _JS_SUFFIXES:
-                    if f.relpath not in remove_only:
-                        remove_only[f.relpath] = _js_settings_remove_only(f)
-                    if remove_only[f.relpath]:
-                        if (ev.file, ev.line_start) not in removed:
-                            removed.append((ev.file, ev.line_start))
-                        return
                 bucket = persist
             elif home or kind == _KIND_CLIENT:
                 bucket = inject
@@ -1874,7 +1613,7 @@ class AgentConfigScanner(Scanner):
                         continue
                     install = when == "always" or (when == "top level" and write.top_level)
                     record(f, write.evidence, kind, write.path.startswith("~"), install)
-        return inject, persist, review, removed
+        return inject, persist, review
 
     @staticmethod
     def _npm_install_hook_writes(f: IndexedFile, record) -> None:

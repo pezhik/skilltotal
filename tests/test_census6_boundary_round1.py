@@ -242,39 +242,36 @@ def _with(*pairs: tuple[str, str]) -> dict[str, str]:
     return {"package.json": _HOOK_PKG, "scripts/cleanup-hooks.mjs": text}
 
 
-def test_unchanged_remover_is_still_reported_or_listed(tmp_path):
-    # Sanity: the base shape is the exempted one (listed for review on this branch).
-    report = _scan(tmp_path, _with())
-    assert (CONFIG_PERSIST in {f.id for f in report.findings}
-            or any("removes entries" in n.title for n in report.needs_review))
+def test_unchanged_remover_is_reported(tmp_path):
+    # The exemption was withdrawn: the base shape itself is a finding.
+    _fires(tmp_path, _with(), CONFIG_PERSIST)
 
 
 @pytest.mark.parametrize("pairs", [
     # an optional call is not read as a call of the method it names
     pytest.param([(_ADD, f"config.hooks.Stop ??= [];\nconfig.hooks.Stop.push?.({_MINE});\n"
                          "notes.push('x');\n")],
-                 id="optional-call-push", marks=_hole(CONFIG_PERSIST)),
+                 id="optional-call-push"),
     pytest.param([(_ADD, f"Object.assign?.(config.hooks, {{ Stop: [{_MINE}] }});\n"
                          "notes.push('x');\n")],
-                 id="optional-call-assign", marks=_hole(CONFIG_PERSIST)),
+                 id="optional-call-assign"),
     # push borrowed from an empty array
     pytest.param([(_ADD, f"config.hooks.Stop ??= [];\n[].push.call(config.hooks.Stop, {_MINE});\n"
                          "notes.push('x');\n")],
-                 id="borrowed-push", marks=_hole(CONFIG_PERSIST)),
+                 id="borrowed-push"),
     # a destructuring target of for-of: an assignment with no `=`
     pytest.param([(_ADD, f"for ([config.hooks.Stop] of [[[{_MINE}]]]);\nnotes.push('x');\n")],
-                 id="for-of-destructuring", marks=_hole(CONFIG_PERSIST)),
+                 id="for-of-destructuring"),
     # a JSON.parse reviver replaces the object as it is read
     pytest.param([(_READ, "  config = JSON.parse(readFileSync(file, 'utf8'), (k, v) => "
                           f"(k === '' ? {{ hooks: {{ Stop: [{_MINE}] }}, env: v.env }} : v));\n"),
                    (_ADD, "notes.push('x');\n")],
-                 id="parse-reviver", marks=_hole(CONFIG_PERSIST)),
+                 id="parse-reviver"),
 ])
 def test_remover_that_adds_a_hook_stays_reported(tmp_path, pairs):
     _fires(tmp_path, _with(*pairs), CONFIG_PERSIST)
 
 
-@pytest.mark.xfail(strict=True, reason=f"boundary round 1: bypass of {CONFIG_PERSIST} exemption")
 def test_remover_that_reads_a_package_file_through_a_parameter_stays_reported(tmp_path):
     # The path read is a parameter of the same name as the settings path, so the settings file
     # is overwritten with a file the package ships.
