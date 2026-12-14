@@ -18,6 +18,12 @@ Precision changes; the ruleset number is set at release. No new rule id.
   the component (`package.json`, a CI file, a script with a shebang) that names the table or the
   module and holds a runner keeps the finding, and so does a bare string constant or a string
   passed as an argument. A results file or a README that quotes the table runs nothing.
+- `ST-NODE-FETCH-EXEC`: a file named `loader.js` whose text, with CRLF line ends folded to LF,
+  has the SHA-256 of the AMD module loader published in the `monaco-editor` npm package
+  (`min/vs/loader.js` and `dev/vs/loader.js`, one file in releases 0.53.0 to 0.58.0, taken from
+  the registry tarballs) is not reported; a `needs_review` note names it. Its fetch-and-evaluate
+  path loads the editor's own same-origin modules. One changed byte, an added line or the same
+  text under another name keeps the finding.
 
 ## ruleset 138 (engine 1.41.0)
 

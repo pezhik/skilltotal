@@ -11,6 +11,9 @@ All notable changes to the SkillTotal engine. Format loosely follows
   records (the test cases of a command filter) goes to `needs_review` when nothing in the
   component can run it. A file with any way to run text, or another code, script or task file
   that names the table or the module and has one, keeps the finding.
+- `ST-NODE-FETCH-EXEC`: an unmodified copy of the AMD module loader that the `monaco-editor` npm
+  package ships (`vs/loader.js`, releases 0.53.0 to 0.58.0) goes to `needs_review`. The file is
+  recognized by the SHA-256 of its exact text only; any edited copy stays a finding.
 
 ## [1.41.0]
 
