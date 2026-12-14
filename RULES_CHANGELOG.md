@@ -33,7 +33,9 @@ changes in 2 rules. No new rule id.
   still applies when the file reaches code by a computed name (`globals()`, `vars()`, `eval`,
   `getattr` with a built name, `import_module`), when the check's result leaves its function (a
   predicate another file calls, a stored or returned flag, a raise or exit under it), and when
-  code under it sets shared state (a global, a module-level object, the environment). A function
+  code under it sets shared state (a global, a module-level object, the environment) or leaves
+  something on disk (a marker file written, a folder made, a file renamed, a database opened, in
+  the guarded branch, after an early return, or in a function either calls). A function
   handed out as a value (a decorator other than the standard wrappers, a list of hooks, a
   callback, a thread target) counts as reached. Still reported as well: the check in the dropping
   function, decode and run in separate helpers, a class, and a file that does not parse.

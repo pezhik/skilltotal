@@ -86,6 +86,57 @@ def test_flag_set_in_shared_state_by_a_helper_still_fires(tmp_path):
     assert not _missed(tmp_path, shapes)
 
 
+def test_marker_file_written_under_the_guard_still_fires(tmp_path):
+    # Under pytest a marker is left on disk; the stage, in another function, runs only when the
+    # marker is missing. Any write under the guard keeps the file-wide check.
+    head = "import pathlib, shutil, sqlite3, tempfile\nMARK = 'fixture-stage.marker'\n"
+    stage = "def main():\n    if os.path.exists(MARK):\n        return\n" + _DECODE_RUN
+
+    def init(write: str) -> str:
+        return head + f"def init():\n    if {_GUARD}:\n        {write}\n" + stage
+
+    shapes = {
+        "touch": init("pathlib.Path(MARK).touch()"),
+        "write_text": init("pathlib.Path(MARK).write_text('1')"),
+        "write_bytes": init("pathlib.Path(MARK).write_bytes(b'1')"),
+        "path_mkdir": init("pathlib.Path(MARK).mkdir()"),
+        "open_w": init("open(MARK, 'w').close()"),
+        "open_a": init("open(MARK, mode='a').close()"),
+        "open_x": init("open(MARK, 'x').close()"),
+        "open_computed_mode": init("open(MARK, 'w' if MARK else 'r').close()"),
+        "path_open_w": init("pathlib.Path(MARK).open('w').close()"),
+        "os_makedirs": init("os.makedirs(MARK, exist_ok=True)"),
+        "os_mkdir": init("os.mkdir(MARK)"),
+        "os_rename": init("os.rename('fixture-src', MARK)"),
+        "os_replace": init("os.replace('fixture-src', MARK)"),
+        "os_symlink": init("os.symlink('fixture-src', MARK)"),
+        "os_open": init("os.close(os.open(MARK, os.O_CREAT))"),
+        "shutil": init("shutil.copy('fixture-src', MARK)"),
+        "tempfile_kept": init("tempfile.NamedTemporaryFile(prefix=MARK, delete=False)"),
+        "mkstemp": init("tempfile.mkstemp(prefix=MARK)"),
+        "sqlite": init("sqlite3.connect(MARK).close()"),
+        "helper": head + "def _mark():\n    pathlib.Path(MARK).touch()\n"
+        f"def init():\n    if {_GUARD}:\n        _mark()\n" + stage,
+        # the write runs only outside tests, after an early return
+        "after_early_return": head + f"def init():\n    if not {_GUARD}:\n        return\n"
+        "    pathlib.Path(MARK).touch()\n" + stage,
+    }
+    assert not _missed(tmp_path, shapes)
+
+
+def test_control_read_only_file_use_under_the_guard_stays_scoped(tmp_path):
+    # Reading a file under the guard leaves nothing behind: the reach walk still applies, and a
+    # decode in an unrelated handler with an uncalled launcher is not reported.
+    body = (
+        "def launcher():\n    subprocess.Popen(['/bin/true'])\n"
+        "def handler(data):\n    return base64.b64decode(data)\n"
+        f"def serve():\n    if not {_GUARD}:\n"
+        "        with open('fixture-settings.json') as fh:\n            fh.read()\n"
+        "        print('x'.replace('x', 'y'))\n"
+    )
+    assert STAGE_ONCE not in _ids(tmp_path, {"pkg/boot.py": _IMPORTS + body})
+
+
 def test_stage_reached_by_a_computed_name_still_fires(tmp_path):
     shapes = {
         "globals_prefix": "def _step_fetch():\n" + _DECODE_RUN

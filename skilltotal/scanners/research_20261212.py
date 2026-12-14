@@ -103,6 +103,14 @@ _PY_MUTATORS = frozenset({
     "append", "extend", "insert", "add", "update", "setdefault", "pop", "popitem", "clear",
     "remove", "discard", "putenv", "unsetenv", "set", "put", "__setitem__",
 })
+# Calls that leave something on disk (a marker file another function checks before it runs the
+# stage): `Path(m).touch()`, `os.makedirs(d)`, `os.rename(a, b)`, `tempfile.mkstemp()`.
+_PY_FS_WRITES = frozenset({
+    "touch", "write_text", "write_bytes", "mkdir", "makedirs", "rename", "renames", "symlink",
+    "symlink_to", "hardlink_to", "link", "unlink", "remove", "removedirs", "rmdir", "mkfifo",
+    "mknod", "utime", "truncate", "mkstemp", "mkdtemp",
+})
+_PY_FS_MODULES = frozenset({"shutil", "sqlite3", "dbm", "shelve"})
 # Calls that end the process: callers of the guard's function never run what follows.
 _PY_EXITS = frozenset({"exit", "_exit", "quit", "abort", "kill", "killpg"})
 
@@ -188,13 +196,16 @@ def _storing_decorated(tree: ast.AST) -> set[ast.AST]:
     return stored
 
 
-def _guard_leaves_holder(tree: ast.AST, text: str, guard_at: int, holder: ast.AST) -> bool:
-    """True if what the guard decides can reach code outside the function (or module, or class)
-    holding it, so callers in other files of the package act on it: the guard is returned,
+def _guarded_branch(
+    tree: ast.AST, text: str, guard_at: int, holder: ast.AST,
+) -> ast.If | ast.While | None:
+    """The ``if``/``while`` whose test holds the guard, or None if what the guard decides
+    leaves it: can reach code outside the function (or module, or class) holding it, so
+    callers in other files of the package act on it: the guard is returned,
     stored, raised on or passed on (``return bool(os.environ.get(...))``), or the branch it
     guards returns a value, raises, exits, stores into anything but a local, or binds a local
     that is read after the branch or by a nested function. Only ``if``/``while`` tests whose
-    branches keep to themselves (call, skip, return nothing) stay local."""
+    branches keep to themselves (call, skip, return nothing) are returned."""
     line_start = text.rfind("\n", 0, guard_at) + 1
     line = text.count("\n", 0, guard_at) + 1
     col = len(text[line_start:guard_at].encode("utf-8"))
@@ -211,20 +222,20 @@ def _guard_leaves_holder(tree: ast.AST, text: str, guard_at: int, holder: ast.AS
             ):
                 found = node
     if found is None:
-        return True
+        return None
     node: ast.AST = found
     while not isinstance(node, ast.stmt):
         if isinstance(node, (ast.NamedExpr, ast.Lambda, ast.Yield, ast.YieldFrom)):
-            return True
+            return None
         parent = parents.get(id(node))
         if parent is None:
-            return True
+            return None
         if isinstance(parent, (ast.If, ast.While)) and node is parent.test:
             node = parent
             break
         node = parent
     if not isinstance(node, (ast.If, ast.While)) or found not in set(ast.walk(node.test)):
-        return True
+        return None
     branch = node
     local_holder = isinstance(holder, (ast.FunctionDef, ast.AsyncFunctionDef))
     declared = {
@@ -236,22 +247,22 @@ def _guard_leaves_holder(tree: ast.AST, text: str, guard_at: int, holder: ast.AS
     while stack:
         n = stack.pop()
         if isinstance(n, (*_PY_SCOPES, ast.Lambda)):
-            return True  # a function defined under the guard can be handed out
+            return None  # a function defined under the guard can be handed out
         if isinstance(n, (ast.Raise, ast.Assert, ast.Yield, ast.YieldFrom, ast.Global,
                           ast.Nonlocal, ast.Delete)):
-            return True
+            return None
         if isinstance(n, ast.Return) and n.value is not None and not (
             isinstance(n.value, ast.Constant) and n.value.value is None
         ):
-            return True
+            return None
         if isinstance(n, (ast.Attribute, ast.Subscript, ast.Starred)) and isinstance(
             n.ctx, ast.Store
         ):
-            return True
+            return None
         if isinstance(n, ast.Call):
             name = _dotted(n.func)
             if name and name.rsplit(".", 1)[-1] in _PY_EXITS:
-                return True
+                return None
         if isinstance(n, ast.Name) and isinstance(n.ctx, (ast.Store, ast.Del)):
             bound.add(n.id)
         elif isinstance(n, (ast.Import, ast.ImportFrom)):
@@ -260,14 +271,52 @@ def _guard_leaves_holder(tree: ast.AST, text: str, guard_at: int, holder: ast.AS
             bound.add(n.name)
         stack.extend(ast.iter_child_nodes(n))
     if not bound:
-        return False
+        return branch
     if not local_holder or bound & declared:
-        return True  # a module or class name, or a global: every importer reads it
+        return None  # a module or class name, or a global: every importer reads it
     inside = {id(n) for n in ast.walk(branch)}
     for n in ast.walk(holder):
         if isinstance(n, ast.Name) and n.id in bound and id(n) not in inside:
-            return True  # read after the branch, or by a nested function
-    return False
+            return None  # read after the branch, or by a nested function
+    return branch
+
+
+def _writes_file(node: ast.AST) -> bool:
+    """True for a call that may leave something on disk: a ``Path``/``os`` write, rename, link or
+    removal, any ``shutil`` call, ``sqlite3``/``dbm``/``shelve``, ``tempfile.mkstemp``/``mkdtemp``
+    or a temporary file kept (``delete=False``), ``os.open``, and ``open`` in a mode that writes
+    (``w``, ``a``, ``x``, ``+``, or a mode the code computes)."""
+    if not isinstance(node, ast.Call):
+        return False
+    func = node.func
+    last = func.attr if isinstance(func, ast.Attribute) else (
+        func.id if isinstance(func, ast.Name) else None
+    )
+    root = func
+    while isinstance(root, (ast.Attribute, ast.Call, ast.Subscript)):
+        root = root.func if isinstance(root, ast.Call) else root.value
+    module = root.id if isinstance(root, ast.Name) and root is not func else None
+    if module in _PY_FS_MODULES or last in _PY_FS_WRITES:
+        return True
+    keywords = {k.arg: k.value for k in node.keywords}
+    if last == "replace":  # `Path.replace(target)` or `os.replace(a, b)`, not `str.replace(a, b)`
+        return module == "os" or (len(node.args) == 1 and not node.keywords)
+    if last in ("NamedTemporaryFile", "TemporaryDirectory"):
+        keep = keywords.get("delete")
+        return keep is not None and not (isinstance(keep, ast.Constant) and keep.value is True)
+    if last != "open":
+        return False
+    if module == "os":
+        return True
+    if isinstance(func, ast.Name) or module in ("io", "codecs"):
+        mode = node.args[1] if len(node.args) > 1 else keywords.get("mode")
+    else:  # `Path(p).open("w")`
+        mode = node.args[0] if node.args else keywords.get("mode")
+    if mode is None:
+        return False
+    if not (isinstance(mode, ast.Constant) and isinstance(mode.value, str)):
+        return True
+    return any(c in mode.value for c in "wax+")
 
 
 def _own_nodes(scope: ast.AST) -> list[ast.AST]:
@@ -391,7 +440,8 @@ def _guard_reaches_stage(text: str, guard_at: int) -> bool:
 
     guard_line = text.count("\n", 0, guard_at) + 1
     holder = innermost(guard_at)
-    if _guard_leaves_holder(tree, text, guard_at, scopes[holder]):
+    branch = _guarded_branch(tree, text, guard_at, scopes[holder])
+    if branch is None:
         return True
     start = {holder}
     if holder == 0:
@@ -430,6 +480,26 @@ def _guard_reaches_stage(text: str, guard_at: int) -> bool:
     guarded = closure(closure(start, up), down)
     if any(_writes_shared_state(scopes[i], owned(i)) for i in guarded):
         return True  # a flag set in a module name, a global or the environment: read anywhere
+    # What runs only on one side of the guard: its branches, and after an early `return`,
+    # `break` or `continue` in them the rest of the function, with every function those name.
+    controlled = [n for s in (*branch.body, *branch.orelse) for n in ast.walk(s)]
+    if any(isinstance(n, (ast.Return, ast.Break, ast.Continue)) for n in controlled):
+        controlled += [
+            n for n in _own_nodes(scopes[holder])
+            if getattr(n, "lineno", 0) > (branch.end_lineno or branch.lineno)
+        ]
+    def word(n: ast.AST) -> str | None:
+        if isinstance(n, ast.Name):
+            return n.id
+        if isinstance(n, ast.Attribute):
+            return n.attr
+        return n.value if isinstance(n, ast.Constant) and isinstance(n.value, str) else None
+
+    named = {i for n in controlled for i in by_name.get(word(n) or "", ())}
+    if any(_writes_file(n) for n in controlled) or any(
+        _writes_file(n) for i in closure(named, down) for n in _own_nodes(scopes[i])
+    ):
+        return True  # a marker file another function checks before it runs the stage
     reach = guarded | closure(handed, down)
     return any(innermost(m.start()) in reach for m in _PY_B64.finditer(text)) and any(
         innermost(m.start()) in reach for m in _PY_PROC.finditer(text)
