@@ -72,9 +72,10 @@ _JS_DECODE_CALL = (
     r"atob\s*\(|Buffer\.from\s*\([^)]*['\"](?:base64|hex)['\"]|" + _HEX_DECODER
     + r"|['\"`](?:\\x[0-9A-Fa-f]{2}|\\u00[0-9A-Fa-f]{2}){8}|" + _JS_CHAR_DECODER
 )
-# A template literal whose first value is the decode runs it as surely as the bare call does:
-# `setTimeout(`${atob(blob)}`, 0)`, tagged or not (`eval(String.raw`${atob(blob)}`)`).
-_JS_TEMPLATE_WRAP = r"(?:(?:String\s*\.\s*raw\s*)?`\$\{\s*)?"
+# A template literal with the decode in one of its values runs it as surely as the bare call does:
+# `setTimeout(`${atob(blob)}`, 0)`, tagged or not (`eval(String.raw`${atob(blob)}`)`), after
+# text or other values (`` ` ${atob(blob)}` ``, `` `${""}${atob(blob)}` ``).
+_JS_TEMPLATE_WRAP = r"(?:(?:String\s*\.\s*raw\s*)?`(?:[^`\\]|\\.){0,300}?\$\{\s*)?"
 # Code sinks reached without an `eval(` / `Function(` token (each starts with a literal): a vm
 # script or context run, eval looked up on the global object, and the Function constructor reached
 # through a constructor chain (`(function(){}).constructor`, `[].constructor.constructor`).

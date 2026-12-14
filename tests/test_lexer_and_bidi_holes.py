@@ -149,8 +149,11 @@ def test_control_that_sets_right_to_left_text_is_not_a_reordering(line):
     "setTimeout(`${atob(process.argv[2])}`, 0);\n",
     "eval(`${atob(process.argv[2])}`);\n",
     "new Function(`${atob(process.argv[2])}`)();\n",
+    "setTimeout(` ${atob(process.argv[2])}`, 0);\n",
+    'eval(String.raw`${""}${atob(process.argv[2])}`);\n',
 ], ids=["raw-timer-helper", "raw-eval-helper", "raw-stored-helper", "raw-timer-atob",
-        "template-timer-atob", "template-eval-atob", "template-function-atob"])
+        "template-timer-atob", "template-eval-atob", "template-function-atob",
+        "template-text-before-the-value", "decode-in-a-later-value"])
 def test_decode_in_a_template_run_as_code_fires(tmp_path, text):
     assert DECODE_EXEC in _ids(tmp_path, {"loader.js": text})
 
