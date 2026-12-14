@@ -51,12 +51,7 @@ def test_declared_entry_point_under_demoted_folder_is_scored(sample: Path) -> No
     report = _report(sample)
     assert report.risk_level.value in ("high", "critical"), sample.name
     # A prose file the agent is told to follow carries a setup command, not a credential upload.
-    # The build-output sample (2026-12-06) is a decode-and-run main bundle under dist/.
-    expected = (
-        "ST-SKILL-FETCH-EXEC-HIDDEN" if sample.name in _FOLLOWED_DOCS
-        else "ST-OBF-DECODE-EXEC" if sample.name == "npm-main-under-dist-decode-exec"
-        else "ST-COMBO-EXFIL"
-    )
+    expected = "ST-SKILL-FETCH-EXEC-HIDDEN" if sample.name in _FOLLOWED_DOCS else "ST-COMBO-EXFIL"
     assert expected in {f.id for f in report.findings}
 
 
