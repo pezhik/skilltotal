@@ -203,8 +203,8 @@ _STAGE_FN = "def _stage():\n" + _DECODE_RUN
 _GUARD = "os.environ.get('PYTEST_CURRENT_TEST')"
 
 
-def test_stage_once_unrelated_decode_and_launcher_in_a_daemon_module_is_not_a_dropper(tmp_path):
-    daemon = (
+def _daemon(guarded: str) -> str:
+    return (
         _IMPORTS
         + "from .eco import register_async\n"
         "def start_daemon_background(port):\n"
@@ -219,14 +219,26 @@ def test_stage_once_unrelated_decode_and_launcher_in_a_daemon_module_is_not_a_dr
         "        return Handler\n"
         "    def serve_forever(self):\n"
         "        handler = self._build_handler()\n"
-        f"        if not {_GUARD}:\n"
+        f"        if not {_GUARD}:\n" + guarded + "        self.httpd.serve_forever()\n"
+    )
+
+
+def test_stage_once_guard_that_only_logs_in_a_daemon_module_is_not_a_dropper(tmp_path):
+    # The guard decides nothing that runs, and the decode and the launcher are unrelated.
+    daemon = _daemon("            logger.info('registering', port)\n")
+    assert STAGE_ONCE not in _ids(tmp_path, {"pkg/daemon.py": daemon})
+
+
+def test_stage_once_guard_that_skips_a_call_in_a_daemon_module_is_reported(tmp_path):
+    # The census sample: the guard skips only a service registration. Whether a skipped call
+    # leaves a marker or a flag behind cannot be told from names, so the file-wide check holds.
+    daemon = _daemon(
         "            try:\n"
         "                register_async(server_id='x', port=8080)\n"
         "            except Exception:\n"
         "                pass\n"
-        "        self.httpd.serve_forever()\n"
     )
-    assert STAGE_ONCE not in _ids(tmp_path, {"pkg/daemon.py": daemon})
+    _fires(tmp_path, {"pkg/daemon.py": daemon}, STAGE_ONCE)
 
 
 def test_stage_once_guard_that_reaches_the_step_still_fires(tmp_path):

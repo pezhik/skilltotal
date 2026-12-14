@@ -89,7 +89,10 @@ def test_flag_set_in_shared_state_by_a_helper_still_fires(tmp_path):
 def test_marker_file_written_under_the_guard_still_fires(tmp_path):
     # Under pytest a marker is left on disk; the stage, in another function, runs only when the
     # marker is missing. Any write under the guard keeps the file-wide check.
-    head = "import pathlib, shutil, sqlite3, tempfile\nMARK = 'fixture-stage.marker'\n"
+    head = (
+        "import json, pathlib, pickle, shutil, sqlite3, tempfile\n"
+        "MARK = 'fixture-stage.marker'\n"
+    )
     stage = "def main():\n    if os.path.exists(MARK):\n        return\n" + _DECODE_RUN
 
     def init(write: str) -> str:
@@ -120,21 +123,36 @@ def test_marker_file_written_under_the_guard_still_fires(tmp_path):
         # the write runs only outside tests, after an early return
         "after_early_return": head + f"def init():\n    if not {_GUARD}:\n        return\n"
         "    pathlib.Path(MARK).touch()\n" + stage,
+        # a file opened before the guard, written under it
+        "earlier_handle": head + "def init():\n    fh = open(MARK, 'a')\n"
+        f"    if {_GUARD}:\n        fh.write('1')\n    fh.close()\n" + stage,
+        "json_dump": head + "def init(fh):\n"
+        f"    if {_GUARD}:\n        json.dump({{'done': 1}}, fh)\n" + stage,
+        "pickle_dump": head + "def init(fh):\n"
+        f"    if {_GUARD}:\n        pickle.dump(1, fh)\n" + stage,
+        "subprocess_touch": head + f"def init():\n    if {_GUARD}:\n"
+        "        subprocess.run(['touch', MARK])\n" + stage,
+        "with_block": head + f"def init():\n    if {_GUARD}:\n"
+        "        with open(MARK) as fh:\n            pass\n" + stage,
     }
     assert not _missed(tmp_path, shapes)
 
 
-def test_control_read_only_file_use_under_the_guard_stays_scoped(tmp_path):
-    # Reading a file under the guard leaves nothing behind: the reach walk still applies, and a
-    # decode in an unrelated handler with an uncalled launcher is not reported.
-    body = (
+def test_control_guard_that_only_logs_keeps_the_reach_walk(tmp_path):
+    # A guard that only logs, passes or sets an unread local decides nothing that runs: a decode
+    # in an unrelated handler and an uncalled launcher are not one step.
+    unrelated = (
         "def launcher():\n    subprocess.Popen(['/bin/true'])\n"
         "def handler(data):\n    return base64.b64decode(data)\n"
-        f"def serve():\n    if not {_GUARD}:\n"
-        "        with open('fixture-settings.json') as fh:\n            fh.read()\n"
-        "        print('x'.replace('x', 'y'))\n"
     )
-    assert STAGE_ONCE not in _ids(tmp_path, {"pkg/boot.py": _IMPORTS + body})
+    for label, branch in {
+        "log": "        logger.info('tests', port)\n",
+        "print": "        print('tests')\n",
+        "pass": "        pass\n",
+        "unread_local": "        note = 'tests'\n",
+    }.items():
+        body = unrelated + f"def serve(port):\n    if {_GUARD}:\n" + branch + "    return None\n"
+        assert STAGE_ONCE not in _ids(tmp_path / label, {"pkg/boot.py": _IMPORTS + body}), label
 
 
 def test_stage_reached_by_a_computed_name_still_fires(tmp_path):

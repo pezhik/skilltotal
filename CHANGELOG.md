@@ -9,8 +9,8 @@ All notable changes to the SkillTotal engine. Format loosely follows
 ### Changed
 - Precision changes in 2 rules (ruleset 137, see `RULES_CHANGELOG.md`): `ST-SECRET-EXFIL` and
   `ST-PY-STAGE-ONCE-DROPPER`. No longer reported: a request that carries a setting a component
-  helper reads from the environment by name, and a pytest check that only skips a service
-  registration in a file whose decode and process call it cannot reach.
+  helper reads from the environment by name, and a pytest check that only logs, in a file whose
+  decode and process call it cannot reach.
 - A malicious indicator in a file that `package.json` names as the package's entry point
   (`main`, `bin`, `exports`) stays a finding when that file is in a build-output folder
   (`dist/`, `build/`), because that file runs when the package is used. Phrases and hidden

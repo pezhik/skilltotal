@@ -97,22 +97,10 @@ _PY_INERT_DECORATORS = frozenset({
     "unique", "enum.unique", "runtime_checkable", "typing.runtime_checkable",
 })
 _PY_PROPERTY_PARTS = frozenset({"setter", "getter", "deleter"})
-# Methods that change the object they are called on (a flag kept in a module-level set or dict,
-# or in the environment).
-_PY_MUTATORS = frozenset({
-    "append", "extend", "insert", "add", "update", "setdefault", "pop", "popitem", "clear",
-    "remove", "discard", "putenv", "unsetenv", "set", "put", "__setitem__",
-})
-# Calls that leave something on disk (a marker file another function checks before it runs the
-# stage): `Path(m).touch()`, `os.makedirs(d)`, `os.rename(a, b)`, `tempfile.mkstemp()`.
-_PY_FS_WRITES = frozenset({
-    "touch", "write_text", "write_bytes", "mkdir", "makedirs", "rename", "renames", "symlink",
-    "symlink_to", "hardlink_to", "link", "unlink", "remove", "removedirs", "rmdir", "mkfifo",
-    "mknod", "utime", "truncate", "mkstemp", "mkdtemp",
-})
-_PY_FS_MODULES = frozenset({"shutil", "sqlite3", "dbm", "shelve"})
-# Calls that end the process: callers of the guard's function never run what follows.
-_PY_EXITS = frozenset({"exit", "_exit", "quit", "abort", "kill", "killpg"})
+# Logger methods a guarded branch may call (`logger.info("skipped under tests")`).
+_PY_LOG_LEVELS = frozenset(
+    {"debug", "info", "warning", "warn", "error", "exception", "critical", "log"}
+)
 
 
 def _dotted(node: ast.AST) -> str | None:
@@ -199,13 +187,13 @@ def _storing_decorated(tree: ast.AST) -> set[ast.AST]:
 def _guarded_branch(
     tree: ast.AST, text: str, guard_at: int, holder: ast.AST,
 ) -> ast.If | ast.While | None:
-    """The ``if``/``while`` whose test holds the guard, or None if what the guard decides
-    leaves it: can reach code outside the function (or module, or class) holding it, so
-    callers in other files of the package act on it: the guard is returned,
-    stored, raised on or passed on (``return bool(os.environ.get(...))``), or the branch it
-    guards returns a value, raises, exits, stores into anything but a local, or binds a local
-    that is read after the branch or by a nested function. Only ``if``/``while`` tests whose
-    branches keep to themselves (call, skip, return nothing) are returned."""
+    """The ``if``/``while`` whose test holds the guard, if the guard decides nothing that runs;
+    else None. The guard must sit in the test, not be returned, stored or passed on
+    (``return bool(os.environ.get(...))``), and what it controls (its branches, and after an
+    early ``return``/``break``/``continue`` in them the rest of the function) may hold only
+    the statements ``_inert_statement`` allows: no call but ``print`` and logging, no store but
+    a literal or name into a local that is read nowhere else. A guard that skips a call, a
+    write, a marker file or a ``with`` block makes the whole file reachable."""
     line_start = text.rfind("\n", 0, guard_at) + 1
     line = text.count("\n", 0, guard_at) + 1
     col = len(text[line_start:guard_at].encode("utf-8"))
@@ -237,86 +225,67 @@ def _guarded_branch(
     if not isinstance(node, (ast.If, ast.While)) or found not in set(ast.walk(node.test)):
         return None
     branch = node
-    local_holder = isinstance(holder, (ast.FunctionDef, ast.AsyncFunctionDef))
-    declared = {
-        name for n in ast.walk(holder) if isinstance(n, (ast.Global, ast.Nonlocal))
-        for name in n.names
-    }
+    controlled: list[ast.stmt] = [*branch.body, *branch.orelse]
+    if any(isinstance(n, (ast.Return, ast.Break, ast.Continue))
+           for s in controlled for n in ast.walk(s)):
+        # After an early exit the rest of the function runs on one side of the guard only.
+        end = branch.end_lineno or branch.lineno
+        controlled += [
+            n for n in _own_nodes(holder) if isinstance(n, ast.stmt) and n.lineno > end
+        ]
     bound: set[str] = set()
-    stack: list[ast.AST] = [*branch.body, *branch.orelse]
-    while stack:
-        n = stack.pop()
-        if isinstance(n, (*_PY_SCOPES, ast.Lambda)):
-            return None  # a function defined under the guard can be handed out
-        if isinstance(n, (ast.Raise, ast.Assert, ast.Yield, ast.YieldFrom, ast.Global,
-                          ast.Nonlocal, ast.Delete)):
-            return None
-        if isinstance(n, ast.Return) and n.value is not None and not (
-            isinstance(n.value, ast.Constant) and n.value.value is None
-        ):
-            return None
-        if isinstance(n, (ast.Attribute, ast.Subscript, ast.Starred)) and isinstance(
-            n.ctx, ast.Store
-        ):
-            return None
-        if isinstance(n, ast.Call):
-            name = _dotted(n.func)
-            if name and name.rsplit(".", 1)[-1] in _PY_EXITS:
-                return None
-        if isinstance(n, ast.Name) and isinstance(n.ctx, (ast.Store, ast.Del)):
-            bound.add(n.id)
-        elif isinstance(n, (ast.Import, ast.ImportFrom)):
-            bound.update((a.asname or a.name).split(".")[0] for a in n.names)
-        elif isinstance(n, ast.ExceptHandler) and n.name:
-            bound.add(n.name)
-        stack.extend(ast.iter_child_nodes(n))
+    if not all(_inert_statement(s, bound) for s in controlled):
+        return None
     if not bound:
         return branch
-    if not local_holder or bound & declared:
+    if not isinstance(holder, (ast.FunctionDef, ast.AsyncFunctionDef)) or bound & {
+        name for n in ast.walk(holder) if isinstance(n, (ast.Global, ast.Nonlocal))
+        for name in n.names
+    }:
         return None  # a module or class name, or a global: every importer reads it
-    inside = {id(n) for n in ast.walk(branch)}
+    inside = {id(n) for s in (branch, *controlled) for n in ast.walk(s)}
     for n in ast.walk(holder):
         if isinstance(n, ast.Name) and n.id in bound and id(n) not in inside:
             return None  # read after the branch, or by a nested function
     return branch
 
 
-def _writes_file(node: ast.AST) -> bool:
-    """True for a call that may leave something on disk: a ``Path``/``os`` write, rename, link or
-    removal, any ``shutil`` call, ``sqlite3``/``dbm``/``shelve``, ``tempfile.mkstemp``/``mkdtemp``
-    or a temporary file kept (``delete=False``), ``os.open``, and ``open`` in a mode that writes
-    (``w``, ``a``, ``x``, ``+``, or a mode the code computes)."""
-    if not isinstance(node, ast.Call):
-        return False
-    func = node.func
-    last = func.attr if isinstance(func, ast.Attribute) else (
-        func.id if isinstance(func, ast.Name) else None
-    )
-    root = func
-    while isinstance(root, (ast.Attribute, ast.Call, ast.Subscript)):
-        root = root.func if isinstance(root, ast.Call) else root.value
-    module = root.id if isinstance(root, ast.Name) and root is not func else None
-    if module in _PY_FS_MODULES or last in _PY_FS_WRITES:
+def _plain_value(node: ast.AST | None) -> bool:
+    """A literal or a bare name: nothing runs to produce it."""
+    return isinstance(node, (ast.Constant, ast.Name))
+
+
+def _inert_statement(stmt: ast.stmt, bound: set[str]) -> bool:
+    """True for a statement the guard may control without deciding anything that runs: ``pass``,
+    ``break``, ``continue``, ``return`` with no value, a ``print`` or a logger call
+    (``logger.info``) with only literals and names as arguments, and a literal or a name
+    assigned to plain names (collected in ``bound``). Any other call, a member or item store,
+    a ``with``, an import, a nested block or a returned value is not."""
+    if isinstance(stmt, (ast.Pass, ast.Break, ast.Continue)):
         return True
-    keywords = {k.arg: k.value for k in node.keywords}
-    if last == "replace":  # `Path.replace(target)` or `os.replace(a, b)`, not `str.replace(a, b)`
-        return module == "os" or (len(node.args) == 1 and not node.keywords)
-    if last in ("NamedTemporaryFile", "TemporaryDirectory"):
-        keep = keywords.get("delete")
-        return keep is not None and not (isinstance(keep, ast.Constant) and keep.value is True)
-    if last != "open":
-        return False
-    if module == "os":
+    if isinstance(stmt, ast.Return):
+        return stmt.value is None or (
+            isinstance(stmt.value, ast.Constant) and stmt.value.value is None
+        )
+    if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call):
+        call = stmt.value
+        name = _dotted(call.func) or ""
+        parts = name.split(".")
+        plain_log = (name == "print" and all(k.arg != "file" for k in call.keywords)) or (
+            len(parts) == 2 and parts[1] in _PY_LOG_LEVELS
+        )
+        return plain_log and all(_plain_value(a) for a in call.args) and all(
+            k.arg is not None and _plain_value(k.value) for k in call.keywords
+        )
+    if isinstance(stmt, (ast.Assign, ast.AnnAssign, ast.AugAssign)):
+        targets = stmt.targets if isinstance(stmt, ast.Assign) else [stmt.target]
+        if not all(isinstance(t, ast.Name) for t in targets) or (
+            stmt.value is not None and not _plain_value(stmt.value)
+        ):
+            return False
+        bound.update(t.id for t in targets)  # type: ignore[attr-defined]
         return True
-    if isinstance(func, ast.Name) or module in ("io", "codecs"):
-        mode = node.args[1] if len(node.args) > 1 else keywords.get("mode")
-    else:  # `Path(p).open("w")`
-        mode = node.args[0] if node.args else keywords.get("mode")
-    if mode is None:
-        return False
-    if not (isinstance(mode, ast.Constant) and isinstance(mode.value, str)):
-        return True
-    return any(c in mode.value for c in "wax+")
+    return False
 
 
 def _own_nodes(scope: ast.AST) -> list[ast.AST]:
@@ -331,62 +300,21 @@ def _own_nodes(scope: ast.AST) -> list[ast.AST]:
     return nodes
 
 
-def _function_locals(scope: ast.AST) -> set[str]:
-    """A function's parameters and the names it assigns (none for a class body or the module)."""
-    if not isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef)):
-        return set()
-    a = scope.args
-    names = {x.arg for x in (*a.posonlyargs, *a.args, *a.kwonlyargs)}
-    names.update(x.arg for x in (a.vararg, a.kwarg) if x is not None)
-    nodes = _own_nodes(scope)
-    names.update(n.id for n in nodes if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store))
-    return names - {
-        name for n in nodes if isinstance(n, (ast.Global, ast.Nonlocal)) for name in n.names
-    }
-
-
-def _writes_shared_state(scope: ast.AST, owned: set[str]) -> bool:
-    """True if the function stores into something code elsewhere can read: a ``global`` or
-    ``nonlocal`` name, or a member or item of a name that is not a local of it or of a function
-    around it (a module-level dict or object, ``os.environ``). ``owned`` holds those locals
-    (``self.port = ...``, a closure filling its caller's record); a class body or module code owns
-    nothing."""
-    nodes = _own_nodes(scope)
-    if any(isinstance(n, (ast.Global, ast.Nonlocal)) for n in nodes):
-        return True
-    for node in nodes:
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and (
-            node.func.attr in _PY_MUTATORS
-        ):
-            node = node.func  # `_FLAGS.add("skip")`, `os.environ.update(...)`, `os.putenv(...)`
-        elif not (isinstance(node, (ast.Attribute, ast.Subscript)) and isinstance(
-            node.ctx, (ast.Store, ast.Del)
-        )):
-            continue
-        root = node.value
-        while isinstance(root, (ast.Attribute, ast.Subscript, ast.Call)):
-            root = root.func if isinstance(root, ast.Call) else root.value
-        if not (isinstance(root, ast.Name) and root.id in owned):
-            return True
-    return False
-
-
 def _guard_reaches_stage(text: str, guard_at: int) -> bool:
     """True if a base64 decode and a process call both lie within reach of the guard at
     ``guard_at``: in the function (or class, or module code) that holds the guard, in any
     function or class of the file that one names (calls, a thread target, ``self._stage()``,
     ``getattr(self, "_stage")``) or defines inside it, and so on down, after first going up to
     every function that names the guard's own or defines it. A guard in module code also reaches
-    what the statement holding it defines (``if ...: def _stage()``). A long module whose
-    test-skipped step only registers a service, while an HTTP handler elsewhere decodes an upload
-    and a launcher nobody in the file calls starts a process, is three unrelated pieces.
+    what the statement holding it defines (``if ...: def _stage()``).
 
-    The walk fails closed, back to the file-wide check, when code can be reached in ways names
-    do not show: a file that does not parse; a name computed at run time (``globals()``,
-    ``getattr`` without a literal name, ``vars``, ``import_module``); and a guard whose decision
-    leaves the function holding it (a predicate another file of the package calls, a stored
-    flag, a raise or exit under it). A function handed out as a value (a decorator other than
-    the standard wrappers, a thread target, a callback, a list of hooks) counts as reached."""
+    The walk applies only to a guard that decides nothing that runs (``_guarded_branch``: a
+    branch that only logs, passes or returns nothing); a guard that skips any call, write or
+    block keeps the file-wide check, whatever that step is. It also fails closed on a file that
+    does not parse and on a name computed at run time (``globals()``, ``getattr`` without a
+    literal name, ``vars``, ``import_module``). A function handed out as a value (a decorator
+    other than the standard wrappers, a thread target, a callback, a list of hooks) counts as
+    reached."""
     try:
         tree = ast.parse(text)
     except (SyntaxError, ValueError, RecursionError):
@@ -400,13 +328,11 @@ def _guard_reaches_stage(text: str, guard_at: int) -> bool:
     index = {id(node): i for i, node in enumerate(scopes)}
     down: list[set[int]] = [set() for _ in scopes]
     mentions: list[set[str]] = [set() for _ in scopes]
-    outer: dict[int, int] = {}  # a function or class -> the scope it is defined in
     for i, scope in enumerate(scopes):
         stack = list(ast.iter_child_nodes(scope))
         while stack:
             node = stack.pop()
             if isinstance(node, _PY_SCOPES):
-                outer[index[id(node)]] = i
                 # A function or class can run what it defines inside it (a nested helper, its
                 # methods); the module only defines its functions, it runs what it names.
                 if i:
@@ -470,37 +396,7 @@ def _guard_reaches_stage(text: str, guard_at: int) -> bool:
                 todo.append(t)
         return seen
 
-    def owned(i: int) -> set[str]:
-        names: set[str] = set()
-        while i:
-            names |= _function_locals(scopes[i])
-            i = outer.get(i, 0)
-        return names
-
-    guarded = closure(closure(start, up), down)
-    if any(_writes_shared_state(scopes[i], owned(i)) for i in guarded):
-        return True  # a flag set in a module name, a global or the environment: read anywhere
-    # What runs only on one side of the guard: its branches, and after an early `return`,
-    # `break` or `continue` in them the rest of the function, with every function those name.
-    controlled = [n for s in (*branch.body, *branch.orelse) for n in ast.walk(s)]
-    if any(isinstance(n, (ast.Return, ast.Break, ast.Continue)) for n in controlled):
-        controlled += [
-            n for n in _own_nodes(scopes[holder])
-            if getattr(n, "lineno", 0) > (branch.end_lineno or branch.lineno)
-        ]
-    def word(n: ast.AST) -> str | None:
-        if isinstance(n, ast.Name):
-            return n.id
-        if isinstance(n, ast.Attribute):
-            return n.attr
-        return n.value if isinstance(n, ast.Constant) and isinstance(n.value, str) else None
-
-    named = {i for n in controlled for i in by_name.get(word(n) or "", ())}
-    if any(_writes_file(n) for n in controlled) or any(
-        _writes_file(n) for i in closure(named, down) for n in _own_nodes(scopes[i])
-    ):
-        return True  # a marker file another function checks before it runs the stage
-    reach = guarded | closure(handed, down)
+    reach = closure(closure(start, up), down) | closure(handed, down)
     return any(innermost(m.start()) in reach for m in _PY_B64.finditer(text)) and any(
         innermost(m.start()) in reach for m in _PY_PROC.finditer(text)
     )

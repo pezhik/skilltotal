@@ -26,19 +26,18 @@ changes in 2 rules. No new rule id.
   something else (a parameter, a destructured, `catch`, arrow or loop binding, a nested
   declaration, a `with` block, a template literal); a method call; `new`; and any serializer
   (`qs.stringify`, `URLSearchParams`, `structuredClone`, `Object.fromEntries`).
-- `ST-PY-STAGE-ONCE-DROPPER`: reported only when the base64 decode and the process call are both
-  reachable from the pytest check (the function or statement that holds it, what calls it, and
-  what those call). A check that only skips a service registration under tests, in a file that
-  decodes uploaded audio and has an uncalled launcher, is no longer reported. The file-wide check
-  still applies when the file reaches code by a computed name (`globals()`, `vars()`, `eval`,
-  `getattr` with a built name, `import_module`), when the check's result leaves its function (a
-  predicate another file calls, a stored or returned flag, a raise or exit under it), and when
-  code under it sets shared state (a global, a module-level object, the environment) or leaves
-  something on disk (a marker file written, a folder made, a file renamed, a database opened, in
-  the guarded branch, after an early return, or in a function either calls). A function
-  handed out as a value (a decorator other than the standard wrappers, a list of hooks, a
-  callback, a thread target) counts as reached. Still reported as well: the check in the dropping
-  function, decode and run in separate helpers, a class, and a file that does not parse.
+- `ST-PY-STAGE-ONCE-DROPPER`: a pytest check that decides nothing that runs is no longer
+  reported when the base64 decode and the process call are not both reachable from it (the
+  function or statement that holds it, what calls it, and what those call). Such a check sits in
+  an `if`/`while` test, and its branches (with the rest of the function after an early `return`)
+  hold only `pass`, `break`, `continue`, a bare `return`, `print` or logger calls with literal
+  or name arguments, and literals or names assigned to locals read nowhere else. Any other call,
+  store, `with` block, import or returned value under the check (a skipped service registration
+  included) keeps the file-wide check, and so do a returned or stored check (a predicate another
+  file calls), a name computed at run time (`globals()`, `vars()`, `eval`, `getattr` with a built
+  name, `import_module`) and a file that does not parse. A function handed out as a value (a
+  decorator other than the standard wrappers, a list of hooks, a callback, a thread target)
+  counts as reached.
 
 ## ruleset 137 (engine 1.40.0)
 
