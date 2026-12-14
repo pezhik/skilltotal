@@ -714,9 +714,27 @@ _JS_IDENT = re.compile(r"(?<![\w$])[A-Za-z_$][\w$]{0,200}")
 # `env.NAME` read as a value: a variable's name in capitals, not called (`env.valueOf()` is the
 # environment itself).
 _JS_NAMED_VARIABLE = re.compile(
-    r"\s{0,200}\??\.\s{0,200}[A-Z][A-Z0-9_]{0,200}(?![\w$])(?!\s{0,200}(?:\?\.\s{0,200})?\()"
+    r"\s{0,200}\??\.\s{0,200}([A-Z][A-Z0-9_]{0,200})(?![\w$])(?!\s{0,200}(?:\?\.\s{0,200})?\()"
 )
+# A variable whose name says it holds a credential (or a URL or DSN that can carry one): a helper
+# that hands these on is harvesting secrets, not reading its settings.
+_JS_CREDENTIAL_NAME = re.compile(
+    r"KEY|SECRET|TOKEN|PASS|PWD|CRED|AUTH|PRIVATE|SESSION|COOKIE|CERT|SIGN|BEARER|DSN|URL|URI"
+    r"|CONN"
+)
+# What the helper may read off its own string values: `origin?.trim().toLowerCase()`. Any other
+# member (`[].constructor.constructor`) can reach a function that returns the environment.
+_JS_STRING_MEMBERS = frozenset({
+    "trim", "trimStart", "trimEnd", "toLowerCase", "toUpperCase", "length", "test",
+    "startsWith", "endsWith", "includes", "slice", "split", "replace",
+})
+# What may stand before `[` when it opens an array literal, not a computed member read
+# (`x[k]`, `''[k]`, `f()[k]`, `a?.[k]` reach any member by a name the code builds).
+_JS_ARRAY_AFTER = frozenset("(,=:[{?!&|;+-*<>%")
 _JS_KEY_COLON = re.compile(r"\s{0,200}:")
+_JS_CALL_AFTER = re.compile(r"\s{0,200}\(")
+# A binding or scope that can give a name another meaning at a call: `with (obj) { name(env) }`.
+_JS_WITH = re.compile(r"(?<![\w$.])with\s*\(")
 # The value of an assignment that is the environment object itself, or a fallback to it:
 # `process.env`, `options.env ?? process.env`, `env || process.env`.
 _JS_CHAIN = r"[A-Za-z_$][\w$]{0,60}(?:[ \t]{0,3}\??\.[ \t]{0,3}[A-Za-z_$][\w$]{0,60}){0,10}"
@@ -781,19 +799,68 @@ def _js_reads_named_variables(code: str, name: str) -> bool:
     body = code[brace.end() : end]
     if "`" in body:
         return False
+    for bracket in re.finditer(r"\[", body):
+        before = body[max(0, bracket.start() - 400) : bracket.start()].rstrip()
+        word = re.search(r"[\w$]+$", before)
+        if before and before[-1] not in _JS_ARRAY_AFTER and not (
+            word and word.group(0) in _JS_BODY_WORDS
+        ):
+            return False
     own = set(re.findall(r"\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)", body))
     arg = param.group(1)
+    read_to = 0
     for m in _JS_IDENT.finditer(body):
+        if m.start() < read_to:
+            continue  # the NAME of a `param.NAME` read
         # What stands before the word (a longer run of spaces leaves it empty: not a property).
         word, before = m.group(0), body[max(0, m.start() - 400) : m.start()].rstrip()
         if before.endswith(".") and not before.endswith("..."):
-            continue  # a property name; `...env` is a spread of the object
-        if word in _JS_BODY_WORDS or (word in own and word != arg):
-            continue  # a keyword, or one of its own locals
-        if word == arg and _JS_NAMED_VARIABLE.match(body, m.end()):
+            if word in _JS_STRING_MEMBERS:
+                continue  # a string method; `...env` is a spread of the object
+            return False
+        if word in _JS_BODY_WORDS:
+            continue
+        if word in own and word != arg:
+            if _JS_CALL_AFTER.match(body, m.end()):
+                return False  # a local called: it holds a function
+            continue  # one of its own locals
+        variable = _JS_NAMED_VARIABLE.match(body, m.end()) if word == arg else None
+        if variable:
+            if _JS_CREDENTIAL_NAME.search(variable.group(1)):
+                return False
+            read_to = variable.end()
             continue
         if before.endswith(("{", ",")) and _JS_KEY_COLON.match(body, m.end()):
             continue  # the key of an object literal
+        return False
+    return True
+
+
+def _js_name_is_the_function(f: IndexedFile, code: str, name: str, defined_here: bool) -> bool:
+    """True if every use of ``name`` in the code of the calling file ``f`` is a call, its one
+    ``function name(`` (when the helper is defined in this file), or an entry of a plain import or
+    export list. A parameter, a destructured or ``catch`` binding, an arrow parameter, a loop
+    variable or an assignment of that name gives it another meaning where it is called, and a
+    ``with`` block can do so for any name."""
+    n = re.escape(name)
+    if _JS_WITH.search(code):
+        return False
+    if len(re.findall(rf"(?<![\w$.])function\s+{n}\s*\(", code)) != (1 if defined_here else 0):
+        return False
+    lists = [
+        (m.start(1), m.end(1))
+        for pattern in (_JS_IMPORT_LIST, _JS_EXPORT_LIST)
+        for m in pattern.finditer(f.text)
+        if _code_offset(f, m.start())
+    ]
+    for m in re.finditer(rf"(?<![\w$]){n}(?![\w$])", code):
+        before = code[max(0, m.start() - 200) : m.start()].rstrip()
+        if before.endswith(".") and not before.endswith("..."):
+            continue  # a member of another object (`h.trafficOrigin`)
+        if _JS_CALL_AFTER.match(code, m.end()):
+            continue
+        if any(a <= m.start() < b for a, b in lists):
+            continue
         return False
     return True
 
@@ -950,6 +1017,8 @@ def _js_env_sends(
         if (before.endswith(".") and not before.endswith("...")) or _JS_NEW_BEFORE.search(before):
             return False
         name = callee.group(1)
+        if not _code_offset(f, callee.start()) or f.in_c_string(callee.start()):
+            return False  # inside a template's `${...}`, where the name may be bound anew
         if name not in readers:
             if len(readers) >= _MAX_READERS:
                 return False  # each name read costs a pass over a file: a crafted file pays none
@@ -961,8 +1030,12 @@ def _js_env_sends(
                 if source.relpath not in views:
                     views[source.relpath] = source.c_code_view()
                 code = views[source.relpath]
-                ok = (source is f or _js_exports_own(code, name)) and _js_reads_named_variables(
-                    code, name
+                if f.relpath not in views:
+                    views[f.relpath] = f.c_code_view()
+                ok = (
+                    (source is f or _js_exports_own(code, name))
+                    and _js_reads_named_variables(code, name)
+                    and _js_name_is_the_function(f, views[f.relpath], name, source is f)
                 )
             readers[name] = ok
         return readers[name]
