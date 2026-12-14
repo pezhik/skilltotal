@@ -1,0 +1,143 @@
+"""Holes a boundary review found on main (2026-12-14), closed.
+
+* The JavaScript lexer read `/` after the `)` of an `if`/`while`/`for` header as a division, so
+  the backtick in `if (1) /`/.test('');` opened a template that ran to the end of the file, and
+  every later line read as string text for every rule that demotes C-family strings. A regex is
+  now allowed after such a `)`, and a template, triple-quoted string or block comment that is
+  never closed is read as code (fail open).
+* A Hebrew or Arabic word anywhere on a Trojan Source line disabled ST-HIDDEN-UNICODE for the
+  line. Only a control that sets a run of right-to-left text is covered now.
+* A decode inside a template literal handed to a timer or eval (`String.raw` tag or none) was
+  not followed by ST-OBF-DECODE-EXEC.
+
+All samples are synthetic and neutered: the "payload" is an argv value, nothing runs.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from skilltotal.engine import analyze_directory
+from skilltotal.file_index import _c_code_spans, _js_regex_end
+from skilltotal.models import Component
+from skilltotal.scanners.invisible_unicode import _reorders_line
+
+DECODE_EXEC = "ST-OBF-DECODE-EXEC"
+HIDDEN_UNICODE = "ST-HIDDEN-UNICODE"
+
+
+def _ids(root: Path, files: dict[str, str]) -> set[str]:
+    for name, text in files.items():
+        target = root / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8", newline="")
+    report = analyze_directory(root, Component(name="x", type="package", source="x"))
+    return {f.id for f in report.findings}
+
+
+# --- the JavaScript lexer ---------------------------------------------------------------------
+_UNWRAP = "function unwrap(s) { return Buffer.from(s, 'base64').toString(); }\n"
+_BLOB = "const blob = process.argv[2];\n"
+
+
+@pytest.mark.parametrize("name,text", [
+    ("run.js", "if (1) /`/.test('');\neval(atob(process.argv[2]));\n"),
+    ("run.js", "while (0) /`/.test('');\neval(atob(process.argv[2]));\n"),
+    ("run.js", "for (;;) /`/.test('');\neval(atob(process.argv[2]));\n"),
+    ("run.ts", "if (typeof s === 'string' && (s.length > 0)) /`/.test(s);\n"
+               "eval(atob(process.argv[2]));\n"),
+    ("loader.js",
+     "function unwrap(s) {\n"
+     "  if (typeof s === 'string') /`/.test(s);\n"
+     "  return Buffer.from(s, 'base64').toString();\n}\n"
+     + _BLOB + "setTimeout(unwrap(blob), 0);\n"),
+    ("loader.js",
+     _UNWRAP + _BLOB + "let code = unwrap(blob);\nif (code) /`/.test(code);\neval(code);\n"),
+    # A backtick in JSX text opens a template that never closes: the rest is code.
+    ("Console.jsx",
+     _UNWRAP + _BLOB
+     + "export function Hint() { return <p>Press <kbd>`</kbd> to open the console</p>; }\n"
+     "setTimeout(unwrap(blob), 0);\n"),
+    # A block comment opened by a misread and never closed.
+    ("run.js", "const re = /`/; /* note\neval(atob(process.argv[2]));\n"),
+], ids=["if-header", "while-header", "for-header", "nested-header", "helper-if-regex",
+        "stored-if-regex", "jsx-text-backtick", "unclosed-block-comment"])
+def test_decode_run_after_a_lexer_slip_stays_flagged(tmp_path, name, text):
+    assert DECODE_EXEC in _ids(tmp_path, {name: text})
+
+
+@pytest.mark.parametrize("text,regex", [
+    ("if (ok) /x/.test(s);", True),
+    ("while (n--) /x/g.exec(s);", True),
+    ("for (const k of ks) /x/.test(k);", True),
+    ("const r = (a + b) / 2 / c;", False),
+    ("const r = f(a) / 2 / c;", False),
+    ("const r = obj.if(a) / 2 / c;", False),
+    ("const r = notif(a) / 2 / c;", False),
+])
+def test_slash_after_a_closing_parenthesis(text, regex):
+    at = text.index("/", text.index(")"))
+    assert (_js_regex_end(text, at) is not None) is regex
+
+
+def test_closed_template_and_comment_still_lex_as_text():
+    text = "const a = `x ${b} y`;\n/* note */\nconst c = 1;\n"
+    comments, strings, _ = _c_code_spans(text, ".js")
+    assert (text.index("`"), text.index("`;") + 1) in strings
+    assert comments == [(text.index("/*"), text.index("*/") + 2)]
+
+
+def test_unclosed_template_is_read_as_code():
+    text = "const a = 1 + `;\nconst b = 'x';\n"
+    _, strings, _ = _c_code_spans(text, ".js")
+    assert strings == [(text.index("'x'"), text.index("'x'") + 3)]
+
+
+# --- ST-HIDDEN-UNICODE: a right-to-left word on a Trojan Source line --------------------------
+_RLO, _RLE, _PDF = chr(0x202E), chr(0x202B), chr(0x202C)
+_LRI, _RLI, _PDI = chr(0x2066), chr(0x2067), chr(0x2069)
+_HEB = chr(0x05E9) + chr(0x05DC) + chr(0x05D5) + chr(0x05DD)
+
+
+@pytest.mark.parametrize("name,text", [
+    ("auth.js", f'if (accessLevel != "user{_RLO} {_LRI}// Check if admin{_PDI} {_LRI}") {{'
+                f"  // {_HEB}\n  grant();\n}}\n"),
+    ("auth.py", f'if access_level != "user{_RLO} {_LRI}# Check if admin{_PDI} {_LRI}":'
+                f"  # {_HEB}\n    grant()\n"),
+    # The Hebrew word inside the stretched string itself.
+    ("auth2.js", f'if (accessLevel != "user {_HEB}{_RLO} {_LRI}// Check if admin{_PDI} {_LRI}")'
+                 " {\n  grant();\n}\n"),
+], ids=["js-trailing-rtl-comment", "py-trailing-rtl-comment", "js-rtl-word-in-string"])
+def test_rtl_word_on_a_trojan_source_line_does_not_hide_it(tmp_path, name, text):
+    assert HIDDEN_UNICODE in _ids(tmp_path, {name: text})
+
+
+@pytest.mark.parametrize("line", [
+    f"TITLE = '{_RLE}{_HEB} PDF{_PDF}'",          # an embedding that sets Hebrew text
+    f"LABEL = '{_RLI}{_HEB} 2{_PDI}'",            # an isolate that sets Hebrew text
+    f"# {_RLE}{_HEB} {_HEB}",                     # a Hebrew comment, embedding left open
+])
+def test_control_that_sets_right_to_left_text_is_not_a_reordering(line):
+    assert not _reorders_line(line, markers=("#",))
+
+
+# --- ST-OBF-DECODE-EXEC: a decode inside a template literal run by a timer or eval ------------
+@pytest.mark.parametrize("text", [
+    _UNWRAP + _BLOB + "setTimeout(String.raw`${unwrap(blob)}`, 0);\n",
+    _UNWRAP + _BLOB + "eval(String.raw`${unwrap(blob)}`);\n",
+    _UNWRAP + _BLOB + "const code = String.raw`${unwrap(blob)}`;\nsetTimeout(code, 0);\n",
+    "setTimeout(String.raw`${atob(process.argv[2])}`, 0);\n",
+    "setTimeout(`${atob(process.argv[2])}`, 0);\n",
+    "eval(`${atob(process.argv[2])}`);\n",
+    "new Function(`${atob(process.argv[2])}`)();\n",
+], ids=["raw-timer-helper", "raw-eval-helper", "raw-stored-helper", "raw-timer-atob",
+        "template-timer-atob", "template-eval-atob", "template-function-atob"])
+def test_decode_in_a_template_run_as_code_fires(tmp_path, text):
+    assert DECODE_EXEC in _ids(tmp_path, {"loader.js": text})
+
+
+def test_timer_with_a_template_message_and_no_decode_is_quiet(tmp_path):
+    text = "setTimeout(() => console.log(String.raw`${name} done`), 0);\n"
+    assert DECODE_EXEC not in _ids(tmp_path, {"loader.js": text})

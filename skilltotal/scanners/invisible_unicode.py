@@ -262,6 +262,34 @@ def _inert_position(line: str, pos: int, markers: tuple[str, ...]) -> bool:
     return False  # the string goes on past the line: not judged here
 
 
+_BIDI_OPENERS = "\u202a\u202b\u202d\u202e\u2066\u2067\u2068"
+_BIDI_CLOSERS = "\u202c\u2069"
+_BIDI_NESTING = re.compile(f"[{_BIDI_OPENERS}{_BIDI_CLOSERS}]")
+# What a run of right-to-left text never holds and a Trojan Source run always does: a quote or a
+# comment edge it moves past, or a statement / block / assignment it shows out of order.
+_CODE_EDGES = ("\"", "'", "`", ";", "{", "}", "=", "/*", "*/")
+
+
+def _sets_rtl_text(line: str, pos: int, markers: tuple[str, ...]) -> bool:
+    """True if the control at ``pos`` sets a run of right-to-left text: the run it governs (to
+    its matching PDF/PDI, or the end of the line) holds a right-to-left letter and no quote,
+    comment marker, statement or block edge. A Hebrew or Arabic word elsewhere on the line, such
+    as a comment after a Trojan Source access check, does not cover the control."""
+    depth = 0
+    end = len(line)
+    for m in _BIDI_NESTING.finditer(line, pos + 1):
+        if m.group() in _BIDI_OPENERS:
+            depth += 1
+        elif depth == 0:
+            end = m.start()
+            break
+        else:
+            depth -= 1
+    run = line[pos + 1 : end]
+    return (_RTL_LETTER.search(run) is not None
+            and not any(edge in run for edge in (*_CODE_EDGES, *markers)))
+
+
 def _reorders_line(line: str, rtl_file: bool = False, markers: tuple[str, ...] = ()) -> bool:
     """True if a right-to-left control on ``line`` reorders text that is not right-to-left.
 
@@ -270,11 +298,12 @@ def _reorders_line(line: str, rtl_file: bool = False, markers: tuple[str, ...] =
     With the file's line-comment ``markers``, a control that can reorder nothing but comment text
     or a string literal that ends the line does not count (``_inert_position``).
     """
-    if _RTL_LETTER.search(line):
-        return False
+    rtl_line = _RTL_LETTER.search(line) is not None
     for k, m in enumerate(_RTL_CONTROL.finditer(line)):
         if k >= _MAX_CONTROLS_PER_LINE:
             break
+        if rtl_line and _sets_rtl_text(line, m.start(), markers):
+            continue
         if rtl_file and m.group() != _RTL_OVERRIDE:
             continue
         if markers and _inert_position(line, m.start(), markers):

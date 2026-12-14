@@ -961,6 +961,44 @@ _JS_REGEX_KEYWORDS = frozenset(
 )
 
 
+# The statements whose `(...)` header a statement follows: after its `)`, `/` opens a regex
+# literal (`if (ok) /`/.test(s);`), where after any other `)` it divides.
+_JS_HEADER_KEYWORDS = frozenset({"if", "while", "for", "with"})
+_JS_HEADER_REACH = 400
+_JS_HEADER_DEPTH = 8
+
+
+def _js_closes_statement_header(text: str, close: int) -> bool:
+    """True if the ``)`` at ``close`` ends the header of an ``if``/``while``/``for``/``with``.
+    The matching ``(`` is found by counting brackets back over at most ``_JS_HEADER_REACH``
+    characters (best effort: a bracket inside a string in the header is counted too)."""
+    floor = max(-1, close - _JS_HEADER_REACH)
+    depth = 0
+    k = close
+    while k > floor:
+        ch = text[k]
+        if ch == ")":
+            depth += 1
+            if depth > _JS_HEADER_DEPTH:
+                return False
+        elif ch == "(":
+            depth -= 1
+            if depth == 0:
+                break
+        k -= 1
+    else:
+        return False
+    j = k - 1
+    while j >= 0 and text[j].isspace():
+        j -= 1
+    end = j + 1
+    while j >= 0 and (text[j].isalnum() or text[j] in "_$"):
+        j -= 1
+    if j >= 0 and text[j] == ".":
+        return False  # a method named like the keyword: `obj.for(x) / 2`
+    return text[j + 1 : end] in _JS_HEADER_KEYWORDS
+
+
 def _js_regex_end(text: str, i: int) -> int | None:
     """End offset of a JS regex literal opening at ``text[i] == "/"``, or None if it is not one.
 
@@ -974,7 +1012,10 @@ def _js_regex_end(text: str, i: int) -> int | None:
     after = text[i + 1 : i + 2]
     if j >= 0 and text[j] == "<" and (after.isalpha() or after == ">"):
         return None  # a JSX closing tag, `</div>` or `</>`
-    if j >= 0 and text[j] not in _JS_REGEX_PRECEDERS:
+    if j >= 0 and text[j] == ")":
+        if not _js_closes_statement_header(text, j):
+            return None
+    elif j >= 0 and text[j] not in _JS_REGEX_PRECEDERS:
         k = j
         while k >= 0 and (text[k].isalnum() or text[k] in "_$"):
             k -= 1
@@ -1027,6 +1068,8 @@ def _c_code_spans(
     js = suffix in _JS_FAMILY_SUFFIXES
     rust = suffix == ".rs"
     go = suffix == ".go"
+    # Openers that ran to the end of the file unclosed once: every later one is read as code.
+    never_closed: set[str] = set()
     i, n = 0, len(text)
     while i < n:
         c = text[i]
@@ -1044,14 +1087,21 @@ def _c_code_spans(
                 i += 1  # a lifetime such as 'a or 'static
                 continue
         if c == '"' and text.startswith('"""', i):
-            start = i
-            end = text.find('"""', i + 3)
-            i = n if end < 0 else end + 3
-            strings.append((start, i))
+            end = -1 if '"""' in never_closed else text.find('"""', i + 3)
+            if end < 0:
+                never_closed.add('"""')
+                i += 3  # never closed: read the rest as code (fail open)
+                continue
+            strings.append((i, end + 3))
+            i = end + 3
             continue
         if c in ("'", '"', "`"):
+            if c in never_closed:
+                i += 1  # one of these already ran to the end of the file unclosed: code
+                continue
             start = i
             i += 1
+            closed = False
             while i < n:
                 ch = text[i]
                 # A Go raw string (`...`) has no escapes: `C:\` ends at its backtick.
@@ -1060,10 +1110,21 @@ def _c_code_spans(
                     continue
                 if ch == c:
                     i += 1
+                    closed = True
                     break
                 if ch == "\n" and c != "`" and not (rust and c == '"'):
+                    closed = True  # a one-line string ends at the newline
                     break
                 i += 1
+            if not closed and (c == "`" or (rust and c == '"')):
+                # A multi-line string still open at the end of the file is a misread (a backtick
+                # in a regex literal or in JSX text): reading the rest of the file as its text
+                # would hide every later line from the rules, so it is read as code (fail open).
+                # Later openers of the same kind are read as code too, so a crafted file of
+                # unclosed backticks costs one scan, not one per backtick.
+                never_closed.add(c)
+                i = start + 1
+                continue
             strings.append((start, min(i, n)))
             continue
         if c == "/" and i + 1 < n:
@@ -1075,10 +1136,13 @@ def _c_code_spans(
                 comments.append((start, i))
                 continue
             if nxt == "*":
-                start = i
-                end = text.find("*/", i + 2)
-                i = n if end < 0 else end + 2
-                comments.append((start, i))
+                end = -1 if "/*" in never_closed else text.find("*/", i + 2)
+                if end < 0:
+                    never_closed.add("/*")
+                    i += 2  # never closed: read the rest as code (fail open)
+                    continue
+                comments.append((i, end + 2))
+                i = end + 2
                 continue
             if js:
                 end = _js_regex_end(text, i)

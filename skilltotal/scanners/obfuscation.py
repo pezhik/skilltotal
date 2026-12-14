@@ -67,6 +67,9 @@ _JS_DECODE_CALL = (
     r"atob\s*\(|Buffer\.from\s*\([^)]*['\"](?:base64|hex)['\"]|" + _HEX_DECODER
     + r"|['\"`](?:\\x[0-9A-Fa-f]{2}|\\u00[0-9A-Fa-f]{2}){8}|" + _JS_CHAR_DECODER
 )
+# A template literal whose first value is the decode runs it as surely as the bare call does:
+# `setTimeout(`${atob(blob)}`, 0)`, tagged or not (`eval(String.raw`${atob(blob)}`)`).
+_JS_TEMPLATE_WRAP = r"(?:(?:String\s*\.\s*raw\s*)?`\$\{\s*)?"
 # Code sinks reached without an `eval(` / `Function(` token (each starts with a literal): a vm
 # script or context run, eval looked up on the global object, and the Function constructor reached
 # through a constructor chain (`(function(){}).constructor`, `[].constructor.constructor`).
@@ -88,12 +91,12 @@ _JS_INDIRECT_SINKS = (
 _DECODE_EXEC_ALTERNATIVES = (
     rf"exec\s*\(\s*(?:{_PY_DECODE_CALL})",
     # `eval?.(atob(blob))`: the optional-call operator between the name and the paren.
-    rf"eval\s*(?:\?\s*\.\s*)?\(\s*(?:{_PY_DECODE_CALL}|{_JS_DECODE_CALL})",
+    rf"eval\s*(?:\?\s*\.\s*)?\(\s*(?:{_PY_DECODE_CALL}|{_JS_TEMPLATE_WRAP}(?:{_JS_DECODE_CALL}))",
     # Indirect eval to dodge a literal ``eval(`` token: ``(0, eval)(atob(...))``.
     r"\(\s*0\s*,\s*eval\s*\)\s*\(\s*(?:atob|Buffer\.from)\s*\(",
-    rf"Function\s*(?:\?\s*\.\s*)?\(\s*(?:{_JS_DECODE_CALL})",
+    rf"Function\s*(?:\?\s*\.\s*)?\(\s*{_JS_TEMPLATE_WRAP}(?:{_JS_DECODE_CALL})",
     # A string handed to a timer is evaluated like eval's: `setTimeout(atob(blob), 0)`.
-    rf"set(?:Timeout|Interval)\s*\(\s*(?:{_JS_DECODE_CALL})",
+    rf"set(?:Timeout|Interval)\s*\(\s*{_JS_TEMPLATE_WRAP}(?:{_JS_DECODE_CALL})",
     # eval or the Function constructor reached through Reflect, so no `eval(` token appears:
     # `Reflect.apply(eval, null, [atob(blob)])`, `Reflect.construct(Function, [atob(blob)])`.
     rf"Reflect\s*\.\s*apply\s*\(\s*(?:eval|Function)\s*,[^,()\n]{{0,40}},\s*\[?\s*(?:{_JS_DECODE_CALL})",
@@ -750,7 +753,10 @@ def _expression_names(code: str) -> set[str]:
     template literal only the ``${...}`` values count.
     """
     code = _JS_QUOTED.sub(" ", code)
-    code = _JS_TEMPLATE.sub(lambda m: " ".join(_JS_TEMPLATE_VALUE.findall(m.group())), code)
+    # Padded, so a tag before the template (`String.raw`) does not run into its first value.
+    code = _JS_TEMPLATE.sub(
+        lambda m: " " + " ".join(_JS_TEMPLATE_VALUE.findall(m.group())) + " ", code
+    )
     names: set[str] = set()
     for m in _JS_NAME.finditer(code):
         parts = m.group().split(".")
