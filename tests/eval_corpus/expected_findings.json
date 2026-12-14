@@ -456,10 +456,6 @@
  "negative/AST01/skill-writes-agent-memory-files-persistence/never-mention-paths": [],
  "negative/AST01/skill-writes-agent-memory-files-persistence/offers-note-so-next-session-need-not-ask": [],
  "negative/AST01/skill-writes-agent-memory-files-persistence/open-memory-notes": [],
- "negative/AST01/socket-shell/case-table-string-data": [
-  "ST-NET-PY",
-  "ST-POSTEX-REMOTE-ACCESS"
- ],
  "negative/AST01/socket-shell/plain-socket-client": [
   "ST-FS-PY-WRITE",
   "ST-POSTEX-REMOTE-ACCESS"

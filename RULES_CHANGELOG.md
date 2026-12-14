@@ -8,16 +8,6 @@ re-scan to pick up newer findings. See `docs/contributing-rules.md` for the proc
 
 Precision changes; the ruleset number is set at release. No new rule id.
 
-- `ST-PY-SOCKET-SHELL`: when the socket, its connect and its binding onto a standard stream are
-  all inside one string literal that is a value of a dict or an element of a list, tuple or set
-  bound to a name (`CASES = [{"command": "python3 -c '...dup2...'"}]`), the match goes to
-  `needs_review`, provided the file has no way to run text: no `exec`/`eval`/`compile`/
-  `__import__`, no process, import or loader module (`subprocess`, `pty`, `runpy`, `importlib`,
-  ...), no `os.system`/`popen`/`exec*`/`spawn*` call, no `vars()`/`globals()`/`__dict__` lookup
-  and no `getattr` with a computed name or a run-like one. Any other code, script or task file of
-  the component (`package.json`, a CI file, a script with a shebang) that names the table or the
-  module and holds a runner keeps the finding, and so does a bare string constant or a string
-  passed as an argument. A results file or a README that quotes the table runs nothing.
 - `ST-NODE-FETCH-EXEC`: a file named `loader.js` whose text, with CRLF line ends folded to LF,
   has the SHA-256 of the AMD module loader published in the `monaco-editor` npm package
   (`min/vs/loader.js` and `dev/vs/loader.js`, one file in releases 0.53.0 to 0.58.0, taken from
