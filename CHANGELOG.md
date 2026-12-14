@@ -20,10 +20,6 @@ All notable changes to the SkillTotal engine. Format loosely follows
   `ST-SSH-TUNNEL-BACKDOOR`, `ST-MCP-STATIC-AUTH-EXEC` and `ST-OBF-DECODE-EXEC`. No longer reported:
   a phrase in a row of SQL seed data, a JSON suite of test vectors, an install line kept for an
   error message, a `fetch` to a loopback port, `sshd -t`, and a startup hook that starts nothing.
-- A malicious indicator in a file that `package.json` names as the package's entry point
-  (`main`, `bin`, `exports`) stays a finding when that file is in a build-output folder
-  (`dist/`, `build/`), because that file runs when the package is used. Phrases and hidden
-  characters in such a bundle still go to `needs_review`.
 
 ## [1.38.0]
 
