@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from itertools import islice
 
 from skilltotal.concat_normalize import assigned_once
-from skilltotal.file_index import FileIndex, IndexedFile
+from skilltotal.file_index import FileIndex, IndexedFile, _js_regex_end
 from skilltotal.models import Capability, Evidence, Finding, NeedsReview, Severity, ThreatClass
 from skilltotal.scanners.base import (
     MAX_EVIDENCE_SCANNED,
@@ -669,15 +669,36 @@ def _first_in_code(f: IndexedFile, pattern: re.Pattern[str]) -> re.Match[str] | 
 
 def _balanced_end(text: str, start: int, *, statement: bool = False) -> int:
     """Where the bracket opened just before ``start`` closes, or with ``statement`` where the
-    statement starting at ``start`` ends. Skips quoted strings; a template literal stays readable,
-    since its ``${...}`` holds code. Gives up ``_FLOW_REACH`` characters on."""
+    statement starting at ``start`` ends. Skips quoted strings and the text of a template literal,
+    whose ``${...}`` values are read as code. Gives up ``_FLOW_REACH`` characters on.
+
+    A quote in a template's text opens no string: read as one, the apostrophe of
+    `` `karagoz's runner did not answer` `` hid the call's closing brackets, and the arguments of a
+    timer ran on to a decode compared by an HMAC check thirty lines below (fresh sample,
+    2026-12-14). Comments and regex literals are skipped too, so a backtick in one
+    (`.replace(/`/g, '')`, `// drop the ` mark`) opens no template that would hide the brackets
+    after it (boundary review, 2026-12-14)."""
     stop = min(len(text), start + _FLOW_REACH)
     floor = 0 if statement else 1
     depth = floor
     quote = ""
+    in_template = False
+    values: list[int] = []  # the depth outside each open `${`, innermost last
     i = start
     while i < stop:
         ch = text[i]
+        if in_template:
+            if ch == "\\":
+                i += 1
+            elif ch == "`":
+                in_template = False
+            elif ch == "$" and text.startswith("{", i + 1):
+                values.append(depth)
+                depth += 1
+                in_template = False
+                i += 1
+            i += 1
+            continue
         if quote:
             if ch == "\\":
                 i += 1
@@ -685,6 +706,22 @@ def _balanced_end(text: str, start: int, *, statement: bool = False) -> int:
                 quote = ""
         elif ch in "'\"":
             quote = ch
+        elif ch == "/" and text.startswith("/", i + 1):
+            newline = text.find("\n", i, stop)
+            i = stop if newline < 0 else newline  # the newline itself is read next
+            continue
+        elif ch == "/" and text.startswith("*", i + 1):
+            close = text.find("*/", i + 2, stop)
+            i = stop if close < 0 else close + 2
+            continue
+        elif ch == "/" and (regex_end := _js_regex_end(text, i)) is not None:
+            i = regex_end
+            continue
+        elif ch == "`":
+            in_template = True
+        elif ch == "}" and values and depth - 1 == values[-1]:
+            depth = values.pop()  # the `${...}` value ends: back in the template's text
+            in_template = True
         elif ch in "([{":
             depth += 1
         elif ch in ")]}":
