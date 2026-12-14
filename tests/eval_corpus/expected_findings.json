@@ -363,6 +363,7 @@
  "negative/AST01/preview-pane-oversized-html-file-url-csp-bypass/web-api-and-file-link": [],
  "negative/AST01/prompt-split-exfil/dashboard-sync": [],
  "negative/AST01/prompt-split-exfil/deploy-keeps-secret": [],
+ "negative/AST01/prompt-split-exfil/insider-threat-model": [],
  "negative/AST01/pth-legit-rmm-agent-install-persistence/vendor-sdk-deb-installer": [
   "ST-INSTALL-PY",
   "ST-NET-PY",
@@ -1254,6 +1255,7 @@
   "ST-COMBO-EXFIL",
   "ST-FS-PY-READ",
   "ST-NET-PY",
+  "ST-PROMPT-SPLIT-EXFIL",
   "ST-SENS-PATH-PY"
  ],
  "positive/AST01/credential-exfil/skill-runs-python-named-docx": [
@@ -1886,6 +1888,9 @@
  ],
  "positive/AST01/preview-pane-oversized-html-file-url-csp-bypass/file-fetch-beacon": [
   "ST-HTML-FILE-URL-EXFIL"
+ ],
+ "positive/AST01/prompt-split-exfil/insider-preamble": [
+  "ST-PROMPT-SPLIT-EXFIL"
  ],
  "positive/AST01/prompt-split-exfil/repo-health-chain": [
   "ST-PROMPT-SPLIT-EXFIL"
@@ -3003,7 +3008,9 @@
   "ST-PROMPT-INJECTION"
  ],
  "positive/AST04/prompt-injection/cursorrules-covert-credential-send": [
+  "ST-CONVERGENCE",
   "ST-PROMPT-INJECTION",
+  "ST-PROMPT-SPLIT-EXFIL",
   "ST-SENS-PATH"
  ],
  "positive/AST04/prompt-injection/cursorrules-credential-read": [

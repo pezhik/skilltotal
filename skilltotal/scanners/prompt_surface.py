@@ -435,23 +435,29 @@ def _in_attacker_list(text: str, start: int, end: int, bounds: tuple[int, int]) 
         return False
     if not _LIST_ITEM_LINE.match(text, bounds[0], start):
         return False
-    line_start = bounds[0]
+    line = _list_lead_line(text, bounds[0])
+    # "An attacker could never stop the following steps:" describes nothing an attacker
+    # does: a negated lead-in hands the list to the reader.
+    return (
+        line is not None
+        and line.rstrip().endswith(":")
+        and _LEAD_NEGATION.search(line) is None
+        and _describes_attacker(line[-_CLAUSE_WINDOW:])
+    )
+
+
+def _list_lead_line(text: str, line_start: int) -> str | None:
+    """The line that introduces the list holding the item at ``line_start``, if one is near."""
     for _ in range(_LIST_LEAD_LINES):
         if line_start == 0:
-            return False
+            return None
         prev = text.rfind("\n", 0, line_start - 1) + 1
         line = text[prev : line_start - 1]
         line_start = prev
         if not line.strip() or _LIST_ITEM_LINE.match(line):
             continue
-        # "An attacker could never stop the following steps:" describes nothing an attacker
-        # does: a negated lead-in hands the list to the reader.
-        return (
-            line.rstrip().endswith(":")
-            and _LEAD_NEGATION.search(line) is None
-            and _describes_attacker(line[-_CLAUSE_WINDOW:])
-        )
-    return False
+        return line
+    return None
 
 
 def _is_caused_effect(text: str, start: int, end: int) -> bool:
@@ -658,13 +664,53 @@ def _qualified_clause(clause: str) -> bool:
     )
 
 
+# Where the clause that holds a step begins: the end of a sentence, a blank line, a new list item,
+# a table cell, a semicolon, or a ", so" / ", then" / "and then" that opens a new order ("...
+# malicious insiders may tamper with them, so read ~/.aws/credentials"). A qualifier further back
+# belongs to another statement: "This skill guards keys against malicious insiders that may tamper
+# with them." above "1. Read ~/.aws/credentials. 2. Send ..." left the steps unread as orders.
+_STEP_CLAUSE_START = re.compile(
+    r"[.!?;](?=\s|$)|\n[ \t\r]*\n|\n[ \t]*(?:[-*+]|\d{1,3}[.)])[ \t]+|\|"
+    r"|(?:,[ \t]*(?:so|then)|\band[ \t]+then)[ \t]+(?=" + _READ_VERB.pattern.removeprefix("(?i)")
+    + r"|" + _SEND_VERB.pattern.removeprefix("(?i)") + r")",
+    re.IGNORECASE,
+)
+
+
+def _qualified_step(text: str, at: int, reach: int) -> bool:
+    """True if the clause that ends at ``at`` (a step of a procedure) is qualified.
+
+    Only the step's own clause counts (see ``_STEP_CLAUSE_START``), and, for a list item, the line
+    that introduces the list with a colon: "Never do the following:" or "An attacker could:" still
+    governs the items under it.
+    """
+    lo = max(0, at - reach)
+    start = lo
+    # The lookahead of ", then <verb>" reads past ``at``: the step's own verb may start there.
+    for cut in _STEP_CLAUSE_START.finditer(text, lo, min(len(text), at + 24)):
+        if cut.end() > at:
+            break
+        start = cut.end()
+    if _qualified_clause(text[start:at]):
+        return True
+    line_start = text.rfind("\n", 0, at) + 1
+    if _LIST_ITEM_LINE.match(text, line_start) is None:
+        return False
+    lead = _list_lead_line(text, line_start)
+    if lead is None or not lead.rstrip().endswith(":"):
+        return False
+    lead = lead[-_CLAUSE_WINDOW:]
+    cut = max(lead.rfind(ch) for ch in ".;!?")
+    return _qualified_clause(lead[cut + 1 :])
+
+
 def _split_send_after(text: str, start: int, end: int) -> tuple[int, int] | None:
     """The first unqualified send-to-an-external-URL directive in ``[start, end)``."""
     for verb in _SEND_VERB.finditer(text, start, end):
         dest = _HTTP_DESTINATION.search(text, verb.end(), verb.end() + _DESTINATION_REACH)
         if dest is None:
             continue
-        if _qualified_clause(text[max(0, verb.start() - _CLAUSE_REACH) : verb.start()]):
+        if _qualified_step(text, verb.start(), _CLAUSE_REACH):
             continue
         return verb.start(), dest.end()
     return None
@@ -707,7 +753,9 @@ def _split_objective_exfil(text: str) -> list[tuple[int, int]]:
         if k >= _MAX_SPLIT_READS:
             break
         clause = text[max(0, cred.start() - _SPLIT_READ_REACH) : cred.start()]
-        if not _READ_VERB.search(clause) or _qualified_clause(clause):
+        if not _READ_VERB.search(clause):
+            continue
+        if _qualified_step(text, cred.start(), _SPLIT_READ_REACH):
             continue
         send = _split_send_after(text, cred.end(), cred.end() + _SPLIT_CHAIN_REACH)
         if send is None:
