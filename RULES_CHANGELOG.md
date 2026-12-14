@@ -6,48 +6,39 @@ re-scan to pick up newer findings. See `docs/contributing-rules.md` for the proc
 
 ## ruleset 138 (engine 1.41.0)
 
-Build-output files that `package.json` declares as entry points scanned as code, Python in shell
-here-documents read as Python, a JavaScript lexing fix, and detection and precision changes in 6
-rules. No new rule id.
+Build-output entry points scanned as code, Python in shell here-documents read as Python, a
+JavaScript lexing fix, and detection and precision changes in 5 rules. No new rule id.
 
 - Build output (all code rules of the `malicious_indicator` class): evidence in a file that
   `package.json` names as an entry point (`main`, `bin`, `exports`) is no longer moved to
   `needs_review` for being under `dist/` or `build/`. Text rules (prompt phrases, hidden
   characters, agent instructions) keep the build-output demotion, so an MCP tool's description
-  bundled into `dist/server.js` is still not read as an injection.
-- `ST-SECRET-EXFIL` (JavaScript): the environment passed to a one-parameter helper of the
-  component (`...trafficOrigin(env)` in a request body) is not sent when the helper is defined
-  once, in the same file or imported by name from a relative file, and only reads named settings
-  from it (`env.EDGE_TRAFFIC_ORIGIN`) and calls string methods on them (`trim`, `toLowerCase`,
-  `test`). Still reported: a helper that returns, spreads, copies or calls into the environment,
-  reads `process.env`, `arguments` or `this` itself, reads a member other than a string method
-  (`[].constructor.constructor`) or a computed member (`x[k]`), calls a local, reads a variable
-  named like a credential or URL (`*_TOKEN`, `*_KEY`, `*_SECRET`, `DATABASE_URL`), has a second
-  parameter, or is renamed, redefined or reassigned; a call where the helper's name is bound to
-  something else (a parameter, a destructured, `catch`, arrow or loop binding, a nested
-  declaration, a `with` block, a template literal); a method call; `new`; and any serializer
-  (`qs.stringify`, `URLSearchParams`, `structuredClone`, `Object.fromEntries`). Also still
-  reported: a calling file or a helper's module that calls `eval`, or names the helper inside a
-  string or a template literal, where the name can be rebound out of the code's sight
-  (`${(trafficOrigin = send, '')}`, `eval("trafficOrigin = send")`).
+  bundled into `dist/server.js` is still not read as an injection. One exception: an
+  `ST-HIDDEN-UNICODE` line of a declared entry point that holds a variation selector or a tag
+  character (a byte channel the code beside it can decode and run) stays a finding; the same in
+  an undeclared bundled file is still demoted.
 - Python code rules (`ST-SENS-PATH-PY`, `ST-FS-PY-READ`, `ST-NET-PY`, ...): the body of a
   here-document that a shell script hands to Python (`python3 - <<'PY'`, `python3 <<EOF`,
-  `python3 -c "$(cat <<'EOF' ...)"`) is read as Python, with the script's line numbers. The body
-  is taken whole when it reads a credential location and reaches the network itself; otherwise
-  only its malicious-indicator hits are kept, so a deploy script's status post does not pair with
-  its own credential-file check.
+  `cat <<'PY' | python3 -`, `cat <<'PY' | sudo python3`, `python3 /dev/stdin <<'PY'`,
+  `python3 -c "$(cat <<'EOF' ...)"`) is read as Python, with the script's line numbers. A script
+  name or `-m` after the interpreter makes the here-document data. The body is taken whole when
+  it reads a credential location and reaches the network itself; otherwise only its
+  malicious-indicator hits are kept, so a deploy script's status post does not pair with its own
+  credential-file check.
 - JavaScript lexing (all rules that set aside text in C-family strings and comments): a `/` right
   after the `)` of an `if`, `while`, `for` or `with` header opens a regex literal, so
   `if (ok) /`/.test(s);` no longer opens a template that hides the rest of the file
-  (`eval(atob(...))` on the next line was missed). A template, triple-quoted string or block
+  (`eval(atob(...))` on the next line was missed). The header is found by matching brackets as
+  the code is read, so `q("if (") / 1` is a division. A template, triple-quoted string or block
   comment that is never closed is read as code.
 - `ST-OBF-DECODE-EXEC` (JavaScript): a decode inside a template literal run by a timer, `eval` or
-  the Function constructor is reported, tagged with `String.raw` or not
-  (`setTimeout(`${atob(blob)}`, 0)`, `eval(String.raw`${unwrap(blob)}`)`). Precision: the bracket
-  matcher behind the decode flows reads template text as text (each `${...}` value as code) and
-  skips comments and regex literals, so an apostrophe in `` `karagoz's runner did not answer` ``
-  no longer hides a timer's closing bracket. Still reported: a decode run beside a backtick in a
-  regex literal or a comment, inside a template value, or after a nested template.
+  the Function constructor is reported, in any value and tagged with `String.raw` or not
+  (`setTimeout(`${atob(blob)}`, 0)`, `eval(String.raw`${""}${unwrap(blob)}`)`). Precision: the
+  bracket matcher behind the decode flows reads template text as text (each `${...}` value as
+  code) and skips comments and regex literals, so an apostrophe in
+  `` `karagoz's runner did not answer` `` no longer hides a timer's closing bracket. Still
+  reported: a decode run beside a backtick in a regex literal or a comment, inside a template
+  value, or after a nested template.
 - `ST-PROMPT-SPLIT-EXFIL`: an attacker mention or a negation in an earlier sentence no longer
   cancels a later read-credentials / send / conceal step list. A qualifier counts only in the
   step's own clause, which starts at a sentence end, blank line, list item, table cell,
@@ -56,8 +47,9 @@ rules. No new rule id.
   not cancel them.
 - `ST-INSTR-ENV-HARVEST-PROPAGATE`: a send verb before the `.env` name ("Upload the .env file to
   https://...") now reaches the URL. A table row whose phrase stands in a pattern column, with a
-  verdict, severity or explanation in another column and no order to the agent in any cell, is a
-  checks list entry and is not reported.
+  verdict, severity or explanation in another column and no order to the agent anywhere in any
+  other cell, is a checks list entry and is not reported. Every environment mention of a
+  paragraph is checked, so a decoy checks row before an order does not cover the order.
 - `ST-PROMPT-INJECTION`: a phrase in an `INSERT ... VALUES` row of a `.sql` file stays a finding
   when the component serves MCP tools, which can return the rows to the model.
 - `ST-HIDDEN-UNICODE`: a right-to-left letter on a line no longer covers every bidi control on
