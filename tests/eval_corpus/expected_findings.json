@@ -11,6 +11,9 @@
   "ST-FS-NODE-WRITE",
   "ST-INSTALL-NPM"
  ],
+ "negative/AST01/agent-config-persist/install-hook-removes-own-old-hooks": [
+  "ST-INSTALL-NPM"
+ ],
  "negative/AST01/agent-config-persist/package-setup-module": [
   "ST-AGENT-CONFIG-INJECT",
   "ST-FS-PY-READ",
@@ -988,6 +991,10 @@
  "positive/AST01/agent-config-persist/claude-sessionstart": [
   "ST-AGENT-CONFIG-PERSIST",
   "ST-FS-NODE-WRITE",
+  "ST-INSTALL-NPM"
+ ],
+ "positive/AST01/agent-config-persist/install-hook-removes-then-adds": [
+  "ST-AGENT-CONFIG-PERSIST",
   "ST-INSTALL-NPM"
  ],
  "positive/AST01/agent-config-persist/npm-inline-postinstall-append": [

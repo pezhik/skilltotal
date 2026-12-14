@@ -14,6 +14,10 @@ All notable changes to the SkillTotal engine. Format loosely follows
 - `ST-NODE-FETCH-EXEC`: an unmodified copy of the AMD module loader that the `monaco-editor` npm
   package ships (`vs/loader.js`, releases 0.53.0 to 0.58.0) goes to `needs_review`. The file is
   recognized by the SHA-256 of its exact text only; any edited copy stays a finding.
+- `ST-AGENT-CONFIG-PERSIST`: an install script that reads an agent settings file, only drops
+  entries (`filter`, `delete`) and writes the same object back goes to `needs_review`, with a
+  note that removing another tool's hook turns that protection off. Adding, replacing or moving
+  an entry, writing any other content, or code the check cannot account for keeps the finding.
 
 ## [1.41.0]
 

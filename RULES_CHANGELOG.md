@@ -24,6 +24,18 @@ Precision changes; the ruleset number is set at release. No new rule id.
   the registry tarballs) is not reported; a `needs_review` note names it. Its fetch-and-evaluate
   path loads the editor's own same-origin modules. One changed byte, an added line or the same
   text under another name keeps the finding.
+- `ST-AGENT-CONFIG-PERSIST`: an install-time JavaScript write into an agent settings file goes
+  to `needs_review` when the file only removes entries. Read on the code with strings, comments
+  and regex literals blanked, the file must: import only `fs`, `path`, `os` (no renamed import,
+  no dynamic `import()`, no other `require`); write only `writeFile[Sync](P, JSON.stringify(W))`
+  with `W` bound to `{}` or to `JSON.parse(readFileSync(P))` and `P` bound once; use `W` only as
+  `W.member` / `W[key]` and in that write; assign into objects only `W.path ??= {}` (or `||=`)
+  and `W.path = K`, where `K` is a `const` holding exactly that path's own `.filter(...)`; call
+  `push` only on a fresh local array; and hold no spread, mutating method (`splice`, `concat`,
+  `Object.assign`, ...), dynamic code, computed call or template value other than a name or a
+  `name.join('...')`. A file that also adds, replaces or moves an entry, writes other content or
+  edits the object through a helper of the package keeps the finding. The note says the removal
+  can drop another tool's hook.
 
 ## ruleset 138 (engine 1.41.0)
 

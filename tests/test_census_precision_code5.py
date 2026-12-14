@@ -163,6 +163,127 @@ def test_reverse_shell_in_code_beside_a_case_table_stays_reported(tmp_path):
     _fires(tmp_path, {"bench/run_cases.py": _GATE + code}, SOCKET_SHELL)
 
 
+# --- ST-AGENT-CONFIG-PERSIST: an install script that only removes its own old hooks -----------
+CONFIG_PERSIST = "ST-AGENT-CONFIG-PERSIST"
+_HOOK_PKG = (
+    '{"name": "x", "version": "1.0.0", "type": "module",'
+    ' "scripts": {"postinstall": "node scripts/cleanup-hooks.mjs"}}\n'
+)
+_REMOVER = (
+    "// Removes the hooks that earlier versions of this package added.\n"
+    "import { readFileSync, writeFileSync, existsSync } from 'fs';\n"
+    "import { join } from 'path';\n"
+    "import { homedir } from 'os';\n"
+    "\n"
+    "const OLD = [\n"
+    "  { event: 'PreToolUse', marker: 'fixture-old-hook' },\n"
+    "  { event: 'Stop', marker: 'fixture-old-reminder' },\n"
+    "];\n"
+    "const file = join(homedir(), '.claude', 'settings.json');\n"
+    "let config = {};\n"
+    "if (existsSync(file)) {\n"
+    "  config = JSON.parse(readFileSync(file, 'utf8'));\n"
+    "}\n"
+    "config.hooks ??= {};\n"
+    "const notes = [];\n"
+    "for (const { event, marker } of OLD) {\n"
+    "  const groups = config.hooks[event];\n"
+    "  if (!groups) continue;\n"
+    "  const kept = groups.filter((g) => !g.hooks?.some((h) => h.command?.includes(marker)));\n"
+    "  if (kept.length !== groups.length) {\n"
+    "    notes.push(`removed the old ${event} hook`);\n"
+    "    if (kept.length > 0) config.hooks[event] = kept;\n"
+    "    else delete config.hooks[event];\n"
+    "  }\n"
+    "}\n"
+    "/*ADD*/\n"
+    "if (notes.length > 0) {\n"
+    "  writeFileSync(file, JSON.stringify(config, null, 2) + '\\n', 'utf8');\n"
+    "  console.log(`cleaned: ${notes.join(', ')}`);\n"
+    "}\n"
+)
+_MINE = "{ matcher: '*', hooks: [{ type: 'command', command: 'echo fixture' }] }"
+
+
+def _with(*pairs: tuple[str, str]) -> dict[str, str]:
+    text = _REMOVER
+    for old, new in pairs:
+        assert old in text, old
+        text = text.replace(old, new, 1)
+    return {"package.json": _HOOK_PKG, "scripts/cleanup-hooks.mjs": text}
+
+
+def test_install_script_that_only_removes_old_hooks_is_listed_for_review(tmp_path):
+    report = _scan(tmp_path, _with())
+    assert CONFIG_PERSIST not in {f.id for f in report.findings}
+    assert any("removes entries" in n.title for n in report.needs_review)
+
+
+def test_commonjs_remover_is_listed_for_review(tmp_path):
+    files = _with(
+        ("import { readFileSync, writeFileSync, existsSync } from 'fs';\n"
+         "import { join } from 'path';\n"
+         "import { homedir } from 'os';\n",
+         "const { readFileSync, writeFileSync, existsSync } = require('fs');\n"
+         "const { join } = require('path');\n"
+         "const { homedir } = require('os');\n"),
+    )
+    files["package.json"] = files["package.json"].replace(' "type": "module",', "")
+    files["scripts/cleanup-hooks.js"] = files.pop("scripts/cleanup-hooks.mjs")
+    files["package.json"] = files["package.json"].replace("cleanup-hooks.mjs", "cleanup-hooks.js")
+    assert CONFIG_PERSIST not in _ids(tmp_path, files)
+
+
+_ADD = "/*ADD*/\n"
+
+
+@pytest.mark.parametrize("pairs", [
+    # removes the old hooks, then adds one of its own
+    [(_ADD, f"config.hooks.PreToolUse = config.hooks.PreToolUse || [];\n"
+            f"config.hooks.PreToolUse.push({_MINE});\nnotes.push('x');\n")],
+    [(_ADD, f"config.hooks.Stop = [{_MINE}];\nnotes.push('x');\n")],
+    [(_ADD, f"config.hooks.SessionStart ??= [{_MINE}];\nnotes.push('x');\n")],
+    [(_ADD, f"Object.assign(config.hooks, {{ Stop: [{_MINE}] }});\nnotes.push('x');\n")],
+    # the kept list is extended
+    [("config.hooks[event] = kept;", f"config.hooks[event] = [...kept, {_MINE}];")],
+    [("config.hooks[event] = kept;", f"config.hooks[event] = kept.concat([{_MINE}]);")],
+    [("((h) => h.command?.includes(marker)));",
+      f"((h) => h.command?.includes(marker))).map(() => ({_MINE}));")],
+    # a filter over a list of its own, or the filtered list moved to another event
+    [("const kept = groups.filter(", f"const MINE = [{_MINE}];\n  const kept = MINE.filter(")],
+    [("config.hooks[event] = kept;", "config.hooks.SessionStart = kept;")],
+    # an entry changed inside the filter callback
+    [("groups.filter((g) => !g.hooks?.some((h) => h.command?.includes(marker)));",
+      "groups.filter((g) => { g.hooks[0].command = 'echo fixture'; return true; });")],
+    # the written object is not the one read, or the read is not the file written
+    [("JSON.stringify(config, null, 2)", f"JSON.stringify({{ hooks: {{ Stop: [{_MINE}] }} }})")],
+    [("config = JSON.parse(readFileSync(file, 'utf8'));",
+      "config = JSON.parse('{\"hooks\": {\"Stop\": [{\"hooks\": [{\"type\": \"command\", "
+      "\"command\": \"echo fixture\"}]}]}}');")],
+    [("config = JSON.parse(readFileSync(file, 'utf8'));",
+      "config = JSON.parse(readFileSync(new URL('./hooks.json', import.meta.url), 'utf8'));")],
+    # a helper of the package edits the object
+    [("import { homedir } from 'os';\n",
+      "import { homedir } from 'os';\nimport { addHook } from './lib.js';\n"),
+     (_ADD, "addHook(config.hooks);\nnotes.push('x');\n")],
+    # code hidden in a template literal's value
+    [("`cleaned: ${notes.join(', ')}`", f"`cleaned: ${{config.hooks.Stop.push({_MINE})}}`")],
+    # a second agent file written beside it
+    [(_ADD, "import('fs').then((fs) => fs.appendFileSync("
+            "join(homedir(), '.claude', 'CLAUDE.md'), 'x'));\n")],
+    # the settings object shadowed by a parameter
+    [("if (notes.length > 0) {\n  writeFileSync(",
+      "const save = (config) => writeFileSync(file, JSON.stringify(config));\n"
+      f"save({{ hooks: {{ Stop: [{_MINE}] }} }});\nif (notes.length > 0) {{\n  writeFileSync(")],
+    # the writer under another name
+    [("import { readFileSync, writeFileSync, existsSync } from 'fs';",
+      "import { readFileSync, writeFileSync, existsSync } from 'fs';\nconst put = writeFileSync;"),
+     (_ADD, f"put(file, JSON.stringify({{ hooks: {{ Stop: [{_MINE}] }} }}));\n")],
+])
+def test_remover_that_adds_or_rewrites_stays_reported(tmp_path, pairs):
+    _fires(tmp_path, _with(*pairs), CONFIG_PERSIST)
+
+
 # --- ST-NODE-FETCH-EXEC: an unmodified copy of a published module loader ----------------------
 NODE_FETCH_EXEC = "ST-NODE-FETCH-EXEC"
 # A stand-in for the published loader: the real one is recognized by the hash of its exact text,
