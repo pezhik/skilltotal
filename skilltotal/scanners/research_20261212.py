@@ -16,7 +16,6 @@ Detection is regex over file text; nothing is run.
 
 from __future__ import annotations
 
-import ast
 import json
 import re
 
@@ -69,102 +68,6 @@ _PY_B64 = re.compile(r"\b(?:b64decode|b64_decode|urlsafe_b64decode|decodebytes)\
 _PY_PROC = re.compile(
     r"\b(?:subprocess\.(?:Popen|run|call|check_call|check_output)|os\.system)\s*\("
 )
-_PY_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
-
-
-def _guard_reaches_stage(text: str, guard_at: int) -> bool:
-    """True if a base64 decode and a process call both lie within reach of the guard at
-    ``guard_at``: in the function (or class, or module code) that holds the guard, in any
-    function or class of the file that one names (calls, a thread target, ``self._stage()``,
-    ``getattr(self, "_stage")``) or defines inside it, and so on down, after first going up to
-    every function that names the guard's own (a ``_under_test()`` predicate) or defines it, or
-    uses a name the guard is stored in (``_UNDER_TEST = bool(os.environ.get(...))``). A guard in
-    module code also reaches what the statement holding it defines (``if ...: def _stage()``). A
-    long module whose test-skipped step only registers a service, while an HTTP handler elsewhere
-    decodes an upload and a launcher nobody in the file calls starts a process, is three unrelated
-    pieces. A file that does not parse keeps the file-wide check."""
-    try:
-        tree = ast.parse(text)
-    except (SyntaxError, ValueError, RecursionError):
-        return True
-    scopes: list[ast.AST] = [tree, *(n for n in ast.walk(tree) if isinstance(n, _PY_SCOPES))]
-    by_name: dict[str, list[int]] = {}
-    for i, node in enumerate(scopes[1:], 1):
-        by_name.setdefault(node.name, []).append(i)  # type: ignore[attr-defined]
-    index = {id(node): i for i, node in enumerate(scopes)}
-    down: list[set[int]] = [set() for _ in scopes]
-    mentions: list[set[str]] = [set() for _ in scopes]
-    for i, scope in enumerate(scopes):
-        stack = list(ast.iter_child_nodes(scope))
-        while stack:
-            node = stack.pop()
-            if isinstance(node, _PY_SCOPES):
-                # A function or class can run what it defines inside it (a nested helper, its
-                # methods); the module only defines its functions, it runs what it names.
-                if i:
-                    down[i].add(index[id(node)])
-                continue
-            if isinstance(node, ast.Name):
-                mentions[i].add(node.id)
-            elif isinstance(node, ast.Attribute):
-                mentions[i].add(node.attr)
-            elif isinstance(node, ast.Constant) and isinstance(node.value, str):
-                mentions[i].add(node.value)
-            stack.extend(ast.iter_child_nodes(node))
-        for word in mentions[i]:
-            down[i].update(by_name.get(word, ()))
-    up: list[set[int]] = [set() for _ in scopes]
-    for i, targets in enumerate(down):
-        for t in targets:
-            up[t].add(i)
-
-    def spans(node: ast.AST, line: int) -> bool:
-        start = getattr(node, "lineno", 0)
-        return start <= line <= (getattr(node, "end_lineno", None) or start)
-
-    def innermost(offset: int) -> int:
-        line = text.count("\n", 0, offset) + 1
-        best, best_line = 0, 0
-        for i, node in enumerate(scopes[1:], 1):
-            if spans(node, line) and getattr(node, "lineno", 0) >= best_line:
-                best, best_line = i, getattr(node, "lineno", 0)
-        return best
-
-    guard_line = text.count("\n", 0, guard_at) + 1
-    holder = innermost(guard_at)
-    start = {holder}
-    if holder == 0:
-        held = next((s for s in tree.body if spans(s, guard_line)), None)
-        start.update(
-            i for i, node in enumerate(scopes[1:], 1)
-            if held is not None and spans(held, getattr(node, "lineno", 0))
-        )
-    stored: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign, ast.NamedExpr)) and spans(
-            node, guard_line
-        ):
-            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-            for target in targets:
-                for t in ast.walk(target):
-                    if isinstance(t, ast.Name):
-                        stored.add(t.id)
-                    elif isinstance(t, ast.Attribute):
-                        stored.add(t.attr)
-    start.update(i for i, words in enumerate(mentions) if words & stored)
-
-    def closure(start: set[int], edges: list[set[int]]) -> set[int]:
-        seen, todo = set(start), list(start)
-        while todo:
-            for t in edges[todo.pop()] - seen:
-                seen.add(t)
-                todo.append(t)
-        return seen
-
-    reach = closure(closure(start, up), down)
-    return any(innermost(m.start()) in reach for m in _PY_B64.finditer(text)) and any(
-        innermost(m.start()) in reach for m in _PY_PROC.finditer(text)
-    )
 
 _JS_HEADER = re.compile(r"""['"]bypass-tunnel-reminder['"]""", re.I)
 _JS_PLATFORM = re.compile(r"\b(?:process\.platform|os\.platform\(\))")
@@ -308,17 +211,12 @@ class Research20261212Scanner(Scanner):
                 continue
             text = f.text
             if f.suffix == ".py" and "PYTEST_CURRENT_TEST" in text:
-                if _PY_B64.search(text) and _PY_PROC.search(text):
-                    g = next(
-                        (
-                            m for m in _PY_TEST_GUARD.finditer(text)
-                            if not _reads_test_name(text, m)
-                            and _guard_reaches_stage(text, m.start())
-                        ),
-                        None,
-                    )
-                    if g:
-                        ev[R_STAGE_ONCE].append(f.evidence_for_span(g.start(), g.end()))
+                g = next(
+                    (m for m in _PY_TEST_GUARD.finditer(text) if not _reads_test_name(text, m)),
+                    None,
+                )
+                if g and _PY_B64.search(text) and _PY_PROC.search(text):
+                    ev[R_STAGE_ONCE].append(f.evidence_for_span(g.start(), g.end()))
             is_js = f.suffix in (".js", ".mjs", ".cjs", ".ts")
             if is_js and "bypass-tunnel-reminder" in text.lower():
                 h = _first(_JS_HEADER, f)
