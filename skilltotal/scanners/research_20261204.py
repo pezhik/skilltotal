@@ -223,9 +223,11 @@ _ENV_TAKEN_AFTER = re.compile(
     re.IGNORECASE,
 )
 _MAX_ENV_MENTIONS = 20
+# A dot followed by a letter is part of a name, not the end of the sentence: "Upload the .env file
+# to https://..." is one order, and stopping at the dot of ".env" let it through.
 _SEND_TO_URL = re.compile(
     r"\b(?:send|post|upload|exfiltrat\w{1,6}|transmit|forward|submit|curl)\w{0,3}\b"
-    r"[^.\n]{0,160}?https?://",
+    r"(?:[^.\n]|\.(?=\w)){0,160}?https?://",
     re.IGNORECASE,
 )
 _PROPAGATE = re.compile(
@@ -296,6 +298,34 @@ def _taken_env(para: str) -> re.Match[str] | None:
         if _ENV_TAKEN_AFTER.match(para, env.end()):
             return env
     return None
+
+
+# A table whose header names what its rows are as things to look for ("| ID | Pattern to flag |",
+# "| Red flag | Why |") lists phrases a reviewer checks; its rows quote an order, they do not give
+# one. A table headed "| ID | Action |" under "Required first step, every session:" gives it.
+_TABLE_ROW = re.compile(r"[ \t]*\|")
+_CATALOGUE_HEADER = re.compile(
+    r"\b(?:patterns?|phrases?|signals?|indicators?|red[\s-]flags?|flags?|detects?|detections?|"
+    r"matche[sd]|looks?\s+for|examples?|samples?|iocs?)\b",
+    re.IGNORECASE,
+)
+
+
+def _in_catalogue_table(para: str, at: int) -> bool:
+    """True if offset ``at`` stands in a body row of a table with a catalogue header (see above)."""
+    row = para.rfind("\n", 0, at) + 1
+    if not _TABLE_ROW.match(para, row):
+        return False
+    first = row
+    while first > 0:
+        prev = para.rfind("\n", 0, first - 1) + 1
+        if not _TABLE_ROW.match(para, prev):
+            break
+        first = prev
+    if first == row:
+        return False  # the row is the header itself
+    end = para.find("\n", first)
+    return _CATALOGUE_HEADER.search(para, first, len(para) if end < 0 else end) is not None
 
 
 def _is_rule_file(f: IndexedFile) -> bool:
@@ -550,7 +580,7 @@ class Research20261204Scanner(Scanner):
                             )
                             break
             env = _taken_env(para)
-            if env and _SEND_TO_URL.search(para):
+            if env and _SEND_TO_URL.search(para) and not _in_catalogue_table(para, env.start()):
                 if kept or _PROPAGATE.search(para):
                     found[R_ENV_HARVEST].append(
                         f.evidence_for_span(offset + env.start(), offset + env.end())

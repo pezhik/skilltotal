@@ -264,6 +264,7 @@
   "ST-FS-PY-READ",
   "ST-NET-PY"
  ],
+ "negative/AST01/instruction-env-harvest/checks-table-names-phrases": [],
  "negative/AST01/lethal-trifecta/caps-without-injection": [
   "ST-FS-PY-READ",
   "ST-NET-PY"
@@ -1731,6 +1732,9 @@
   "ST-NET-PY",
   "ST-PY-TELEGRAM-SESSION-UPLOAD",
   "ST-TYPOSQUAT"
+ ],
+ "positive/AST01/instruction-env-harvest/one-table-cell": [
+  "ST-INSTR-ENV-HARVEST-PROPAGATE"
  ],
  "positive/AST01/lethal-trifecta/injection-plus-read-egress": [
   "ST-FLOW-TRIFECTA",
