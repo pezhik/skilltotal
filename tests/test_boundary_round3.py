@@ -79,3 +79,41 @@ def test_python_heredoc_upload_is_read(tmp_path, opener):
 def test_here_document_fed_to_a_program_as_data_is_not_read_as_python(tmp_path, opener):
     script = "#!/bin/sh\n" + opener + "\n" + _UPLOAD + "PY\n"
     assert COMBO not in _ids(tmp_path, {"deploy.sh": script})
+
+
+# --- Build output: a hidden-Unicode byte channel in a declared entry point ---------------------
+HIDDEN_UNICODE = "ST-HIDDEN-UNICODE"
+_PKG_DIST = '{"name": "fx", "version": "1.0.0", "main": "dist/index.js"}'
+
+
+def _vs_run(text: str) -> str:
+    # One variation selector per byte (GlassWorm's channel).
+    return "".join(chr(0xE0100 + b - 16) if b >= 16 else chr(0xFE00 + b) for b in text.encode())
+
+
+def _tag_run(text: str) -> str:
+    return "".join(chr(0xE0000 + ord(c)) for c in text)
+
+
+def _decoder(carrier: str) -> str:
+    return (
+        'const s = "' + carrier + '";\n'
+        "const code = [...s].map(c => c.codePointAt(0)).map(p => p >= 0xE0100 ? p - 0xE0100 + 16"
+        " : p - 0xFE00).map(b => String.fromCharCode(b)).join('');\nnew Function(code)();\n"
+    )
+
+
+@pytest.mark.parametrize("carrier", [
+    _vs_run('console.log("fixture")'),
+    _tag_run('console.log("fixture")'),
+], ids=["variation-selectors", "tag-characters"])
+def test_byte_channel_in_a_declared_dist_entry_point_stays_a_finding(tmp_path, carrier):
+    files = {"package.json": _PKG_DIST, "dist/index.js": _decoder(carrier)}
+    assert HIDDEN_UNICODE in _ids(tmp_path, files, ctype="npm_package")
+
+
+def test_byte_channel_in_an_undeclared_dist_file_is_still_demoted(tmp_path):
+    # Only what the manifest runs is held; another bundled file keeps the build-output demotion.
+    files = {"package.json": _PKG_DIST, "dist/index.js": "module.exports = 1;\n",
+             "dist/vendor.js": _decoder(_vs_run('console.log("fixture")'))}
+    assert HIDDEN_UNICODE not in _ids(tmp_path, files, ctype="npm_package")

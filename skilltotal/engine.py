@@ -499,7 +499,7 @@ def analyze_directory(
         minified = frozenset(f.relpath for f in index.files if _is_minified(f.name, f.text))
         findings, build_review = _hold_out(
             install_files, _split_build_output_evidence, findings, bundles, minified,
-            held_files - bundles,
+            held_files - bundles, index,
         )
         needs_review.extend(build_review)
     else:
@@ -2163,11 +2163,26 @@ _THIRD_PARTY_DIRS: frozenset[str] = frozenset(
 )
 
 
+# Variation selectors and tag characters: invisible code points that carry one byte or one ASCII
+# character each.
+_BYTE_CHANNEL = re.compile("[\ufe00-\ufe0f\U000e0000-\U000e007f\U000e0100-\U000e01ef]")
+
+
+def _carries_byte_channel(f: IndexedFile | None, e: Evidence) -> bool:
+    """True if the lines of evidence ``e`` in file ``f`` hold a variation selector or a tag
+    character."""
+    if f is None:
+        return False
+    last = min(e.line_end, e.line_start + 50, len(f._line_starts))
+    return any(_BYTE_CHANNEL.search(f._line_text(n)) for n in range(e.line_start, last + 1))
+
+
 def _split_build_output_evidence(
     findings: list[Finding],
     bundles: frozenset[str] = frozenset(),
     minified: frozenset[str] = frozenset(),
     executed: frozenset[str] = frozenset(),
+    index: FileIndex | None = None,
 ) -> tuple[list[Finding], list[NeedsReview]]:
     """In a published package's build output, keep capability findings and demote risk claims.
 
@@ -2200,6 +2215,8 @@ def _split_build_output_evidence(
     still demoted: a bundle is usually the entry point, and the pattern lists and scaffolds above
     were found in exactly such files.
     """
+    by_path = {f.relpath: f for f in index.files} if index is not None else {}
+
     def built_output(e: Evidence) -> bool:
         return e.file in bundles or is_build_output_path(e.file)
 
@@ -2224,8 +2241,18 @@ def _split_build_output_evidence(
             if threat_class == ThreatClass.MALICIOUS_INDICATOR and finding.id not in _TEXT_RULE_IDS
             else frozenset()
         )
-        prod = [e for e in finding.evidence if e.file in runs or not demoted(e)]
-        built = [e for e in finding.evidence if e.file not in runs and demoted(e)]
+
+        def held(e: Evidence, finding_id: str = finding.id, runs: frozenset[str] = runs) -> bool:
+            if e.file in runs:
+                return True
+            # A byte channel (variation selectors, tag characters) in an entry point is a payload
+            # the code beside it can decode and run (GlassWorm), not text: it stays a finding.
+            return finding_id == "ST-HIDDEN-UNICODE" and e.file in executed and (
+                _carries_byte_channel(by_path.get(e.file), e)
+            )
+
+        prod = [e for e in finding.evidence if held(e) or not demoted(e)]
+        built = [e for e in finding.evidence if not held(e) and demoted(e)]
         if prod:
             kept.append(_finding_with_evidence(finding, prod))
         if built:
