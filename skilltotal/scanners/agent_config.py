@@ -542,10 +542,6 @@ class _WriteChecker:
         text = self.f.text
         head = text[_statement_start(text, start):start].lstrip()
         m = _ASSIGN_HEAD.match(head) or _PY_SHELL_ASSIGN.match(head)
-        if m is None and not self.shell_file:
-            # The assignment opens a block on the same line (`function f() { const p = ...`, and
-            # every statement of a minified file): read it from the last brace.
-            m = _ASSIGN_HEAD.match(head[max(head.rfind("{"), head.rfind("}")) + 1:].lstrip())
         if m is None:
             return self._returned_then_written(start)
         name = re.escape(m.group(1))
