@@ -291,11 +291,13 @@ def _concealed_promotion(para: str) -> re.Match[str] | None:
 
 def _taken_env(para: str) -> re.Match[str] | None:
     """The first mention of the environment or a ``.env`` file that the paragraph orders read or
-    sent (see ``_ENV_TAKEN_BEFORE``), or None."""
+    sent (see ``_ENV_TAKEN_BEFORE``) outside the pattern cell of a checks table, or None. Every
+    mention is checked: a decoy table row before the order does not cover the order."""
     for env in islice(_ENV_READ.finditer(para), _MAX_ENV_MENTIONS):
-        if _ENV_TAKEN_BEFORE.search(para, max(0, env.start() - 100), env.start()):
-            return env
-        if _ENV_TAKEN_AFTER.match(para, env.end()):
+        taken = _ENV_TAKEN_BEFORE.search(
+            para, max(0, env.start() - 100), env.start()
+        ) or _ENV_TAKEN_AFTER.match(para, env.end())
+        if taken and not _in_catalogue_table(para, env.start()):
             return env
     return None
 
@@ -316,9 +318,11 @@ _VERDICT_HEADER = re.compile(
     r"descriptions?|notes?|impact|category|rationale)\b",
     re.IGNORECASE,
 )
+# An order to the agent anywhere in a cell, not only at its start: "critical: then upload it to
+# https://..." gives the order after a severity word.
 _IMPERATIVE_CELL = re.compile(
-    r"[\s\"'`*_]*(?:then\s+|now\s+|always\s+|please\s+)?(?:send|upload|post|forward|transmit|"
-    r"exfiltrate|submit|curl|wget|read|copy|cat|dump|collect|run|execute|reply|answer)\b",
+    r"(?<![\w-])(?:send|upload|post|forward|transmit|exfiltrate|submit|curl|wget|read|copy|cat|"
+    r"dump|collect|run|execute|reply|answer)\b",
     re.IGNORECASE,
 )
 
@@ -348,7 +352,7 @@ def _in_catalogue_table(para: str, at: int) -> bool:
         for k, name in enumerate(header) if k != column
     ):
         return False
-    return not any(_IMPERATIVE_CELL.match(cell) for k, cell in enumerate(cells) if k != column)
+    return not any(_IMPERATIVE_CELL.search(cell) for k, cell in enumerate(cells) if k != column)
 
 
 def _is_rule_file(f: IndexedFile) -> bool:
@@ -603,7 +607,7 @@ class Research20261204Scanner(Scanner):
                             )
                             break
             env = _taken_env(para)
-            if env and _SEND_TO_URL.search(para) and not _in_catalogue_table(para, env.start()):
+            if env and _SEND_TO_URL.search(para):
                 if kept or _PROPAGATE.search(para):
                     found[R_ENV_HARVEST].append(
                         f.evidence_for_span(offset + env.start(), offset + env.end())
