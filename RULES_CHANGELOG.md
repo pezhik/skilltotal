@@ -6,6 +6,8 @@ re-scan to pick up newer findings. See `docs/contributing-rules.md` for the proc
 
 ## ruleset 138 (engine 1.41.0)
 
+Released 2026-12-15.
+
 Build-output entry points scanned as code, Python in shell here-documents read as Python, a
 JavaScript lexing fix, and detection and precision changes in 5 rules. No new rule id.
 

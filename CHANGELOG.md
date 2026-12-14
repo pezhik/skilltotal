@@ -4,13 +4,6 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
-## [Unreleased]
-
-### Tests
-- Eval-corpus samples and boundary tests for `ST-PY-SOCKET-SHELL`, `ST-AGENT-CONFIG-PERSIST`
-  and `ST-NODE-FETCH-EXEC` look-alikes (a command table run through `getattr`, a hook
-  clean-up that adds its own hook, a vendored-loader name that fetches and evaluates code).
-
 ## [1.41.0]
 
 ### Added
@@ -22,7 +15,7 @@ All notable changes to the SkillTotal engine. Format loosely follows
   (``setTimeout(String.raw`${unwrap(blob)}`, 0)``).
 
 ### Changed
-- Detection and precision changes in 5 rules and in the Python code rules (ruleset 137, see
+- Detection and precision changes in 5 rules and in the Python code rules (ruleset 138, see
   `RULES_CHANGELOG.md`): `ST-OBF-DECODE-EXEC`, `ST-PROMPT-SPLIT-EXFIL`,
   `ST-INSTR-ENV-HARVEST-PROPAGATE`, `ST-PROMPT-INJECTION` and `ST-HIDDEN-UNICODE`. An apostrophe
   in a template literal's text no longer hides a timer's closing bracket.
@@ -47,6 +40,11 @@ All notable changes to the SkillTotal engine. Format loosely follows
   serves MCP tools, which can return the rows to the model.
 - `ST-INSTR-ENV-HARVEST-PROPAGATE`: a checks-table row before an order no longer hides the order,
   and an order in a table's verdict cell counts wherever it stands in the cell.
+
+### Tests
+- Eval-corpus samples and boundary tests for `ST-PY-SOCKET-SHELL`, `ST-AGENT-CONFIG-PERSIST`
+  and `ST-NODE-FETCH-EXEC` look-alikes (a command table run through `getattr`, a hook
+  clean-up that adds its own hook, a vendored-loader name that fetches and evaluates code).
 
 ## [1.40.0]
 
