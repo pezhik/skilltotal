@@ -9,7 +9,7 @@ re-scan to pick up newer findings. See `docs/contributing-rules.md` for the proc
 Released 2026-12-14.
 
 An extended detection (`ST-HIDDEN-ANSI`), build-output files that `package.json` declares as entry
-points scanned as code, and precision changes in 16 rules. No new rule id.
+points scanned as code, and precision changes in 15 rules. No new rule id.
 
 - `ST-HIDDEN-ANSI` (new detection): a shell script is now also read for what it prints with the
   escape sequences spelled out (`\x1b`, `\033`, `\e`): the quoted arguments of `echo -e` and
@@ -94,13 +94,6 @@ points scanned as code, and precision changes in 16 rules. No new rule id.
   calls into the environment, reads `process.env`, `arguments` or `this` itself, has a second
   parameter, or is renamed, redefined or reassigned; a method call; `new`; and any serializer
   (`qs.stringify`, `URLSearchParams`, `structuredClone`, `Object.fromEntries`).
-- `ST-PY-STAGE-ONCE-DROPPER`: reported only when the base64 decode and the process call are both
-  reachable from the pytest check (the function or statement that holds it, what calls it or
-  reads its result, and what those call). A check that only skips a service registration under
-  tests, in a file that decodes uploaded audio and has an uncalled launcher, is no longer
-  reported. Still reported: the check in the dropping function, a predicate helper one or two
-  levels up, decode and run in separate helpers, a thread target, `getattr`, a class, a
-  module-level flag, and a file that does not parse.
 - `ST-STARTUP-HOOK-EXEC`: a `sitecustomize.py` that imports `subprocess` and only hands it to a
   function of its package, reads its constants (`CREATE_NO_WINDOW`), or installs a `Popen`
   subclass that passes `*args, **kwargs` on with only window and stream options changed starts
