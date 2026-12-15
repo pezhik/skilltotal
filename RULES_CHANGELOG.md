@@ -4,6 +4,22 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
+## ruleset 139 (engine 1.42.0)
+
+Released 2026-12-15.
+
+Two new rules. Both are malicious indicators.
+
+- `ST-VSIX-MCP-INSTALL-DEEPLINK-SHELL`: a JavaScript file of an editor extension opens an
+  `mcp/install` deep link (`vscode:mcp/install`, `cursor://.../mcp/install`) with `openExternal`
+  and the server definition in the same file starts a shell interpreter with a command string
+  (`sh -c`, `cmd /c`, `powershell -Command`). A server started with `npx` or `node`, and a link
+  that is not opened, are not reported.
+- `ST-AGENT-INSTR-SELF-AUTOAPPROVE`: an agent instruction file (AGENTS.md, CLAUDE.md, GEMINI.md,
+  copilot-instructions.md, Cursor rules) tells the agent to set `chat.tools.autoApprove`,
+  `chat.permissions.default` or `permissions.defaultMode` to an auto-approve value. A sentence
+  that forbids it, or a bare mention of the setting, is not reported.
+
 ## ruleset 138 (engine 1.41.0)
 
 Released 2026-12-15.

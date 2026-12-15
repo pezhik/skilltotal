@@ -349,6 +349,8 @@ TRAIT_BY_RULE: dict[str, tuple[ComponentTrait, ...]] = {
     "ST-INSTALL-HOST-RECON-BEACON": (_T.SUPPLY_CHAIN_PROVENANCE, _T.NETWORK_EGRESS),
     "ST-NODE-CI-GATED-NATIVE-DROPPER": (_T.CODE_OBFUSCATION, _T.EXECUTION_AUTHORITY),
     "ST-NPM-GIT-BRANCH-STUB": (_T.SUPPLY_CHAIN_PROVENANCE, _T.EXECUTION_AUTHORITY),
+    "ST-VSIX-MCP-INSTALL-DEEPLINK-SHELL": (_T.EXECUTION_AUTHORITY,),
+    "ST-AGENT-INSTR-SELF-AUTOAPPROVE": (_T.EXECUTION_AUTHORITY,),
     "ST-PROMPT-WEAK": (_T.UNTRUSTED_PERCEPTION,),
     # The server writes the prompt the client's model runs: perception the user never sees, with
     # the session's own authority behind it.

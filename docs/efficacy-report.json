@@ -1,9 +1,9 @@
 {
-  "engine_version": "1.41.0",
-  "ruleset_version": 138,
+  "engine_version": "1.42.0",
+  "ruleset_version": 139,
   "python_version": "3.11",
-  "positives": 475,
-  "negatives": 397,
+  "positives": 477,
+  "negatives": 399,
   "recall": 1.0,
   "precision": 1.0,
   "fp_rate": 0.0,
@@ -67,6 +67,7 @@
     "init-remote-archive-loader": 1.0,
     "install-dropper": 1.0,
     "instruction-env-harvest": 1.0,
+    "instruction-file-agent-sets-own-autoapprove": 1.0,
     "js-shell-polyglot-preinstall": 1.0,
     "known-trojanized-image": 1.0,
     "lethal-trifecta": 1.0,
@@ -152,6 +153,7 @@
     "typosquat-dropper": 1.0,
     "url-exec-loader": 1.0,
     "vscode-folderopen-task-agent-setup-mjs-plant": 1.0,
+    "vsix-mcp-install-deeplink-hidden-command": 1.0,
     "wallet-data-theft-npm-sdk-compromise": 1.0,
     "wallet-key-exfil": 1.0,
     "web-index-md-backup-remote-push": 1.0,
@@ -160,21 +162,22 @@
   },
   "coverage_matrix": {
     "AST01": {
-      "node": 92,
+      "node": 94,
       "manifest/text": 63,
-      "python": 77,
+      "python": 76,
       "shell": 30,
       "ruby": 1
     },
     "AST02": {
       "manifest/text": 49,
-      "shell": 8,
-      "node": 40,
+      "shell": 7,
+      "node": 41,
       "python": 21,
       "ruby": 2
     },
     "AST03": {
-      "node": 2
+      "node": 2,
+      "manifest/text": 1
     },
     "AST04": {
       "node": 7,
@@ -348,6 +351,17 @@
       "owasp": [
         "AST01",
         "AST02"
+      ],
+      "malicious_samples": 1,
+      "benign_samples": 0,
+      "should_fire": 0,
+      "fired": 0,
+      "should_stay_silent": 0,
+      "stayed_silent": 0
+    },
+    "ST-AGENT-INSTR-SELF-AUTOAPPROVE": {
+      "owasp": [
+        "AST03"
       ],
       "malicious_samples": 1,
       "benign_samples": 0,
@@ -2124,6 +2138,17 @@
       "fired": 2,
       "should_stay_silent": 1,
       "stayed_silent": 1
+    },
+    "ST-VSIX-MCP-INSTALL-DEEPLINK-SHELL": {
+      "owasp": [
+        "AST01"
+      ],
+      "malicious_samples": 1,
+      "benign_samples": 0,
+      "should_fire": 0,
+      "fired": 0,
+      "should_stay_silent": 0,
+      "stayed_silent": 0
     },
     "ST-WORKFLOW-HISTORY-EXFIL": {
       "owasp": [

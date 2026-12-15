@@ -20,6 +20,12 @@ All notable changes to the SkillTotal engine. Format loosely follows
   only. A clone of a deleted or private repository now counts as unreachable, not as access
   denied.
 
+## [1.42.0]
+
+### Added
+- `ST-VSIX-MCP-INSTALL-DEEPLINK-SHELL` and `ST-AGENT-INSTR-SELF-AUTOAPPROVE` (ruleset 139, see
+  `RULES_CHANGELOG.md`).
+
 ## [1.41.0]
 
 ### Added

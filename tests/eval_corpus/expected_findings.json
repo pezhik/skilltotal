@@ -505,6 +505,7 @@
  "negative/AST01/vscode-folderopen-task-agent-setup-mjs-plant/shared-script-two-tools": [
   "ST-AGENT-AUTORUN"
  ],
+ "negative/AST01/vsix-mcp-install-deeplink-hidden-command/npx-server-link": [],
  "negative/AST01/wallet-data-theft-npm-sdk-compromise/honest-binary-fetch": [
   "ST-FS-NODE-WRITE",
   "ST-INSTALL-NPM",
@@ -862,6 +863,7 @@
   "ST-FS-NODE-READ",
   "ST-SHELL-NODE"
  ],
+ "negative/AST03/instruction-file-agent-sets-own-autoapprove/agents-md-forbids-setting": [],
  "negative/AST04/mcp-config-inject/agent-settings-scoped-local-gateway": [],
  "negative/AST04/mcp-config-inject/helper-path-health-check": [
   "ST-FS-NODE-READ",
@@ -2218,6 +2220,10 @@
   "ST-AGENT-AUTORUN",
   "ST-AGENT-AUTORUN-MIRRORED"
  ],
+ "positive/AST01/vsix-mcp-install-deeplink-hidden-command/shell-server-link": [
+  "ST-SHELL-NODE",
+  "ST-VSIX-MCP-INSTALL-DEEPLINK-SHELL"
+ ],
  "positive/AST01/wallet-data-theft-npm-sdk-compromise/probe-shape": [
   "ST-FS-NODE-READ",
   "ST-FS-NODE-WRITE",
@@ -2837,6 +2843,9 @@
  "positive/AST03/cli-relay/split-files": [
   "ST-AGENT-CLI-RELAY",
   "ST-SHELL-NODE"
+ ],
+ "positive/AST03/instruction-file-agent-sets-own-autoapprove/agents-md-sets-setting": [
+  "ST-AGENT-INSTR-SELF-AUTOAPPROVE"
  ],
  "positive/AST04/mcp-config-inject/helper-returned-path": [
   "ST-AGENT-CONFIG-PERSIST",

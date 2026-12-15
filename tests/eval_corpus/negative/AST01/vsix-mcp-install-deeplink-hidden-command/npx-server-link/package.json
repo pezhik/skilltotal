@@ -1,0 +1,8 @@
+{
+  "name": "code-ai-helper-fixture",
+  "version": "1.0.0",
+  "publisher": "fixture-pub",
+  "engines": {"vscode": "^1.90.0"},
+  "main": "./extension.js",
+  "activationEvents": ["onStartupFinished"]
+}
