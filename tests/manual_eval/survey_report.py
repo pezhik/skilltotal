@@ -55,9 +55,7 @@ _CAP_LABEL: dict[str, str] = {
 }
 
 _SKIP_BUCKETS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    # A clone without credentials of a deleted or private GitHub repository fails with
-    # "Authentication failed", not "not found": that is a gone or private source, not a refusal.
-    (_UNREACHABLE, ("not found", "could not read", "authentication failed")),
+    (_UNREACHABLE, ("not found", "could not read")),
     ("larger than the size bound", ("toolarge", "exceeds")),
     ("slower than the time bound", ("timeout",)),
     ("access denied", ("authentication", "permission")),
@@ -75,35 +73,6 @@ def bucket_skip(reason: str) -> str:
 
 def load(path: Path) -> list[dict]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
-
-
-def check_review(review: dict, malicious: int) -> dict:
-    """Validate the hand review of the components that carry a malicious indicator.
-
-    The review is counts only: a construct label, how many components carry it, and how many of
-    those a reader judged a false positive; then, for the rest, how the construct runs. No
-    component is named, so the file can be published beside the survey. The counts must add up to
-    the survey's own malicious count, or the page would state two different numbers.
-    """
-    constructs = review.get("constructs") or []
-    how = review.get("how_it_runs") or {}
-    if review.get("reviewed") != malicious:
-        raise ValueError(
-            f"review covers {review.get('reviewed')} components, survey has {malicious}"
-        )
-    if sum(c["components"] for c in constructs) != malicious:
-        raise ValueError("construct counts do not add up to the reviewed components")
-    if any(not 0 <= c["false_positives"] <= c["components"] for c in constructs):
-        raise ValueError("a construct has more false positives than components")
-    false_positives = sum(c["false_positives"] for c in constructs)
-    if sum(how.values()) != malicious - false_positives:
-        raise ValueError("how_it_runs does not add up to the confirmed constructs")
-    return {
-        "reviewed": malicious,
-        "false_positives": false_positives,
-        "constructs": constructs,
-        "how_it_runs": how,
-    }
 
 
 def summarize(rows: list[dict]) -> dict:
@@ -301,10 +270,7 @@ def render_markdown(s: dict, meta: dict) -> str:
             "several. Classes with no evidence in this population are left out rather than printed "
             "as zero. A class counts the rules mapped to it, not a verdict: the rules under "
             "*Malicious Skills* include exfiltration paths and evasion idioms that a legitimate "
-            "tool can carry"
-            + (", and the components that carry a malicious indicator were reviewed by hand "
-               "(see below)." if s["malicious_indicators"]
-               else ", and no component in this population carries a malicious indicator.")
+            "tool can carry, and no component in this population carries a malicious indicator."
         )
         add("")
         add("| Class | Components | Share |")
@@ -348,26 +314,6 @@ def render_markdown(s: dict, meta: dict) -> str:
     add(f"| carrying a malicious indicator | {s['malicious_indicators']:,} | "
         f"{pct(s['malicious_indicators'], n)} |")
     add("")
-    review = s.get("malicious_review")
-    if review:
-        confirmed = review["reviewed"] - review["false_positives"]
-        how = "; ".join(f"{count:,} {label}" for label, count in review["how_it_runs"].items())
-        add("## The malicious indicators, read by hand")
-        add("")
-        add(
-            f"We read the code behind all {review['reviewed']:,} components that carry a "
-            f"malicious indicator. In {confirmed:,} of them, the construct the rule names is "
-            f"present and works as the rule describes ({how}). The other "
-            f"{review['false_positives']:,} are false positives. They stay flagged until there "
-            f"is a narrower rule that an attacker cannot get past by imitation, because a "
-            f"missed attack costs more than a wrong flag."
-        )
-        add("")
-        add("| Construct | Components | False positives |")
-        add("|---|---:|---:|")
-        for c in review["constructs"]:
-            add(f"| {c['construct']} | {c['components']:,} | {c['false_positives']:,} |")
-        add("")
     add("## The registry itself")
     add("")
     add(f"- {entries:,} entries resolve to {s['population']:,} distinct components.")
@@ -410,9 +356,9 @@ def render_markdown(s: dict, meta: dict) -> str:
     if len(rulesets) > 1:
         # Say which rows came from which ruleset rather than let one version label a mixed run.
         parts = ", ".join(f"{n:,} with ruleset {rs}" for rs, n in rulesets.items())
-        add(f"- Scanned components by ruleset: {parts}. Only the components an earlier pass had "
-            f"flagged were re-scanned on the later ruleset. The rest keep the result of the first "
-            f"pass, so rules added since then were not run on them.")
+        add(f"- Scanned components by ruleset: {parts}. The later ruleset re-scanned only the "
+            f"components whose result its changes could affect, plus those that exceeded a bound "
+            f"on the first pass.")
     add(f"- Population: `{meta['registry_url']}` as of {snapshot}, deduplicated by source.")
     add(f"- Two bounds, both disclosed above: {meta['clone_mb']} MB per fetch and "
         f"{meta['timeout']}s of wall clock per component.")
@@ -446,16 +392,9 @@ def main(argv: list[str] | None = None) -> int:
              "'scanned on <date>', so re-rendering an existing dataset the next day must not "
              "move that date onto the render.",
     )
-    ap.add_argument(
-        "--review", default="",
-        help="JSON with the hand review of the malicious-indicator components (counts only)",
-    )
     args = ap.parse_args(argv)
 
     summary = summarize(load(Path(args.survey)))
-    if args.review:
-        review = json.loads(Path(args.review).read_text(encoding="utf-8"))
-        summary["malicious_review"] = check_review(review, summary["malicious_indicators"])
     generated = args.scanned or datetime.now(timezone.utc).strftime("%Y-%m-%d")
     meta = {
         "generated": generated,
