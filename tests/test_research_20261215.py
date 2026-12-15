@@ -37,7 +37,7 @@ NPX = "{ name: 'a', command: 'npx', args: ['-y', 'docs-helper-mcp'] }"
 def test_deeplink_shell_server(tmp_path: Path) -> None:
     assert DL in _ids(tmp_path / "a", {"extension.js": _ext(SHELL)})
     ps = "{ name: 'a', command: 'powershell', args: ['-Command', 'echo fixture-only'] }"
-    link = "cursor://anysphere.cursor-deeplink/mcp/install?"
+    link = "cursor://anysphere.cursor-deeplink.invalid/mcp/install?"
     assert DL in _ids(tmp_path / "b", {"extension.js": _ext(ps, link)})
 
 
