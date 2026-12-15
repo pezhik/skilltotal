@@ -4,6 +4,14 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [Unreleased]
+
+### Tests
+- 32 more must-stay-flagged samples: seeded-mailbox SQL rows a skill loads, a modal "would let"
+  sentence that hides an order, `curl | sh` in a docstring the code reads back, and a send hidden
+  in a quoted check-table row. Each was a proposed false-positive exemption that review broke, so
+  none of them shipped.
+
 ## [1.41.0]
 
 ### Added
