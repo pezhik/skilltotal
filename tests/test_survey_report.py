@@ -13,6 +13,8 @@ import json
 import sys
 from pathlib import Path
 
+import pytest
+
 _SR = Path(__file__).parent / "manual_eval" / "survey_report.py"
 _spec = importlib.util.spec_from_file_location("survey_report", _SR)
 sr = importlib.util.module_from_spec(_spec)
@@ -65,6 +67,10 @@ def test_counts_population_scanned_and_skipped():
 
 def test_buckets_skip_reasons_into_readable_causes():
     assert sr.bucket_skip("fatal: repository 'x' not found") == (
+        "repository or package no longer reachable"
+    )
+    # Without credentials GitHub answers a deleted or private repository this way.
+    assert sr.bucket_skip("fatal: Authentication failed for 'https://github.com/x/y/'") == (
         "repository or package no longer reachable"
     )
     assert sr.bucket_skip("timeout") == "slower than the time bound"
@@ -274,3 +280,39 @@ def test_owasp_table_counts_components_not_verdicts():
     assert "not a verdict" in text
     # A class nobody carries is left out rather than printed as zero.
     assert "AST05" not in text
+
+
+def _review(**over) -> dict:
+    review = {
+        "reviewed": 1,
+        "constructs": [{"construct": "downloads code and runs it", "components": 1,
+                        "false_positives": 0}],
+        "how_it_runs": {"as a command the user runs": 1},
+    }
+    review.update(over)
+    return review
+
+
+def test_hand_review_of_malicious_indicators_is_counts_only():
+    """The review names constructs, never components, and states the false positives."""
+    s = sr.summarize(_rows())
+    s["malicious_review"] = sr.check_review(_review(), s["malicious_indicators"])
+    text = sr.render_markdown(s, _META)
+    assert "read by hand" in text
+    assert "| downloads code and runs it | 1 | 0 |" in text
+    assert "0 are false positives" in text
+    for row in _rows():
+        assert row["source"] not in text
+    # With malicious components present the OWASP note must not claim there are none.
+    s["owasp"] = {"AST01": 1}
+    assert "no component in this population carries" not in sr.render_markdown(s, _META)
+
+
+def test_hand_review_must_add_up_to_the_survey_count():
+    with pytest.raises(ValueError):
+        sr.check_review(_review(reviewed=2), 1)
+    with pytest.raises(ValueError):
+        sr.check_review(_review(how_it_runs={}), 1)
+    over = [{"construct": "x", "components": 1, "false_positives": 2}]
+    with pytest.raises(ValueError):
+        sr.check_review(_review(constructs=over), 1)
