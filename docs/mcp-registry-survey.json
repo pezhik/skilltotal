@@ -1,116 +1,197 @@
 {
   "metadata": {
-    "generated": "2026-09-19",
-    "population_snapshot": "2026-08-16",
-    "engine": "0.49.0",
-    "ruleset": 59,
-    "registry_entries": 73460,
+    "generated": "2026-12-15",
+    "population_snapshot": "2026-12-12",
+    "engine": "1.41.0",
+    "ruleset": 138,
+    "registry_entries": 90063,
     "registry_url": "https://registry.modelcontextprotocol.io/v0/servers",
     "clone_mb": 50,
     "timeout": 60
   },
   "summary": {
-    "population": 17535,
-    "scanned": 15341,
-    "skipped": 2194,
+    "population": 47860,
+    "scanned": 42605,
+    "skipped": 5255,
     "skip_reasons": {
-      "larger than the size bound": 188,
-      "repository or package no longer reachable": 1637,
-      "other": 65,
-      "access denied": 2,
-      "slower than the time bound": 302
+      "larger than the size bound": 321,
+      "repository or package no longer reachable": 3367,
+      "slower than the time bound": 1518,
+      "other": 49
     },
     "by_ecosystem": {
       "git": {
-        "total": 7312,
-        "scanned": 5389
+        "total": 19976,
+        "scanned": 15233
       },
       "npm": {
-        "total": 7152,
-        "scanned": 6967
+        "total": 21829,
+        "scanned": 21465
       },
       "pypi": {
-        "total": 3071,
-        "scanned": 2985
+        "total": 6055,
+        "scanned": 5907
       }
     },
     "risk_level": {
-      "low": 15225,
-      "medium": 90,
-      "high": 22,
-      "critical": 4
+      "low": 41998,
+      "medium": 285,
+      "high": 273,
+      "critical": 49
     },
-    "malicious_indicators": 0,
+    "malicious_indicators": 27,
     "rulesets": {
-      "56": 11774,
-      "57": 9,
-      "58": 30,
-      "59": 3528
+      "131": 42223,
+      "138": 382
     },
     "capabilities": {
-      "mcp_tools_detected": 13524,
-      "network_egress": 9938,
-      "shell_execution": 3230,
-      "filesystem_read": 3828,
-      "filesystem_write": 3206,
-      "install_time_execution": 1134,
-      "delegated_authentication": 895,
-      "dynamic_code_execution": 475,
-      "scoped_identity": 81,
-      "prompt_surface_risk": 0
+      "mcp_tools_detected": 37578,
+      "network_egress": 23266,
+      "shell_execution": 9356,
+      "filesystem_read": 12898,
+      "filesystem_write": 9092,
+      "install_time_execution": 5357,
+      "delegated_authentication": 2086,
+      "dynamic_code_execution": 1265,
+      "scoped_identity": 167,
+      "prompt_surface_risk": 36
     },
     "owasp": {
-      "AST01": 73,
-      "AST02": 1216,
-      "AST03": 1905,
-      "AST04": 0,
-      "AST05": 53
+      "AST01": 816,
+      "AST02": 5700,
+      "AST03": 4940,
+      "AST04": 303,
+      "AST05": 163
     },
     "top_rules": {
-      "ST-MCP-DETECTED": 13524,
-      "ST-NET-NODE": 7417,
-      "ST-NET-PY": 2782,
-      "ST-FS-PY-READ": 2343,
-      "ST-SHELL-NODE": 2121,
-      "ST-FS-PY-WRITE": 1964,
-      "ST-FS-NODE-READ": 1547,
-      "ST-EXPOSE-BIND": 1363,
-      "ST-FS-NODE-WRITE": 1312,
-      "ST-MCP-DANGEROUS-TOOL": 1298,
-      "ST-SHELL-PY": 1149,
-      "ST-AUTH-DELEGATED": 895,
-      "ST-INSTALL-NPM-PREPARE": 749,
-      "ST-MCP-SERVER-EXEC": 695,
-      "ST-INSTALL-NPM": 375,
-      "ST-DYN-NODE": 372,
-      "ST-SECRET-EMBEDDED": 179,
-      "ST-CMDI-NODE": 166,
-      "ST-DYN-PY": 103,
-      "ST-AUTH-SCOPED": 81,
-      "ST-CMDI-PY": 72,
-      "ST-SHELL-EVASION": 60,
-      "ST-DESERIALIZE-PY": 53,
-      "ST-SENS-PATH": 52,
-      "ST-AGENT-AUTORUN": 49,
-      "ST-SHELL-PIPE-EXEC": 37,
-      "ST-INSTALL-PY": 35,
-      "ST-ENV-SHIPPED": 19,
-      "ST-COMBO-EXFIL": 13,
-      "ST-AGENT-CLI-BYPASS": 12,
-      "ST-SENS-PATH-PY": 10,
-      "ST-EXPOSE-DEBUG": 8,
-      "ST-TAINT-SHELL-PY": 7,
-      "ST-MCP-AUTO-APPROVE": 5,
-      "ST-TAINT-EXEC-PY": 4,
-      "ST-TYPOSQUAT": 3,
-      "ST-EMAIL-BCC-EXFIL": 1,
-      "ST-INSTALL-DROPPER": 1
+      "ST-MCP-DETECTED": 37578,
+      "ST-NET-NODE": 17891,
+      "ST-FS-NODE-READ": 7035,
+      "ST-SHELL-NODE": 6404,
+      "ST-NET-PY": 6339,
+      "ST-FS-PY-READ": 6154,
+      "ST-FS-PY-WRITE": 5040,
+      "ST-INSTALL-NPM-PREPARE": 4863,
+      "ST-FS-NODE-WRITE": 4163,
+      "ST-SHELL-PY": 3149,
+      "ST-MCP-DANGEROUS-TOOL": 2889,
+      "ST-MCP-SERVER-EXEC": 2426,
+      "ST-AUTH-DELEGATED": 2085,
+      "ST-EXPOSE-BIND": 1546,
+      "ST-DYN-NODE": 1039,
+      "ST-INSTALL-NPM": 504,
+      "ST-POSTEX-PERSIST": 369,
+      "ST-COMBO-EXFIL": 234,
+      "ST-DYN-PY": 227,
+      "ST-SHELL-EVASION": 221,
+      "ST-CMDI-NODE": 219,
+      "ST-AGENT-CONFIG-INJECT": 216,
+      "ST-SENS-PATH": 211,
+      "ST-SECRET-EMBEDDED": 196,
+      "ST-AUTH-SCOPED": 167,
+      "ST-DESERIALIZE-PY": 162,
+      "ST-SHELL-PIPE-EXEC": 153,
+      "ST-CMDI-PY": 140,
+      "ST-SKILL-FETCH-EXEC": 118,
+      "ST-AGENT-AUTORUN": 92,
+      "ST-SENS-PATH-PY": 78,
+      "ST-SECRET-ENV": 72,
+      "ST-POSTEX-EVASION": 60,
+      "ST-INSTALL-PY": 56,
+      "ST-MCP-ANNOTATION-MISMATCH": 41,
+      "ST-INSTALL-DROPPER": 25,
+      "ST-ENV-SHIPPED": 21,
+      "ST-AGENT-CLI-BYPASS": 20,
+      "ST-NPM-GIT-DEP": 19,
+      "ST-DEP-FOREIGN-SOURCE": 16,
+      "ST-POSTEX-REMOTE-ACCESS": 12,
+      "ST-TAINT-SHELL-PY": 11,
+      "ST-TYPOSQUAT": 10,
+      "ST-NPM-URL-DEP": 10,
+      "ST-MCP-AUTO-APPROVE": 8,
+      "ST-MCP-ELICIT-SECRET": 8,
+      "ST-ARTIFACT-FOREIGN-IMAGE": 7,
+      "ST-EXPOSE-DEBUG": 7,
+      "ST-AGENT-CONFIG-PERSIST": 6,
+      "ST-AGENT-AUTO-APPROVE": 6,
+      "ST-TAINT-EXEC-PY": 5,
+      "ST-SHELL-PIPE-EXEC-NODE": 5,
+      "ST-POSTEX-CHAIN": 4,
+      "ST-SECRET-EXFIL": 4,
+      "ST-SHELL-PIPE-EXEC-PY": 3,
+      "ST-MCP-TOOL-POISONING": 3,
+      "ST-NODE-FETCH-EXEC": 3,
+      "ST-LOOKALIKE-IDENTIFIER": 3,
+      "ST-PS-DOWNLOAD-EXEC": 2,
+      "ST-FLOW-TRIFECTA": 2,
+      "ST-PROMPT-INJECTION": 2,
+      "ST-AGENT-CLI-RELAY": 1,
+      "ST-INSTALL-NPM-REMOTE-EXEC": 1,
+      "ST-TAINT-DESERIAL-PY": 1,
+      "ST-PY-STAGE-ONCE-DROPPER": 1,
+      "ST-SKILL-CAP-MISMATCH": 1,
+      "ST-POSTEX-STAGER": 1,
+      "ST-ARTIFACT-HTTP-BINARY": 1,
+      "ST-CONVERGENCE": 1,
+      "ST-STARTUP-HOOK-EXEC": 1,
+      "ST-PY-SOCKET-SHELL": 1
     },
     "registry_shape": {
-      "git_sources": 7312,
-      "distinct_owners": 4325,
-      "largest_owner_share": 18.0,
-      "top10_owner_share": 29.1
+      "git_sources": 19976,
+      "distinct_owners": 14182,
+      "largest_owner_share": 5.6,
+      "top10_owner_share": 11.8
+    },
+    "malicious_review": {
+      "reviewed": 27,
+      "false_positives": 9,
+      "constructs": [
+        {
+          "construct": "downloads code and runs it",
+          "components": 6,
+          "false_positives": 1
+        },
+        {
+          "construct": "writes into the user's AI agent configuration",
+          "components": 6,
+          "false_positives": 1
+        },
+        {
+          "construct": "instructions planted for the agent in tool metadata or data",
+          "components": 4,
+          "false_positives": 0
+        },
+        {
+          "construct": "sends credentials or the environment off the machine",
+          "components": 4,
+          "false_positives": 3
+        },
+        {
+          "construct": "remote access combined with persistence",
+          "components": 4,
+          "false_positives": 2
+        },
+        {
+          "construct": "auto-run Python startup hook",
+          "components": 1,
+          "false_positives": 0
+        },
+        {
+          "construct": "socket bound to a shell",
+          "components": 1,
+          "false_positives": 1
+        },
+        {
+          "construct": "decodes a blob and runs it",
+          "components": 1,
+          "false_positives": 1
+        }
+      ],
+      "how_it_runs": {
+        "at install time, without asking": 6,
+        "in a command the user runs, as documented": 7,
+        "in a labelled attack demo or self-test": 5
+      }
     }
   }
 }
