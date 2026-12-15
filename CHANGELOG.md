@@ -14,11 +14,11 @@ All notable changes to the SkillTotal engine. Format loosely follows
 
 ### Docs
 - The MCP registry survey now reads the complete registry list as of 2026-12-12 and scanned
-  42,605 of its 47,860 distinct components. The flagged ones were re-scanned on 1.41.0. All 27
-  components that carry a malicious indicator were read by hand. The survey reports the result by
-  construct type and names no component. `survey_report.py --review` takes that review as counts
-  only. A clone of a deleted or private repository now counts as unreachable, not as access
-  denied.
+  42,578 of its 47,860 distinct components, all on 1.41.0 (ruleset 138). All 65 components that
+  carry a malicious indicator were read by hand: in 23 the construct is present, 42 are false
+  positives. The survey reports the result by construct type and names no component.
+  `survey_report.py --review` takes that review as counts only. A clone of a deleted or private
+  repository now counts as unreachable, not as access denied.
 
 ## [1.42.0]
 

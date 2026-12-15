@@ -1,6 +1,6 @@
 # The MCP registry, measured
 
-A deterministic static scan of the public MCP registry as of 2026-12-12: 42,605 of its 47,860 distinct components (89.0%), finished on 2026-12-15 with SkillTotal 1.41.0, rulesets 131–138 (see Method).
+A deterministic static scan of the public MCP registry as of 2026-12-12: 42,578 of its 47,860 distinct components (89.0%), scanned on 2026-12-15 with SkillTotal 1.41.0 (ruleset 138).
 
 ## How to read this
 
@@ -13,40 +13,40 @@ The registry lists a server per published *version*, so its 90,063 entries colla
 | | |
 |---|---|
 | Distinct components | 47,860 |
-| Scanned | **42,605** (89.0%) |
-| Not scanned | 5,255 (11.0%) |
+| Scanned | **42,578** (89.0%) |
+| Not scanned | 5,282 (11.0%) |
 
 Nothing was dropped silently — every exclusion is counted:
 
 | Why a component was not scanned | Components | Share of population |
 |---|---:|---:|
-| repository or package no longer reachable | 3,367 | 7.0% |
-| slower than the time bound | 1,518 | 3.2% |
-| larger than the size bound | 321 | 0.7% |
-| other | 49 | 0.1% |
+| repository or package no longer reachable | 3,471 | 7.2% |
+| slower than the time bound | 1,447 | 3.0% |
+| larger than the size bound | 290 | 0.6% |
+| other | 74 | 0.2% |
 
 | Ecosystem | Scanned | Listed | Coverage |
 |---|---:|---:|---:|
-| npm | 21,465 | 21,829 | 98.3% |
-| git | 15,233 | 19,976 | 76.3% |
-| pypi | 5,907 | 6,055 | 97.6% |
+| npm | 21,485 | 21,829 | 98.4% |
+| git | 15,178 | 19,976 | 76.0% |
+| pypi | 5,915 | 6,055 | 97.7% |
 
 ## What these components can do
 
-Share of the 42,605 scanned components carrying each capability:
+Share of the 42,578 scanned components carrying each capability:
 
 | Capability | Components | Share |
 |---|---:|---:|
-| exposes MCP tools | 37,578 | **88.2%** |
-| can reach the network | 23,266 | **54.6%** |
-| can execute shell commands | 9,356 | **22.0%** |
-| reads the filesystem | 12,898 | **30.3%** |
-| writes the filesystem | 9,092 | **21.3%** |
-| runs code at install time | 5,357 | **12.6%** |
-| uses delegated (OAuth/OIDC) authentication | 2,086 | **4.9%** |
-| evaluates code dynamically | 1,265 | **3.0%** |
-| uses a scoped, short-lived identity | 167 | **0.4%** |
-| carries a prompt-injection surface | 36 | **0.1%** |
+| exposes MCP tools | 37,607 | **88.3%** |
+| can reach the network | 23,347 | **54.8%** |
+| can execute shell commands | 9,391 | **22.1%** |
+| reads the filesystem | 12,946 | **30.4%** |
+| writes the filesystem | 9,182 | **21.6%** |
+| runs code at install time | 5,383 | **12.6%** |
+| uses delegated (OAuth/OIDC) authentication | 2,099 | **4.9%** |
+| evaluates code dynamically | 1,269 | **3.0%** |
+| uses a scoped, short-lived identity | 171 | **0.4%** |
+| carries a prompt-injection surface | 18 | **<0.1%** |
 
 ## OWASP Agentic Skills Top 10
 
@@ -54,33 +54,33 @@ Every rule that has an honest static fit carries its OWASP class, so the same sc
 
 | Class | Components | Share |
 |---|---:|---:|
-| AST02 Supply Chain Compromise | 5,700 | 13.4% |
-| AST03 Over-Privileged Skills | 4,940 | 11.6% |
-| AST01 Malicious Skills | 816 | 1.9% |
-| AST04 Insecure Metadata | 303 | 0.7% |
-| AST05 Unsafe Deserialization | 163 | 0.4% |
+| AST02 Supply Chain Compromise | 5,718 | 13.4% |
+| AST03 Over-Privileged Skills | 4,961 | 11.7% |
+| AST01 Malicious Skills | 815 | 1.9% |
+| AST04 Insecure Metadata | 369 | 0.9% |
+| AST05 Unsafe Deserialization | 161 | 0.4% |
 
 ## Which rules fired
 
-71 rules matched something in this population; the 15 most frequent are below, and the count for every rule is in the JSON beside this file. A rule firing describes what the code does, not what it intends — most of the traffic here is capability rules, which add nothing to the risk score. That is precisely why the risk table below is so much flatter than the capability table above. `skilltotal rules list` documents every id.
+78 rules matched something in this population; the 15 most frequent are below, and the count for every rule is in the JSON beside this file. A rule firing describes what the code does, not what it intends — most of the traffic here is capability rules, which add nothing to the risk score. That is precisely why the risk table below is so much flatter than the capability table above. `skilltotal rules list` documents every id.
 
 | Rule | Components | Share |
 |---|---:|---:|
-| `ST-MCP-DETECTED` | 37,578 | 88.2% |
-| `ST-NET-NODE` | 17,891 | 42.0% |
-| `ST-FS-NODE-READ` | 7,035 | 16.5% |
-| `ST-SHELL-NODE` | 6,404 | 15.0% |
-| `ST-NET-PY` | 6,339 | 14.9% |
-| `ST-FS-PY-READ` | 6,154 | 14.4% |
-| `ST-FS-PY-WRITE` | 5,040 | 11.8% |
-| `ST-INSTALL-NPM-PREPARE` | 4,863 | 11.4% |
-| `ST-FS-NODE-WRITE` | 4,163 | 9.8% |
-| `ST-SHELL-PY` | 3,149 | 7.4% |
-| `ST-MCP-DANGEROUS-TOOL` | 2,889 | 6.8% |
-| `ST-MCP-SERVER-EXEC` | 2,426 | 5.7% |
-| `ST-AUTH-DELEGATED` | 2,085 | 4.9% |
-| `ST-EXPOSE-BIND` | 1,546 | 3.6% |
-| `ST-DYN-NODE` | 1,039 | 2.4% |
+| `ST-MCP-DETECTED` | 37,607 | 88.3% |
+| `ST-NET-NODE` | 17,950 | 42.2% |
+| `ST-FS-NODE-READ` | 7,056 | 16.6% |
+| `ST-SHELL-NODE` | 6,439 | 15.1% |
+| `ST-NET-PY` | 6,378 | 15.0% |
+| `ST-FS-PY-READ` | 6,182 | 14.5% |
+| `ST-FS-PY-WRITE` | 5,082 | 11.9% |
+| `ST-INSTALL-NPM-PREPARE` | 4,881 | 11.5% |
+| `ST-FS-NODE-WRITE` | 4,187 | 9.8% |
+| `ST-SHELL-PY` | 3,173 | 7.5% |
+| `ST-MCP-DANGEROUS-TOOL` | 2,914 | 6.8% |
+| `ST-MCP-SERVER-EXEC` | 2,422 | 5.7% |
+| `ST-AUTH-DELEGATED` | 2,099 | 4.9% |
+| `ST-EXPOSE-BIND` | 1,556 | 3.7% |
+| `ST-DYN-NODE` | 1,041 | 2.4% |
 
 ## Risk levels
 
@@ -88,31 +88,33 @@ SkillTotal scores risky constructs and malicious indicators; a capability on its
 
 | Level | Components | Share |
 |---|---:|---:|
-| low | 41,998 | 98.6% |
-| medium | 285 | 0.7% |
-| high | 273 | 0.6% |
+| low | 41,925 | 98.5% |
+| medium | 289 | 0.7% |
+| high | 315 | 0.7% |
 | critical | 49 | 0.1% |
-| carrying a malicious indicator | 27 | 0.1% |
+| carrying a malicious indicator | 65 | 0.2% |
 
 ## The malicious indicators, read by hand
 
-We read the code behind all 27 components that carry a malicious indicator. In 18 of them, the construct the rule names is present and works as the rule describes (6 at install time, without asking; 7 in a command the user runs, as documented; 5 in a labelled attack demo or self-test). The other 9 are false positives. They stay flagged until there is a narrower rule that an attacker cannot get past by imitation, because a missed attack costs more than a wrong flag.
+We read the code behind all 65 components that carry a malicious indicator. In 23 of them, the construct the rule names is present and works as the rule describes (6 at install time, without asking; 12 in a command the user runs, as documented; 5 in a labelled attack demo or self-test). The other 42 are false positives. They stay flagged until there is a narrower rule that an attacker cannot get past by imitation, because a missed attack costs more than a wrong flag.
 
 | Construct | Components | False positives |
 |---|---:|---:|
-| downloads code and runs it | 6 | 1 |
+| instructions planted for the agent in tool metadata or data | 18 | 12 |
+| sends credentials or the environment off the machine | 11 | 10 |
+| downloads code and runs it | 9 | 2 |
+| decodes a blob and runs it | 8 | 8 |
 | writes into the user's AI agent configuration | 6 | 1 |
-| instructions planted for the agent in tool metadata or data | 4 | 0 |
-| sends credentials or the environment off the machine | 4 | 3 |
-| remote access combined with persistence | 4 | 2 |
+| remote access combined with persistence | 5 | 3 |
+| an AI coding CLI driven remotely with its permission checks off | 4 | 3 |
+| code hidden behind whitespace | 2 | 2 |
 | auto-run Python startup hook | 1 | 0 |
 | socket bound to a shell | 1 | 1 |
-| decodes a blob and runs it | 1 | 1 |
 
 ## The registry itself
 
 - 90,063 entries resolve to 47,860 distinct components.
-- 7.0% of the population points at a repository or package that is gone or private.
+- 7.2% of the population points at a repository or package that is gone or private.
 - 19,976 components are hosted on GitHub across 14,182 owners — yet one owner accounts for **5.6%** of them, and the ten largest for 11.8%.
 
 ## What this report does not claim
@@ -125,8 +127,7 @@ We read the code behind all 27 components that carry a malicious indicator. In 1
 
 ## Method
 
-- Engine 1.41.0, rulesets 131–138 — deterministic regex and AST analysis. The component is never executed and no LLM is involved, so the same code through the same engine gives the same findings. The survey read each component's latest release or default branch when it ran, so a re-run reads newer code.
-- Scanned components by ruleset: 42,223 with ruleset 131, 382 with ruleset 138. Only the components an earlier pass had flagged were re-scanned on the later ruleset. The rest keep the result of the first pass, so rules added since then were not run on them.
+- Engine 1.41.0, ruleset 138 — deterministic regex and AST analysis. The component is never executed and no LLM is involved, so the same code through the same engine gives the same findings. The survey read each component's latest release or default branch when it ran, so a re-run reads newer code.
 - Population: `https://registry.modelcontextprotocol.io/v0/servers` as of 2026-12-12, deduplicated by source.
 - Two bounds, both disclosed above: 50 MB per fetch and 60s of wall clock per component.
 - Harness: `tests/manual_eval/survey_registry.py`. This report: `tests/manual_eval/survey_report.py`. Both ship in this repository.
