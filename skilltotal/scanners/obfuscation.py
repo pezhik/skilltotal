@@ -376,6 +376,60 @@ def _follow_decode_helpers(flow: _DecodeFlow) -> bool:
     return bool(helpers)
 
 
+# A function written as a timer's first argument: an arrow (`() => ...`, `s => ...`, async or
+# with a TypeScript return type) or a function expression. The timer calls it; no text is run.
+_JS_CALLBACK = re.compile(
+    r"\s*(?:async\s+)?(?:(function)\b"
+    r"|(?:\([^()]*\)(?:\s*:\s*[^=()]{1,40})?|[A-Za-z_$][\w$]*)\s*=>)"
+)
+_JS_LONE_NAME = re.compile(r"\s*([A-Za-z_$][\w$]*)\s*$")
+
+
+def _function_expression_alone(text: str, at: int, end: int) -> bool:
+    """True when the function expression whose `function` keyword ends at ``at`` is all there is
+    up to ``end``: `function () {...}`, not `function () { return code; }()`, whose result (text)
+    the timer would run."""
+    params = text.find("(", at, end)
+    if params < 0:
+        return False
+    body = _balanced_end(text, params + 1) + 1
+    while body < end and text[body].isspace():
+        body += 1
+    if body >= end or text[body] != "{":
+        return False
+    return not text[_balanced_end(text, body + 1) + 1 : end].strip()
+
+
+def _names_a_declared_function(text: str, name: str) -> bool:
+    """True when ``name`` is declared as a function (`function tick() {...}`) and nothing assigns
+    to it: handed to a timer, it is called, not read as text. A name also assigned (`tick =
+    unwrap(blob)`) may hold a decoded string by then."""
+    n = re.escape(name)
+    if re.search(rf"(?<![\w$.])function\s*\*?\s*{n}\s*\(", text) is None:
+        return False
+    return re.search(rf"(?<![\w$.]){n}\s*(?:[-+*/%&|^?]{{1,3}}|<<|>>>?)?=(?![=>])", text) is None
+
+
+def _timer_code_start(text: str, args: int, close: int) -> int:
+    """Where a timer's arguments may hold code that is run: from ``args`` (a string first
+    argument is evaluated), or past the first argument when that is a function. The function is
+    called; the arguments after the delay are handed to it and still count, a callback may run
+    them. A decoded value read only inside the function's body is not run by the timer (a sink in
+    the body is a sink of its own)."""
+    first_end = min(_balanced_end(text, args, first_argument=True), close)
+    first = text[args:first_end]
+    callback = _JS_CALLBACK.match(first)
+    if callback is not None and (
+        callback.group(1) is None
+        or _function_expression_alone(text, args + callback.end(), first_end)
+    ):
+        return first_end
+    lone = _JS_LONE_NAME.match(first)
+    if lone is not None and _names_a_declared_function(text, lone.group(1)):
+        return first_end
+    return args
+
+
 def _function_decoded_then_executed(index: FileIndex) -> list[Evidence]:
     """Evidence for a decode hidden in a helper function that returns it (`function unwrap(s) {
     return Buffer.from(s, "base64").toString(); }`), whose result a code sink then runs
@@ -401,7 +455,10 @@ def _function_decoded_then_executed(index: FileIndex) -> list[Evidence]:
             ):
                 continue
             close = _balanced_end(text, sink.end())
-            origin = flow.decoded_in(sink.end(), close, sink.start())
+            args = sink.end()
+            if text.startswith("set", sink.start()):  # setTimeout / setInterval
+                args = _timer_code_start(text, args, close)
+            origin = flow.decoded_in(args, close, sink.start())
             if origin is None:
                 continue
             evidence.append(f.evidence_for_span(*origin))
@@ -676,10 +733,14 @@ def _first_in_code(f: IndexedFile, pattern: re.Pattern[str]) -> re.Match[str] | 
     return next(_matches_in_code(f, pattern), None)
 
 
-def _balanced_end(text: str, start: int, *, statement: bool = False) -> int:
+def _balanced_end(
+    text: str, start: int, *, statement: bool = False, first_argument: bool = False
+) -> int:
     """Where the bracket opened just before ``start`` closes, or with ``statement`` where the
-    statement starting at ``start`` ends. Skips quoted strings and the text of a template literal,
-    whose ``${...}`` values are read as code. Gives up ``_FLOW_REACH`` characters on.
+    statement starting at ``start`` ends, or with ``first_argument`` where the first argument of
+    the call whose arguments start at ``start`` ends (its comma, or the closing bracket). Skips
+    quoted strings and the text of a template literal, whose ``${...}`` values are read as code.
+    Gives up ``_FLOW_REACH`` characters on.
 
     A quote in a template's text opens no string: read as one, the apostrophe of
     `` `karagoz's runner did not answer` `` hid the call's closing brackets, and the arguments of a
@@ -746,6 +807,8 @@ def _balanced_end(text: str, start: int, *, statement: bool = False) -> int:
         elif statement and depth == 0 and (
             ch == ";" or (ch == "\n" and not _statement_continues(text, i))
         ):
+            return i
+        elif first_argument and ch == "," and depth == floor:
             return i
         i += 1
     return stop

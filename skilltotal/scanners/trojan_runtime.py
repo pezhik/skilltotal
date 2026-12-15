@@ -18,6 +18,7 @@ import re
 from skilltotal.file_index import FileIndex, IndexedFile
 from skilltotal.models import Capability, Evidence, Severity, ThreatClass
 from skilltotal.scanners.base import RuleSpec, Scanner, ScanResult, _finding_from_rule
+from skilltotal.text_normalize import original_span
 
 R_NODE_DOWNLOAD_RUN = "ST-NODE-DOWNLOAD-RUN-SCRIPT"
 R_TELEGRAM_SESSION = "ST-TELEGRAM-SESSION-EXFIL"
@@ -86,20 +87,42 @@ def _download_run_evidence(f: IndexedFile) -> list[Evidence]:
 
 # --- Telegram bot API plus the desktop client's session folder, and an upload ------------------
 _TELEGRAM_API = re.compile(r"api\.telegram\.org", re.IGNORECASE)
-_SESSION_STORE = re.compile(r"(?<![\w.-])tdata(?![\w-])|Telegram\s?Desktop", re.IGNORECASE)
+# The session folder as Telegram Desktop names it (`tdata`), or in any case next to a quote or a
+# path separator (`"TDATA"`, `\TData\`), since Windows paths ignore case. A word that only differs
+# in case and stands alone is an identifier: `ToolSuccess<TData>`, a TypeScript type parameter in a
+# bot library's declaration file, is not the folder.
+_SESSION_STORE = re.compile(
+    r"(?<![\w.-])tdata(?![\w-])"
+    r"|(?i:(?<=[\"'`/\\])tdata(?![\w-])|(?<![\w.-])tdata(?=[\"'`/\\]))"
+    r"|(?i:Telegram\s?Desktop)"
+)
 _UPLOAD = re.compile(
     r"\bsend(?:Document|MediaGroup)\b|\bfiles\s*=|\bFormData\b|\bform-data\b|\bcreateReadStream\b"
 )
 
 
+def _session_store_span(f: IndexedFile) -> tuple[int, int] | None:
+    """Where the file names the session folder; a name spliced from literals (`"td" + "ata"`) is
+    read with the literals joined."""
+    store = _SESSION_STORE.search(f.text)
+    if store is not None:
+        return store.span()
+    folded = f.concat_folded_or_none()
+    if folded is not None and (store := _SESSION_STORE.search(folded[0])) is not None:
+        return original_span(folded[1], store.start(), store.end())
+    return None
+
+
 def _telegram_evidence(f: IndexedFile) -> list[Evidence]:
     text = f.text
     api = _TELEGRAM_API.search(text)
-    store = _SESSION_STORE.search(text)
     upload = _UPLOAD.search(text)
-    if api is None or store is None or upload is None:
+    if api is None or upload is None:
         return []
-    return [f.evidence_for_span(m.start(), m.end()) for m in (api, store, upload)]
+    store = _session_store_span(f)
+    if store is None:
+        return []
+    return [f.evidence_for_span(*span) for span in (api.span(), store, upload.span())]
 
 
 class TrojanRuntimeScanner(Scanner):

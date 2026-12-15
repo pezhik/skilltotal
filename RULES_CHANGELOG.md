@@ -4,6 +4,32 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
+## Unreleased
+
+Precision changes; the ruleset number is set at release. No new rule id.
+
+- `ST-TELEGRAM-SESSION-EXFIL`: the session folder must be named as Telegram Desktop writes it
+  (`tdata`), or in any case right next to a quote or a path separator (`"TDATA"`, `\TData\`),
+  since Windows paths ignore case. A word that only differs in case and stands alone, such as the
+  type parameter in `ToolSuccess<TData>` in a Bot API client's declaration file, is no longer
+  read as the folder. A folder name spliced from string literals (`"td" + "ata"`) is now read
+  with the literals joined.
+- `ST-JS-WHITESPACE-HIDDEN-LOADER`: a run that pads a markdown table cell inside a string literal
+  goes to `needs_review` when the run is followed by `|`, the string holds at least two table
+  row breaks (`|\n|`), it is the whole value of a declaration or an object property
+  (`var doc = '...';`, `{ reference: '...', }`), no sink in the file is given its name (`eval`,
+  indirect eval, the Function constructor, a timer, `vm`, `import()`, a `Worker`, a name eval or
+  the Function constructor is bound to, also read with spliced literals joined), and every word
+  the rule reads after the run is table text of such a string (not a template `${}` value). A
+  loader on a code line, after the string closes, in a template value, or in a table-shaped
+  string handed to a sink keeps the finding.
+- `ST-OBF-DECODE-EXEC` (a decode helper whose result a sink runs): a `setTimeout` or
+  `setInterval` whose first argument is an arrow function, a function expression, or the name of
+  a declared function that nothing assigns to, is called, not evaluated. The arguments after
+  the function are still read, since the timer hands them to it. A string first argument, a call
+  (`String(unwrap(blob))`), a function expression invoked on the spot (`function () {...}()`),
+  or a function name later given decoded text keeps the finding.
+
 ## ruleset 139 (engine 1.42.0)
 
 Released 2026-12-15.
