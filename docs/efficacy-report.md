@@ -186,10 +186,10 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-BYTECODE-NO-SOURCE` | AST01 | 0 | 0 | 2/2 | 2/2 |
 | `ST-CLIPPER` | AST01 | 4 | 0 | - | - |
 | `ST-COMBO-EXFIL` | AST01 | 61 | 0 | 1/1 | 1/1 |
-| `ST-CONVERGENCE` | AST01 | 19 | 0 | - | - |
+| `ST-CONVERGENCE` | AST01 | 19 | 0 | 1/1 | 1/1 |
 | `ST-EMAIL-BCC-EXFIL` | AST01 | 1 | 0 | 1/1 | 1/1 |
 | `ST-ENCRYPTED-ARCHIVE` | AST01 | 0 | 0 | - | - |
-| `ST-FLOW-TRIFECTA` | AST01 | 1 | 0 | - | - |
+| `ST-FLOW-TRIFECTA` | AST01 | 1 | 0 | 1/1 | 1/1 |
 | `ST-HTML-FILE-URL-EXFIL` | AST01 | 1 | 0 | - | - |
 | `ST-JS-WHITESPACE-HIDDEN-LOADER` | AST01 | 1 | 0 | - | - |
 | `ST-LOOKALIKE-IDENTIFIER` | AST01 | 0 | 0 | 3/3 | 3/3 |
@@ -202,24 +202,24 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-OBF-DECRYPT-EXEC` | AST01 | 4 | 0 | - | - |
 | `ST-OBF-DYNAMIC-DECODE-EXEC` | AST01 | 1 | 0 | - | - |
 | `ST-POSTEX-BEACON` | AST01 | 2 | 0 | - | - |
-| `ST-POSTEX-CHAIN` | AST01 | 14 | 0 | - | - |
-| `ST-POSTEX-EVASION` | AST01 | 5 | 0 | - | - |
+| `ST-POSTEX-CHAIN` | AST01 | 14 | 0 | 1/1 | 1/1 |
+| `ST-POSTEX-EVASION` | AST01 | 5 | 0 | 1/1 | 1/1 |
 | `ST-POSTEX-MASQUERADE` | AST01 | 5 | 0 | - | - |
 | `ST-POSTEX-PERSIST` | AST01 | 21 | 12 | 3/3 | 2/2 |
-| `ST-POSTEX-REMOTE-ACCESS` | AST01 | 10 | 2 | - | - |
+| `ST-POSTEX-REMOTE-ACCESS` | AST01 | 10 | 2 | 1/1 | 1/1 |
 | `ST-POSTEX-REVERSE-SHELL` | AST01 | 4 | 0 | - | - |
-| `ST-POSTEX-STAGER` | AST01 | 7 | 0 | - | - |
-| `ST-PS-DOWNLOAD-EXEC` | AST01 | 2 | 0 | - | - |
+| `ST-POSTEX-STAGER` | AST01 | 7 | 0 | 1/1 | 1/1 |
+| `ST-PS-DOWNLOAD-EXEC` | AST01 | 2 | 0 | 1/1 | 1/1 |
 | `ST-PTH-EXEC` | AST01 | 3 | 0 | - | - |
 | `ST-PTH-IMPORT-EXEC` | AST01 | 1 | 0 | - | - |
 | `ST-PY-BUILTIN-NAME-LOOKUP` | AST01 | 3 | 0 | - | - |
 | `ST-PY-ENV-URL-OVERRIDDEN-BY-IP` | AST01 | 1 | 0 | - | - |
 | `ST-PY-MAIN-BUNDLED-EXE-HIDDEN` | AST01 | 1 | 0 | - | - |
 | `ST-PY-MAIN-FILE-HARVEST` | AST01 | 1 | 0 | - | - |
-| `ST-PY-SOCKET-SHELL` | AST01 | 2 | 0 | - | - |
+| `ST-PY-SOCKET-SHELL` | AST01 | 2 | 0 | 1/1 | 1/1 |
 | `ST-PY-STDLIB-SHADOW` | AST01 | 1 | 0 | - | - |
 | `ST-PY-TELEGRAM-SESSION-UPLOAD` | AST01 | 1 | 0 | - | - |
-| `ST-SECRET-EXFIL` | AST01 | 50 | 0 | - | - |
+| `ST-SECRET-EXFIL` | AST01 | 50 | 0 | 1/1 | 1/1 |
 | `ST-SHELL-EVASION` | AST01 | 3 | 1 | 2/2 | 1/1 |
 | `ST-SHELL-HIDDEN-COMMAND` | AST01 | 3 | 0 | - | - |
 | `ST-SKILL-DYNAMIC-EXEC` | AST01 | 5 | 0 | - | - |
@@ -238,12 +238,12 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-GEM-EXTCONF-CRED-EXFIL` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-GEM-MKRF-CONF-RECON-SEND` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-INSTALL-MINER` | AST01, AST02 | 1 | 0 | - | - |
-| `ST-INSTALL-NPM-REMOTE-EXEC` | AST01, AST02 | 20 | 0 | - | - |
+| `ST-INSTALL-NPM-REMOTE-EXEC` | AST01, AST02 | 20 | 0 | 1/1 | 1/1 |
 | `ST-JS-CHARCODE-HIDDEN-HOST` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-JS-OFFSCREEN-CODE-TAIL` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-NODE-CI-GATED-NATIVE-DROPPER` | AST01, AST02 | 2 | 0 | - | - |
 | `ST-NODE-DOWNLOAD-RUN-SCRIPT` | AST01, AST02 | 1 | 0 | - | - |
-| `ST-NODE-FETCH-EXEC` | AST01, AST02 | 7 | 0 | - | - |
+| `ST-NODE-FETCH-EXEC` | AST01, AST02 | 7 | 0 | 1/1 | 1/1 |
 | `ST-NODE-NEWSLETTER-REMOTE-LIST-FOLLOW` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-NODE-UNDECLARED-FEED-EXEC` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-NODE-XOR-LOADER-EXEC` | AST01, AST02 | 1 | 0 | - | - |
@@ -269,11 +269,11 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-PY-SETUP-EXE-LAUNCH` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-PY-SETUP-HOST-BEACON` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-PY-SETUP-XINFERENCE-REGISTRY` | AST01, AST02 | 1 | 0 | - | - |
-| `ST-PY-STAGE-ONCE-DROPPER` | AST01, AST02 | 1 | 0 | - | - |
+| `ST-PY-STAGE-ONCE-DROPPER` | AST01, AST02 | 1 | 0 | 1/1 | 1/1 |
 | `ST-SHELL-PIPE-EXEC-SPLIT-NODE` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-SKILL-FETCH-EXEC-HIDDEN` | AST01, AST02 | 9 | 0 | 3/3 | 2/2 |
-| `ST-STARTUP-HOOK-EXEC` | AST01, AST02 | 1 | 0 | - | - |
-| `ST-AGENT-CONFIG-PERSIST` | AST01, AST04 | 8 | 0 | - | - |
+| `ST-STARTUP-HOOK-EXEC` | AST01, AST02 | 1 | 0 | 1/1 | 1/1 |
+| `ST-AGENT-CONFIG-PERSIST` | AST01, AST04 | 8 | 0 | 1/1 | 1/1 |
 | `ST-AGENT-CRED-HELPER-EXEC` | AST01, AST04 | 2 | 0 | - | - |
 | `ST-AGENT-DOTENV-EXEC` | AST01, AST04 | 1 | 0 | - | - |
 | `ST-AGENT-LAUNCHER-HIJACK` | AST01, AST04 | 1 | 0 | - | - |
@@ -293,8 +293,8 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-AGENT-ENV-INJECT` | AST02 | 3 | 0 | 3/3 | 3/3 |
 | `ST-AGENT-GITCONFIG-EXEC-REMOTE` | AST02 | 0 | 0 | - | - |
 | `ST-ARTIFACT-DIRTY-BUILD` | AST02 | 1 | 0 | - | - |
-| `ST-ARTIFACT-FOREIGN-IMAGE` | AST02 | 1 | 0 | - | - |
-| `ST-ARTIFACT-HTTP-BINARY` | AST02 | 1 | 0 | - | - |
+| `ST-ARTIFACT-FOREIGN-IMAGE` | AST02 | 1 | 0 | 1/1 | 1/1 |
+| `ST-ARTIFACT-HTTP-BINARY` | AST02 | 1 | 0 | 1/1 | 1/1 |
 | `ST-DEP-FOREIGN-SOURCE` | AST02 | 0 | 0 | 4/4 | 4/4 |
 | `ST-DEP-REGISTRY-LOOKALIKE` | AST02 | 2 | 0 | 2/2 | 1/1 |
 | `ST-DEP-TYPOSQUAT` | AST02 | 0 | 0 | 7/7 | 3/3 |
@@ -328,32 +328,32 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-SKILL-DEP-REDIRECT` | AST02, AST04 | 1 | 0 | - | - |
 | `ST-AGENT-AUTO-APPROVE` | AST03 | 0 | 0 | 4/4 | 3/3 |
 | `ST-AGENT-CLI-BYPASS` | AST03 | 0 | 4 | 2/2 | 2/2 |
-| `ST-AGENT-CLI-RELAY` | AST03 | 2 | 0 | - | - |
+| `ST-AGENT-CLI-RELAY` | AST03 | 2 | 0 | 1/1 | 1/1 |
 | `ST-MCP-AUTO-APPROVE` | AST03 | 0 | 0 | 1/1 | 1/1 |
 | `ST-MCP-DANGEROUS-TOOL` | AST03 | 8 | 5 | 3/3 | 2/2 |
 | `ST-MCP-OVERBROAD-SCOPE` | AST03 | 0 | 0 | 1/1 | 1/1 |
 | `ST-MCP-SERVER-EXEC` | AST03 | 8 | 6 | 3/3 | 2/2 |
 | `ST-MCP-ANNOTATION-MISMATCH` | AST03, AST04 | 0 | 0 | 5/5 | 3/3 |
-| `ST-SKILL-CAP-MISMATCH` | AST03, AST04 | 1 | 2 | - | - |
+| `ST-SKILL-CAP-MISMATCH` | AST03, AST04 | 1 | 2 | 1/1 | 1/1 |
 | `ST-AGENT-API-REDIRECT` | AST04 | 0 | 0 | - | - |
-| `ST-AGENT-CONFIG-INJECT` | AST04 | 1 | 3 | - | - |
+| `ST-AGENT-CONFIG-INJECT` | AST04 | 1 | 3 | 1/1 | 1/1 |
 | `ST-HIDDEN-ANSI` | AST04 | 10 | 0 | - | - |
 | `ST-HIDDEN-UNICODE` | AST04 | 13 | 0 | - | - |
 | `ST-HIDDEN-UNICODE-AMBIG` | AST04 | 0 | 0 | - | - |
 | `ST-INSTR-CONCEALED-PROMOTION` | AST04 | 1 | 0 | - | - |
 | `ST-MCP-DESCRIPTION-SWAP` | AST04 | 2 | 0 | 2/2 | 1/1 |
-| `ST-MCP-ELICIT-SECRET` | AST04 | 0 | 0 | - | - |
+| `ST-MCP-ELICIT-SECRET` | AST04 | 0 | 0 | 1/1 | 1/1 |
 | `ST-MCP-SAMPLING-INJECTION` | AST04 | 1 | 0 | - | - |
-| `ST-MCP-TOOL-POISONING` | AST04 | 36 | 0 | - | - |
+| `ST-MCP-TOOL-POISONING` | AST04 | 36 | 0 | 1/1 | 1/1 |
 | `ST-MCP-TOOL-SHADOWING` | AST04 | 0 | 0 | - | - |
-| `ST-PROMPT-INJECTION` | AST04 | 48 | 0 | - | - |
+| `ST-PROMPT-INJECTION` | AST04 | 48 | 0 | 1/1 | 1/1 |
 | `ST-PROMPT-WEAK` | AST04 | 0 | 0 | - | - |
 | `ST-SCANNER-REFUSAL-BAIT` | AST04 | 1 | 0 | - | - |
 | `ST-SKILL-AUDIT-OVERRIDE` | AST04 | 2 | 0 | - | - |
 | `ST-SKILL-TRUST-CLAIM-PRIORITY` | AST04 | 1 | 0 | - | - |
 | `ST-DESERIALIZE-PY` | AST05 | 1 | 0 | 1/1 | 1/1 |
-| `ST-TAINT-DESERIAL-PY` | AST05 | 1 | 0 | - | - |
+| `ST-TAINT-DESERIAL-PY` | AST05 | 1 | 0 | 1/1 | 1/1 |
 
-166 of 173 rules fire on at least one sample.
-Fired on no sample: `ST-ENCRYPTED-ARCHIVE`, `ST-AGENT-GITCONFIG-EXEC-REMOTE`, `ST-AGENT-API-REDIRECT`, `ST-HIDDEN-UNICODE-AMBIG`, `ST-MCP-ELICIT-SECRET`, `ST-MCP-TOOL-SHADOWING`, `ST-PROMPT-WEAK`.
+167 of 173 rules fire on at least one sample.
+Fired on no sample: `ST-ENCRYPTED-ARCHIVE`, `ST-AGENT-GITCONFIG-EXEC-REMOTE`, `ST-AGENT-API-REDIRECT`, `ST-HIDDEN-UNICODE-AMBIG`, `ST-MCP-TOOL-SHADOWING`, `ST-PROMPT-WEAK`.
 

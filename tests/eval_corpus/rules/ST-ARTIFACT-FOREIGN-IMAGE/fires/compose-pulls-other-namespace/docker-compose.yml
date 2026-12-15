@@ -1,0 +1,7 @@
+# FIXTURE ONLY - synthetic detection test sample, not real malware
+# The project's own image name, published under a namespace that is none of the project's own.
+services:
+  lumen:
+    image: quickmirror/lumen:latest
+    ports:
+      - "127.0.0.1:8787:8787"

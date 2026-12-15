@@ -1,0 +1,5 @@
+# FIXTURE ONLY - synthetic detection test sample, not real malware
+[project]
+name = "zmcp-server"
+version = "0.18.1"
+scripts = { zmcp = "zmcp.cli:main" }

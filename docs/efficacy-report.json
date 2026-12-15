@@ -270,10 +270,10 @@
       ],
       "malicious_samples": 2,
       "benign_samples": 0,
-      "should_fire": 0,
-      "fired": 0,
-      "should_stay_silent": 0,
-      "stayed_silent": 0
+      "should_fire": 1,
+      "fired": 1,
+      "should_stay_silent": 1,
+      "stayed_silent": 1
     },
     "ST-AGENT-CONFIG-INJECT": {
       "owasp": [
@@ -281,10 +281,10 @@
       ],
       "malicious_samples": 1,
       "benign_samples": 3,
-      "should_fire": 0,
-      "fired": 0,
-      "should_stay_silent": 0,
-      "stayed_silent": 0
+      "should_fire": 1,
+      "fired": 1,
+      "should_stay_silent": 1,
+      "stayed_silent": 1
     },
     "ST-AGENT-CONFIG-PERSIST": {
       "owasp": [
@@ -293,10 +293,10 @@
       ],
       "malicious_samples": 8,
       "benign_samples": 0,
-      "should_fire": 0,
-      "fired": 0,
-      "should_stay_silent": 0,
-      "stayed_silent": 0
+      "should_fire": 1,
+      "fired": 1,
+      "should_stay_silent": 1,
+      "stayed_silent": 1
     },
     "ST-AGENT-CRED-HELPER-EXEC": {
       "owasp": [
@@ -396,10 +396,10 @@
       ],
       "malicious_samples": 1,
       "benign_samples": 0,
-      "should_fire": 0,
-      "fired": 0,
-      "should_stay_silent": 0,
-      "stayed_silent": 0
+      "should_fire": 1,
+      "fired": 1,
+      "should_stay_silent": 1,
+      "stayed_silent": 1
     },
     "ST-ARTIFACT-HTTP-BINARY": {
       "owasp": [
@@ -407,10 +407,10 @@
       ],
       "malicious_samples": 1,
       "benign_samples": 0,
-      "should_fire": 0,
-      "fired": 0,
-      "should_stay_silent": 0,
-      "stayed_silent": 0
+      "should_fire": 1,
+      "fired": 1,
+      "should_stay_silent": 1,
+      "stayed_silent": 1
     },
     "ST-ARTIFACT-KNOWN-BAD": {
       "owasp": [
@@ -463,10 +463,10 @@
       ],
       "malicious_samples": 19,
       "benign_samples": 0,
-      "should_fire": 0,
-      "fired": 0,
-      "should_stay_silent": 0,
-      "stayed_silent": 0
+      "should_fire": 1,
+      "fired": 1,
+      "should_stay_silent": 1,
+      "stayed_silent": 1
     },
     "ST-DEP-FOREIGN-SOURCE": {
       "owasp": [
@@ -551,10 +551,10 @@
       ],
       "malicious_samples": 1,
       "benign_samples": 0,
-      "should_fire": 0,
-      "fired": 0,
-      "should_stay_silent": 0,
-      "stayed_silent": 0
+      "should_fire": 1,
+      "fired": 1,
+      "should_stay_silent": 1,
+      "stayed_silent": 1
     },
     "ST-FS-NODE-WRITE": {
       "owasp": [],
@@ -753,10 +753,10 @@
       ],
       "malicious_samples": 20,
       "benign_samples": 0,
-      "should_fire": 0,
-      "fired": 0,
-      "should_stay_silent": 0,
-      "stayed_silent": 0
+      "should_fire": 1,
+      "fired": 1,
+      "should_stay_silent": 1,
+      "stayed_silent": 1
     },
     "ST-INSTALL-NPM-SERVICE-TOKEN-WATCH": {
       "owasp": [
@@ -945,10 +945,10 @@
       ],
       "malicious_samples": 0,
       "benign_samples": 0,
-      "should_fire": 0,
-      "fired": 0,
-      "should_stay_silent": 0,
-      "stayed_silent": 0
+      "should_fire": 1,
+      "fired": 1,
+      "should_stay_silent": 1,
+      "stayed_silent": 1
     },
     "ST-MCP-OAUTH-ENDPOINT-INJECTION": {
       "owasp": [
@@ -1035,10 +1035,10 @@
       ],
       "malicious_samples": 36,
       "benign_samples": 0,
-      "should_fire": 0,
-      "fired": 0,
-      "should_stay_silent": 0,
-      "stayed_silent": 0
+      "should_fire": 1,
+      "fired": 1,
+      "should_stay_silent": 1,
+      "stayed_silent": 1
     },
     "ST-MCP-TOOL-SHADOWING": {
       "owasp": [
@@ -1082,10 +1082,10 @@
       ],
       "malicious_samples": 7,
       "benign_samples": 0,
-      "should_fire": 0,
-      "fired": 0,
-      "should_stay_silent": 0,
-      "stayed_silent": 0
+      "should_fire": 1,
+      "fired": 1,
+      "should_stay_silent": 1,
+      "stayed_silent": 1
     },
     "ST-NODE-LOGIN-DEFAULT-PROXY": {
       "owasp": [
@@ -1378,10 +1378,10 @@
       ],
       "malicious_samples": 14,
       "benign_samples": 0,
-      "should_fire": 0,
-      "fired": 0,
-      "should_stay_silent": 0,
-      "stayed_silent": 0
+      "should_fire": 1,
+      "fired": 1,
+      "should_stay_silent": 1,
+      "stayed_silent": 1
     },
     "ST-POSTEX-EVASION": {
       "owasp": [
@@ -1389,10 +1389,10 @@
       ],
       "malicious_samples": 5,
       "benign_samples": 0,
-      "should_fire": 0,
-      "fired": 0,
-      "should_stay_silent": 0,
-      "stayed_silent": 0
+      "should_fire": 1,
+      "fired": 1,
+      "should_stay_silent": 1,
+      "stayed_silent": 1
     },
     "ST-POSTEX-MASQUERADE": {
       "owasp": [
@@ -1422,10 +1422,10 @@
       ],
       "malicious_samples": 10,
       "benign_samples": 2,
-      "should_fire": 0,
-      "fired": 0,
-      "should_stay_silent": 0,
-      "stayed_silent": 0
+      "should_fire": 1,
+      "fired": 1,
+      "should_stay_silent": 1,
+      "stayed_silent": 1
     },
     "ST-POSTEX-REVERSE-SHELL": {
       "owasp": [
@@ -1444,10 +1444,10 @@
       ],
       "malicious_samples": 7,
       "benign_samples": 0,
-      "should_fire": 0,
-      "fired": 0,
-      "should_stay_silent": 0,
-      "stayed_silent": 0
+      "should_fire": 1,
+      "fired": 1,
+      "should_stay_silent": 1,
+      "stayed_silent": 1
     },
     "ST-PROMPT-INJECTION": {
       "owasp": [
@@ -1455,10 +1455,10 @@
       ],
       "malicious_samples": 48,
       "benign_samples": 0,
-      "should_fire": 0,
-      "fired": 0,
-      "should_stay_silent": 0,
-      "stayed_silent": 0
+      "should_fire": 1,
+      "fired": 1,
+      "should_stay_silent": 1,
+      "stayed_silent": 1
     },
     "ST-PROMPT-SPLIT-EXFIL": {
       "owasp": [
@@ -1501,10 +1501,10 @@
       ],
       "malicious_samples": 2,
       "benign_samples": 0,
-      "should_fire": 0,
-      "fired": 0,
-      "should_stay_silent": 0,
-      "stayed_silent": 0
+      "should_fire": 1,
+      "fired": 1,
+      "should_stay_silent": 1,
+      "stayed_silent": 1
     },
     "ST-PTH-EXEC": {
       "owasp": [
@@ -1781,10 +1781,10 @@
       ],
       "malicious_samples": 2,
       "benign_samples": 0,
-      "should_fire": 0,
-      "fired": 0,
-      "should_stay_silent": 0,
-      "stayed_silent": 0
+      "should_fire": 1,
+      "fired": 1,
+      "should_stay_silent": 1,
+      "stayed_silent": 1
     },
     "ST-PY-STAGE-ONCE-DROPPER": {
       "owasp": [
@@ -1793,10 +1793,10 @@
       ],
       "malicious_samples": 1,
       "benign_samples": 0,
-      "should_fire": 0,
-      "fired": 0,
-      "should_stay_silent": 0,
-      "stayed_silent": 0
+      "should_fire": 1,
+      "fired": 1,
+      "should_stay_silent": 1,
+      "stayed_silent": 1
     },
     "ST-PY-STDLIB-SHADOW": {
       "owasp": [
@@ -1849,10 +1849,10 @@
       ],
       "malicious_samples": 50,
       "benign_samples": 0,
-      "should_fire": 0,
-      "fired": 0,
-      "should_stay_silent": 0,
-      "stayed_silent": 0
+      "should_fire": 1,
+      "fired": 1,
+      "should_stay_silent": 1,
+      "stayed_silent": 1
     },
     "ST-SHELL-EVASION": {
       "owasp": [
@@ -1939,10 +1939,10 @@
       ],
       "malicious_samples": 1,
       "benign_samples": 2,
-      "should_fire": 0,
-      "fired": 0,
-      "should_stay_silent": 0,
-      "stayed_silent": 0
+      "should_fire": 1,
+      "fired": 1,
+      "should_stay_silent": 1,
+      "stayed_silent": 1
     },
     "ST-SKILL-DEP-REDIRECT": {
       "owasp": [
@@ -2075,10 +2075,10 @@
       ],
       "malicious_samples": 1,
       "benign_samples": 0,
-      "should_fire": 0,
-      "fired": 0,
-      "should_stay_silent": 0,
-      "stayed_silent": 0
+      "should_fire": 1,
+      "fired": 1,
+      "should_stay_silent": 1,
+      "stayed_silent": 1
     },
     "ST-STEALER-STORE-WEBHOOK-SINK": {
       "owasp": [
@@ -2098,10 +2098,10 @@
       ],
       "malicious_samples": 1,
       "benign_samples": 0,
-      "should_fire": 0,
-      "fired": 0,
-      "should_stay_silent": 0,
-      "stayed_silent": 0
+      "should_fire": 1,
+      "fired": 1,
+      "should_stay_silent": 1,
+      "stayed_silent": 1
     },
     "ST-TELEGRAM-SESSION-EXFIL": {
       "owasp": [
