@@ -162,16 +162,16 @@
   },
   "coverage_matrix": {
     "AST01": {
-      "node": 94,
+      "node": 93,
       "manifest/text": 63,
-      "python": 76,
+      "python": 77,
       "shell": 30,
       "ruby": 1
     },
     "AST02": {
       "manifest/text": 49,
-      "shell": 7,
-      "node": 41,
+      "shell": 8,
+      "node": 40,
       "python": 21,
       "ruby": 2
     },
@@ -251,10 +251,10 @@
       ],
       "malicious_samples": 11,
       "benign_samples": 0,
-      "should_fire": 0,
-      "fired": 0,
-      "should_stay_silent": 0,
-      "stayed_silent": 0
+      "should_fire": 1,
+      "fired": 1,
+      "should_stay_silent": 1,
+      "stayed_silent": 1
     },
     "ST-AGENT-CLI-BYPASS": {
       "owasp": [
@@ -869,10 +869,10 @@
       ],
       "malicious_samples": 1,
       "benign_samples": 0,
-      "should_fire": 0,
-      "fired": 0,
-      "should_stay_silent": 0,
-      "stayed_silent": 0
+      "should_fire": 1,
+      "fired": 1,
+      "should_stay_silent": 1,
+      "stayed_silent": 1
     },
     "ST-LOOKALIKE-HOST": {
       "owasp": [
@@ -1302,10 +1302,10 @@
       ],
       "malicious_samples": 37,
       "benign_samples": 0,
-      "should_fire": 0,
-      "fired": 0,
-      "should_stay_silent": 0,
-      "stayed_silent": 0
+      "should_fire": 1,
+      "fired": 1,
+      "should_stay_silent": 1,
+      "stayed_silent": 1
     },
     "ST-OBF-DECODE-EXEC-PY": {
       "owasp": [
@@ -1336,10 +1336,10 @@
       ],
       "malicious_samples": 11,
       "benign_samples": 0,
-      "should_fire": 0,
-      "fired": 0,
-      "should_stay_silent": 0,
-      "stayed_silent": 0
+      "should_fire": 1,
+      "fired": 1,
+      "should_stay_silent": 1,
+      "stayed_silent": 1
     },
     "ST-OBF-DECRYPT-EXEC": {
       "owasp": [
@@ -1347,10 +1347,10 @@
       ],
       "malicious_samples": 4,
       "benign_samples": 0,
-      "should_fire": 0,
-      "fired": 0,
-      "should_stay_silent": 0,
-      "stayed_silent": 0
+      "should_fire": 1,
+      "fired": 1,
+      "should_stay_silent": 1,
+      "stayed_silent": 1
     },
     "ST-OBF-DYNAMIC-DECODE-EXEC": {
       "owasp": [
@@ -2077,10 +2077,10 @@
       ],
       "malicious_samples": 1,
       "benign_samples": 0,
-      "should_fire": 0,
-      "fired": 0,
-      "should_stay_silent": 0,
-      "stayed_silent": 0
+      "should_fire": 1,
+      "fired": 1,
+      "should_stay_silent": 1,
+      "stayed_silent": 1
     },
     "ST-STARTUP-HOOK-EXEC": {
       "owasp": [
@@ -2123,10 +2123,10 @@
       ],
       "malicious_samples": 1,
       "benign_samples": 0,
-      "should_fire": 0,
-      "fired": 0,
-      "should_stay_silent": 0,
-      "stayed_silent": 0
+      "should_fire": 1,
+      "fired": 1,
+      "should_stay_silent": 1,
+      "stayed_silent": 1
     },
     "ST-TYPOSQUAT": {
       "owasp": [
