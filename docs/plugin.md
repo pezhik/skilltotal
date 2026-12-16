@@ -454,6 +454,11 @@ Templates for other agents, and `allowManagedHooksOnly`, are in
 
 ## Troubleshooting
 
+To see the plugin stop a real install, install a neutered attack from
+[SkillStrike](https://github.com/pezhik/skillstrike) the way a real one arrives, for example
+`npx skills add pezhik/skillstrike --skill skill-secret-theft-script -a claude-code -y`. The
+plugin should deny it, and its harmless twin `skill-secret-theft-script-benign` should install.
+
 - **"the skilltotal CLI is not on PATH".** The plugin could not find the CLI. Install it
   (`pipx install skilltotal`), run `pipx ensurepath`, and start Claude Code from a new terminal.
   `skilltotal --version` must work in that terminal.

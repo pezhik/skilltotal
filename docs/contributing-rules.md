@@ -3,6 +3,9 @@
 SkillTotal's value grows as new code-hiding / malware techniques are covered. This is the
 repeatable process for turning a new malicious sample into a shipped detection rule. It is
 **corpus-driven**: every rule is backed by a fixture and guarded against false positives.
+Attacks that need a real install path (a plugin marketplace, `npx skills add`, `claude mcp add`)
+to show the agent hook at work belong in [SkillStrike](https://github.com/pezhik/skillstrike),
+the open catalogue of neutered attacks that the engine is checked against.
 
 > Guiding principle (CI-first): a detection must be *actionable* (a real
 > reason to fail a CI build) and *low false-positive*. Ambiguous signals go to
