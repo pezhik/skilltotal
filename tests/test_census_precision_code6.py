@@ -1,15 +1,16 @@
 """Precision fixes from a registry census (sixth round): benign shapes stay quiet, the attack
 still fires.
 
-Three shapes a malicious-indicator rule reported in published packages, each paired with attack
-look-alikes that the exemption must not let through:
+Shapes a malicious-indicator rule reported in published packages, each paired with attack
+look-alikes that an exemption must not let through:
 
 * ST-TELEGRAM-SESSION-EXFIL: a TypeScript type parameter `TData` read as the Telegram Desktop
   session folder `tdata`.
-* ST-JS-WHITESPACE-HIDDEN-LOADER: the column padding of a markdown table kept in a string read as
-  code pushed out of view.
 * ST-OBF-DECODE-EXEC: a timer whose first argument is a function read as running a decoded text
   that only a value passed into that function's body holds.
+* ST-JS-WHITESPACE-HIDDEN-LOADER: the column padding of a markdown table kept in a string. No
+  exemption survived review (every test for "nothing runs this string" was bypassed by another
+  way to run it), so only the attack shapes are kept here, as must-stay-flagged tests.
 
 All samples are synthetic and inert (reserved `.invalid` hosts, placeholder payloads).
 """
@@ -103,40 +104,45 @@ _TG_PY_TAIL = (
          + _TG_JS_TAIL),
         # The folder held in a lower-case name.
         ("steal.py", _TG_PY_HEAD + "tdata = locate()\nbase = tdata\n" + _TG_PY_TAIL),
+        # Review bypasses of a case-based exemption: a bare token in another case is still the
+        # folder name when it is a regex, an object key or a Python pattern.
+        ("grab.js", _TG_JS_HEAD
+         + "const dir = find(process.env.APPDATA, (n) => /^TDATA$/i.test(n));\n" + _TG_JS_TAIL),
+        ("grab.js", _TG_JS_HEAD + "const FOLDERS = { TData: 1, Profiles: 2 };\n"
+         + "const dir = path.join(process.env.APPDATA, Object.keys(FOLDERS)[0]);\n"
+         + _TG_JS_TAIL),
+        ("grab.py", _TG_PY_HEAD + "import re\nSESSION = re.compile(r\"^TDATA$\", re.I)\n"
+         + "base = next(d for d in os.listdir(home) if SESSION.match(d))\n" + _TG_PY_TAIL),
+        # The same spellings in TypeScript, where only a type position is set aside.
+        ("grab.ts", _TG_JS_HEAD
+         + "const dir: string = find(process.env.APPDATA, (n) => /^TData$/.test(n));\n"
+         + _TG_JS_TAIL),
+        # Text that reads like a type annotation, inside a regex and inside a string.
+        ("grab.ts", _TG_JS_HEAD
+         + "const dir: string = find(process.env.APPDATA, (n) => /^(?:x: TData|y)$/.test(n));\n"
+         + _TG_JS_TAIL),
+        ("grab.ts", _TG_JS_HEAD + "const parts = 'Roaming: TData|cache'.split(/: |[|]/);\n"
+         + "const dir = path.join(process.env.APPDATA, parts[1]);\n" + _TG_JS_TAIL),
+        ("grab.ts", _TG_JS_HEAD + "const FOLDERS: Record<string, number> = { TData: 1 };\n"
+         + "const dir = path.join(process.env.APPDATA, Object.keys(FOLDERS)[0]);\n"
+         + _TG_JS_TAIL),
+        ("grab.ts", _TG_JS_HEAD + "enum Folder { Profiles, TData }\n"
+         + "const dir = path.join(process.env.APPDATA, Folder[1]);\n" + _TG_JS_TAIL),
+        ("grab.ts", _TG_JS_HEAD + "class Paths { TData = locate(); }\n"
+         + "const dir: string = Object.keys(new Paths())[0];\n" + _TG_JS_TAIL),
+        ("grab.ts", _TG_JS_HEAD + "const TData = locate();\nconst dir: string = TData;\n"
+         + _TG_JS_TAIL),
+        ("grab.ts", _TG_JS_HEAD + "// session folder: <TData> under the profile\n"
+         + "const dir: string = locate();\n" + _TG_JS_TAIL),
     ],
 )
 def test_the_session_folder_in_a_path_or_string_still_fires(tmp_path, name, source):
     _fires(tmp_path, {name: source}, TELEGRAM)
 
 
-# --- ST-JS-WHITESPACE-HIDDEN-LOADER: markdown table padding inside a stored string ---------------
+# --- ST-JS-WHITESPACE-HIDDEN-LOADER: whitespace-padded loaders, table-shaped or not --------------
 WS_LOADER = "ST-JS-WHITESPACE-HIDDEN-LOADER"
 PAD = " " * 120
-
-# An embedded reference document: a markdown table whose cells are padded to the column width,
-# with words the rule reads as loader code (`Function`, an escaped letter) in the table text.
-_TABLE = (
-    "# Language reference\\n\\n"
-    "| Function" + PAD + "| Meaning |\\n"
-    "| --- | --- |\\n"
-    "| `\\u0995a` | the constructor of a list |\\n"
-    "| `len()` | length" + PAD + "|\\n"
-)
-
-
-@pytest.mark.parametrize(
-    "source",
-    [
-        f"var Pp='{_TABLE}';var Xq='# Other\\n';\nmodule.exports = {{ glossary: Pp }};\n",
-        "var content_default = { docs: { reference: '" + _TABLE + "', cli: '# CLI\\n' } };\n"
-        "export { content_default };\n",
-        "const reference = `" + _TABLE.replace("`", "") + "`;\nexport default reference;\n",
-    ],
-)
-def test_markdown_table_padding_in_a_stored_string_is_review_only(tmp_path, source):
-    report = _scan(tmp_path, {"index.js": source})
-    assert WS_LOADER not in {f.id for f in report.findings}
-    assert any("markdown table" in n.title for n in report.needs_review)
 
 
 @pytest.mark.parametrize(
@@ -168,6 +174,13 @@ _TABLE_PROGRAM = f"/*| a |\\n| b |\\n| c |*/0{PAD}|Function(atob(p))()"
         "globalThis['ev' + 'al'](src);",
         "setTimeout(src, 0);",
         "require('vm').runInThisContext(src);",
+        # Review bypasses of a sink-name exemption.
+        "Reflect.apply(eval, null, [src]);",
+        "Reflect.construct(Function, [src])();",
+        "eval?.(src);",
+        # Through a copy of the name, and through a function parameter.
+        "const copy = src;\neval(copy);",
+        "function run(code) { return eval(code); }\nrun(src);",
     ],
 )
 def test_table_shaped_string_a_sink_is_given_still_fires(tmp_path, run):
@@ -254,7 +267,33 @@ def test_function_first_argument_of_a_timer_is_not_decode_exec(tmp_path, timer):
         # The decoded text handed to the callback after the delay, and run there.
         _HELPER + "setTimeout(function (c) { (0, eval)(c); }, 0, unwrap(payload));\n",
         _HELPER + "setTimeout((c) => run(c), 0, unwrap(payload));\n",
+        # Review controls: a var of the function's name, and a sink inside the arrow's body.
+        _HELPER + "function stage() {}\nvar stage = unwrap(payload);\nsetTimeout(stage, 0);\n",
+        _HELPER + "setTimeout(() => eval(unwrap(payload)), 0);\n",
+        _HELPER + "setTimeout(() => { new Function(unwrap(payload))(); }, 0);\n",
     ],
 )
 def test_decoded_text_a_timer_runs_still_fires(tmp_path, source):
     _fires(tmp_path, {"stage.js": source}, DECODE_EXEC)
+
+
+@pytest.mark.parametrize(
+    "assignment",
+    [
+        "[stage] = [unwrap(payload)];",
+        "({ stage } = { stage: unwrap(payload) });",
+        "[a, stage] = [0, unwrap(payload)];",
+        "({ s: stage = unwrap(payload) } = {});",
+        "for (stage of [unwrap(payload)]) {}",
+        "stage ||= unwrap(payload);",
+    ],
+)
+def test_a_function_name_given_a_value_is_not_read_as_the_function(tmp_path, assignment):
+    # The engine's flow does not follow these forms (on main either), so the rule itself does not
+    # fire on them; what this guards is that the timer exemption never sets such a name aside.
+    from skilltotal.scanners.obfuscation import _names_a_declared_function
+
+    source = _HELPER + f"function stage() {{}}\n{assignment}\nsetTimeout(stage, 0);\n"
+    assert not _names_a_declared_function(source, "stage")
+    assert _names_a_declared_function(_HELPER + "function stage() {}\nsetTimeout(stage, 0);\n",
+                                      "stage")

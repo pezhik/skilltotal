@@ -7,12 +7,11 @@ All notable changes to the SkillTotal engine. Format loosely follows
 ## [Unreleased]
 
 ### Changed
-- Precision changes in 3 rules after a registry census, see `RULES_CHANGELOG.md`:
+- Precision changes in 2 rules after a registry census, see `RULES_CHANGELOG.md`:
   `ST-TELEGRAM-SESSION-EXFIL` no longer reads a TypeScript type parameter `TData` as the Telegram
   Desktop session folder (and now also reads a folder name spliced from two literals);
-  `ST-JS-WHITESPACE-HIDDEN-LOADER` sends the cell padding of a markdown table kept in a string to
-  `needs_review`; `ST-OBF-DECODE-EXEC` no longer treats a timer whose first argument is a
-  function as running a decoded value only that function's body reads.
+  `ST-OBF-DECODE-EXEC` no longer treats a timer whose first argument is a function as running a
+  decoded value only that function's body reads.
 
 ### Tests
 - 32 more must-stay-flagged samples: seeded-mailbox SQL rows a skill loads, a modal "would let"

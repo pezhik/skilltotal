@@ -402,12 +402,19 @@ def _function_expression_alone(text: str, at: int, end: int) -> bool:
 
 def _names_a_declared_function(text: str, name: str) -> bool:
     """True when ``name`` is declared as a function (`function tick() {...}`) and nothing assigns
-    to it: handed to a timer, it is called, not read as text. A name also assigned (`tick =
-    unwrap(blob)`) may hold a decoded string by then."""
+    to it: handed to a timer, it is called, not read as text. A name also assigned may hold a
+    decoded string by then: `tick = unwrap(blob)`, a destructuring target (`[tick] = [...]`,
+    `({ tick } = {...})`, `{ a: tick = x } = ...`) or a for-of/in loop variable."""
     n = re.escape(name)
     if re.search(rf"(?<![\w$.])function\s*\*?\s*{n}\s*\(", text) is None:
         return False
-    return re.search(rf"(?<![\w$.]){n}\s*(?:[-+*/%&|^?]{{1,3}}|<<|>>>?)?=(?![=>])", text) is None
+    assigned = re.compile(
+        rf"(?<![\w$.]){n}\s*(?:[-+*/%&|^?]{{1,3}}|<<|>>>?)?=(?![=>])"
+        # Inside a pattern (with or without a default), then the pattern's closing bracket and `=`.
+        rf"|(?<![\w$.]){n}\s*(?:=[^,\]}};\n]*)?[^;\n=]{{0,200}}?[\]}}]\s*\)?\s*=(?![=>])"
+        rf"|(?<![\w$.]){n}\s+(?:of|in)\b"
+    )
+    return assigned.search(text) is None
 
 
 def _timer_code_start(text: str, args: int, close: int) -> int:
