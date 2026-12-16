@@ -79,6 +79,7 @@ To try it without installing anything, [www.skilltotal.ai](https://www.skilltota
 | Review a dependency upgrade before you merge it | [`diff --fail-on-new`](https://github.com/pezhik/skilltotal/blob/main/docs/ci.md#reviewing-a-dependency-upgrade) |
 | Check the MCP servers, plugins, skills and editor extensions installed on your machine every day | [Installed components](https://github.com/pezhik/skilltotal/blob/main/docs/installed-components.md) |
 | Run that check on a company fleet, feed a SIEM, export an AI-BOM | [Running it on a fleet](https://github.com/pezhik/skilltotal/blob/main/docs/installed-components.md#running-it-on-a-fleet) |
+| See whether your guard stops a real attack | [SkillStrike](https://github.com/pezhik/skillstrike): neutered attacks you install with the same command a real one uses, each with a harmless twin |
 | Accept a false positive | [Accepting findings](https://github.com/pezhik/skilltotal/blob/main/docs/accepting-findings.md) |
 | Scan through a company registry mirror | [Registry mirrors](https://github.com/pezhik/skilltotal/blob/main/docs/configuration.md#scanning-through-a-registry-mirror) |
 
@@ -176,8 +177,9 @@ or network access is reported but scores zero. Details in [docs/architecture.md]
 
 Before an install command runs, the plugin scans each package it names, locally and with the same
 engine as the CLI. It reads npm, pnpm, yarn, bun, npx, pip, uv, uvx, pipx, poetry and similar
-installs, `claude mcp add` (and the Codex and Gemini equivalents), `claude plugin install`,
-`code --install-extension` and `npx skills add`, including when they are wrapped in `sudo`, `bash -c`, `$(...)` or PowerShell. Install the CLI first
+installs, `claude mcp add` (and the Codex and Gemini equivalents), `claude plugin marketplace add`,
+`claude plugin install`, `code --install-extension` and `npx skills add`, including when they are
+wrapped in `sudo`, `bash -c`, `$(...)` or PowerShell. Install the CLI first
 (`skilltotal --version` must work where you start Claude Code), then run the three commands from
 [Quick start](https://github.com/pezhik/skilltotal#quick-start).
 
@@ -323,11 +325,12 @@ npx -y --package=skilltotal@1.45.0 -- skilltotal scan https://github.com/owner/r
   Each rule behind the survey's OWASP class counts also has labeled samples of its own, listed in
   the report's rule coverage table.
 - **[The MCP registry, scanned](https://github.com/pezhik/skilltotal/blob/main/docs/mcp-registry-survey.md)**
-  (September 2026, engine 0.49.0, rulesets 56 to 59; later rule changes are not reflected): 15,341
-  of the 17,535 distinct components in the official registry (87.5%). Of those scanned, 88.2%
-  expose tools to an agent, 64.8% can reach the network and 21.1% can execute shell commands.
-  Still, all but 116 of them score low risk, because a capability on its own scores zero. Before
-  this run we read every malicious-indicator hit from an earlier run by hand and fixed the false positives.
+  (December 2026, engine 1.41.0, ruleset 138): 42,578 of the 47,860 distinct components in the
+  official registry (89.0%). Of those scanned, 88.3% expose tools to an agent, 54.8% can reach the
+  network and 22.1% can execute shell commands. Still, 98.5% of them score low risk, because a
+  capability on its own scores zero. We read the code of all 65 components that carry a malicious
+  indicator: in 23 the construct is really there, and the other 42 are false positives that stay
+  flagged until a narrower rule exists that an attacker cannot get past by imitation.
   [Aggregates (JSON)](https://github.com/pezhik/skilltotal/blob/main/docs/mcp-registry-survey.json) ·
   [the harness](https://github.com/pezhik/skilltotal/blob/main/tests/manual_eval/survey_registry.py).
 
