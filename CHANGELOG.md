@@ -4,39 +4,39 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
-## [Unreleased]
+## [1.45.0]
 
 ### Changed
-- The install hook checks only the part of a repository an install takes. `npx skills add
+- The install hook scans only the part of a repository an install takes. `npx skills add
   owner/repo --skill NAME` (also `-s`, several names, `owner/repo@NAME`) scans only the folders
-  whose `SKILL.md` names the selected skills, wherever they sit, so the harmless twin of an attack
-  in the same repository is no longer blocked by the attack; an attack in a selected folder still
-  is. Without `--skill`, with `--all`, `*` or a glob, for a name that matches no folder, a
-  `SKILL.md` front matter the installer's fast reader gives up on, or a repository with a symbolic
-  link or junction, the whole repository is scanned as before. Names are read and trimmed as the
-  installer reads them (`name: "helper "` is `helper`). A git submodule inside what installs,
-  which the skills installer fetches and the scan does not, is asked about. The console line
-  names the folders checked.
+  whose `SKILL.md` names the selected skills, wherever they sit. A harmless twin next to an attack
+  in the same repository is no longer blocked. An attack in a selected folder still is.
+  The whole repository is still scanned without `--skill`; with `--all`, `*` or a glob; for a
+  name that matches no folder; for `SKILL.md` front matter the installer's fast reader gives up
+  on; and for a repository with a symbolic link or junction. Names are read and trimmed the way
+  the installer reads them (`name: "helper "` is `helper`). The hook asks about a git submodule
+  inside what installs, because the skills installer fetches it and the scan does not. The
+  console line names the folders checked.
 - `claude plugin marketplace add` scans the catalogue it adds and the folders of the plugins it
-  lists in that repository, instead of the whole repository: a catalogue listing a malicious
-  plugin is still blocked, with the plugin named, and other files of the repository no longer
-  count. This applies only when every plugin is a relative path or a plain npm package; a plugin
-  from a repository, a URL or an archive has the whole repository scanned, as before.
-- `pip`, `uv` and `uvx` installs of `git+...#subdirectory=X` still scan the whole repository: the
-  build runs in the full clone, where `setup.py` can read any file of it.
+  lists in that repository, not the whole repository. A catalogue that lists a malicious plugin
+  is still blocked, with the plugin named. Other files in the repository no longer count. This
+  applies only when every plugin is a relative path or a plain npm package. If any plugin comes
+  from a repository, a URL or an archive, the whole repository is scanned as before.
+- `pip`, `uv` and `uvx` installs of `git+...#subdirectory=X` still scan the whole repository. The
+  build runs in the full clone, where `setup.py` can read any file.
 
 ### Fixed
-- `npx skills add owner/repo@<hex>` with fewer than 40 hex characters is a skill name, as the
-  skills installer reads it, not a commit: the hook checked a ref of that name instead of the
-  default branch the installer takes the skill from.
-- `npx skills add` is read the way the skills installer reads its options: `--skill` takes every
-  plain word after it, so `skills add -s a good/repo -y evil/repo` installs from `evil/repo`. The
-  hook now checks that repository (and the one an installer reading one value per option would
-  take) instead of `good/repo` alone.
+- `npx skills add owner/repo@<hex>` with fewer than 40 hex characters is now a skill name, as the
+  skills installer reads it, not a commit. The hook used to check a ref of that name instead of
+  the default branch the installer takes the skill from.
+- `npx skills add` options are read the way the skills installer reads them. `--skill` takes
+  every plain word after it, so `skills add -s a good/repo -y evil/repo` installs from
+  `evil/repo`. The hook now checks that repository (and the one an installer reading one value
+  per option would take) instead of `good/repo` alone.
 - The sentinel reports a flagged user-level component (a plugin installed from the chat, a user
-  skill or MCP server) at the start of a session in every project. It was tied to the project of
-  the session whose sweep found it and named only there. A component inside a project is still
-  reported only in that project's sessions.
+  skill or MCP server) at session start in every project. Before, it reported it only in the
+  project of the session whose sweep found it. A component inside a project is still reported
+  only in that project's sessions.
 
 ## [1.44.0]
 
