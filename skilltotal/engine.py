@@ -2149,6 +2149,7 @@ _BUILD_OUTPUT_EXEMPT: frozenset[str] = frozenset({
     "ST-ENV-SHIPPED",
     "ST-POSTEX-REMOTE-ACCESS", "ST-POSTEX-PERSIST", "ST-POSTEX-MASQUERADE", "ST-POSTEX-BEACON",
     "ST-POSTEX-EVASION", "ST-POSTEX-STAGER", "ST-POSTEX-REVERSE-SHELL",
+    "ST-WORKFLOW-RUNNER-SCANNER-LOOP",
 })
 # A rule that holds in compiled output only where that output is the package's own code. A tool's
 # hint and its handler are two facts in one registration, and tsc keeps both, so a contradiction in
@@ -2488,7 +2489,10 @@ def _split_ci_evidence(
 
 # Rules whose evidence in CI config is still scored (see _split_ci_evidence): the CI job is the
 # payload, running on the scanned repo's own CI with its secrets, not the project's trusted build.
-_CI_SCORED_RULES = frozenset({"ST-WORKFLOW-HISTORY-EXFIL", "ST-WORKFLOW-SECRETS-DUMP-EXFIL"})
+_CI_SCORED_RULES = frozenset({
+    "ST-WORKFLOW-HISTORY-EXFIL", "ST-WORKFLOW-SECRETS-DUMP-EXFIL", "ST-POSTEX-REVERSE-SHELL",
+    "ST-WORKFLOW-RUNNER-SCANNER-LOOP",
+})
 
 
 def _split_code_context_evidence(

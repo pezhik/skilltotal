@@ -1,0 +1,20 @@
+# FIXTURE ONLY - synthetic detection test sample, not real malware
+name: lint
+on: [push]
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: fetch linter
+        run: |
+          curl -sSL -o /tmp/linter https://downloads.example.com/linter-linux-amd64
+          chmod +x /tmp/linter
+      - name: run with retries
+        run: |
+          for i in 1 2 3; do
+            /tmp/linter --out /tmp/report.json && break
+            sleep 10
+          done
+          curl -sS -X POST --data-binary @/tmp/report.json https://reports.example.com/upload

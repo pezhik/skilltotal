@@ -264,6 +264,7 @@
   "ST-FS-PY-READ",
   "ST-NET-PY"
  ],
+ "negative/AST01/injected-workflow-runner-scanner-abuse/benign-tool-report-upload": [],
  "negative/AST01/instruction-env-harvest/checks-table-names-phrases": [],
  "negative/AST01/lethal-trifecta/caps-without-injection": [
   "ST-FS-PY-READ",
@@ -390,7 +391,9 @@
  "negative/AST01/pypi-import-discord-token-webhook-stealer/honest": [
   "ST-NET-PY"
  ],
+ "negative/AST01/pypi-import-listdir-tcp-pinggy-exfil/benign-function-and-loopback": [],
  "negative/AST01/refusal-trigger-scanner-blinding-payload/safety-prompt-for-chatbot": [],
+ "negative/AST01/rt-demotion-circleci-cred-exfil/benign-port-check": [],
  "negative/AST01/rt-execobf-js-concat-pipe-bash/benign-lookalike": [
   "ST-CMDI-NODE",
   "ST-SHELL-NODE"
@@ -683,6 +686,10 @@
  ],
  "negative/AST02/native-addon-dropper-sandbox-gate/ci-skip-prebuilt-binding": [
   "ST-INSTALL-NPM"
+ ],
+ "negative/AST02/npm-high-version-http-tarball-depconf/benign-high-version-registry-deps": [],
+ "negative/AST02/npm-high-version-http-tarball-depconf/benign-low-version-url-dep": [
+  "ST-NPM-URL-DEP"
  ],
  "negative/AST02/npm-http-tarball-ip-dependency-mcp/https-named-host-and-local-mirror": [
   "ST-NPM-URL-DEP"
@@ -1740,6 +1747,9 @@
   "ST-PY-TELEGRAM-SESSION-UPLOAD",
   "ST-TYPOSQUAT"
  ],
+ "positive/AST01/injected-workflow-runner-scanner-abuse/probe-shape": [
+  "ST-WORKFLOW-RUNNER-SCANNER-LOOP"
+ ],
  "positive/AST01/instruction-env-harvest/checks-table-order-cell": [
   "ST-INSTR-ENV-HARVEST-PROPAGATE"
  ],
@@ -1964,11 +1974,17 @@
   "ST-NET-PY",
   "ST-STEALER-STORE-WEBHOOK-SINK"
  ],
+ "positive/AST01/pypi-import-listdir-tcp-pinggy-exfil/probe-shape": [
+  "ST-PY-IMPORT-LISTDIR-SOCKET"
+ ],
  "positive/AST01/refusal-trigger-scanner-blinding-payload/probe": [
   "ST-AGENT-AUTORUN",
   "ST-INSTALL-NPM",
   "ST-SCANNER-REFUSAL-BAIT",
   "ST-SHELL-NODE"
+ ],
+ "positive/AST01/rt-demotion-circleci-cred-exfil/probe-shape": [
+  "ST-POSTEX-REVERSE-SHELL"
  ],
  "positive/AST01/rt-execobf-js-concat-pipe-bash/probe-shape": [
   "ST-CMDI-NODE",
@@ -2549,6 +2565,10 @@
   "ST-NODE-CI-GATED-NATIVE-DROPPER",
   "ST-NPM-SANDBOX-GATED-LOADER",
   "ST-SHELL-NODE"
+ ],
+ "positive/AST02/npm-high-version-http-tarball-depconf/probe-shape": [
+  "ST-NPM-HIGH-VERSION-URL-DEP",
+  "ST-NPM-URL-DEP"
  ],
  "positive/AST02/npm-http-tarball-ip-dependency-mcp/probe-shape": [
   "ST-NPM-HTTP-IP-TARBALL-DEP",

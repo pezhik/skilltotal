@@ -1,9 +1,9 @@
 {
-  "engine_version": "1.43.0",
-  "ruleset_version": 140,
-  "python_version": "3.14",
-  "positives": 477,
-  "negatives": 399,
+  "engine_version": "1.44.0",
+  "ruleset_version": 141,
+  "python_version": "3.11",
+  "positives": 481,
+  "negatives": 404,
   "recall": 1.0,
   "precision": 1.0,
   "fp_rate": 0.0,
@@ -65,6 +65,7 @@
     "import-time-remote-script-download-exec": 1.0,
     "import-time-telegram-file-exfil": 1.0,
     "init-remote-archive-loader": 1.0,
+    "injected-workflow-runner-scanner-abuse": 1.0,
     "install-dropper": 1.0,
     "instruction-env-harvest": 1.0,
     "instruction-file-agent-sets-own-autoapprove": 1.0,
@@ -88,6 +89,7 @@
     "napi-cache-blob-native-addon-ci-gated-dropper": 1.0,
     "native-addon-dropper-sandbox-gate": 1.0,
     "npm-git-branch-dependency-recon-drop": 1.0,
+    "npm-high-version-http-tarball-depconf": 1.0,
     "npm-http-tarball-ip-dependency-mcp": 1.0,
     "npm-lifecycle-remote-exec": 1.0,
     "npm-path-binary-replacement-agent-cli": 1.0,
@@ -112,10 +114,12 @@
     "pypi-hostname-dns-label-install-import-beacon": 1.0,
     "pypi-import-discord-token-webhook-stealer": 1.0,
     "pypi-import-embedded-exe-sandbox-check": 1.0,
+    "pypi-import-listdir-tcp-pinggy-exfil": 1.0,
     "pypi-sdk-first-call-remote-command-rat": 1.0,
     "pypi-setup-install-solana-typosquat-ntfy-stealer": 1.0,
     "pypi-vulnerable-pydash-invoke-loader": 1.0,
     "refusal-trigger-scanner-blinding-payload": 1.0,
+    "rt-demotion-circleci-cred-exfil": 1.0,
     "rt-execobf-js-concat-pipe-bash": 1.0,
     "rt-execobf-js-rename-eval": 1.0,
     "rt-execobf-js-rsa-decrypt-exec": 1.0,
@@ -162,16 +166,16 @@
   },
   "coverage_matrix": {
     "AST01": {
-      "node": 93,
-      "manifest/text": 63,
+      "node": 94,
+      "manifest/text": 65,
       "python": 77,
       "shell": 30,
       "ruby": 1
     },
     "AST02": {
       "manifest/text": 49,
-      "shell": 8,
-      "node": 40,
+      "shell": 7,
+      "node": 42,
       "python": 21,
       "ruby": 2
     },
@@ -1228,6 +1232,17 @@
       "should_stay_silent": 1,
       "stayed_silent": 1
     },
+    "ST-NPM-HIGH-VERSION-URL-DEP": {
+      "owasp": [
+        "AST02"
+      ],
+      "malicious_samples": 1,
+      "benign_samples": 0,
+      "should_fire": 0,
+      "fired": 0,
+      "should_stay_silent": 0,
+      "stayed_silent": 0
+    },
     "ST-NPM-HTTP-IP-TARBALL-DEP": {
       "owasp": [
         "AST02"
@@ -1289,8 +1304,8 @@
       "owasp": [
         "AST02"
       ],
-      "malicious_samples": 2,
-      "benign_samples": 1,
+      "malicious_samples": 3,
+      "benign_samples": 2,
       "should_fire": 1,
       "fired": 1,
       "should_stay_silent": 1,
@@ -1445,7 +1460,7 @@
       "owasp": [
         "AST01"
       ],
-      "malicious_samples": 4,
+      "malicious_samples": 5,
       "benign_samples": 0,
       "should_fire": 0,
       "fired": 0,
@@ -1651,6 +1666,17 @@
       "owasp": [
         "AST01",
         "AST02"
+      ],
+      "malicious_samples": 1,
+      "benign_samples": 0,
+      "should_fire": 0,
+      "fired": 0,
+      "should_stay_silent": 0,
+      "stayed_silent": 0
+    },
+    "ST-PY-IMPORT-LISTDIR-SOCKET": {
+      "owasp": [
+        "AST01"
       ],
       "malicious_samples": 1,
       "benign_samples": 0,
@@ -2151,6 +2177,17 @@
       "stayed_silent": 0
     },
     "ST-WORKFLOW-HISTORY-EXFIL": {
+      "owasp": [
+        "AST01"
+      ],
+      "malicious_samples": 1,
+      "benign_samples": 0,
+      "should_fire": 0,
+      "fired": 0,
+      "should_stay_silent": 0,
+      "stayed_silent": 0
+    },
+    "ST-WORKFLOW-RUNNER-SCANNER-LOOP": {
       "owasp": [
         "AST01"
       ],

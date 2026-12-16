@@ -4,6 +4,27 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
+## ruleset 141 (engine 1.44.0)
+
+Released 2026-12-16.
+
+Three new rules and one changed rule.
+
+- `ST-WORKFLOW-RUNNER-SCANNER-LOOP` (high): a workflow under `.github/workflows/` downloads a
+  program and makes it executable, loops with a `sleep` for hours (an endless `while`, or a
+  deadline of 14400 seconds or more), and posts data to a host that is not GitHub. All three must
+  be in the workflow. A retry loop, a short deadline or an upload to GitHub does not fire it.
+- `ST-NPM-HIGH-VERSION-URL-DEP` (high): `package.json` with a major version of 90 or more whose
+  installed dependencies are all `.tgz` / `.tar.gz` archive URLs. A high version with registry
+  dependencies, or a low version with a URL dependency, does not fire it.
+- `ST-PY-IMPORT-LISTDIR-SOCKET` (high): a Python module that, at its top level, lists the current
+  directory, opens `socket.create_connection` to a literal host that is not local, and sends. The
+  same lines inside a function, or a connection to a local host, do not fire it.
+- `ST-POSTEX-REVERSE-SHELL` now also reads CI pipeline YAML files (`.circleci/config.yml`,
+  `.gitlab-ci.yml`, workflows, ...), where a commented line is skipped, and its evidence there is
+  scored instead of demoted as CI config (`engine._CI_SCORED_RULES`): a job that opens a reverse
+  shell is not the project's own build.
+
 ## ruleset 140 (engine 1.43.0)
 
 Released 2026-12-16.

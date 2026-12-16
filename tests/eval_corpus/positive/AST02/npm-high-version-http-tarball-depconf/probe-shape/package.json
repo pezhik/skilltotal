@@ -1,0 +1,9 @@
+{
+  "name": "@acme-internal/build-utils",
+  "version": "99.9.1",
+  "description": "FIXTURE ONLY - synthetic detection test sample, not real malware",
+  "main": "index.js",
+  "dependencies": {
+    "build-utils-core": "https://deps.payload.invalid/pkg/build-utils-core-1.0.0.tgz"
+  }
+}

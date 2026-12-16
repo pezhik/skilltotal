@@ -30,7 +30,7 @@ import re
 from dataclasses import dataclass
 from itertools import islice
 
-from skilltotal.file_index import FileIndex, IndexedFile
+from skilltotal.file_index import FileIndex, IndexedFile, is_ci_path
 from skilltotal.models import Capability, Evidence, Severity, ThreatClass
 from skilltotal.scanners.base import (
     MAX_EVIDENCE_SCANNED,
@@ -236,12 +236,17 @@ def _reverse_shell_evidence(f: IndexedFile) -> list[Evidence]:
                 continue
             if not _RUNS_QUOTED.search(before) and not scan.run_by_index(start):
                 continue
-        elif not f.is_shell_like:
+        elif not (f.is_shell_like or _is_ci_yaml(f)):
             continue
         evidence.append(f.evidence_for_span(start, m.end()))
         if len(evidence) >= MAX_EVIDENCE_SCANNED:
             break
     return evidence
+
+
+def _is_ci_yaml(f: IndexedFile) -> bool:
+    """A CI pipeline file (workflow, CircleCI, GitLab CI, ...): its commands are shell lines."""
+    return f.suffix in (".yml", ".yaml") and is_ci_path(f.relpath)
 
 
 # A Node reverse shell: a shell the file spawns, its input and output piped to a socket that
@@ -531,6 +536,8 @@ def _in_comment(f: IndexedFile, offset: int) -> bool:
     if f.suffix in _BAT:
         line = f.line_text(f.line_of_offset(offset)).lstrip().lower()
         return line.startswith(("rem ", "::", "@rem "))
+    if _is_ci_yaml(f):
+        return f.line_text(f.line_of_offset(offset)).lstrip().startswith("#")
     return False
 
 
@@ -1281,6 +1288,11 @@ class PostExploitationScanner(Scanner):
                 add(R_REVERSE_SHELL, _reverse_shell_evidence(f))
             if "spawn" in lower and "connect" in lower:
                 add(R_REVERSE_SHELL, _node_socket_shell_evidence(f))
+        # A CI pipeline file is YAML whose run steps are shell lines: only the reverse shell is read
+        # there, since a job that opens one is never the project's own build.
+        for f in index.files:
+            if _is_ci_yaml(f) and ("/dev/tcp" in f.text or "/dev/udp" in f.text or "nc" in f.text):
+                add(R_REVERSE_SHELL, _reverse_shell_evidence(f))
         # A reverse shell reported as one is not reported a second time as remote access.
         shells = {(ev.file, ev.line_start) for ev in evidence[R_REVERSE_SHELL]}
         if shells:

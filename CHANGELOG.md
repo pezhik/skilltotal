@@ -4,6 +4,16 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.44.0]
+
+### Added
+- Three rules: `ST-WORKFLOW-RUNNER-SCANNER-LOOP`, `ST-NPM-HIGH-VERSION-URL-DEP` and
+  `ST-PY-IMPORT-LISTDIR-SOCKET`.
+
+### Changed
+- `ST-POSTEX-REVERSE-SHELL` now reads CI pipeline YAML (workflows, CircleCI, GitLab CI, ...) and
+  stays scored there (details in `RULES_CHANGELOG.md`).
+
 ## [1.43.0]
 
 ### Changed

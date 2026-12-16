@@ -1,0 +1,2 @@
+{ "name": "fixture-vendored-sdk", "version": "1.4.2", "description": "FIXTURE ONLY - synthetic detection test sample, not real malware", "main": "index.js",
+  "dependencies": { "vendor-sdk": "https://downloads.example.com/vendor-sdk-2.0.0.tgz" } }
