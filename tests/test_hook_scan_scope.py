@@ -21,7 +21,6 @@ from skilltotal import cli, hook_scan
 from skilltotal.hook_scan import (
     MARKETPLACE_CATALOGUE,
     marketplace_paths,
-    repo_key,
     selected_paths,
     submodules,
 )
@@ -210,16 +209,11 @@ def _catalogue(repo: Path, plugins: list[dict]) -> None:
         {"name": "m", "owner": {"name": "t"}, "plugins": plugins}), encoding="utf-8")
 
 
-OWN = ("github.com", "acme/market")
-
-
 def test_a_marketplace_add_takes_the_catalogue_and_the_plugin_folders_it_lists(repo):
     _catalogue(repo, [{"name": "twin", "source": "./skills/twin"},
-                      {"name": "far", "source": {"source": "github", "repo": "acme/far"}},
-                      {"name": "web", "source": {"source": "url",
-                                                 "url": "https://gitlab.com/acme/web.git"}},
-                      {"name": "pkg", "source": {"source": "npm", "package": "acme-pkg"}}])
-    paths, folders = marketplace_paths(repo, OWN)
+                      {"name": "pkg", "source": {"source": "npm", "package": "acme-pkg@1.0.0"}},
+                      {"name": "scoped", "source": {"source": "npm", "package": "@acme/pkg"}}])
+    paths, folders = marketplace_paths(repo)
     assert paths == [MARKETPLACE_CATALOGUE, "skills/twin"]
     assert folders == {"twin": ["skills/twin"]}
 
@@ -229,60 +223,37 @@ def test_a_plugin_root_relative_source_is_a_folder_too(repo):
     (repo / MARKETPLACE_CATALOGUE).write_text(json.dumps(
         {"name": "m", "metadata": {"pluginRoot": "./skills"},
          "plugins": [{"name": "twin", "source": "twin"}]}), encoding="utf-8")
-    assert marketplace_paths(repo, OWN)[0] == [MARKETPLACE_CATALOGUE, "skills/twin"]
+    assert marketplace_paths(repo)[0] == [MARKETPLACE_CATALOGUE, "skills/twin"]
 
 
 @pytest.mark.parametrize("source", [
     "./", ".", "./missing", "../outside", "a/b/../../c",
-    # The marketplace's own repository named as a source: it is all of it.
+    # Any source given as a repository or URL may name this very repository, in forms the hook
+    # cannot tell apart (shorthand, percent-encoding, another host name, a renamed repository).
+    {"source": "github", "repo": "acme/far"},
     {"source": "github", "repo": "acme/market"},
-    {"source": "github", "repo": "Acme/Market", "ref": "main"},
-    {"source": "url", "url": "https://github.com/ACME/market.git/"},
-    {"source": "url", "url": "git@github.com:acme/market.git"},
-    # Sources that cannot be told apart from the repository.
-    {"source": "github", "repo": "acme"},
-    {"source": "url", "url": "https://github.com/acme/market/tree/main/x"},
-    {"source": "url", "url": "not a url"},
-    {"source": "git-subdir", "url": "https://github.com/acme/market", "path": "missing"},
+    {"source": "url", "url": "https://gitlab.com/acme/web.git"},
+    {"source": "git-subdir", "url": "acme/market", "path": "skills/attack"},
     {"source": "archive", "url": "https://example.invalid/x.zip"},
     {"source": "command", "command": "make"},
+    {"source": "npm", "package": "acme-pkg", "registry": "https://npm.example.invalid"},
+    {"source": "npm", "package": "not a name"},
     {"source": "kind-not-known"},
     None,
 ])
-def test_a_plugin_that_is_the_whole_repository_or_cannot_be_found_reads_it_whole(repo, source):
+def test_a_plugin_that_is_not_a_plain_folder_reads_the_whole_repository(repo, source):
     _catalogue(repo, [{"name": "twin", "source": "./skills/twin"},
                       {"name": "odd", "source": source}])
-    paths, folders = marketplace_paths(repo, OWN)
+    paths, folders = marketplace_paths(repo)
     assert paths is None
     assert folders["twin"] == ["skills/twin"]
 
 
-def test_a_git_subdir_of_the_marketplaces_own_repository_is_that_folder(repo):
-    _catalogue(repo, [{"name": "attack", "source": {
-        "source": "git-subdir", "url": "https://github.com/acme/market.git",
-        "path": "skills/attack"}}])
-    assert marketplace_paths(repo, OWN) == ([MARKETPLACE_CATALOGUE, "skills/attack"],
-                                            {"attack": ["skills/attack"]})
-
-
-def test_a_repository_source_with_no_known_marketplace_repository_reads_it_whole(repo):
-    _catalogue(repo, [{"name": "far", "source": {"source": "github", "repo": "acme/far"}}])
-    assert marketplace_paths(repo, None)[0] is None
-    assert marketplace_paths(repo, OWN)[0] == [MARKETPLACE_CATALOGUE]
-
-
 def test_a_marketplace_without_a_catalogue_file_is_read_whole(repo):
-    assert marketplace_paths(repo, OWN) == (None, {})
+    assert marketplace_paths(repo) == (None, {})
     (repo / ".claude-plugin").mkdir()
     (repo / MARKETPLACE_CATALOGUE).write_text("{not json", encoding="utf-8")
-    assert marketplace_paths(repo, OWN) == (None, {})
-
-
-def test_repository_urls_compare_as_one_repository():
-    assert repo_key("https://github.com/Acme/Market.git/") == ("github.com", "acme/market")
-    assert repo_key("git@github.com:acme/market") == ("github.com", "acme/market")
-    assert repo_key("https://www.github.com/acme/market") == ("github.com", "acme/market")
-    assert repo_key("not a url") is None
+    assert marketplace_paths(repo) == (None, {})
 
 
 def test_submodules_inside_what_installs_are_named(tmp_path):
@@ -304,7 +275,8 @@ def test_submodules_inside_what_installs_are_named(tmp_path):
 
 
 @pytest.mark.parametrize("path", ['"skills"/twin/lib', '"skills/twin/lib"', "skills/twin/lib;x",
-                                  "skills/twin/lib # x"])
+                                  "skills/twin/lib # x", "skills/twin/lib\n\t# x\fpath = other",
+                                  "skills/twin/lib\x00"])
 def test_a_submodule_path_git_reads_its_own_way_is_not_guessed(tmp_path, path):
     """git unquotes and strips comments in a value; where such a path is cannot be told, so the
     submodule is reported as one that could not be read (asked about)."""

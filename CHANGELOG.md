@@ -20,9 +20,8 @@ All notable changes to the SkillTotal engine. Format loosely follows
 - `claude plugin marketplace add` scans the catalogue it adds and the folders of the plugins it
   lists in that repository, instead of the whole repository: a catalogue listing a malicious
   plugin is still blocked, with the plugin named, and other files of the repository no longer
-  count. A plugin whose source names the marketplace's own repository, or a source that cannot be
-  told apart from it, has the whole repository scanned. A plugin from a different repository or
-  npm is checked when it is installed.
+  count. This applies only when every plugin is a relative path or a plain npm package; a plugin
+  from a repository, a URL or an archive has the whole repository scanned, as before.
 - `pip`, `uv` and `uvx` installs of `git+...#subdirectory=X` still scan the whole repository: the
   build runs in the full clone, where `setup.py` can read any file of it.
 
