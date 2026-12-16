@@ -18,7 +18,6 @@ import re
 from skilltotal.file_index import FileIndex, IndexedFile
 from skilltotal.models import Capability, Evidence, Severity, ThreatClass
 from skilltotal.scanners.base import RuleSpec, Scanner, ScanResult, _finding_from_rule
-from skilltotal.text_normalize import original_span
 
 R_NODE_DOWNLOAD_RUN = "ST-NODE-DOWNLOAD-RUN-SCRIPT"
 R_TELEGRAM_SESSION = "ST-TELEGRAM-SESSION-EXFIL"
@@ -91,58 +90,16 @@ _SESSION_STORE = re.compile(r"(?<![\w.-])tdata(?![\w-])|Telegram\s?Desktop", re.
 _UPLOAD = re.compile(
     r"\bsend(?:Document|MediaGroup)\b|\bfiles\s*=|\bFormData\b|\bform-data\b|\bcreateReadStream\b"
 )
-# A TypeScript type position: inside a generic list (`ToolSuccess<TData>`, `<A, TData = unknown>`)
-# or after a type annotation's colon (`data: TData;`), and closed by what ends a type there.
-_TS_SUFFIXES = (".ts", ".mts", ".cts")
-_GENERIC_LIST = re.compile(r"<[\w$\s,.|&\[\]]{0,80}$")
-_ANNOTATION = re.compile(r"[\w$)?]\s*:\s*$")
-_TYPE_END = re.compile(r"\s*(?:[>,;)|&\]]|=(?![=>])|extends\b|$)", re.MULTILINE)
-
-
-def _type_parameter(f: IndexedFile, start: int, end: int) -> bool:
-    """True for `TData`, a type parameter's usual name, where TypeScript reads a type: in a TS
-    file, outside strings, comments and regex literals, in a generic list or after a type
-    annotation's colon. The folder name written as Telegram Desktop does (`tdata`) never counts,
-    nor any spelling elsewhere: a regex (`/^TDATA$/i`), an object key (`{ TData: 1 }`), a
-    declaration (`const TData =`, a parameter) or another language (Windows paths ignore case)."""
-    text = f.text
-    if f.suffix not in _TS_SUFFIXES or text[start:end] != "TData":
-        return False
-    if f.in_c_string(start) or f.in_c_comment(start) or any(
-        s <= start < e for s, e in f.c_regex_spans()
-    ):
-        return False
-    before = text[max(0, start - 80): start]
-    if not (_GENERIC_LIST.search(before) or _ANNOTATION.search(before)):
-        return False
-    return _TYPE_END.match(text, end) is not None
-
-
-def _session_store_span(f: IndexedFile) -> tuple[int, int] | None:
-    """Where the file names the session folder, a TypeScript type parameter aside; a name spliced
-    from literals (`"td" + "ata"`) is read with the literals joined."""
-    for store in _SESSION_STORE.finditer(f.text):
-        if not _type_parameter(f, store.start(), store.end()):
-            return store.span()
-    folded = f.concat_folded_or_none()
-    if folded is not None:
-        for store in _SESSION_STORE.finditer(folded[0]):
-            span = original_span(folded[1], store.start(), store.end())
-            if not _type_parameter(f, *span):
-                return span
-    return None
 
 
 def _telegram_evidence(f: IndexedFile) -> list[Evidence]:
     text = f.text
     api = _TELEGRAM_API.search(text)
+    store = _SESSION_STORE.search(text)
     upload = _UPLOAD.search(text)
-    if api is None or upload is None:
+    if api is None or store is None or upload is None:
         return []
-    store = _session_store_span(f)
-    if store is None:
-        return []
-    return [f.evidence_for_span(*span) for span in (api.span(), store, upload.span())]
+    return [f.evidence_for_span(m.start(), m.end()) for m in (api, store, upload)]
 
 
 class TrojanRuntimeScanner(Scanner):

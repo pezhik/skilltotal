@@ -6,18 +6,15 @@ All notable changes to the SkillTotal engine. Format loosely follows
 
 ## [Unreleased]
 
-### Changed
-- Precision changes in 2 rules after a registry census, see `RULES_CHANGELOG.md`:
-  `ST-TELEGRAM-SESSION-EXFIL` no longer reads a TypeScript type parameter `TData` as the Telegram
-  Desktop session folder (and now also reads a folder name spliced from two literals);
-  `ST-OBF-DECODE-EXEC` no longer treats a timer whose first argument is a function as running a
-  decoded value only that function's body reads.
-
 ### Tests
 - 32 more must-stay-flagged samples: seeded-mailbox SQL rows a skill loads, a modal "would let"
   sentence that hides an order, `curl | sh` in a docstring the code reads back, and a send hidden
   in a quoted check-table row. Each was a proposed false-positive exemption that review broke, so
   none of them shipped.
+- 73 more must-stay-flagged tests and 9 rule samples from a registry census: a Telegram Desktop
+  session folder named in a TypeScript enum, class field, object key or generic, a loader behind a
+  markdown table's padding in a string, and a decoded string a `setTimeout` callback runs. Each
+  was a proposed false-positive exemption that review broke, so none of them shipped.
 
 ### Docs
 - The MCP registry survey now reads the complete registry list as of 2026-12-12 and scanned
