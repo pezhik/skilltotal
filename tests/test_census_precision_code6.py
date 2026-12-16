@@ -76,7 +76,7 @@ _KEYS_1 = "const dir = path.join(process.env.APPDATA, Object.keys(FOLDERS)[1]);\
         ("steal.py", "base = os.path.join(home, \"tdata\")\n"),
         # Any case in a string or a path: Windows paths ignore case.
         ("steal.py", "base = Path(home) / \"TDATA\"\n"),
-        ("steal.js", "const dir = 'C:\\\\Users\\\\u\\\\AppData\\\\Roaming"
+        ("steal.js", "const dir = 'D:\\\\Profiles\\\\u\\\\AppData\\\\Roaming"
                      "\\\\TData\\\\key_datas';\n"),
         # The folder held in a lower-case name.
         ("steal.py", "tdata = locate()\nbase = tdata\n"),

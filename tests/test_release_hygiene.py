@@ -235,3 +235,34 @@ def test_the_engine_has_no_runtime_dependencies():
                     offenders.append(f"{path.relative_to(ROOT)}:{node.lineno} imports {name}")
     assert not offenders, "the engine must import only the standard library: " + "; ".join(
         offenders)
+
+
+# A Windows or Git-Bash home folder: a drive letter, a colon and the Users folder, or the same
+# under Git-Bash's /<drive>/ root. A sample path in a test or fixture uses another root, so no
+# machine's home folder ends up in the public repository.
+_HOME_PATH_RE = re.compile(r"[A-Za-z]:[\\/]+[Uu]sers|/[A-Za-z]/[Uu]sers/")
+
+
+def test_no_tracked_file_names_a_windows_home_folder():
+    import shutil
+    import subprocess
+
+    git = shutil.which("git")
+    if git is None or not (ROOT / ".git").exists():
+        return  # an unpacked sdist: nothing tracked to check
+    listed = subprocess.run(  # noqa: S603 - fixed arguments, no shell
+        [git, "ls-files", "-z"], cwd=ROOT, capture_output=True, check=True)
+    offenders: list[str] = []
+    for name in listed.stdout.decode("utf-8").split("\0"):
+        path = ROOT / name
+        if not name or not path.is_file():
+            continue
+        try:
+            text = path.read_text(encoding="utf-8")
+        except (UnicodeDecodeError, OSError):
+            continue  # binary or unreadable: not a text sample
+        for number, line in enumerate(text.splitlines(), 1):
+            if _HOME_PATH_RE.search(line):
+                offenders.append(f"{name}:{number}")
+    assert not offenders, "use another root than a home folder in samples: " + ", ".join(
+        offenders)
