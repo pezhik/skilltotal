@@ -19,10 +19,26 @@ All notable changes to the SkillTotal engine. Format loosely follows
   shipped in a file.
 - A JavaScript file with many decoded values no longer re-reads the whole file once per value to
   pair its brackets: a 300 KB synthetic bundle scanned in 1.5 s instead of 32 s.
+- A second review closed more of the same: sink aliases written other ways, a dead second write,
+  `Reflect.apply` with an alias, `.then(null, eval)`, `.then(eval.bind(...))`, destructured and
+  `reduce` callback parameters, `__defineGetter__`, a `defineProperty` key held in a constant,
+  and far reads past `-->`, a U+2028 or a split declaration. An object literal with a
+  `__proto__` key is no longer read key by key, which had hidden a decode behind its prototype.
+- Fewer false positives: `ST-TELEGRAM-SESSION-EXFIL` no longer fires on a Telegram client
+  library that cites the desktop app's source in comments, nor on bot help texts naming the
+  session folder; `ST-AGENT-AUTORUN-REMOTE` reads only `command`, `args` and hook keys, not an
+  install hint kept under `cmd`.
+- A 120,000-character word no longer stalls the obfuscation scanner (the decode-call pattern
+  retried the word's tail at each letter: 128 s, now under 0.1 s). Name and parameter tables are
+  built only when a call needs them, and patterns that started with a lookbehind now start with
+  their literal. The obfuscation scanner takes about 9% longer than in 1.43.0 on 1-2 MB minified
+  bundles and about 20% longer on a synthetic file built to exercise every new path.
 
 ### Tests
 - 91 must-flag tests and 35 benign twins from a bypass review (template-literal destructuring
   included), 6 bounded-time checks for the new paths, and 14 rule samples.
+- Second review: 32 must-flag tests, 9 benign twins, a bounded-time check with a 120,000
+  character word, and 6 rule samples.
 
 ## [1.46.0]
 

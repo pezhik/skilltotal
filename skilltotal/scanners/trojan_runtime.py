@@ -95,10 +95,20 @@ _TELEGRAM_API = re.compile(r"api\.telegram\.org", re.IGNORECASE)
 _TELEGRAM_LIBRARY = re.compile(
     r"(?:require\s*\(\s*|\bfrom\s+|\bimport\s+)['\"`](?:node-telegram-bot-api|telegraf|grammy"
     r"|telebot|telegram)(?:/[\w./-]{0,60})?['\"`]"
-    r"|^[ \t]*(?:from|import)[ \t]+(?:telebot|telegram|aiogram|pyrogram|telethon)\b",
+    r"|^[ \t]*(?:from|import)[ \t]+(?:telebot|telegram|aiogram|pyrogram|telethon)\b"
+    # A package name held in a string first (`const lib = 'node-telegram-bot-api'; require(lib)`).
+    r"|['\"`](?:node-telegram-bot-api|grammy|telebot|aiogram|pyrogram|telethon)['\"`]",
     re.MULTILINE,
 )
-_SESSION_STORE = re.compile(r"(?<![\w.-])tdata(?![\w-])|Telegram\s?Desktop", re.IGNORECASE)
+# The session folder, or the client named as a word (not the `telegramdesktop` owner of a
+# GitHub URL, which the client's own sources and their ports cite).
+_SESSION_STORE = re.compile(
+    r"(?<![\w.-])tdata(?![\w-])|(?<![\w])(?<!github\.com/)Telegram\s?Desktop(?![\w])",
+    re.IGNORECASE,
+)
+# The session folder as a path segment inside a string literal: `'tdata'`, `'Telegram
+# Desktop/tdata'`, `"...\\tdata\\key_datas"`. A sentence that names the folder does not count.
+_SESSION_SEGMENT = re.compile(r"(?<=[\"'`/\\])tdata(?=[\"'`/\\])", re.IGNORECASE)
 # A file sent to a chat: the Bot API's upload methods (camelCase, and the snake_case of the
 # Python libraries), a multipart form, a read stream.
 _UPLOAD = re.compile(
@@ -108,12 +118,11 @@ _UPLOAD = re.compile(
     r"|\bfiles\s*=|\bFormData\b|\bform-data\b|\bcreateReadStream\b"
 )
 # A plain message carries a file as well when the file's bytes are read into it: the message
-# methods count as the upload in a file that reads a file's contents and names the session
-# folder itself (`tdata`), not only the client (a bot's help text may name Telegram Desktop).
+# methods count as the upload in a file that reads a file's contents and has the session folder
+# as a path segment in a string (`_SESSION_SEGMENT`), not in a sentence or a comment.
 _MESSAGE = re.compile(r"\bsendMessage\b|\bsend_message\b")
-_SESSION_FOLDER = re.compile(r"(?<![\w.-])tdata(?![\w-])", re.IGNORECASE)
 _READ_CONTENTS = re.compile(
-    r"\breadFile(?:Sync)?\s*\(|\.read(?:_bytes|_text)?\s*\(\s*\)|\bread_bytes\s*\("
+    r"\breadFile(?:Sync)?\s*\(|\.read(?:_bytes|_text)?\s*\(|\bread_bytes\s*\("
 )
 
 
@@ -122,15 +131,45 @@ def _telegram_evidence(f: IndexedFile) -> list[Evidence]:
     session = _first_span(f, _SESSION_STORE)
     if session is None:
         return []
-    api = _first_span(f, _TELEGRAM_API) or _first_span(f, _TELEGRAM_LIBRARY)
+    api = _first_span(f, _TELEGRAM_API)
+    segment: tuple[int, int] | None = None
     if api is None:
-        return []
+        # Only a library: the bot may be any honest bot that mentions the client (its help
+        # text, a comment, a docstring). The folder must be a path segment the code builds.
+        api = _first_span(f, _TELEGRAM_LIBRARY)
+        segment = _session_segment(f) if api is not None else None
+        if segment is None:
+            return []
+        session = segment
     upload = _first_span(f, _UPLOAD)
-    if upload is None and _first_span(f, _READ_CONTENTS) and _first_span(f, _SESSION_FOLDER):
-        upload = _first_span(f, _MESSAGE)
+    if upload is None and _first_span(f, _READ_CONTENTS):
+        segment = segment or _session_segment(f)
+        upload = _first_span(f, _MESSAGE) if segment is not None else None
     if upload is None:
         return []
     return [f.evidence_for_span(start, end) for start, end in (api, session, upload)]
+
+
+def _session_segment(f: IndexedFile) -> tuple[int, int] | None:
+    """Where the session folder is first a path segment in a string literal of ``f`` that is
+    code (not a comment), as written or in one of its other views."""
+    in_string = f.in_string if f.suffix in (".py", ".pyw") else f.in_c_string
+    sources: list[tuple[str, Sequence[int] | None]] = [(f.text, None)]
+    sources += [*_views(f), *_views(f, both=True)]
+    for text, origin in sources:
+        for k, m in enumerate(_SESSION_SEGMENT.finditer(text)):
+            if k >= _MAX_SEGMENT_TRIES:
+                break
+            start, end = (
+                (m.start(), m.end()) if origin is None
+                else original_span(origin, m.start(), m.end())
+            )
+            if start < end and in_string(start):
+                return start, end
+    return None
+
+
+_MAX_SEGMENT_TRIES = 200
 
 
 # Files up to this size are also read with joined literals and escapes written out together (an
@@ -231,6 +270,9 @@ class TrojanRuntimeScanner(Scanner):
             if f.suffix in _NODE_SUFFIXES:
                 found[R_NODE_DOWNLOAD_RUN] += _download_run_evidence(f)
             found[R_TELEGRAM_SESSION] += _telegram_evidence(f)
+            # The views are kept for this file's checks only.
+            for key in ("trojan_runtime.views", "trojan_runtime.views_both"):
+                f.scanner_cache.pop(key, None)
         return ScanResult(
             findings=[_finding_from_rule(r, found[r.id][:6]) for r in self.rules if found[r.id]]
         )

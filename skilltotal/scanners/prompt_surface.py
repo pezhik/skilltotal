@@ -42,8 +42,8 @@ _NEG_WS = (
 # host"), which a directive never does.
 _MODAL_WS = (r"could\s", r"can\s", r"may\s", r"might\s", r"would\s")
 # One character of the same sentence: anything but a line end or a dot that ends it (a dot inside
-# a word or a path, `~/.app/a.env`, is followed by more of it).
-_IN_SENTENCE = r"(?:[^.\n]|\.(?=[^\s.]))"
+# a word or a path, `~/.app/a.env`, is followed by more of it; "e.g." and "i.e." end nothing).
+_IN_SENTENCE = r"(?:[^.\n]|\.(?=[^\s.])|(?<=\be\.g)\.|(?<=\bi\.e)\.)"
 
 
 def _neg_guarded(verb: str, negations: tuple[str, ...]) -> str:

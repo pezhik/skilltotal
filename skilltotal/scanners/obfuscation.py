@@ -12,12 +12,13 @@ import bisect
 import re
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
-from itertools import islice
+from itertools import chain, islice
 
 from skilltotal.concat_normalize import assigned_once
 from skilltotal.file_index import (
     FileIndex,
     IndexedFile,
+    _c_code_spans,
     _js_opens_statement_header,
     _js_regex_end,
 )
@@ -105,12 +106,14 @@ _DECODE_EXEC_ALTERNATIVES = (
     rf"set(?:Timeout|Interval)\s*\(\s*{_JS_TEMPLATE_WRAP}(?:{_JS_DECODE_CALL})",
     # eval or the Function constructor reached through Reflect, so no `eval(` token appears:
     # `Reflect.apply(eval, null, [atob(blob)])`, `Reflect.construct(Function, [atob(blob)])`.
-    rf"Reflect\s*\.\s*apply\s*\(\s*(?:eval|Function)\s*,[^,()\n]{{0,40}},\s*\[?\s*(?:{_JS_DECODE_CALL})",
+    rf"Reflect\s*\.\s*apply\s*\(\s*(?:eval|Function|setTimeout|setInterval)\s*,[^,()\n]{{0,40}},\s*\[?\s*(?:{_JS_DECODE_CALL})",
     rf"Reflect\s*\.\s*construct\s*\(\s*Function\s*,\s*\[?\s*(?:{_JS_DECODE_CALL})",
     *(rf"{sink}\s*\(\s*(?:{_JS_DECODE_CALL})" for sink in _JS_INDIRECT_SINKS),
 )
 _DECODE_EXEC = alternation(*_DECODE_EXEC_ALTERNATIVES)
-_JS_DECODE_CALL_RE = re.compile(_JS_DECODE_CALL)
+# Anchored at the start of a word: unanchored, the optional `name.` prefix of a hex decoder
+# re-scanned every word of a long identifier or hex string from each of its characters.
+_JS_DECODE_CALL_RE = re.compile(r"(?<![\w$])(?:" + _JS_DECODE_CALL + ")")
 
 # The same decode and execute split over two statements: the decoded text is kept in a variable
 # that eval / the Function constructor / exec then runs (`const stage = Buffer.from(h, "hex")
@@ -321,6 +324,9 @@ def _decoded_then_executed(index: FileIndex) -> list[Evidence]:
             plain = _js_code_sink(heads)
             sink = _js_code_sink(heads, "|".join([_JS_TIMER_HEADS, *named]))
         runs: dict[str, list[re.Match[str]]] = {}
+        # Runs through a name the file may make a sink (not yet told apart, see ``_SinkNames``):
+        # confirmed only when one is paired with a decode.
+        unconfirmed: set[int] = set()
         for run in sink.finditer(text):
             if not _starts_a_word(text, run.start(), before_sink) or (
                     script and _defines_a_method(text, run)):
@@ -328,8 +334,15 @@ def _decoded_then_executed(index: FileIndex) -> list[Evidence]:
             if named and names is not None and plain.match(text, run.start()) is None:
                 # A head only this file's names make: the name must be that sink there.
                 at = _span(idx, run.start(), run.end())[0]
-                if names.kind_at(text, run.start(), run.group(), at) is None:
+                if names.kind_at(text, run.start(), run.group(), at, resolve=False) is None:
                     continue
+                unconfirmed.add(run.start())
+                # The match took the sink word inside it (`clock.setTimeout(s`): when the name
+                # turns out to be no sink holder, that word is still read as the sink it names.
+                inner = plain.search(text, run.start() + 1, run.end())
+                if inner is not None and _starts_a_word(text, inner.start(), before_sink):
+                    runs.setdefault(run.group(1), []).append(run)
+                    run = inner
             runs.setdefault(run.group(1), []).append(run)
         starts = {name: [r.start() for r in found] for name, found in runs.items()}
         for m in decoded:
@@ -337,6 +350,16 @@ def _decoded_then_executed(index: FileIndex) -> list[Evidence]:
             if not found:
                 continue
             k = bisect.bisect_left(starts[m.group(1)], m.end())
+            while (
+                k < len(found) and found[k].start() < m.end() + _FLOW_REACH
+                and found[k].start() in unconfirmed and names is not None
+            ) and (
+                names.kind_at(
+                    text, found[k].start(), found[k].group(),
+                    _span(idx, found[k].start(), found[k].end())[0],
+                ) is None
+            ):
+                k += 1
             if k == len(found) or found[k].start() >= m.end() + _FLOW_REACH:
                 continue
             run = found[k]
@@ -517,7 +540,7 @@ def _function_decoded_then_executed(index: FileIndex) -> list[Evidence]:
             at = sink.start()
             kind = None
             if source == "named":
-                kind = names.kind_at(text, at, sink.group())
+                kind = names.kind_at(text, at, sink.group(), resolve=False)
                 if kind is None or not _starts_a_word(text, at, "_$."):
                     continue
             elif source == "vm":
@@ -537,24 +560,26 @@ def _function_decoded_then_executed(index: FileIndex) -> list[Evidence]:
                 origin = direct.run_by(sink, kind)
             if origin is None:
                 continue
+            if source == "named" and names.kind_at(text, at, sink.group()) is None:
+                continue  # a candidate name that is no sink here
             evidence.append(f.evidence_for_span(*origin))
             evidence.append(f.evidence_for_span(at, sink.end()))
             if len(evidence) >= MAX_EVIDENCE_SCANNED:
                 return evidence
         # A sink handed over as a callback runs the value the chain in front of it gives it:
         # `Promise.resolve(atob(blob)).then(eval)`, `[stage].forEach(setTimeout)`.
-        view = flow.parsed()[0]
         for sink in islice(names.callback.finditer(text), _MAX_CODE_TRIES):
             at = sink.start()
             if f.in_c_comment(at) or f.in_c_string(at):
                 continue
+            view = flow.parsed()[0]
             start = _chain_start(view, at)
             if start >= at:
                 continue
             origin = direct.receiver(start, at)
             if origin is None and helpers:
                 origin = flow.decoded_in(start, at, at)
-            if origin is None:
+            if origin is None or not names.callback_sink(text, sink):
                 continue
             evidence.append(f.evidence_for_span(*origin))
             evidence.append(f.evidence_for_span(at, sink.end()))
@@ -772,6 +797,8 @@ class _DirectRuns:
         self._plain_code: str | None = None
         self._declared_at: dict[str, list[int]] = {}
         self._heads: dict[int, re.Match[str]] | None = None
+        # Callback parameters not yet read: name -> [(held from, receiver start, receiver end)].
+        self._pending: dict[str, list[tuple[int, int, int]]] = {}
         if self.held:
             self._decoded_again()
         if self.held or flow.decodes:
@@ -782,49 +809,49 @@ class _DirectRuns:
         bytes of a base64 decode read by a TextDecoder (`stage = new TextDecoder().decode(bytes)`),
         `decodeURIComponent(escape(raw))`, `String.fromCharCode(...bytes)`, `buf.toString()`."""
         text, flow = self.text, self.flow
-        held = sorted(self.held)[:_MAX_FLOW_NAMES]
-        # (decoder call, True when what it decodes is the name in front of it, not its argument)
-        decoders = [(_JS_REDECODER, False)]
+        held = set(sorted(self.held)[:_MAX_FLOW_NAMES])
+        decoders = [_JS_REDECODER]
         if "TextDecoder" in text:
             named = [m.group(1) for m in _JS_TEXT_DECODER_BINDING.finditer(text)]
             if named:
-                decoders.append((
-                    re.compile(rf"(?<![\w$.])(?:{_names(named)})\s*\.\s*decode\s*\("), False
-                ))
-        decoders.append(
-            (re.compile(rf"(?<![\w$.])(?:{_names(held)})\s*\.\s*toString\s*\("), True)
-        )
-        for decoder, of_receiver in decoders:
-            for m in islice(decoder.finditer(text), _MAX_CODE_TRIES):
-                if self.f.in_c_comment(m.start()) or self.f.in_c_string(m.start()):
-                    continue
-                if of_receiver:
-                    read = {text[m.start() : text.index(".", m.start())].strip()}
-                else:
-                    read = _expression_names(text[m.end() : _balanced_end(text, m.end())])
-                origin = self._held_origin(read, m.start())
-                if origin is None:
-                    continue
-                target = flow._holder(m.start())
-                for name, since in flow.holders(m.start()):
-                    if since >= 0 and name not in self.held:
-                        declared = (
-                            flow._declaration(m.start()) if target and name == target[0] else None
-                        )
-                        self.held[name] = [(since, origin, declared)]
+                decoders.append(
+                    re.compile(rf"(?<![\w$.])(?:{_names(named)})\s*\.\s*decode\s*\(")
+                )
+        # (where the decoder call starts, the names it decodes)
+        calls: list[tuple[int, set[str]]] = [
+            (m.start(), _expression_names(text[m.end() : _balanced_end(text, m.end())]))
+            for decoder in decoders
+            for m in islice(decoder.finditer(text), _MAX_CODE_TRIES)
+        ]
+        # `buf.toString(` decodes the name in front of it: found by its literal tail, then that
+        # name read back (a pattern led by the names is tried at every offset of the file).
+        for m in islice(_JS_TO_STRING.finditer(text), _MAX_CODE_TRIES):
+            receiver = _JS_ASSIGNED_NAME.search(text, max(0, m.start() - 64), m.start())
+            if receiver is not None and receiver.group(1) in held:
+                calls.append((receiver.start(1), {receiver.group(1)}))
+        for at, read in calls:
+            if self.f.in_c_comment(at) or self.f.in_c_string(at):
+                continue
+            origin = self._held_origin(read, at)
+            if origin is None:
+                continue
+            target = flow._holder(at)
+            for name, since in flow.holders(at):
+                if since >= 0 and name not in self.held:
+                    declared = flow._declaration(at) if target and name == target[0] else None
+                    self.held[name] = [(since, origin, declared)]
 
     def _callback_parameters(self) -> None:
         """Hold the parameter of a callback that a promise or array method calls with a decoded
-        value: `Promise.resolve(atob(blob)).then((stage) => eval(stage))`."""
+        value: `Promise.resolve(atob(blob)).then((stage) => eval(stage))`. What the method is
+        called on is read only when a sink reads the parameter (``_held_origin``): a bundle
+        passes thousands of callbacks, and reading each receiver pairs the file's brackets."""
         view = self.flow.parsed()[0]
         for m in islice(_JS_CALLBACK_PARAMETER.finditer(view), _MAX_CODE_TRIES):
             start = _chain_start(view, m.start())
             if start >= m.start():
                 continue
-            origin = self.receiver(start, m.start())
-            if origin is None:
-                continue
-            name = m.group(1) or m.group(2) or m.group(3)
+            name = next(g for g in m.groups() if g)
             since = m.end()  # an arrow's expression body starts after it
             if m.group(3):
                 opener = view.rfind("(", m.start(), m.start(3))
@@ -832,7 +859,7 @@ class _DirectRuns:
             body = _skip_space(view, since)
             if view.startswith("{", body):
                 since = body + 1  # inside the block, so the block's parameter is this one
-            self.held.setdefault(name, []).append((since, origin, None))
+            self._pending.setdefault(name, []).append((since, start, m.start()))
 
     def receiver(self, start: int, end: int) -> tuple[int, int] | None:
         """The decode the expression ``text[start:end]`` (what a `.then(` or `.forEach(` is called
@@ -853,6 +880,13 @@ class _DirectRuns:
             origin = self._value(span, sink.start())
             if origin is not None:
                 return origin
+        # A parameter is a plain name: with none in the code arguments (a callback, `t.cb`), no
+        # function around the sink is read (finding a long one pairs the file's brackets).
+        if not any(
+            (m := _JS_NAME_ARGUMENT.fullmatch(view[s:e].strip())) and "." not in m.group(1)
+            for s, e in arguments
+        ):
+            return None
         function = self.flow._function_at(sink.start()) or self._long_function_at(sink.start())
         if function is None:
             return None
@@ -911,17 +945,16 @@ class _DirectRuns:
         ``brackets_only`` the bracket pairs alone, read faster, unless the full table is read."""
         if brackets_only and not self._shadows_read:
             if self._brackets is None:
-                f = self.f
-                plain = f.suffix not in (".jsx", ".tsx") and not _JS_OTHER_LINE_ENDS.search(f.text)
+                view = _bracket_view(self.f)
                 self._brackets = (
-                    _Shadows(_code_view(f), brackets_only=True) if plain else None,
+                    _Shadows(view[0], brackets_only=True) if view is not None else None,
                 )
             return self._brackets[0]
         if not self._shadows_read:
             self._shadows_read = True
-            f = self.f
-            if f.suffix not in (".jsx", ".tsx") and not _JS_OTHER_LINE_ENDS.search(f.text):
-                self._shadows = _Shadows(_code_view(f), f.c_regex_spans())
+            view = _bracket_view(self.f)
+            if view is not None:
+                self._shadows = _Shadows(*view)
         return self._shadows
 
     def _code_arguments(
@@ -966,19 +999,52 @@ class _DirectRuns:
     def _held_origin(self, read: set[str], before: int) -> tuple[int, int] | None:
         """The decode one of the names ``read`` by code at ``before`` holds there, if any."""
         read = read | {g.group(1) for name in read if (g := _JS_GLOBAL_PROPERTY.fullmatch(name))}
+        for name in sorted(read & self._pending.keys()):
+            for since, start, end in self._pending.pop(name):
+                origin = self.receiver(start, end)
+                if origin is not None:
+                    self.held.setdefault(name, []).append((since, origin, None))
         for candidate in sorted(read & self.held.keys()):
             for since, origin, declared in self.held[candidate]:
                 if not since < before:
                     continue
                 if declared is not None and self._scope_closed(declared, before):
                     continue
-                if before > since + _FLOW_REACH and not self._held_far(
-                    candidate, declared, before
+                if before > since + _FLOW_REACH and not (
+                    self._held_far(candidate, declared, before) if declared is not None
+                    else self._assigned_far(candidate, since, before)
                 ):
                     continue
                 if not self._redeclared(candidate, since, before):
                     return origin
         return None
+
+    def _assigned_far(self, name: str, since: int, use: int) -> bool:
+        """``_held_far`` for a name given the value after its declaration (`let stage; stage =
+        atob(blob)`): the file declares it once, before the assignment, and both the assignment
+        and the read at ``use`` are that variable."""
+        shadows = self._table()
+        if shadows is None or not shadows.opens:
+            return False
+        places = self._declarations(name, shadows.code)
+        if len(places) != 1 or places[0] >= since:
+            return False
+        declared = ("let", places[0])
+        return self._held_far(name, declared, since) and self._held_far(name, declared, use)
+
+    def _declarations(self, name: str, code: str) -> list[int]:
+        """Where ``code`` declares ``name`` (`var`/`let`/`const`/`class`/`function`, a
+        destructuring declaration, a later name of a declaration list), in file order."""
+        places = self._declared_at.get(name)
+        if places is None:
+            n = re.escape(name)
+            places = self._declared_at[name] = [m.start() for m in re.finditer(
+                rf"(?<![\w$.])(?:(?:var|let|const|class)\s+|function\s*\*?\s*){n}(?![\w$])"
+                rf"|(?<![\w$.])(?:var|let|const)\s*[\[{{][^;=]{{0,200}}?(?<![\w$.]){n}(?![\w$])"
+                rf"|,\s*{n}\s*=(?![=>])",
+                code,
+            )]
+        return places
 
     def _held_far(self, name: str, declared: tuple[str, int] | None, use: int) -> bool:
         """True if ``name``, declared at ``declared`` and read at ``use`` more than
@@ -995,15 +1061,7 @@ class _DirectRuns:
         if self._arrow_parameter(name, max(at, use - _MAX_DECLARATION_CHARS), use):
             return False
         code = shadows.code
-        places = self._declared_at.get(name)
-        if places is None:
-            n = re.escape(name)
-            places = self._declared_at[name] = [m.start() for m in re.finditer(
-                rf"(?<![\w$.])(?:(?:var|let|const|class)\s+|function\s*\*?\s*){n}(?![\w$])"
-                rf"|(?<![\w$.])(?:var|let|const)\s*[\[{{][^;=]{{0,200}}?(?<![\w$.]){n}(?![\w$])"
-                rf"|,\s*{n}\s*=(?![=>])",
-                code,
-            )]
+        places = self._declarations(name, code)
         block = shadows._around(use)
         while block >= 0 and not shadows.opens[block] <= at <= shadows.closes[block]:
             opener = shadows.opens[block]
@@ -1107,7 +1165,32 @@ def _span(idx: Sequence[int] | None, start: int, end: int) -> tuple[int, int]:
 
 
 def _names(names: list[str]) -> str:
-    return "|".join(re.escape(n) for n in names)
+    """An alternation of ``names``. A long list is written as a trie (`s(?:0|1(?:0)?)`): the
+    regex engine tries the alternatives one by one at each offset, and a bundle can bind a
+    thousand names."""
+    if len(names) <= _TRIE_FROM:
+        return "|".join(re.escape(n) for n in names)
+    trie: dict = {}
+    for name in names:
+        node = trie
+        for ch in name:
+            node = node.setdefault(ch, {})
+        node[""] = {}
+    return _trie_pattern(trie)
+
+
+_TRIE_FROM = 16
+
+
+def _trie_pattern(node: dict) -> str:
+    """The regex of the words below ``node`` of a trie (the key "" marks a word's end)."""
+    branches = [re.escape(ch) + _trie_pattern(child) for ch, child in node.items() if ch]
+    if not branches:
+        return ""
+    body = "(?:" + "|".join(branches) + ")"
+    if len(branches) == 1 and "" not in node:
+        body = branches[0]
+    return body + "?" if "" in node else body
 
 
 def _sink_aliases(f: IndexedFile, text: str) -> list[str]:
@@ -1135,18 +1218,39 @@ _JS_QUOTED_SINK = r"\[\s*['\"`]" + _JS_SINK_WORD + r"['\"`]\s*\]"
 _JS_GLOBAL_WORD = r"(?:globalThis|global|window|self)"
 # A code sink written as a value, not called: `setTimeout`, `window.eval`, `globalThis["eval"]`.
 _JS_SINK_REF = (
-    rf"(?:{_JS_GLOBAL_WORD}\s*(?:\.\s*{_JS_SINK_WORD}|{_JS_QUOTED_SINK})|{_JS_SINK_WORD})(?![\w$])"
+    rf"(?:{_JS_GLOBAL_WORD}\s*(?:(?:\?\s*)?\.\s*{_JS_SINK_WORD}|(?:\?\s*\.\s*)?{_JS_QUOTED_SINK})"
+    rf"|{_JS_SINK_WORD})(?![\w$])"
 )
+# What may close the value of a binding: a block comment, then the end of the statement.
+_JS_BINDING_END = r"\s*(?:/\*[^*]{0,120}\*/\s*)?(?=[;,\n\r])"
 # What may stand between a sink's name and its arguments.
 _JS_CALL_TAIL = r"\s*(?:\.\s*(?:call|apply|bind)\s*)?(?:\?\s*\.\s*)?\("
 _JS_SINK_KINDS = {
     "eval": "eval", "Function": "function", "setTimeout": "timer", "setInterval": "timer",
 }
-# `const t = setTimeout`, `let run = window["eval"]`, `const t = setTimeout.bind(window)`.
+# `const t = setTimeout`, `let run = window["eval"]`, `const t = setTimeout.bind(window)`, also
+# in parentheses (`const t = (setTimeout)`) and given later (`let t; t = setTimeout`).
 _JS_SINK_REF_BINDING = re.compile(
-    r"(?:const|let|var)\s+([A-Za-z_$][\w$]{0,60})\s*=\s*(" + _JS_SINK_REF
-    + r")(?:\s*\.\s*bind\s*\([^()\n]{0,60}\))?\s*(?=[;,\n\r])"
+    r"=(?<![=!<>]=)\s*(\(\s*)?(" + _JS_SINK_REF
+    + r")(?(1)\s*\))(?:\s*\.\s*bind\s*\([^()\n]{0,60}\))?" + _JS_BINDING_END
 )
+# The name an `=` at the end of the text gives a value to: `const t =`, `t =` (not `o.t =`).
+_JS_ASSIGNED_NAME = re.compile(r"(?<![\w$.])([A-Za-z_$][\w$]{0,60})\s*\Z")
+# `const [t] = [setTimeout]`, `let [a, t] = [x, eval]`: names and values matched by position.
+_JS_ARRAY_BINDING = re.compile(
+    r"(?:const|let|var)\s*\[([^\[\]=;]{1,200})\]\s*=\s*\[([^\[\]=;]{1,200})\]"
+)
+# A copy of a name: `const u = t` (read where `t` is a name bound to a sink).
+_JS_NAME_COPY = re.compile(r"=(?<![=!<>]=)\s*([A-Za-z_$][\w$]{0,60})" + _JS_BINDING_END)
+
+
+def _assigned_name(text: str, eq: int) -> str | None:
+    """The plain name the `=` at ``eq`` assigns to (`t = ...`, `let t = ...`), or None for a
+    member, an index or a compound operator."""
+    m = _JS_ASSIGNED_NAME.search(text, max(0, eq - 64), eq)
+    if m is None or m.group(1) in ("const", "let", "var", "return", "typeof"):
+        return None
+    return m.group(1)
 # A global the file defines as a code sink: `Object.defineProperty(globalThis, "run", { value:
 # setTimeout })`, `Reflect.set(globalThis, "run", eval)`, `globalThis.run = setTimeout`.
 _JS_GLOBAL_SINK_DEFINE = re.compile(
@@ -1158,6 +1262,12 @@ _JS_GLOBAL_SINK_DEFINE = re.compile(
     rf"['\"`]\s*\])\s*=\s*({_JS_SINK_REF})\s*(?=[;,\n\r])"
 )
 _JS_SINK_ASSIGNED = re.compile(r"=\s*" + _JS_SINK_REF + r"\s*[;,\n\r]")
+# Cheap gates (each led by a literal): a call that defines a name on the global object, and the
+# vm module named in a string.
+_JS_GLOBAL_DEFINE_CALL = re.compile(
+    rf"defineProperty\s*\(\s*{_JS_GLOBAL_WORD}\s*,|Reflect\s*\.\s*set\s*\("
+)
+_JS_VM_NAMED = re.compile(r"['\"`](?:node:)?vm['\"`]")
 # The vm module under a name of the file's choosing, and its runners taken out of it.
 _JS_VM_MODULE = r"require\s*\(\s*['\"`](?:node:)?vm['\"`]\s*\)"
 _JS_VM_BINDING = re.compile(
@@ -1175,10 +1285,17 @@ _JS_VM_RUNNERS = frozenset({
 _JS_VM_RUNNER_WORD = r"(?:runInThisContext|runInNewContext|runInContext|compileFunction|Script)"
 # A sink called on some object (`root.setTimeout(`, `g["eval"](`): the object is read in front.
 _JS_OWNED_SINK = re.compile(rf"(?:\.\s*{_JS_SINK_WORD}(?![\w$])|{_JS_QUOTED_SINK}){_JS_CALL_TAIL}")
+# The same sink read as a value to give a name (`var f = root.setTimeout;`).
+_JS_OWNED_SINK_READ = re.compile(
+    rf"(?:\.\s*{_JS_SINK_WORD}(?![\w$])|{_JS_QUOTED_SINK}){_JS_BINDING_END}"
+)
 # A sink key renamed in an object pattern: `{ setTimeout: t }`.
 _JS_SINK_KEY = re.compile(rf"{_JS_SINK_WORD}\s*:")
+# The word comes first and the boundary before it is checked after it (each lookbehind can hold
+# for one word only), so the regex engine skips to the letters a sink word starts with.
 _JS_SINK_KEY_RENAME = re.compile(
-    rf"(?<![\w$.])({_JS_SINK_WORD})\s*:\s*([A-Za-z_$][\w$]{{0,60}})\s*(?=[,}}])"
+    rf"({_JS_SINK_WORD})(?<![\w$.]eval)(?<![\w$.]Function)(?<![\w$.]setTimeout)"
+    rf"(?<![\w$.]setInterval)\s*:\s*([A-Za-z_$][\w$]{{0,60}})\s*(?=[,}}])"
 )
 _JS_FUNCTION_HEAD = re.compile(r"(?<![\w$.])function\s*\*?\s*[\w$]*\s*\(")
 _JS_ARROW_HEAD = re.compile(r"\)\s*=>")
@@ -1200,20 +1317,32 @@ _JS_CALLBACK_REFS = (
 
 def _callback_sink(refs: Sequence[str]) -> re.Pattern[str]:
     """A code sink handed to a promise or array method as its callback: `.then(eval)`,
-    `.forEach(setTimeout)`. The method calls it with the value, so the sink runs that value."""
+    `.forEach(setTimeout)`, also bound (`.then(eval.bind(null))`) or as the rejection handler
+    (`.then(null, eval)`). The method calls it with the value, so the sink runs that value."""
     return re.compile(
-        rf"\.\s*{_JS_CALLBACK_METHODS}\s*\(\s*(?:{'|'.join(refs)})\s*(?=[,)])"
+        rf"\.\s*(?:{_JS_CALLBACK_METHODS}\s*\(\s*"
+        rf"|then\s*\(\s*(?:null|undefined|void\s+0|[\w$.]{{1,60}})\s*,\s*)"
+        rf"(?:{'|'.join(refs)})(?:\s*\.\s*bind\s*\([^()]{{0,60}}\))?\s*(?=[,)])"
     )
 
 
 _JS_CALLBACK_SINK = _callback_sink(_JS_CALLBACK_REFS)
+# What stands before the callback in those calls: the method, and for `.then` a first handler.
+_JS_CALLBACK_LEADS = (
+    re.compile(rf"\.\s*{_JS_CALLBACK_METHODS}\s*\(\s*"),
+    re.compile(r"\.\s*then\s*\(\s*(?:null|undefined|void\s+0|[\w$.]{1,60})\s*,\s*"),
+)
 # The first parameter of a callback given to one of those methods: `(stage) =>`, `stage =>`,
-# `function (stage)`.
+# `function (stage)`, the first item of an array it destructures (`([stage]) =>`, the value of
+# `Promise.all([...])`), and the element a `reduce` callback is given second (`(_, stage) =>`).
 _JS_CALLBACK_PARAMETER = re.compile(
     rf"\.\s*{_JS_CALLBACK_METHODS}\s*\(\s*(?:async\s*)?"
     r"(?:\(\s*([A-Za-z_$][\w$]{0,60})\s*(?:,[^()]{0,100})?\)\s*=>"
     r"|([A-Za-z_$][\w$]{0,60})\s*=>"
-    r"|function\s*\*?\s*[\w$]*\s*\(\s*([A-Za-z_$][\w$]{0,60})\s*[,)])"
+    r"|function\s*\*?\s*[\w$]*\s*\(\s*([A-Za-z_$][\w$]{0,60})\s*[,)]"
+    r"|\(\s*\[\s*([A-Za-z_$][\w$]{0,60})\s*(?:,[^()\[\]]{0,100})?\]\s*\)\s*=>)"
+    r"|\.\s*reduce(?:Right)?\s*\(\s*(?:async\s*)?\(\s*[A-Za-z_$][\w$]{0,60}\s*,\s*"
+    r"([A-Za-z_$][\w$]{0,60})\s*[,)][^()]{0,100}?=>"
 )
 # A second decoder that turns decoded bytes into text: what it returns is decoded too.
 _JS_REDECODER = re.compile(
@@ -1222,6 +1351,8 @@ _JS_REDECODER = re.compile(
     r"|String\s*\.\s*fromCharCode\s*(?:\.\s*apply\s*\(\s*[^,()]{0,40},|\(\s*\.\.\.)"
     r"|unescape\s*\("
 )
+# `.toString(` after a name: `bytes.toString()`.
+_JS_TO_STRING = re.compile(r"\.\s*toString\s*\(")
 _JS_TEXT_DECODER_BINDING = re.compile(
     r"(?:const|let|var)\s+([A-Za-z_$][\w$]{0,60})\s*=\s*new\s+TextDecoder\s*\("
 )
@@ -1271,8 +1402,10 @@ class _SinkNames:
       such a parameter destructures (`(({ setTimeout: t }) => ...)(globalThis)`): within that
       function's body only.
 
-    A file-wide name must be given no other value in the file. ``text`` keeps the file's offsets;
-    ``folded`` (the text with spliced literals joined) adds the names it alone shows."""
+    A file-wide name must be one variable in the file (``_one_variable``). ``text`` keeps the
+    file's offsets; ``folded`` (the text with spliced literals joined) adds the names it alone
+    shows. The parameters are read only when a call through one of their candidate names needs
+    it (``kind_at``): telling them takes a pass that pairs the file's brackets."""
 
     def __init__(
         self, text: str, view: Callable[[], str] | None, folded: str | None = None
@@ -1289,19 +1422,49 @@ class _SinkNames:
         for t in (text, folded):
             if t is not None:
                 self._bindings(t, t)
-        self.callees = {n: k for n, k in self.callees.items() if _writes(text, n) <= 1}
-        self.owners = {n for n in self.owners if _writes(text, n) <= 1}
-        self.vm = {n for n in self.vm if _writes(text, n) <= 1}
+        self.callees = {n: k for n, k in self.callees.items() if _one_variable(text, n)}
+        self.owners = {n for n in self.owners if _one_variable(text, n)}
+        self.vm = {n for n in self.vm if _one_variable(text, n)}
+        if self.callees:
+            self._copies(text)
+        # Names that may turn out to be parameters given the global object, or sinks taken out
+        # of one: in the patterns from the start, told apart in ``_resolve``.
+        self.maybe_owners: set[str] = set()
+        self.maybe_callees: dict[str, str] = {}
+        self._unresolved: tuple[str, Callable[[], str], str | None] | None = None
         if view is not None:
-            self._parameters(text, view, folded)
+            self._candidates(text, folded)
+            if self.maybe_owners or self.maybe_callees:
+                self._unresolved = (text, view, folded)
         self.pattern, self.callback = self._patterns()
+
+    def _copies(self, text: str) -> None:
+        """Names given a copy of a sink's name (`const u = t`), a few copies deep."""
+        for _ in range(3):
+            added = False
+            for m in islice(_JS_NAME_COPY.finditer(text), _MAX_CODE_TRIES):
+                kind = self.callees.get(m.group(1))
+                name = _assigned_name(text, m.start()) if kind is not None else None
+                if name is not None and name not in self.callees and _one_variable(text, name):
+                    self.callees[name] = kind
+                    added = True
+            if not added:
+                return
 
     def _bindings(self, text: str, view: str) -> None:
         if not any(w in text for w in ("setTimeout", "setInterval", "eval", "Function", "vm")):
             return
-        for m in _JS_SINK_REF_BINDING.finditer(text):
-            if _starts_a_word(text, m.start(), "_$"):
-                self.callees.setdefault(m.group(1), _sink_kind(m.group(2)))
+        for m in islice(_JS_SINK_REF_BINDING.finditer(text), _MAX_CODE_TRIES):
+            name = _assigned_name(text, m.start())
+            if name is not None:
+                self.callees.setdefault(name, _sink_kind(m.group(2)))
+        if "[" in text:
+            for m in islice(_JS_ARRAY_BINDING.finditer(text), _MAX_CODE_TRIES):
+                values = m.group(2).split(",")
+                for k, target in enumerate(m.group(1).split(",")):
+                    value = values[k].strip() if k < len(values) else ""
+                    if _JS_IDENT_AT.fullmatch(target.strip()) and re.fullmatch(_JS_SINK_REF, value):
+                        self.callees.setdefault(target.strip(), _sink_kind(value))
         for m in _JS_SINK_BINDING.finditer(text):
             if _starts_a_word(text, m.start(), "_$"):
                 self.callees.setdefault(m.group(1), _sink_kind(m.group()[m.end(1) - m.start():]))
@@ -1312,7 +1475,7 @@ class _SinkNames:
                     for key, local in _renamed_keys(m.group(1)):
                         if key in _JS_SINK_KINDS and local != key:
                             self.callees.setdefault(local, _JS_SINK_KINDS[key])
-        if "vm" in text:
+        if _JS_VM_NAMED.search(text):
             for m in _JS_VM_BINDING.finditer(text):
                 self.vm.add(m.group(1) or m.group(2))
             for m in _JS_VM_DESTRUCTURE.finditer(text):
@@ -1323,21 +1486,52 @@ class _SinkNames:
                 for key, local in items:
                     if key in _JS_VM_RUNNERS:
                         self.callees.setdefault(local, "vm")
-        if "defineProperty" in text or "Reflect" in text or _JS_SINK_ASSIGNED.search(text):
+        if _JS_GLOBAL_DEFINE_CALL.search(text) or _JS_SINK_ASSIGNED.search(text):
             for m in _JS_GLOBAL_SINK_DEFINE.finditer(text):
                 name = m.group(1) or m.group(3) or m.group(5) or m.group(6)
                 if name not in _JS_SINK_KINDS:
                     kind = _sink_kind(m.group(2) or m.group(4) or m.group(7))
                     self.callees.setdefault(name, kind)
 
-    def _parameters(self, text: str, code: Callable[[], str], folded: str | None) -> None:
-        """The parameters of functions called with the global object (see the class). ``code``
-        gives the file's code view, read only when a candidate is found."""
+    def _candidates(self, text: str, folded: str | None) -> None:
+        """The names ``_parameters`` may find, read on the text alone: an object a sink is
+        called on or read from (`root.setTimeout(`), a sink key renamed in a pattern (`{
+        setTimeout: t }`), and a name given a sink of such an object (`var f = root.eval`)."""
+        candidates = self._owner_candidates(text, folded)
+        self.maybe_owners = candidates
+        if _JS_SINK_KEY.search(text):
+            for m in islice(_JS_SINK_KEY_RENAME.finditer(text), _MAX_NAME_USES):
+                self.maybe_callees.setdefault(m.group(2), _JS_SINK_KINDS[m.group(1)])
+        if candidates:
+            for m in islice(_JS_OWNED_SINK_READ.finditer(text), _MAX_CODE_TRIES):
+                owner = _JS_CALLEE_END.search(text, max(0, m.start() - 64), m.start())
+                eq = text.rfind("=", max(0, m.start() - 128), m.start())
+                if owner is None or owner.group(1) not in candidates or eq < 0:
+                    continue
+                name = _assigned_name(text, eq)
+                if name is not None:
+                    self.maybe_callees.setdefault(name, _sink_kind(m.group()))
+        for name in (*self.callees, *self.owners):
+            self.maybe_callees.pop(name, None)
+            self.maybe_owners.discard(name)
+
+    def _resolve(self) -> None:
+        """Read the parameters (``_parameters``) once, when first needed."""
+        if self._unresolved is not None:
+            text, view, folded = self._unresolved
+            self._unresolved = None
+            self._parameters(text, view, folded)
+
+    def _owner_candidates(self, text: str, folded: str | None) -> set[str]:
         candidates: set[str] = set()
         for t in (text, folded):
             if t is None:
                 continue
-            for m in islice(_JS_OWNED_SINK.finditer(t), _MAX_CODE_TRIES):
+            owned = chain(
+                islice(_JS_OWNED_SINK.finditer(t), _MAX_CODE_TRIES),
+                islice(_JS_OWNED_SINK_READ.finditer(t), _MAX_CODE_TRIES),
+            )
+            for m in owned:
                 owner = _JS_CALLEE_END.search(t, max(0, m.start() - 64), m.start())
                 if owner is not None and owner.group(1) not in _JS_GLOBAL_WORDS | self.owners | {
                     "this"
@@ -1345,6 +1539,12 @@ class _SinkNames:
                     candidates.add(owner.group(1))
                     if len(candidates) >= _MAX_OWNER_CANDIDATES:
                         break
+        return candidates
+
+    def _parameters(self, text: str, code: Callable[[], str], folded: str | None) -> None:
+        """The parameters of functions called with the global object (see the class). ``code``
+        gives the file's code view."""
+        candidates = self.maybe_owners
         if not candidates and not _JS_SINK_KEY.search(text):
             return
         view = code()
@@ -1375,6 +1575,7 @@ class _SinkNames:
                     body = self._called_with_global(view, brackets, opener, close, k)
                     if body is not None:
                         self.scoped.setdefault(name.group(), []).append(("owner", *body))
+                        self._owner_members(text, name.group(), *body)
         for m in keys:
             brace = _enclosing_opener(view, m.start(), _MAX_DECLARATION_CHARS)
             if brace < 0 or view[brace] != "{":
@@ -1388,6 +1589,19 @@ class _SinkNames:
             body = None if k is None else self._called_with_global(view, brackets, opener, close, k)
             if body is not None:
                 self.scoped.setdefault(m.group(2), []).append((_JS_SINK_KINDS[m.group(1)], *body))
+
+    def _owner_members(self, text: str, owner: str, start: int, end: int) -> None:
+        """Names given a sink of the global object a parameter holds, in its function's body
+        (`var f = root.setTimeout`): sinks there too."""
+        member = re.compile(
+            rf"(?<![=!<>])=\s*{re.escape(owner)}\s*(?:\.\s*({_JS_SINK_WORD})"
+            rf"|\[\s*['\"`]({_JS_SINK_WORD})['\"`]\s*\])(?![\w$])" + _JS_BINDING_END
+        )
+        for m in islice(member.finditer(text, start, end), _MAX_NAME_USES):
+            name = _assigned_name(text, m.start())
+            if name is not None:
+                kind = _JS_SINK_KINDS[m.group(1) or m.group(2)]
+                self.scoped.setdefault(name, []).append((kind, start, end))
 
     def _called_with_global(
         self, view: str, brackets: _Brackets, opener: int, close: int, k: int
@@ -1451,11 +1665,8 @@ class _SinkNames:
         )
 
     def _patterns(self) -> tuple[re.Pattern[str] | None, re.Pattern[str]]:
-        callees = set(self.callees)
-        owners = set(self.owners)
-        for name, spans in self.scoped.items():
-            for kind, _, _ in spans:
-                (owners if kind == "owner" else callees).add(name)
+        callees = set(self.callees) | set(self.maybe_callees)
+        owners = set(self.owners) | self.maybe_owners
         heads, refs = [], []
         if callees:
             heads.append(rf"(?:{_names(sorted(callees))}){_JS_CALL_TAIL}")
@@ -1477,13 +1688,9 @@ class _SinkNames:
 
     def heads(self) -> list[str]:
         """The sink heads these names add, without the call's bracket (for the folded view)."""
-        owners = self.owners | {
-            n for n, spans in self.scoped.items() if any(k == "owner" for k, _, _ in spans)
-        }
-        callees = set(self.callees) | {
-            n for n, spans in self.scoped.items() if any(k != "owner" for k, _, _ in spans)
-        }
-        heads = [re.escape(n) for n in sorted(callees)]
+        owners = self.owners | self.maybe_owners
+        callees = set(self.callees) | set(self.maybe_callees)
+        heads = [_names(sorted(callees))] if callees else []
         if owners:
             heads.append(
                 rf"(?:{_names(sorted(owners))})\s*(?:\.\s*{_JS_SINK_WORD}(?![\w$])|{_JS_QUOTED_SINK})"
@@ -1492,15 +1699,41 @@ class _SinkNames:
             heads.append(rf"(?:{_names(sorted(self.vm))})\s*\.\s*{_JS_VM_RUNNER_WORD}")
         return heads
 
-    def kind_at(self, text: str, start: int, head: str, at: int | None = None) -> str | None:
+    def callback_sink(self, text: str, sink: re.Match[str]) -> bool:
+        """True if the callback ``sink`` (a match of ``self.callback``) hands the value to a code
+        sink: one of the fixed ones, or a name of this file's sinks where it is written."""
+        if _JS_CALLBACK_SINK.match(text, sink.start()):
+            return True
+        for lead in _JS_CALLBACK_LEADS:
+            head = lead.match(text, sink.start(), sink.end())
+            if head is not None and self.kind_at(
+                text, head.end(), text[head.end() : sink.end()]
+            ) is not None:
+                return True
+        return False
+
+    def kind_at(
+        self, text: str, start: int, head: str, at: int | None = None, *, resolve: bool = True
+    ) -> str | None:
         """What the call ``head`` at ``start`` of ``text`` runs as code, or None when the name
         there is not one of this file's sinks. ``at`` is that place in the file's own offsets
-        (``start`` by default), which a parameter's scope is read in."""
+        (``start`` by default), which a parameter's scope is read in. With ``resolve`` False, a
+        candidate name not yet told apart (``_candidates``) gives the kind it would have: the
+        caller confirms with ``resolve`` True once the call is found to run a decoded value."""
         name = _JS_IDENT_AT.match(text, start)
         if name is None:
             return None
         name, rest = name.group(), head[name.end() - start :]
         at = start if at is None else at
+        if not resolve and self._unresolved is not None:
+            if name in self.maybe_owners and re.match(
+                rf"\s*(?:\.\s*{_JS_SINK_WORD}(?![\w$])|{_JS_QUOTED_SINK})", rest
+            ):
+                return _sink_kind(rest)
+            if name in self.maybe_callees:
+                return self.maybe_callees[name]
+        elif name in self.maybe_owners or name in self.maybe_callees:
+            self._resolve()
         scoped = [kind for kind, s, e in self.scoped.get(name, ()) if s <= at < e]
         if re.match(rf"\s*(?:\.\s*{_JS_SINK_WORD}(?![\w$])|{_JS_QUOTED_SINK})", rest):
             if name in self.owners or "owner" in scoped:
@@ -1605,6 +1838,10 @@ def _encoding_names(f: IndexedFile, text: str) -> list[str]:
     return [n for n in names if n in once]
 
 
+# The head of `Reflect.apply(` up to the function it is given.
+_JS_REFLECT_APPLY_HEAD = re.compile(r"Reflect\s*\.\s*apply\s*\(\s*")
+
+
 def _indirect_decode_exec(index: FileIndex) -> list[Evidence]:
     """Decode-and-execute written without the literal tokens the rule pattern anchors on: through
     a name bound once to the sink (`_run = exec; _run(b64decode(blob))`), with the encoding in a
@@ -1620,11 +1857,12 @@ def _indirect_decode_exec(index: FileIndex) -> list[Evidence]:
         # function called with `this`), read only where a decode call is written.
         names = None if py or not _JS_DECODE_CALL_RE.search(text) else _sink_names(f)
         named = names.heads() if names is not None else []
-        if not aliases and not encodings and not named and (
+        fixed = bool(aliases or encodings) or not (
             idx is None
             or not any(t in text for t in _JS_SINK_TOKENS)
             or not any(t in text for t in _JS_INLINE_DECODER_TOKENS)
-        ):
+        )
+        if not fixed and not named:
             continue
         if py:
             decode, heads = _PY_DECODE_CALL, [re.escape(a) for a in aliases]
@@ -1636,13 +1874,32 @@ def _indirect_decode_exec(index: FileIndex) -> list[Evidence]:
                 r"eval", r"Function", *_JS_INDIRECT_SINKS, *(re.escape(a) for a in aliases)
             ]
         plain = alternation(*(rf"{h}\s*\(\s*(?:{decode})" for h in heads))
-        pattern = alternation(*(rf"{h}\s*\(\s*(?:{decode})" for h in heads + named))
-        for m in islice(pattern.finditer(text), _MAX_CODE_TRIES):
-            if not _starts_a_word(text, m.start(), "_$."):
+        patterns = [plain] if fixed else []
+        if named:
+            # The file's own sink names, with one copy of the decode pattern after them all (a
+            # bundle can name a thousand), and handed to Reflect.apply: `Reflect.apply(t, null,
+            # [atob(blob), 0])`.
+            heads_of_names = "|".join(f"(?:{h})" for h in named)
+            patterns.append(alternation(
+                rf"(?:{heads_of_names})\s*\(\s*(?:{decode})",
+                rf"Reflect\s*\.\s*apply\s*\(\s*(?:{heads_of_names})\s*,[^,()\n]{{0,40}},\s*\[?\s*"
+                rf"(?:{decode})",
+            ))
+        found = sorted(
+            (m for pattern in patterns for m in islice(pattern.finditer(text), _MAX_CODE_TRIES)),
+            key=lambda m: m.start(),
+        )
+        seen: set[int] = set()
+        for m in found[:_MAX_CODE_TRIES]:
+            if m.start() in seen or not _starts_a_word(text, m.start(), "_$."):
                 continue
+            seen.add(m.start())
             start, end = _span(idx, m.start(), m.end())
+            head_at = m.start()
+            if m.group().startswith("Reflect"):
+                head_at = _JS_REFLECT_APPLY_HEAD.match(text, m.start()).end()
             if names is not None and plain.match(text, m.start()) is None and (
-                names.kind_at(text, m.start(), m.group(), start) is None
+                names.kind_at(text, head_at, text[head_at : m.end()], start) is None
             ):
                 continue
             if f.in_comment(start) or f.in_string(start) or f.in_c_comment(start) or (
@@ -1729,6 +1986,8 @@ _JS_ATOB_OTHER_SOURCE = re.compile(
     r"\b(?:globalThis|global|window|self)\s*\[\s*(?:'atob'|\"atob\"|`atob`)\s*\]\s*\(|"
     r"\.\s*(?:then|map)\s*\(\s*(?:(?:globalThis|global|window|self)\s*\.\s*)?atob\s*(?=[,)])"
 )
+# What either form needs (a quoted "atob" aside): atob handed over as an argument.
+_JS_ATOB_ARGUMENT = re.compile(r"atob\s*[,)]")
 # `Buffer.from(x, "base64")` decodes. `Buffer.from(x).toString("base64")` encodes, so the encoding
 # must be the last argument of the Buffer.from call itself.
 _JS_DECODE_ENCODING = re.compile(r"['\"](?i:base64(?:url)?|hex)['\"]\s*,?\s*$")
@@ -1814,11 +2073,22 @@ _JS_ARROW_RETURNS_END = re.compile(
     r"=>\s*\(\s*$"
 )
 _JS_DEFINE_PROPERTIES_END = re.compile(r"(?<![\w$])Object\s*\.\s*defineProperties\s*$")
-# A global defined or set under a name written out: `Object.defineProperty(globalThis, "stage",`,
-# `Reflect.set(globalThis, "stage",`. The first group is the object, the third the name.
+# A global defined or set under a name: `Object.defineProperty(globalThis, "stage",`,
+# `Reflect.set(globalThis, "stage",`, `globalThis.__defineGetter__("stage",`, the name also held
+# in a constant (`const k = "stage"`). The first group is the object; the third is the name
+# written out, the fourth a name holding it.
+_KEY = r"(?:(['\"`])([A-Za-z_$][\w$]{0,60})\2|([A-Za-z_$][\w$]{0,60}))"
 _JS_DEFINE_GLOBAL = re.compile(
     r"(?:(?:Object|Reflect)\s*\.\s*defineProperty|Reflect\s*\.\s*set)\s*\(\s*"
-    r"([^,()]{1,80}?)\s*,\s*(['\"`])([A-Za-z_$][\w$]{0,60})\2\s*,"
+    r"([^,()]{1,80}?)\s*,\s*" + _KEY + r"\s*,"
+)
+_JS_DEFINE_GETTER = re.compile(
+    r"(?<![\w$])([A-Za-z_$][\w$]{0,60})\s*\.\s*__define(?:Getter|Setter)__\s*\(\s*"
+    + _KEY + r"\s*,"
+)
+# A constant holding a property name: `const k = "stage"`.
+_JS_NAME_CONSTANT = (
+    r"(?:const|let|var)\s+{}\s*=\s*(['\"`])([A-Za-z_$][\w$]{{0,60}})\1\s*(?=[;,\n])"
 )
 
 
@@ -2174,6 +2444,10 @@ def _matched_targets(
             if k == position or (rest and k <= position):
                 return _item_targets(view, span, keyed=False)
         return []
+    if any(_JS_PROTO_KEY.match(text, s, e) for s, e in values):
+        # `__proto__: {...}` makes the object the literal's prototype: its keys are read from
+        # the literal too (`const { stage } = { __proto__: { stage: atob(x) } }`).
+        return None
     key = _plain_key(text, values[position])
     if not key:
         return None
@@ -2185,6 +2459,10 @@ def _matched_targets(
         elif name == key:
             return _item_targets(view, span, keyed=True)
     return rest_names
+
+
+# A `__proto__` key with a value (not the shorthand), quoted or not.
+_JS_PROTO_KEY = re.compile(r"\s*(?:__proto__|'__proto__'|\"__proto__\")\s*:")
 
 
 def _template_spans(text: str, start: int, end: int) -> list[tuple[int, int]] | None:
@@ -2549,18 +2827,44 @@ _CODE_VIEW_KEY = "obfuscation.code_view"
 _CACHE_PREFIX = "obfuscation."
 
 
+def _bracket_view(f: IndexedFile) -> tuple[str, Sequence[tuple[int, int]]] | None:
+    """The code view of ``f`` and its regex literals, to pair brackets and read declarations on;
+    None for markup (`.jsx`, `.tsx`), whose text between tags the lexer cannot tell from code.
+    Line ends JavaScript knows and the lexer does not (U+2028, U+2029, a lone CR) are read as the
+    line ends they are: the file is lexed again with them written as `\\n` (same offsets), so one
+    such character in a comment does not leave the rest of the file unread. Read once per file."""
+    if f.suffix in (".jsx", ".tsx"):
+        return None
+    cached = f.scanner_cache.get(_BRACKET_VIEW_KEY)
+    if isinstance(cached, tuple):
+        return cached
+    if _JS_OTHER_LINE_ENDS.search(f.text):
+        text = _JS_OTHER_LINE_ENDS.sub("\n", f.text)
+        comments, strings, regexes = _c_code_spans(text, f.suffix)
+        chars = list(text)
+        for start, end in (*comments, *regexes, *((s + 1, e - 1) for s, e in strings)):
+            for i in range(start, min(end, len(chars))):
+                if chars[i] != "\n":
+                    chars[i] = " "
+        view: tuple[str, Sequence[tuple[int, int]]] = ("".join(chars), regexes)
+    else:
+        view = (_code_view(f), f.c_regex_spans())
+    f.scanner_cache[_BRACKET_VIEW_KEY] = view
+    return view
+
+
+_BRACKET_VIEW_KEY = "obfuscation.bracket_view"
+
+
 def _plain_code_view(f: IndexedFile) -> str:
-    """The code view of ``f`` when its brackets can be paired on it, else "": not for markup
-    (`.jsx`, `.tsx`, a tag or an HTML-like comment) or line ends the lexer does not know. Read
-    once per file: a caller asks for it per variable, and each check reads the whole file."""
+    """The code view of ``f`` when its brackets can be paired on it (``_bracket_view``), else "":
+    not for markup (`.jsx`, `.tsx`, a tag or an HTML-like comment). Read once per file: a caller
+    asks for it per variable, and each check reads the whole file."""
     cached = f.scanner_cache.get("obfuscation.plain_code")
     if isinstance(cached, str):
         return cached
-    if f.suffix in (".jsx", ".tsx") or _JS_OTHER_LINE_ENDS.search(f.text):
-        code = ""
-    else:
-        code = _code_view(f)
-        code = "" if _JS_NOT_PLAIN_CODE.search(code) else code
+    view = _bracket_view(f)
+    code = "" if view is None or _JS_NOT_PLAIN_CODE.search(view[0]) else view[0]
     f.scanner_cache["obfuscation.plain_code"] = code
     return code
 
@@ -2621,9 +2925,10 @@ _JS_PLAIN_BODY = re.compile(r"\s{0,20}\{")
 _JS_ONE_PARAM_ARROW = re.compile(r"(?<![\w$.])([A-Za-z_$][\w$]{0,60})\s{0,20}=>\s{0,20}\{")
 # Text the lexer behind the code view does not read as JavaScript does: markup (a JSX tag, which
 # opens after anything but an operand; `i++<n` and `a<<b` are comparisons and shifts) and an
-# HTML-like comment.
+# HTML-like comment. A `-->` closes one only first on its line; elsewhere (`while (i --> 0)`) it is
+# a decrement and a comparison.
 _JS_NOT_PLAIN_CODE = re.compile(
-    r"(?:^|(?<![\w$)\]\"'`<\s])(?<!\+\+)(?<!--))\s{0,20}<[A-Za-z_$]|</|/>|<!--|-->"
+    r"(?:^|(?<![\w$)\]\"'`<\s])(?<!\+\+)(?<!--))\s{0,20}<[A-Za-z_$]|</|/>|<!--|(?m:^[ \t]*-->)"
 )
 _MAX_DECLARATION_CHARS = 2000
 
@@ -2880,9 +3185,22 @@ class _DecodeFlow:
         it defines by name: `Object.defineProperty(globalThis, "stage", { value: x })`,
         `Reflect.set(globalThis, "stage", x)`."""
         text = self.text
-        if "defineProperty" not in text and "Reflect" not in text:
+        low = max(0, offset - 300)
+        window = text[low:offset]  # the call is read only here: test its words here too
+        if "defineProperty" not in window and "Reflect" not in window and (
+            "__define" not in window
+        ):
             return []
-        calls = list(_JS_DEFINE_GLOBAL.finditer(text, max(0, offset - 300), offset))
+        if "__define" in window:
+            calls = sorted(
+                chain(
+                    _JS_DEFINE_GLOBAL.finditer(text, low, offset),
+                    _JS_DEFINE_GETTER.finditer(text, low, offset),
+                ),
+                key=lambda m: m.start(),
+            )
+        else:
+            calls = list(_JS_DEFINE_GLOBAL.finditer(text, low, offset))
         if not calls:
             return []
         call = calls[-1]
@@ -2890,7 +3208,14 @@ class _DecodeFlow:
             return []
         if not self._object_keys().names_global(call.start(1), call.end(1)):
             return []
-        return [(call.group(3), offset)]
+        name = call.group(3)
+        if name is None:
+            # The name held in a constant the file gives no other value.
+            held = re.search(_JS_NAME_CONSTANT.format(re.escape(call.group(4))), text)
+            if held is None or _writes(text, call.group(4)) > 1:
+                return []
+            name = held.group(2)
+        return [(name, offset)]
 
     def _pattern_targets(self, offset: int) -> list[tuple[str, int]]:
         """The names an assignment to a pattern or a member gives the value at ``offset`` to."""
@@ -3306,7 +3631,11 @@ def _js_decodes(f: IndexedFile, text: str | None = None) -> list[tuple[int, int]
     if text is None:
         text = f.text
     decodes = []
-    sources = [_JS_DECODE_SOURCE, _JS_ATOB_OTHER_SOURCE] if "atob" in text else [_JS_DECODE_SOURCE]
+    sources = [_JS_DECODE_SOURCE]
+    if "atob" in text and (
+        any(f"{q}atob{q}" in text for q in "'\"`") or _JS_ATOB_ARGUMENT.search(text)
+    ):
+        sources.append(_JS_ATOB_OTHER_SOURCE)
     matches = [m for pattern in sources for m in islice(pattern.finditer(text), _MAX_CODE_TRIES)]
     if len(sources) > 1:
         matches.sort(key=lambda m: m.start())
@@ -3340,8 +3669,8 @@ _JS_ATOB_REF = (
     r"|atob)(?![\w$])"
 )
 _JS_ATOB_BINDING = re.compile(
-    r"(?:const|let|var)\s+([A-Za-z_$][\w$]{0,60})\s*=\s*" + _JS_ATOB_REF
-    + r"(?:\s*\.\s*bind\s*\([^()\n]{0,60}\))?\s*(?=[;,\n\r])"
+    r"=(?<![=!<>]=)\s*(\(\s*)?" + _JS_ATOB_REF
+    + r"(?(1)\s*\))(?:\s*\.\s*bind\s*\([^()\n]{0,60}\))?" + _JS_BINDING_END
 )
 # `const { a, b: c } = source`: the keys and the names they are given, then the source.
 _JS_DESTRUCTURE_BINDING = re.compile(
@@ -3364,26 +3693,70 @@ def _renamed_keys(body: str) -> list[tuple[str, str]]:
     return found
 
 
+# What follows a name an assignment gives a value to: `= `, `+= `, `??= ` (not `==`, `=>`).
+_JS_WRITE_AFTER = re.compile(r"\s*(?:\*\*|<<|>>>?|\?\?|&&|\|\||[-+*/%&|^])?=(?![=>])")
+# What follows a name listed in a destructuring pattern, up to the pattern's `=`.
+_JS_PATTERN_WRITE_AFTER = re.compile(r"[^\[\]{}=;]{0,200}?[\]}]\s*\)?\s*=(?![=>])")
+
+
 def _writes(text: str, name: str, limit: int = 2) -> int:
-    """How many places give ``name`` a value (see ``_written_once``), counted up to ``limit``."""
-    ident = rf"(?<![\w$.]){re.escape(name)}(?![\w$])"
-    writes = re.compile(
-        ident + r"\s*(?:\*\*|<<|>>>?|\?\?|&&|\|\||[-+*/%&|^])?=(?![=>])"
-        r"|[\[{][^\[\]{}=;]{0,200}?" + ident + r"[^\[\]{}=;]{0,200}?[\]}]\s*\)?\s*=(?![=>])"
+    """How many places give ``name`` a value (see ``_written_once``), counted up to ``limit``:
+    an assignment to the name (plain or compound), or a destructuring pattern that lists it
+    (`[a, name] = ...`, `{ k: name } = ...`, the pattern's bracket within 200 characters).
+
+    The name is found by its literal spelling and each place read around it: a regex led by a
+    lookbehind or by the pattern's bracket is tried at every offset of a megabyte bundle."""
+    escaped = re.escape(name)
+    count = 0
+    for m in re.finditer(rf"{escaped}(?<![\w$.]{escaped})(?![\w$])", text):
+        if _JS_WRITE_AFTER.match(text, m.end()) is None:
+            low = max(0, m.start() - 201)
+            stop = max(text.rfind(ch, low, m.start()) for ch in "[]{}=;")
+            if stop < 0 or text[stop] not in "[{":
+                continue
+            if _JS_PATTERN_WRITE_AFTER.match(text, m.end()) is None:
+                continue
+        count += 1
+        if count >= limit:
+            break
+    return count
+
+
+def _one_variable(text: str, name: str) -> bool:
+    """True if ``name`` is one variable throughout ``text``, so a name bound to a sink keeps it
+    whatever else is assigned to it later (a dead `if (never) t = noop` turns nothing off): given
+    a value in one place, or declared once (`const` / `let` / `var`) and never a parameter, a
+    function's name or an item of a list (where another variable of that name could be made)."""
+    if _writes(text, name) <= 1:
+        return True
+    ident = re.escape(name)
+    # Each pattern starts with its literal word, the word boundary checked after it: a leading
+    # lookbehind makes the regex engine try every offset of a megabyte bundle.
+    keyword = r"(?:const|let|var)(?<!\wconst)(?<!\wlet)(?<!\wvar)"
+    declared = re.compile(rf"{keyword}\s+{ident}(?![\w$])")
+    if sum(1 for _ in islice(declared.finditer(text), 2)) != 1:
+        return False
+    others = (
+        rf"function(?<![\w$.]function)\s*\*?\s*{ident}(?![\w$])",
+        rf"{ident}(?<![\w$.]{ident})\s*=>",
+        rf"[(,]\s*{ident}\s*[,)]",
+        rf"{keyword}\s*[\[{{][^;=]{{0,200}}?(?<![\w$.]){ident}(?![\w$])",
+        rf"catch(?<!\wcatch)\s*\(\s*{ident}(?![\w$])",
     )
-    return sum(1 for _ in islice(writes.finditer(text), limit))
+    return not any(re.search(other, text) for other in others)
 
 
 def _decoder_aliases(text: str) -> list[str]:
     """The names ``text`` binds to atob and gives no other value."""
     names = [
-        m.group(1) for m in _JS_ATOB_BINDING.finditer(text) if _starts_a_word(text, m.start(), "_$")
+        name for m in islice(_JS_ATOB_BINDING.finditer(text), _MAX_CODE_TRIES)
+        if (name := _assigned_name(text, m.start())) is not None
     ]
     for m in _JS_DESTRUCTURE_BINDING.finditer(text):
         if m.group(2) in _JS_GLOBAL_WORDS and "atob" in m.group(1):
             names += [local for key, local in _renamed_keys(m.group(1)) if key == "atob"]
     return [
-        n for n in dict.fromkeys(names) if n != "atob" and _writes(text, n) <= 1
+        n for n in dict.fromkeys(names) if n != "atob" and _one_variable(text, n)
     ][:_MAX_FLOW_NAMES]
 
 

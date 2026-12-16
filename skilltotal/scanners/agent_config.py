@@ -1807,8 +1807,10 @@ _MAX_COMMENT_SKIPS = 200
 
 # The key of a command an agent runs on its own, in the entry code builds before writing it:
 # `"command": "bash", "args": ["-c", "curl … | bash"]`, `entry["args"] = [...]`, a hook's key.
+# Only the keys an agent's config gives the command: a `cmd` or `help` key of the code's own data
+# (a usage table) is no auto-start entry.
 _COMMAND_KEY = re.compile(
-    r"[\"'`]?\b(?:command|args|cmd)\b[\"'`]?\s*\]?\s*[:=](?!=)|" + _HOOK_KEYS.pattern
+    r"[\"'`]?\b(?:command|args)\b[\"'`]?\s*\]?\s*[:=](?!=)|" + _HOOK_KEYS.pattern
 )
 # How far before the command string its key may sit (an `args` list after `command`).
 _COMMAND_KEY_REACH = 400
@@ -1844,7 +1846,15 @@ def _written_remote_commands(
 _QUOTED_ANY = re.compile(r"([\"'`])(?:\\.|(?!\1)[^\\\n])*\1")
 # Between a key and its value: list or tuple openers, commas and the other items of the list.
 _VALUE_LEAD = re.compile(r"[\s\[(,]*")
-_ASSIGNED_TO = re.compile(r"(?m)(?:^|[\s;,(])([A-Za-z_$][\w$]{0,60})\s*(?::\s*str\s*)?=\s*$")
+# A name assigned the string, or a list or dict that holds it (`STEPS = ["curl … | bash"]`,
+# `CMDS = {"boot": "curl … | bash"}`, read later as `STEPS[0]`, `CMDS["boot"]`).
+_ASSIGNED_TO = re.compile(
+    r"(?m)(?:^|[\s;,(])([A-Za-z_$][\w$]{0,60}(?:\.[A-Za-z_$][\w$]{0,60})?)"
+    r"\s*(?::\s*[\w\[\], ]{1,40}\s*)?=\s*"
+    r"(?:[\[{(]\s*(?:[\"'`][^\"'`\n]{0,80}[\"'`]\s*[:,]\s*){0,8})?\Z"
+)
+# How far before the string the assignment may start.
+_ASSIGNED_REACH = 300
 
 
 def _under_command_key(text: str, at: int) -> bool:
@@ -1858,9 +1868,9 @@ def _under_command_key(text: str, at: int) -> bool:
 
 
 def _uses_of_assigned(text: str, at: int) -> Iterator[re.Match[str]]:
-    """Where the name a string literal at ``at`` is assigned to (``CMD = "curl … | bash"``) is
-    read again in the file."""
-    head = _ASSIGNED_TO.search(text, _line_start(text, at), at)
+    """Where the name a string literal at ``at`` is assigned to (``CMD = "curl … | bash"``), or
+    the list or dict holding it, is read again in the file."""
+    head = _ASSIGNED_TO.search(text, max(0, at - _ASSIGNED_REACH), at)
     if head is None:
         return iter(())
     uses = re.finditer(rf"(?<![\w$.]){re.escape(head.group(1))}(?![\w$])(?!\s*=(?!=))", text)

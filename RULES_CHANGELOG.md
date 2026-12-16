@@ -30,24 +30,48 @@ Detection changes in 5 rules. No new rule id.
     `Object.defineProperties` or `Reflect.set`, also in a loop over `Object.entries(...)`.
   - A destructuring declaration from a literal with a template literal in it is now read key by
     key, as one without: ``const { handler } = { handler: onTick, body: `${atob(x)}` }`` no
-    longer makes `handler` hold the decoded value.
-- `ST-NODE-FETCH-EXEC` finds a response body handed to `eval` or a timer as a promise callback:
-  `fetch(u).then((r) => r.text()).then(eval)`.
+    longer makes `handler` hold the decoded value. A literal with a `__proto__` key (quoted or
+    not) is not read key by key: its prototype supplies the keys it lacks, so any name taken from
+    it may hold the decoded value.
+  - More ways to name a sink or atob: assigned after the declaration (`let t; t = setTimeout`),
+    with a comment or parentheses around the value, in a declaration list, by position
+    (`const [t] = [setTimeout]`), copied (`const u = t`), through optional chaining
+    (`globalThis?.setTimeout`), and taken from a parameter that holds the global object
+    (`var f = root.setTimeout`). A name declared once stays the sink after a later write
+    (`if (never) t = noop`), unless it is also a parameter, a function's name or a pattern item.
+    `Reflect.apply(t, null, [atob(x), 0])` counts for such a name and for the timers.
+  - More callbacks: the rejection handler (`.then(null, eval)`), a bound sink
+    (`.then(eval.bind(null))`), the first item a parameter destructures
+    (`Promise.all([atob(x)]).then(([s]) => eval(s))`) and the element a `reduce` callback gets.
+  - A name read far below its decode is followed past a `-->` that is not at a line start, a
+    U+2028 / U+2029 (also in a comment), and when it is declared apart from its assignment
+    (`let stage; stage = atob(x)`).
+  - Globals made by `__defineGetter__` / `__defineSetter__` on the global object, and by
+    `Object.defineProperty` with the key held in a constant (`const k = "stage"`).
+- `ST-NODE-FETCH-EXEC` finds a response body handed to `eval` or the Function constructor as a
+  promise callback: `fetch(u).then((r) => r.text()).then(eval)`.
 - `ST-TELEGRAM-SESSION-EXFIL` counts a Telegram bot or client library (node-telegram-bot-api,
   telegraf, grammY, GramJS, telebot, python-telegram-bot, aiogram, Pyrogram, Telethon) as the bot
   API, more upload methods (`sendPhoto`, `replyWithDocument`, `InputFile`, the snake_case
   `send_document` / `send_file` family) and a plain `sendMessage` / `send_message` in a file that
-  reads a file's bytes and names the `tdata` folder itself. Names written with Python string
-  escapes (`'api\x2etelegram\x2eorg'`, `'\u0074data'`) are read as the names they make.
+  reads a file's bytes (also `.read(n)`) and names the `tdata` folder itself. Names written with
+  Python string escapes (`'api\x2etelegram\x2eorg'`, `'\u0074data'`) are read as the names they
+  make. A library is also found by its package name in a string (`const lib =
+  "node-telegram-bot-api"; require(lib)`). With a library and no bot API host in the file, the
+  session folder must be a path part (`tdata` between quotes or slashes) in a string of the code: a
+  comment, a help text or a URL with `telegramdesktop` in it does not count, and `Telegram Desktop`
+  counts only as a word of its own.
 - `ST-PROMPT-INJECTION` reads an instruction to read a credential file and send it when the
   path is written with a dot inside it: a shell default (`${APP_HOME:-$HOME/.app}/x.env`) or
-  `~/.app/x.env`. A dot ends the sentence only before a space or a line end.
+  `~/.app/x.env`. A dot ends the sentence only before a space or a line end, and not after
+  "e.g" or "i.e".
 - `ST-AGENT-AUTORUN-REMOTE` fires on code that writes an agent's configuration
   (`ST-AGENT-CONFIG-INJECT` or `ST-AGENT-CONFIG-PERSIST`) when the entry it writes holds a
   fetch-and-run command (`curl ... | bash`) as the value of a `command`, `args` or hook key,
-  directly or through a name the string is assigned to. The same entry shipped in a config
-  file already fired; written by an MCP server at start, it was reported as the write alone.
-  A fetch-and-run string the code only prints (an install hint) does not count.
+  directly or through a name the string is assigned to (also an attribute, a list item or a dict
+  value: `C.cmd`, `STEPS[0]`, `CMDS["boot"]`). The same entry shipped in a config file already
+  fired; written by an MCP server at start, it was reported as the write alone. A fetch-and-run
+  string the code only prints (an install hint) does not count.
 
 ## ruleset 142 (engine 1.46.0)
 
