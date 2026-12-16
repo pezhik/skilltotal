@@ -4,13 +4,14 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
-## [Unreleased]
+## [1.43.0]
 
 ### Changed
-- `ST-TELEGRAM-SESSION-EXFIL` reads `.jsx` / `.tsx` files and names split into joined literals or
-  escapes; `ST-OBF-DECODE-EXEC` follows a decoded JavaScript value through more assignment
-  shapes, a global object, `with`, `catch` and a function parameter to a timer, `eval` or the
-  Function constructor, also from a decode written in place (see `RULES_CHANGELOG.md`).
+- `ST-TELEGRAM-SESSION-EXFIL` now reads `.jsx` and `.tsx` files and finds names split into joined
+  literals or written with escapes. `ST-OBF-DECODE-EXEC` follows a decoded JavaScript value to a
+  timer, `eval` or the Function constructor through more assignment shapes, a global object,
+  `with`, `catch` and a function parameter, also from a decode written in place (details in
+  `RULES_CHANGELOG.md`).
 
 ### Tests
 - 32 more must-stay-flagged samples: seeded-mailbox SQL rows a skill loads, a modal "would let"

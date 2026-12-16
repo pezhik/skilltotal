@@ -4,49 +4,55 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
-## Unreleased
+## ruleset 140 (engine 1.43.0)
 
-Detection changes in 2 rules; the ruleset number is set at release. No new rule id.
+Released 2026-12-16.
 
-- `ST-TELEGRAM-SESSION-EXFIL`: `.jsx` and `.tsx` files are now read (also by
-  `ST-NODE-DOWNLOAD-RUN-SCRIPT`, which shares the file list). The session folder, the bot API
-  host and the upload call are also found when split into joined string literals
-  (`'td' + 'ata'`, Python `'td' 'ata'`) or written with JavaScript escapes (`'\x74data'`).
-- `ST-OBF-DECODE-EXEC` (JavaScript): a decoded value is now followed to a timer, `eval` or the
-  Function constructor through an assignment to a name in parentheses (`(stage) = ...`) or with
-  a block comment before the `=`, a name written with escapes (`stage`, also a sink's or a
-  helper's name), a destructuring assignment (`[stage] = [...]`, `({ stage } = {...})`), the
-  object of a member assignment (`jobs[0] = ...`), an object literal's key (which `with` and
-  `Object.assign(globalThis, ...)` turn into a variable), a property of the global object
-  (`globalThis.stage`, `globalThis["stage"]`, read as the global `stage`), a `throw` caught as a
-  `catch` parameter, and a parameter of the function around the sink (`function go(s) {
-  setTimeout(s, 0) }` called with the decoded value). A sink reached as `setTimeout.call(...)`,
-  `.apply(...)`, `.bind(...)`, `globalThis.setTimeout(...)` or `window["eval"](...)` counts.
-  These paths are followed from a decode helper's result and from a decode written in place
-  (`stage = atob(blob)` with no `const`). From a decode written in place, only the argument the
-  sink runs as code counts: a timer's first argument (after `this` for `.call`, in the array for
-  `.apply`), any argument of the Function constructor, the arguments `Reflect.apply` gives eval,
-  the Function constructor or a timer. A decoded value used inside a callback written there or as
-  a timer's delay is not reported on that path, nor a name that a function, an arrow function or
-  a block around the sink declares again, nor a `let` / `const` / `var` whose scope has closed.
-  On both paths, the parts of a sink's arguments whose value is not the code it runs are not
-  read: the condition of a conditional (`c ? a : b`; both branches still count), an index
-  (`handlers[cmd]`), and a timer's delay. The arguments of any `.bind` are read, whatever it
-  binds (`run.bind(null, code)` may run them through `eval` inside `run`). The arguments are
-  split on a view with comments, regex literals and strings blanked, so a `?`, `[` or `,`
-  written in one counts for nothing. A wrapper that keeps the value as code text still counts
-  (`String(stage)`, `stage.toString()`, `stage + ''`, a template). An object literal's key is a
-  variable when the literal is anywhere in the object of `with (...)` or held by a name a
-  `with (name)` takes, anywhere among the sources of an `Object.assign` whose target names the
-  global object or a name given it (`const g = globalThis`, `g = typeof globalThis === 'object'
-  ? globalThis : window`, `g = global || self`, `g = Function('return this')()`, a top-level
-  `var g = this`), given to a function whose parameter destructures the key, or held by a name
-  whose keys a loop copies onto the global object. A declared destructuring from an array or
-  object literal gives the value only to the name at the same position or under the same plain
-  key (a `...rest` takes what is left); from anything else, in a plain assignment
-  (`[b, a] = [a, b]`), or with a getter, method, computed key, regex literal or template
-  literal involved, to every name in the pattern. Escaped identifiers are written out in linear
-  time.
+Detection changes in 2 rules. No new rule id.
+
+- `ST-TELEGRAM-SESSION-EXFIL` now reads `.jsx` and `.tsx` files, and so does
+  `ST-NODE-DOWNLOAD-RUN-SCRIPT`, which shares its file list. The session folder, the bot API host
+  and the upload call are also found when split into joined string literals (`'td' + 'ata'`,
+  Python `'td' 'ata'`) or written with JavaScript escapes (`'\x74data'`).
+- `ST-OBF-DECODE-EXEC` (JavaScript) follows a decoded value to a timer, `eval` or the Function
+  constructor along more paths. Each path starts from a decode helper's result or from a decode
+  written in place (`stage = atob(blob)` with no `const`).
+  - New paths: an assignment to a name in parentheses (`(stage) = ...`) or with a block comment
+    before the `=`; a name written with escapes (`\u0073tage`, also a sink's or a helper's name); a
+    destructuring assignment (`[stage] = [...]`, `({ stage } = {...})`); the object of a member
+    assignment (`jobs[0] = ...`); an object literal's key, which `with` and
+    `Object.assign(globalThis, ...)` turn into a variable; a property of the global object
+    (`globalThis.stage`, `globalThis["stage"]`, read as the global `stage`); a `throw` caught as
+    a `catch` parameter; and a parameter of the function around the sink
+    (`function go(s) { setTimeout(s, 0) }` called with the decoded value).
+  - Sink forms: `setTimeout.call(...)`, `.apply(...)`, `.bind(...)`, `globalThis.setTimeout(...)`
+    and `window["eval"](...)` count. The arguments of any `.bind` are read, whatever it binds
+    (`run.bind(null, code)` may run them through `eval` inside `run`). A wrapper that keeps the
+    value as code text still counts (`String(stage)`, `stage.toString()`, `stage + ''`, a
+    template).
+  - From a decode written in place, only the argument the sink runs as code counts: a timer's
+    first argument (after `this` for `.call`, in the array for `.apply`), any argument of the
+    Function constructor, and the arguments `Reflect.apply` gives eval, the Function constructor
+    or a timer. On this path these are not reported: a decoded value used inside a callback
+    written there or as a timer's delay, a name that a function, an arrow function or a block
+    around the sink declares again, and a `let` / `const` / `var` whose scope has closed.
+  - Not read as code, on both paths: the parts of a sink's arguments whose value is not the code
+    it runs, namely the condition of a conditional (`c ? a : b`; both branches still count), an
+    index (`handlers[cmd]`) and a timer's delay. The arguments are split on a view with comments,
+    regex literals and strings blanked, so a `?`, `[` or `,` written in one counts for nothing.
+  - Object keys as variables: an object literal's key is a variable when the literal is anywhere
+    in the object of `with (...)` or held by a name a `with (name)` takes; anywhere among the
+    sources of an `Object.assign` whose target names the global object or a name given it
+    (`const g = globalThis`, `g = typeof globalThis === 'object' ? globalThis : window`,
+    `g = global || self`, `g = Function('return this')()`, a top-level `var g = this`); given to
+    a function whose parameter destructures the key; or held by a name whose keys a loop copies
+    onto the global object.
+  - Destructuring: a declared destructuring from an array or object literal gives the value only
+    to the name at the same position or under the same plain key (a `...rest` takes what is
+    left). From anything else, in a plain assignment (`[b, a] = [a, b]`), or with a getter,
+    method, computed key, regex literal or template literal involved, every name in the pattern
+    gets it.
+  - Performance: escaped identifiers are written out in linear time.
 
 ## ruleset 139 (engine 1.42.0)
 

@@ -1,7 +1,7 @@
 {
-  "engine_version": "1.42.0",
-  "ruleset_version": 139,
-  "python_version": "3.11",
+  "engine_version": "1.43.0",
+  "ruleset_version": 140,
+  "python_version": "3.14",
   "positives": 477,
   "negatives": 399,
   "recall": 1.0,
