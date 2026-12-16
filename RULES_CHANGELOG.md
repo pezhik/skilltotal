@@ -29,6 +29,15 @@ Detection changes in 2 rules; the ruleset number is set at release. No new rule 
   the Function constructor or a timer. A decoded value used inside a callback written there or as
   a timer's delay is not reported on that path, nor a name that a function, an arrow function or
   a block around the sink declares again, nor a `let` / `const` / `var` whose scope has closed.
+  On both paths, the parts of a sink's arguments whose value is not the code it runs are not
+  read: the condition of a conditional (`c ? a : b`; both branches still count), an index
+  (`handlers[cmd]`), the arguments of a `.bind` of anything but a sink (`f.bind(null, value)` is
+  a function), and a timer's delay. A wrapper that keeps the value as code text still counts
+  (`String(stage)`, `stage.toString()`, `stage + ''`, a template). An object literal's key is a
+  variable only in `with (...)` and `Object.assign(globalThis | window | self | global, ...)`.
+  A destructuring assignment from an array or object literal gives the value only to the name at
+  the same position or under the same key (a `...rest` takes what is left); from anything else,
+  to every name in the pattern. Escaped identifiers are written out in linear time.
 
 ## ruleset 139 (engine 1.42.0)
 

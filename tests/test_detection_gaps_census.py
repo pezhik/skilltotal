@@ -270,3 +270,138 @@ def test_decode_exec_benign_twins_stay_silent(tmp_path, body):
 )
 def test_decode_helper_benign_twins_stay_silent(tmp_path, body):
     _silent(tmp_path, {"app.js": _HELPER + body}, DECODE_EXEC)
+
+
+# --- Review round: what the sink runs, keys that are no variables, destructuring by position ----
+@pytest.mark.parametrize(
+    "name, text",
+    [
+        # A decoded value bound as an argument of a function the timer calls.
+        ("auth.js",
+         "export class Session {\n"
+         "  schedule(token) {\n"
+         "    const payload = JSON.parse(atob(token.split('.')[1]));\n"
+         "    const ms = payload.exp * 1000 - Date.now() - 30000;\n"
+         "    this.timer = setTimeout(this.refresh.bind(this, payload), ms);\n"
+         "  }\n"
+         "  refresh(payload) { return fetch('/api/refresh?sub=' + payload.sub); }\n"
+         "}\n"),
+        ("auth.ts",
+         "type Claims = { exp: number; sub: string };\n"
+         "function decodeJwt(token: string): Claims {\n"
+         "  return JSON.parse(atob(token.split('.')[1]));\n"
+         "}\n"
+         "export function scheduleRefresh(token: string, onExpire: (c: Claims) => void) {\n"
+         "  const claims = decodeJwt(token);\n"
+         "  window.setTimeout(onExpire.bind(null, claims), claims.exp * 1000 - Date.now());\n"
+         "}\n"),
+        ("transport.js",
+         "function Transport() {}\n"
+         "Transport.prototype.onData = function (raw) {\n"
+         "  var packet = Buffer.from(raw, 'base64');\n"
+         "  setTimeout(this.emit.bind(this, 'packet', packet), 0);\n"
+         "};\n"),
+        ("search.js",
+         "let timer;\n"
+         "export function onInput(encoded) {\n"
+         "  const q = decodeURIComponent(atob(encoded));\n"
+         "  timer = setTimeout(search.bind(null, q), 250);\n"
+         "}\n"
+         "function search(q) { return fetch('/s?q=' + encodeURIComponent(q)); }\n"),
+        # A decoded value used as an index or as the condition of a conditional.
+        ("worker.js",
+         "const handlers = { ping: () => postMessage('pong'), stop: () => close() };\n"
+         "self.onmessage = (msg) => {\n"
+         "  const cmd = atob(msg.data);\n"
+         "  self.setTimeout(handlers[cmd] || noop, 0);\n"
+         "};\n"
+         "function noop() {}\n"),
+        ("config.js",
+         "const { handler, delay, name } = JSON.parse(Buffer.from(process.env.CFG || 'e30=', "
+         "'base64').toString());\n"
+         "const handlers = { ping: () => console.log('ping') };\n"
+         "setTimeout(handlers[handler], delay);\n"),
+        ("timers.js",
+         "function later(fn, ms) { return setTimeout(fn, ms); }\n"
+         "function parse(x) {\n"
+         "  const raw = atob(x);\n"
+         "  later(raw.length > 3 ? onLong : onShort, 0);\n"
+         "  return raw;\n"
+         "}\n"
+         "function onLong() {}\n"
+         "function onShort() {}\n"),
+        # An object literal's key is no variable unless `with` or a copy to the global object
+        # makes it one.
+        ("defer.js",
+         "function load(cb, data) {\n"
+         "  var asset = { cb: atob(data), kind: 'font' };\n"
+         "  register(asset);\n"
+         "  setTimeout(cb, 0);\n"
+         "}\n"),
+        ("bundle.js",
+         "!function(){var r={};function f(e,t){var o={e:atob(t),n:t.length};"
+         "return r[t]=o,setTimeout(e,0),o}window.lib={f:f}}();\n"),
+        # Destructuring a literal gives each name the value at its own position.
+        ("main.js",
+         "const [onReady, settings] = [options.onReady, JSON.parse(atob(options.settings))];\n"
+         "setTimeout(onReady, settings.delay);\n"),
+        ("main.js",
+         "const { onReady, settings } = { onReady: options.onReady, settings: atob(s) };\n"
+         "setTimeout(onReady, 0);\n"),
+    ],
+)
+def test_review_benign_samples_stay_silent(tmp_path, name, text):
+    _silent(tmp_path, {name: _PLACE + text}, DECODE_EXEC)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        # The decoded value is the code, whatever wraps it.
+        "const payload = atob(blob);\nsetTimeout(String(payload), 0);\n",
+        "const payload = atob(blob);\nsetTimeout(payload.toString(), 0);\n",
+        "const payload = atob(blob);\nsetTimeout('' + payload, 0);\n",
+        "const payload = atob(blob);\nsetTimeout(`${payload}`, 0);\n",
+        "const payload = atob(blob);\nsetTimeout((payload), 0);\n",
+        # A branch of a conditional is the value; only the condition is not.
+        "const payload = atob(blob);\nsetTimeout(ready ? payload : noop, 0);\n",
+        "const payload = atob(blob);\nsetTimeout(ready ? noop : payload, 0);\n",
+        "function later(fn, ms) { return setTimeout(fn, ms); }\n"
+        "const raw = atob(blob);\nlater(raw.length > 3 ? raw : '', 0);\n",
+        # A bound sink still runs its bound argument; an index holding the code itself counts.
+        "const payload = atob(blob);\nsetTimeout.bind(null, payload)();\n",
+        "const payload = atob(blob);\nsetTimeout([payload][0], 0);\n",
+        "const payload = atob(blob);\nsetTimeout(pick(payload), 0);\n",
+        # The key becomes a variable through `with` or a copy onto the global object.
+        "with ({ cb: atob(blob) }) { setTimeout(cb, 0); }\n",
+        "Object.assign(window, { cb: atob(blob) });\nsetTimeout(cb, 0);\n",
+        "Object.assign(self, defaults, { cb: atob(blob) });\nsetTimeout(cb, 0);\n",
+        # Destructuring: the name at the matching position or key, a rest element, an opaque
+        # right side (every name).
+        "const [onReady, settings] = [options.onReady, atob(blob)];\nsetTimeout(settings, 0);\n",
+        "const [first, ...rest] = [1, 2, atob(blob)];\nsetTimeout(rest, 0);\n",
+        "const { a, code } = { a: 1, code: atob(blob) };\nsetTimeout(code, 0);\n",
+        "const { a: x, code: run } = { a: 1, code: atob(blob) };\nsetTimeout(run, 0);\n",
+        "const { a, ...more } = { a: 1, code: atob(blob) };\nsetTimeout(more, 0);\n",
+        "const [x, y] = [atob(blob)].concat(other);\nsetTimeout(y, 0);\n",
+        "const [x, y] = [...other, atob(blob)];\nsetTimeout(x, 0);\n",
+    ],
+)
+def test_review_edges_still_fire(tmp_path, body):
+    _fires(tmp_path, {"stage.js": "const blob = process.env.STAGE_BLOB;\n" + body}, DECODE_EXEC)
+
+
+@pytest.mark.parametrize("unit", ["\\u0020", "a\\u002e", "\\u{20}"])
+def test_escape_runs_scan_in_linear_time(tmp_path, unit):
+    import time
+
+    from skilltotal.file_index import FileIndex
+    from skilltotal.scanners.obfuscation import ObfuscationScanner
+
+    text = "var s = atob(x);\nsetTimeout(s, 0);\n" + unit * (200_000 // len(unit)) + "\n"
+    (tmp_path / "x.js").write_text(text, encoding="utf-8", newline="\n")
+    index = FileIndex.build(tmp_path, keep_minified=["x.js"], keep_max_bytes=20_000_000)
+    started = time.perf_counter()
+    result = ObfuscationScanner().scan(index)
+    assert time.perf_counter() - started < 5.0
+    assert DECODE_EXEC in {f.id for f in result.findings}

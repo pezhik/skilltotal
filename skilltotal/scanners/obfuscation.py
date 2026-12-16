@@ -382,16 +382,19 @@ def _identifiers_unescaped(f: IndexedFile) -> str:
     if "\\u" not in code:
         return text
     parts: list[str] = []
-    at = 0
+    at = 0  # the text before this is in ``parts``
+    read = 0  # the code before this has been read: each character once, so the cost is linear
     for escape in re.finditer(r"\\u", code):
-        if escape.start() < at:
-            continue  # inside the identifier just written out
+        if escape.start() < read:
+            continue  # inside a run already read, written out or not
         start = escape.start()
-        while start > at and (code[start - 1].isalnum() or code[start - 1] in "_$"):
+        while start > read and (code[start - 1].isalnum() or code[start - 1] in "_$"):
             start -= 1
         m = _JS_ESCAPED_IDENTIFIER.match(code, start)
         if m is None or "\\u" not in m.group():
+            read = escape.end()
             continue
+        read = m.end()
         plain = _JS_IDENTIFIER_ESCAPE.sub(
             lambda e: chr(min(int(e.group(1) or e.group(2), 16), 0x10FFFF)), m.group()
         )
@@ -471,7 +474,9 @@ def _function_decoded_then_executed(index: FileIndex) -> list[Evidence]:
             origin = None
             if helpers:
                 close = _balanced_end(text, sink.end())
-                origin = flow.reaches_launch(sink.start(), sink.end(), close)
+                origin = flow.reaches_launch(
+                    sink.start(), sink.end(), close, executed=True, delay=_timer_delay(sink.group())
+                )
             if origin is None:
                 origin = direct.run_by(sink)
             if origin is None:
@@ -524,6 +529,126 @@ def _top_level_parts(text: str, start: int, end: int) -> list[tuple[int, int]]:
     return parts
 
 
+# Words after which `[` opens an array literal, not an index: `return [x]`, `typeof [x]`.
+_JS_LITERAL_AFTER = frozenset({
+    "return", "typeof", "void", "in", "of", "yield", "await", "case", "new", "delete",
+    "instanceof", "else", "do", "throw",
+})
+# A sink bound to its arguments (`setTimeout.bind(null, code)`) still runs them as code.
+_JS_SINK_BIND = re.compile(
+    r"(?:^|[^\w$.])(?:(?:globalThis|global|window|self)\s*\.\s*)?"
+    r"(?:eval|Function|setTimeout|setInterval)\s*\.\s*bind\s*$"
+)
+_JS_BIND = re.compile(r"\.\s*bind\s*$")
+
+
+def _timer_delay(head: str) -> int | None:
+    """The position of the delay among the arguments of the timer call ``head`` opens
+    (`setTimeout(`, `setTimeout.call(`), or None for another sink or for `.apply`."""
+    if not re.search(r"set(?:Timeout|Interval)", head) or _JS_ARRAY_SECOND.search(head):
+        return None
+    return 2 if _JS_THIS_FIRST.search(head) else 1
+
+
+def _top_level_question(text: str, start: int, end: int) -> int | None:
+    """Where the `?` of a conditional expression stands at the top level of ``text[start:end]``
+    (not `?.`, not `??`), or None."""
+    depth, quote, i = 0, "", start
+    while i < end:
+        ch = text[i]
+        if quote:
+            if ch == "\\":
+                i += 1
+            elif ch == quote:
+                quote = ""
+        elif ch in "'\"`":
+            quote = ch
+        elif ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        elif ch == "?" and depth == 0:
+            following = text[i + 1 : i + 2]
+            if following == "?" or text[i - 1 : i] == "?":
+                pass
+            elif following == "." and not text[i + 2 : i + 3].isdigit():
+                pass
+            else:
+                return i
+        i += 1
+    return None
+
+
+def _not_run_spans(text: str, start: int, end: int) -> list[tuple[int, int]]:
+    """The parts of a sink's arguments ``text[start:end]`` whose value is not the code run: the
+    condition of a conditional expression (`c ? a : b` runs `a` or `b`), an index (`a[i]` runs
+    the element), and the arguments of a `.bind` of anything but a sink (`f.bind(null, x)` is a
+    function). Anything else, a call or an operator around a name included, still counts."""
+    pairs: list[tuple[int, int]] = []
+    stack: list[int] = []
+    quote, i = "", start
+    while i < end:
+        ch = text[i]
+        if quote:
+            if ch == "\\":
+                i += 1
+            elif ch == quote:
+                quote = ""
+        elif ch in "'\"`":
+            quote = ch
+        elif ch in "([{":
+            stack.append(i)
+        elif ch in ")]}" and stack:
+            pairs.append((stack.pop(), i))
+        i += 1
+    spans = []
+    for part_start, part_end in _top_level_parts(text, start, end):
+        question = _top_level_question(text, part_start, part_end)
+        if question is not None:
+            spans.append((part_start, question))
+    for opener, closer in pairs:
+        before = text[max(start, opener - 200) : opener].rstrip()
+        if text[opener] == "[":
+            word = re.search(r"[A-Za-z_$][\w$]*$", before)
+            if word is not None:
+                # `a[i]`, `a.return[i]`; but `return [x]` is an array literal.
+                index = (word.group() not in _JS_LITERAL_AFTER
+                         or before[: word.start()].endswith("."))
+            else:
+                index = before.endswith("?.") or before[-1:] in (")", "]")
+            if index:
+                spans.append((opener + 1, closer))
+        elif text[opener] == "(" and _JS_BIND.search(before) and not _JS_SINK_BIND.search(before):
+            spans.append((opener + 1, closer))
+    return spans
+
+
+def _executed_view(
+    text: str, start: int, end: int, delay: int | None = None
+) -> tuple[str, list[tuple[int, int]]]:
+    """``text[start:end]`` with the parts ``_not_run_spans`` finds blanked (same length), and
+    those spans. ``delay`` is the position of a timer's delay among the arguments: a number of
+    milliseconds, never run, so it is blanked too."""
+    spans = _not_run_spans(text, start, end)
+    if delay is not None:
+        parts = _top_level_parts(text, start, end)
+        if len(parts) > delay:
+            spans.append(parts[delay])
+    if not spans:
+        return text[start:end], spans
+    # Nested spans overlap: count how many cover each character instead of blanking each span.
+    cover = [0] * (end - start + 1)
+    for s, e in spans:
+        cover[s - start] += 1
+        cover[e - start] -= 1
+    chars, depth = list(text[start:end]), 0
+    for k, ch in enumerate(chars):
+        depth += cover[k]
+        if depth and ch != "\n":
+            chars[k] = " "
+    return "".join(chars), spans
+
+
 def _elements(text: str, span: tuple[int, int]) -> list[tuple[int, int]]:
     """The elements of an array literal at ``span``, or the span itself for any other value."""
     start, end = span
@@ -566,6 +691,7 @@ class _DirectRuns:
                 count += 1
         self._shadows: _Shadows | None = None
         self._shadows_read = False
+        self._plain_code: str | None = None
 
     def run_by(self, sink: re.Match[str]) -> tuple[int, int] | None:
         """The decode whose value ``sink`` runs as code, if any."""
@@ -619,25 +745,32 @@ class _DirectRuns:
         `stage + ""`, `` `${stage}` ``). A function written there (`() => use(stage)`) is what
         runs, not the value."""
         start, end = span
-        piece = self.text[start:end]
-        if _JS_CALLBACK.search(piece):
+        if _JS_CALLBACK.search(self.text, start, end):
             return None
-        k = bisect.bisect_left(self.flow.decode_starts, start)
-        if k < len(self.flow.decodes) and self.flow.decode_starts[k] < end:
-            return self.flow.decodes[k]
+        piece, skipped = _executed_view(self.text, start, end)
+        inline = self.flow.decode_in(start, end, skipped)
+        if inline is not None:
+            return inline
         read = _expression_names(piece)
         read |= {g.group(1) for name in read if (g := _JS_GLOBAL_PROPERTY.fullmatch(name))}
         for candidate in sorted(read & self.held.keys()):
             for since, origin, declared in self.held[candidate]:
                 if not since < before <= since + _FLOW_REACH:
                     continue
-                if declared is not None and _declared_scope_closes_before(
-                    self.f, declared[1], declared[0], before
-                ):
+                if declared is not None and self._scope_closed(declared, before):
                     continue
                 if not self._redeclared(candidate, since, before):
                     return origin
         return None
+
+    def _scope_closed(self, declared: tuple[str, int], before: int) -> bool:
+        """``_declared_scope_closes_before`` with the file's code view read once."""
+        if self._plain_code is None:
+            self._plain_code = _plain_code_view(self.f)
+        if not self._plain_code:
+            return False
+        kind, at = declared
+        return _declared_scope_closes_before(self.f, at, kind, before, self._plain_code)
 
     def _redeclared(self, name: str, since: int, use: int) -> bool:
         """True if ``name`` read at ``use`` is declared again around it after ``since``: a
@@ -902,23 +1035,137 @@ _JS_MEMBER_OBJECT = re.compile(r"(?<![\w$.])[A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$
 _JS_QUOTED_KEY = re.compile(r"\s*(['\"`])([A-Za-z_$][\w$]{0,60})\1\s*")
 
 
-def _target_names(text: str, closer: int) -> list[str]:
-    """The names an assignment target that ends with the bracket at ``closer`` stands for: every
-    name in a destructuring pattern, or for a member (`list[0]`, `globalThis["stage"]`) the object
-    and, with a quoted key, the property (`globalThis.stage`). Empty when the opening bracket is
-    not found within ``_MAX_DECLARATION_CHARS``."""
+# Where an object literal's keys become variables: the object of a `with` statement, or a source
+# copied onto the global object.
+_JS_KEYS_AS_VARIABLES = re.compile(
+    r"(?:(?<![\w$.])with\s*\(\s*"
+    r"|(?<![\w$])Object\s*\.\s*assign\s*\(\s*(?:globalThis|global|window|self)\s*,"
+    r"(?:[^(){};]{0,200},)?\s*)$"
+)
+
+
+def _opening_brace(text: str, at: int) -> int:
+    """The `{` of the object literal that holds ``at`` (the `{` or `,` before a key), or -1."""
     depth = 0
-    for opener in range(closer, max(-1, closer - _MAX_DECLARATION_CHARS), -1):
-        ch = text[opener]
+    for i in range(at, max(-1, at - _MAX_DECLARATION_CHARS), -1):
+        ch = text[i]
+        if ch in ")]}":
+            depth += 1
+        elif ch in "([{":
+            if depth == 0:
+                return i if ch == "{" else -1
+            depth -= 1
+    return -1
+
+
+def _becomes_variables(text: str, key_at: int) -> bool:
+    """True if the object literal whose key starts at ``key_at`` (its `{` or `,`) is the object
+    of `with (...)` or copied by `Object.assign(globalThis, ...)`: only there does a key become a
+    name code can read bare. `{ cb: atob(data) }` anywhere else is a property."""
+    brace = key_at if text[key_at] == "{" else _opening_brace(text, key_at - 1)
+    if brace < 0:
+        return False
+    return _JS_KEYS_AS_VARIABLES.search(text, max(0, brace - 300), brace) is not None
+
+
+_JS_ITEM_KEY = re.compile(
+    r"\s*(?:\.\.\.\s*)?(?:([A-Za-z_$][\w$]{0,60})|(['\"])([A-Za-z_$][\w$]{0,60})\2)"
+)
+
+
+def _item_key(text: str, span: tuple[int, int]) -> tuple[str, bool]:
+    """``(key, is_rest)`` of an object pattern or literal item: `k`, `k: v`, `"k": v`, `k = d`,
+    `...rest` (empty key when it has none that can be read, such as `[expr]: v`)."""
+    piece = text[span[0] : span[1]]
+    m = _JS_ITEM_KEY.match(piece)
+    if m is None:
+        return "", False
+    return (m.group(1) or m.group(3) or ""), piece.lstrip().startswith("...")
+
+
+def _item_targets(text: str, span: tuple[int, int], *, keyed: bool) -> list[str]:
+    """The names an item of a destructuring pattern binds: for `k: target` or `[target]` the
+    names in the target, without a default value after `=`."""
+    piece = _JS_QUOTED.sub(" ", text[span[0] : span[1]]).replace("...", "   ")
+    if keyed and ":" in piece:
+        piece = piece.split(":", 1)[1]
+    depth = 0
+    for i, ch in enumerate(piece):
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        elif ch == "=" and depth == 0 and piece[i + 1 : i + 2] != ">":
+            piece = piece[:i]
+            break
+    return _JS_PLAIN_IDENTIFIER.findall(piece)
+
+
+def _matched_targets(
+    text: str, opener: int, closer: int, value_at: int, end: int, offset: int
+) -> list[str] | None:
+    """The names the destructuring pattern ``text[opener:closer + 1]`` gives the value at
+    ``offset`` to, when the right side (from ``value_at`` to ``end``) is a literal of the same
+    kind and nothing else (`[a, b] = [x, y]`, `{ a, b } = { a: x, b: y }`): the name at the same
+    position or under the same key (a `...rest` takes what is left). None whenever that cannot be
+    told (another right side, a spread or a computed key in it), so the caller treats every name
+    as holding the value."""
+    while value_at < end and text[value_at].isspace():
+        value_at += 1
+    if value_at >= end or text[value_at] != text[opener]:
+        return None
+    value_close = _balanced_end(text, value_at + 1)
+    if value_close >= end or text[value_close + 1 : end].strip():
+        return None
+    values = _top_level_parts(text, value_at + 1, value_close)
+    position = next((k for k, (s, e) in enumerate(values) if s <= offset < e), None)
+    if position is None or any(
+        text[s:e].lstrip().startswith("...") for s, e in values[: position + 1]
+    ):
+        return None
+    targets = _top_level_parts(text, opener + 1, closer)
+    if text[opener] == "[":
+        for k, span in enumerate(targets):
+            rest = text[span[0] : span[1]].lstrip().startswith("...")
+            if k == position or (rest and k <= position):
+                return _item_targets(text, span, keyed=False)
+        return []
+    key, _ = _item_key(text, values[position])
+    if not key:
+        return None
+    rest_names: list[str] = []
+    for span in targets:
+        name, is_rest = _item_key(text, span)
+        if is_rest:
+            rest_names = _item_targets(text, span, keyed=False)
+        elif name == key:
+            return _item_targets(text, span, keyed=True)
+    return rest_names
+
+
+def _matching_opener(text: str, closer: int) -> int:
+    """The bracket that the one at ``closer`` closes, within ``_MAX_DECLARATION_CHARS``, or -1."""
+    depth = 0
+    for i in range(closer, max(-1, closer - _MAX_DECLARATION_CHARS), -1):
+        ch = text[i]
         if ch in ")]}":
             depth += 1
         elif ch in "([{":
             depth -= 1
             if depth == 0:
-                break
-    else:
-        return []
-    if text[opener] not in "[{":
+                return i
+    return -1
+
+
+def _target_names(text: str, closer: int, value_at: int, end: int, offset: int) -> list[str]:
+    """The names an assignment target that ends with the bracket at ``closer`` gives the value at
+    ``offset`` to (the right side runs from ``value_at`` to ``end``): for a destructuring pattern
+    the name matched by position or key when the right side is a literal of the same kind
+    (``_matched_targets``), else every name in it; for a member (`list[0]`,
+    `globalThis["stage"]`) the object and, with a quoted key, the property (`globalThis.stage`).
+    Empty when the opening bracket is not found within ``_MAX_DECLARATION_CHARS``."""
+    opener = _matching_opener(text, closer)
+    if opener < 0 or text[opener] not in "[{":
         return []
     before = text[max(0, opener - 200) : opener].rstrip()
     last = before[-1:]
@@ -933,6 +1180,9 @@ def _target_names(text: str, closer: int) -> list[str]:
         return [name, f"{name}.{key.group(2)}"] if key is not None else [name]
     if last in (")", "]"):
         return []  # a member of a call's result or an element: `f()[0] = ...`
+    matched = _matched_targets(text, opener, closer, value_at, end, offset)
+    if matched is not None:
+        return matched[:_MAX_FLOW_NAMES]
     pattern = _JS_QUOTED.sub(" ", text[opener + 1 : closer])
     return _JS_PLAIN_IDENTIFIER.findall(pattern)[:_MAX_FLOW_NAMES]
 
@@ -1166,7 +1416,18 @@ _BRACKET_CHARS = frozenset("()[]{}")
 _JS_OTHER_LINE_ENDS = re.compile("[  ]|\r(?!\n)")
 
 
-def _declared_scope_closes_before(f: IndexedFile, at: int, kind: str, before: int) -> bool:
+def _plain_code_view(f: IndexedFile) -> str:
+    """The code view of ``f`` when its brackets can be paired on it, else "": not for markup
+    (`.jsx`, `.tsx`, a tag or an HTML-like comment) or line ends the lexer does not know."""
+    if f.suffix in (".jsx", ".tsx") or _JS_OTHER_LINE_ENDS.search(f.text):
+        return ""
+    code = f.c_code_view()
+    return "" if _JS_NOT_PLAIN_CODE.search(code) else code
+
+
+def _declared_scope_closes_before(
+    f: IndexedFile, at: int, kind: str, before: int, code: str | None = None
+) -> bool:
     """True if the variable declared at ``at`` (`let n = ...`, ``kind`` its keyword) has gone out
     of scope before ``before``: the block of a `let` / `const`, the function body of a `var`, closes
     in between, so a name read at ``before`` is another variable (a bundle reuses one-letter names
@@ -1175,11 +1436,13 @@ def _declared_scope_closes_before(f: IndexedFile, at: int, kind: str, before: in
     The brackets are paired on the code view, which is as right as its lexer, so the answer is no
     wherever it may have misread: markup, unusual line ends, a `/` it took for a division inside
     the scope (it may open a regex literal whose brackets would then count), or a regex literal
-    there with a bracket in it (it may be a division, whose neighbours would then count)."""
-    if f.suffix in (".jsx", ".tsx") or _JS_OTHER_LINE_ENDS.search(f.text):
-        return False
-    code = f.c_code_view()
-    if _JS_NOT_PLAIN_CODE.search(code):
+    there with a bracket in it (it may be a division, whose neighbours would then count).
+
+    ``code`` is the file's code view when the caller has already checked it is plain code (see
+    ``_plain_code_view``); a caller asking many times passes it to read the file once."""
+    if code is None:
+        code = _plain_code_view(f)
+    if not code:
         return False
     for _ in range(_MAX_SCOPE_LEVELS):
         opener = _enclosing_opener(code, at)
@@ -1421,7 +1684,7 @@ class _DecodeFlow:
             found.append(held)
         found += self._pattern_targets(offset)
         key = _JS_PROPERTY_KEY.search(self.text, max(0, offset - 200), offset)
-        if key is not None:
+        if key is not None and _becomes_variables(self.text, key.start()):
             found.append((key.group(1) or key.group(3), offset))
         found += self._caught(offset)
         found += [
@@ -1442,7 +1705,8 @@ class _DecodeFlow:
         end = _balanced_end(self.text, assignment.end(), statement=True)
         if offset >= end:
             return []
-        return [(name, end) for name in _target_names(self.text, assignment.start())]
+        names = _target_names(self.text, assignment.start(), assignment.end(), end, offset)
+        return [(name, end) for name in names]
 
     def _caught(self, offset: int) -> list[tuple[str, int]]:
         """``[(e, from)]`` when the value at ``offset`` is thrown (`throw value`) and a `catch (e)`
@@ -1571,12 +1835,33 @@ class _DecodeFlow:
     def _in_reach(self, since: int, origin: tuple[int, int], before: int) -> bool:
         return self.reach is None or before - (since if since >= 0 else origin[0]) <= self.reach
 
-    def decoded_in(self, start: int, end: int, before: int) -> tuple[int, int] | None:
-        """The decode behind a value read in ``text[start:end]`` by code at offset ``before``."""
+    def decode_in(
+        self, start: int, end: int, skipped: Sequence[tuple[int, int]] = ()
+    ) -> tuple[int, int] | None:
+        """The first decode written in ``text[start:end]`` outside the ``skipped`` spans."""
         k = bisect.bisect_left(self.decode_starts, start)
-        if k < len(self.decodes) and self.decode_starts[k] < end:
-            return self.decodes[k]
-        read = _expression_names(self.text[start:end])
+        while k < len(self.decodes) and self.decode_starts[k] < end:
+            at = self.decode_starts[k]
+            if not any(s <= at < e for s, e in skipped):
+                return self.decodes[k]
+            k += 1
+        return None
+
+    def decoded_in(
+        self, start: int, end: int, before: int, *, executed: bool = False,
+        delay: int | None = None,
+    ) -> tuple[int, int] | None:
+        """The decode behind a value read in ``text[start:end]`` by code at offset ``before``.
+        With ``executed`` (the arguments of a code sink), the parts whose value is not what the
+        sink runs are not read (see ``_executed_view``)."""
+        if executed:
+            code, skipped = _executed_view(self.text, start, end, delay)
+        else:
+            code, skipped = self.text[start:end], []
+        inline = self.decode_in(start, end, skipped)
+        if inline is not None:
+            return inline
+        read = _expression_names(code)
         # `globalThis.stage` reads the global variable `stage`.
         read |= {g.group(1) for name in read if (g := _JS_GLOBAL_PROPERTY.fullmatch(name))}
         for name in read:
@@ -1618,7 +1903,8 @@ class _DecodeFlow:
         return False
 
     def reaches_launch(
-        self, launch: int, args: int, close: int | None = None
+        self, launch: int, args: int, close: int | None = None, *, executed: bool = False,
+        delay: int | None = None,
     ) -> tuple[int, int] | None:
         """The decode whose value is in the arguments of this launch (they start at ``args`` and
         end at ``close``, by default the call's closing bracket), directly or through a parameter
@@ -1627,18 +1913,21 @@ class _DecodeFlow:
         text = self.text
         if close is None:
             close = _balanced_end(text, args)
-        found = self.decoded_in(args, close, launch)
+        found = self.decoded_in(args, close, launch, executed=executed, delay=delay)
         if found is not None:
             return found
         function = self._function_at(launch)
         if function is None:
             return None
         name, params, params_close = function
-        if not _expression_names(text[params:params_close]) & _expression_names(text[args:close]):
+        read = _executed_view(text, args, close, delay)[0] if executed else text[args:close]
+        if not _expression_names(text[params:params_close]) & _expression_names(read):
             return None
         for call in islice(_calls_to(text, name), _MAX_NAME_USES):
             if call.end() != params:  # the declaration itself
-                found = self.decoded_in(call.end(), _balanced_end(text, call.end()), call.start())
+                found = self.decoded_in(
+                    call.end(), _balanced_end(text, call.end()), call.start(), executed=executed
+                )
                 if found is not None:
                     return found
         return None
