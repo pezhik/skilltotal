@@ -2276,8 +2276,9 @@ def _hook_scan_cached(source: str, timeout: float, mirror: bool = False, *,
     when a mirror is configured.
 
     ``skills`` (the skills ``npx skills add --skill`` copies) and ``marketplace`` (the catalogue
-    ``claude plugin marketplace add`` adds) narrow the check to that part of a repository
-    (``hook_scan.selected_paths``); the verdict is kept apart from the whole repository's.
+    ``claude plugin marketplace add`` adds, with the plugin folders it lists) narrow the check to
+    that part of a repository (``hook_scan.selected_paths``, ``hook_scan.marketplace_paths``);
+    the verdict is kept apart from the whole repository's.
 
     One artifact is checked once at a time: while a check of it runs, the answer says so instead
     of starting another. A check that outlasts the wait goes on in the background and keeps its
@@ -2300,7 +2301,7 @@ def _hook_scan_cached(source: str, timeout: float, mirror: bool = False, *,
         key = f"{key} skills {','.join(sorted({name.lower() for name in skills}))}"
     if marketplace:
         part["marketplace"] = True
-        key = f"{key} catalogue"
+        key = f"{key} marketplace"
     target = release.source if release else source
     ttl = _hook_cache_ttl(key)
     path = _hook_cache_path()
@@ -2490,6 +2491,12 @@ def _hook_remember(job: dict, report: dict, deadline: float | None = None) -> di
     if isinstance(report.get("selected"), list):
         # The part of a repository the check read (hook_scan.scan_into), for the line.
         entry["report"]["selected"] = [p for p in report["selected"] if isinstance(p, str)]
+    if isinstance(report.get("catalogue"), dict):
+        # A marketplace's catalogue, for a plugin the same command installs from it.
+        entry["report"]["catalogue"] = report["catalogue"]
+    if isinstance(report.get("submodules"), list):
+        # The submodules inside what installs, which the scan never fetches.
+        entry["report"]["submodules"] = [u for u in report["submodules"] if isinstance(u, str)]
     scanned = str((report.get("component") or {}).get("download_url") or "").rsplit("/", 1)[-1]
     if job["artifact"] and scanned != job["artifact"]:
         # A file was added to the release between the lookup and the scan: the verdict is good

@@ -23,22 +23,32 @@ check, each with a tier that says how far it has been tested.
   the folder of each named skill, so only those folders are scanned: every folder whose `SKILL.md`
   names the skill, wherever it is in the repository. The whole repository is scanned without
   `--skill`, with `--all`, `--skill '*'` or a glob, when a name matches no folder, when a
-  `SKILL.md` name cannot be read exactly as the installer reads it, and when the repository holds
-  a symbolic link or junction (the installer copies what a link inside the repository points
-  to). Text in a skill that names a file outside its folder (`../shared/x.sh`) brings no file
-  along, so that file is not part of the scan.
+  `SKILL.md` front matter is one the installer's own fast reader gives up on (it then reads it
+  with a full YAML parser the hook does not reproduce), and when the repository holds a symbolic
+  link or junction (the installer copies what a link inside the repository points to). A name is
+  trimmed as the installer trims it, so `name: "helper "` is the skill `helper`. After
+  `owner/repo@`, only a version or a full 40-character commit is a ref; anything else is a skill
+  name. Text in a skill that names a file outside its folder (`../shared/x.sh`) brings no file
+  along, so that file is not part of the scan. The skills installer also fetches the
+  repository's git submodules, which the scan never does: a submodule inside what installs is
+  asked about, with its URL.
 - Claude Code plugins: `claude plugin install name@marketplace` is looked up in the marketplace
   Claude Code has on disk (`plugins/known_marketplaces.json` and its `marketplace.json`), and what
   the entry fetches is scanned: a GitHub repository, a folder of one, an npm package or a folder of
   the marketplace. An entry SkillTotal cannot resolve is asked about, by name, and so is a git
   repository on another host, a zip archive, a `command` source, an entry that adds hooks or MCP
   servers of its own, and an entry with dependencies.
-- Marketplaces: `claude plugin marketplace add owner/repo` adds a catalogue and installs no
-  plugin, so only the catalogue it adds (`.claude-plugin/marketplace.json`) is scanned; a
-  repository without that file is scanned whole. Each plugin is checked when it is installed:
-  `claude plugin install name@marketplace` by this hook, and a `/plugin install` typed in the chat
-  by the [sentinel](agent-hooks.md#the-sentinel), which flags it at the next session start. A
-  link to a bare `marketplace.json` or a repository on another host is asked about.
+- Marketplaces: `claude plugin marketplace add owner/repo` scans the catalogue it adds
+  (`.claude-plugin/marketplace.json`) and the folder of every plugin it lists in that repository,
+  so a catalogue that lists a malicious plugin is blocked when it is added, with the plugin named.
+  The whole repository is scanned when it has no plain catalogue file, a plugin is the repository
+  itself (`./`), a plugin path cannot be found, or a plugin folder holds a link. A plugin the
+  catalogue takes from elsewhere (another repository, npm, a URL) is checked when
+  `claude plugin install name@marketplace` installs it, and a `/plugin install` typed in the chat
+  by the [sentinel](agent-hooks.md#the-sentinel), which flags it at the next session start. In
+  `claude plugin marketplace add X && claude plugin install p@m`, the catalogue just checked says
+  what `p` is: one in the repository is decided on its folder, one from elsewhere is checked
+  there. A link to a bare `marketplace.json` or a repository on another host is asked about.
 - `pip`, `uv` and `uvx` with `git+https://github.com/...#subdirectory=X` scan the whole
   repository: the build runs in the full clone, where `setup.py` can read any file of it.
 - Editor extensions: `code --install-extension publisher.name[@version]` is checked on the Visual

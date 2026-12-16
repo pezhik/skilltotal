@@ -862,7 +862,11 @@ def scan_into(tmp: Path) -> int:
         with collect(source, on_size=report_size) as ctx:
             if not size_file.exists():
                 report_size(tree_size(ctx.root))
-            selected = selected_paths(ctx.root, names, bool(spec.get("marketplace")))
+            catalogue = None
+            if spec.get("marketplace"):
+                selected, catalogue = marketplace_paths(ctx.root)
+            else:
+                selected = selected_paths(ctx.root, names)
             if selected is None:
                 result = analyze_directory(ctx.root, ctx.component).to_dict()
             else:
@@ -873,6 +877,12 @@ def scan_into(tmp: Path) -> int:
                         _copy_into(ctx.root, path, Path(staged))
                     result = analyze_directory(Path(staged), ctx.component).to_dict()
                 result["selected"] = selected
+            if catalogue is not None:
+                result["catalogue"] = catalogue
+            # Submodules are never fetched for a scan, so what they hold was not read.
+            tempdir = ctx._tempdir.name if ctx._tempdir is not None else None
+            result["submodules"] = submodules(ctx.root, checkout_top(ctx.root, tempdir),
+                                              selected)
     except SizeLimitError as exc:
         # Which limit refused it, so the hook can name the setting instead of "the scan failed".
         write_atomic(tmp / "limit", exc.variable)
@@ -891,43 +901,33 @@ def scan_into(tmp: Path) -> int:
 
 # Where Claude Code reads a marketplace's catalogue.
 MARKETPLACE_CATALOGUE = ".claude-plugin/marketplace.json"
-# A skill's name as its SKILL.md gives it, when plain; anything else is not read as a name.
-_SKILL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,127}")
-# A top-level key of the YAML block a SKILL.md starts with, read only when plain.
-_FRONT_KEY = re.compile(r"([A-Za-z_][A-Za-z0-9_.-]*):(?: (.*)|)")
+# A skill name the hook narrows a check to (what `--skill` gave).
+_SKILL_SELECTOR = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,99}")
 _FRONTMATTER = re.compile(r"---\r?\n([\s\S]*?)\r?\n---\r?\n?[\s\S]*\Z")
+# The characters JavaScript's trim() removes.
+_JS_SPACE = ("\t\n\v\f\r \u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008"
+             "\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff")
 
 
-def selected_paths(root: Path, skills: list[str], marketplace: bool) -> list[str] | None:
-    """The paths under ``root`` an install takes, relative and with ``/``; None for all of it.
+def selected_paths(root: Path, skills: list[str]) -> list[str] | None:
+    """The folders under ``root`` that ``npx skills add --skill`` copies, relative and with ``/``;
+    None for the whole repository.
 
-    ``skills``: the skills ``npx skills add --skill`` installs. It copies the folder of each, the
-    folder whose SKILL.md names that skill (vercel-labs/skills: ``discoverSkills``,
-    ``filterSkills``, ``copyDirectory``, read 2026-12-16), wherever in the repository it is: its
-    standard folders first, then any folder at all when a name is not found there. So every
-    folder whose SKILL.md gives one of the names, in any letter case or with spaces and ``_`` read
-    as ``-``, is taken, which holds whatever the installer picks. Text in a skill pointing to
-    files outside its folder (``../shared/x.sh``) does not bring those files along; a link in the
-    folder does, so a repository with any symbolic link or junction is read whole. So is one with
-    a name that matches no folder, or with a SKILL.md whose name is not plain text the hook can
-    read exactly as the installer does (the selection would then be a guess).
-
-    ``marketplace``: ``claude plugin marketplace add`` adds the catalogue and installs nothing, so
-    only the catalogue file is taken; a repository without one as a plain file is read whole.
+    The installer copies the folder of each named skill, the folder whose SKILL.md names it
+    (vercel-labs/skills: ``discoverSkills``, ``filterSkills``, ``copyDirectory``, read 2026-12-16),
+    wherever in the repository it is: its standard folders first, then any folder at all when a
+    name is not found there. So every folder whose SKILL.md gives one of the names, in any letter
+    case or with spaces and ``_`` read as ``-``, is taken, which holds whatever the installer
+    picks. Text in a skill pointing to files outside its folder (``../shared/x.sh``) does not
+    bring those files along; a link in the folder does, so a repository with any symbolic link or
+    junction is read whole. So is one with a name that matches no folder, or with a SKILL.md whose
+    name the hook cannot read exactly as the installer does (the selection would then be a guess).
 
     pip, uv and uvx installing ``git+...#subdirectory=X`` are never narrowed: they build in a full
     checkout, where setup.py can read any file of it.
     """
-    if marketplace:
-        catalogue = root / MARKETPLACE_CATALOGUE
-        try:
-            plain = stat.S_ISREG(os.lstat(catalogue).st_mode) and not _is_link(catalogue.parent)
-        except OSError:
-            plain = False
-        return [MARKETPLACE_CATALOGUE] if plain else None
-    if not skills or any(not _SKILL_NAME.fullmatch(name) for name in skills):
+    if not skills or any(not _SKILL_SELECTOR.fullmatch(name) for name in skills):
         return None
-    wanted = {_skill_key(name) for name in skills} | {name.lower() for name in skills}
     found: list[str] = []
     matched: set[str] = set()
     for folder, dirs, files in os.walk(root):
@@ -935,37 +935,53 @@ def selected_paths(root: Path, skills: list[str], marketplace: bool) -> list[str
         here = Path(folder)
         if any(_is_link(here / name) for name in (*dirs, *files)):
             return None  # the installer follows links inside the repository
-        candidates = sorted(f for f in files if f.lower() == "skill.md")
+        candidates = [f for f in files if f.lower() == "skill.md"]
         if not candidates:
             continue
-        name = _skill_md_name(here / ("SKILL.md" if "SKILL.md" in candidates else candidates[0]))
+        if len(candidates) > 1:
+            return None  # which one the installer reads depends on how it sorts names
+        name = _skill_md_name(here / candidates[0])
         if name is False:
             return None  # a name that cannot be read exactly: the selection would be a guess
-        if name is None or not ({name.lower(), _skill_key(name)} & wanted):
+        if name is None:
+            continue
+        hits = {s for s in skills if _same_skill(s, name)}
+        if not hits:
             continue
         relative = here.relative_to(root).as_posix()
         if relative == ".":
             return None  # the skill is the whole repository
         found.append(relative)
-        matched.update(s for s in skills if {s.lower(), _skill_key(s)} & {name.lower(),
-                                                                          _skill_key(name)})
+        matched |= hits
     if not found or matched != set(skills):
         return None
-    # A folder inside another one taken is read with it.
-    found.sort()
-    return [f for f in found if not any(f.startswith(f"{o}/") for o in found if o != f)]
+    return _outermost(found)
 
 
-def _skill_key(name: str) -> str:
-    """A skill name as the installer compares it after an exact match: lower case, runs of
-    spaces and ``_`` as ``-``."""
-    return re.sub(r"[\s_]+", "-", name.lower())
+def _outermost(paths: list[str]) -> list[str]:
+    """The paths, less any inside another one (read with it), sorted."""
+    paths = sorted(set(paths))
+    return [p for p in paths if not any(p.startswith(f"{o}/") for o in paths if o != p)]
+
+
+def _same_skill(asked: str, name: str) -> bool:
+    """Whether ``--skill asked`` selects a skill named ``name``: the installer compares them in
+    lower case, then with runs of spaces and ``_`` read as ``-`` (``matchSkillName``). Both
+    comparisons count: the second applies when nothing matched the first, and the union holds
+    whichever the installer used."""
+    def key(text: str) -> str:
+        return re.sub(r"[\s_]+", "-", text.lower())
+
+    return asked.lower() == name.lower() or key(asked) == key(name)
 
 
 def _skill_md_name(path: Path) -> str | None | bool:
-    """The ``name`` a SKILL.md's front matter gives, read as the skills installer reads it
-    (``frontmatter-fast.ts``); None when it has none (the installer skips it); False when the hook
-    cannot be sure what the installer reads there."""
+    """The skill name a SKILL.md gives, as the skills installer reads it (``parseSkillMd``): the
+    front matter by the installer's own fast reader (``tryFastParseSimpleYaml``), the name and
+    description cleaned as its ``sanitizeMetadata`` cleans them. None when the installer skips the
+    file (no name or description); False when the hook cannot be sure what the installer reads:
+    a block the fast reader gives up on, which the installer then reads with a full YAML parser
+    this does not reproduce, or a name with terminal escapes or letters beyond ASCII."""
     try:
         text = path.read_bytes().decode("utf-8", "replace")
     except OSError:
@@ -973,38 +989,144 @@ def _skill_md_name(path: Path) -> str | None | bool:
     match = _FRONTMATTER.match(text, _front_offset(text))
     if not match:
         return None
-    lines = re.split(r"\r?\n", match.group(1))
-    if any(c in line for line in lines for c in "\r\x85  "):
-        return False  # a line end YAML may read where this reading does not
-    names: list[str] = []
-    started = False
-    for line in lines:
-        if not line.strip() or line.startswith("#"):
-            continue
-        if line[0] in " \t":
-            if not started or line[0] == "\t":
-                return False
-            continue  # part of the value or the mapping of the key above
-        key = _FRONT_KEY.fullmatch(line)
-        if not key:
-            return False  # a flow mapping, a quoted or merged key, a directive...
-        started = True
-        if key.group(1) == "name":
-            names.append((key.group(2) or "").strip())
-    if not names:
-        return None
-    if len(names) > 1:
+    data = _fast_yaml(match.group(1))
+    if data is None:
         return False
-    value = names[0]
-    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
-        value = value[1:-1]
-    return value if _SKILL_NAME.fullmatch(value) and "  " not in value else False
+    name, description = data.get("name"), data.get("description")
+    if not (isinstance(name, str) and name and isinstance(description, str) and description):
+        return None
+    if "\x1b" in name or "\x1b" in description:
+        return False
+    name, description = _sanitize(name), _sanitize(description)
+    if not (name and description):
+        return None
+    return name if name.isascii() else False
+
+
+def _sanitize(text: str) -> str:
+    """The installer's ``sanitizeMetadata`` for text with no terminal escape: control characters
+    but tab and newline dropped, line breaks read as one space, trimmed."""
+    kept = "".join(c for c in text
+                   if c in "\t\n" or not (ord(c) <= 0x1F or 0x7F <= ord(c) <= 0x9F))
+    return re.sub(r"[\r\n]+", " ", kept).strip(_JS_SPACE)
+
+
+_BAIL = object()
+_SIMPLE_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_.-]*")
+_YAML_INDICATOR = re.compile(r"[-?:,\[\]{}#&*!|>'\"%@`]")
+_YAML_KEYWORD = re.compile(r"(?:true|false|null|~|yes|no|on|off)", re.IGNORECASE)
+_YAML_NUMBER = re.compile(r"[+-]?(?:\d|\.\d|0x|0o|\.inf|\.nan)", re.IGNORECASE)
+_UNSAFE_KEYS = frozenset({"__proto__", "constructor", "prototype"})
+
+
+def _fast_yaml(body: str) -> dict[str, Any] | None:
+    """The skills installer's ``tryFastParseSimpleYaml`` (``frontmatter-fast.ts``), step for
+    step: top-level keys with plain scalars and one level of nested keys; None where it gives up
+    and the installer reads the block with a full YAML parser instead."""
+    if "\t" in body:
+        return None
+    result: dict[str, Any] = {}
+    current: dict[str, Any] | None = None
+    current_has_keys = False
+    current_indent = -1
+    for line in re.split(r"\r?\n", body):
+        if len(line) > 8192 or any(c in line for c in "\r\u0085\u2028\u2029"):
+            return None
+        if line.strip(_JS_SPACE) == "":
+            continue
+        indent = len(line) - len(line.lstrip(" "))
+        content = line[indent:]
+        if content[0] == "#":
+            return None
+        if indent == 0:
+            if current is not None and not current_has_keys:
+                return None
+            current, current_has_keys, current_indent = None, False, -1
+            parsed = _simple_key_value(content)
+            if parsed is None:
+                return None
+            key, raw = parsed
+            if key in _UNSAFE_KEYS or key in result:
+                return None
+            if raw is None or raw.strip(_JS_SPACE) == "":
+                current = {}
+                result[key] = current
+            else:
+                value = _simple_scalar(raw)
+                if value is _BAIL:
+                    return None
+                result[key] = value
+        else:
+            if current is None:
+                return None  # a continued value (`name: code` then `  review`) gives up here
+            if current_indent == -1:
+                current_indent = indent
+            elif indent != current_indent:
+                return None
+            parsed = _simple_key_value(content)
+            if parsed is None or parsed[1] is None:
+                return None
+            key, raw = parsed
+            if key in _UNSAFE_KEYS or key in current:
+                return None
+            value = _simple_scalar(raw)
+            if value is _BAIL:
+                return None
+            current[key] = value
+            current_has_keys = True
+    if current is not None and not current_has_keys:
+        return None
+    return result
+
+
+def _simple_key_value(content: str) -> tuple[str, str | None] | None:
+    """``parseSimpleKeyValue``: ``key: value`` (value None after a bare ``key:``)."""
+    colon = content.find(":")
+    if colon <= 0:
+        return None
+    key = content[:colon]
+    if not _SIMPLE_KEY.fullmatch(key):
+        return None
+    after = colon + 1
+    if after == len(content):
+        return key, None
+    if content[after] != " ":
+        return None
+    start = after + 1
+    while start < len(content) and content[start] == " ":
+        start += 1
+    return key, content[start:]
+
+
+def _simple_scalar(raw: str) -> Any:
+    """``parseSimpleScalar``: a quoted or plain scalar, ``true``/``false``; _BAIL otherwise."""
+    value = raw.rstrip(_JS_SPACE)
+    if not value:
+        return _BAIL
+    first = value[0]
+    if first in "\"'":
+        if len(value) < 2 or value[-1] != first:
+            return _BAIL
+        inner = value[1:-1]
+        if first in inner or (first == '"' and "\\" in inner):
+            return _BAIL
+        return inner
+    if (_YAML_INDICATOR.match(value) or ": " in value or " #" in value or value.endswith(":")
+            or value in ("---", "...")):
+        return _BAIL
+    if value == "true":
+        return True
+    if value == "false":
+        return False
+    if _YAML_KEYWORD.fullmatch(value) or _YAML_NUMBER.match(value):
+        return _BAIL
+    return value
 
 
 def _front_offset(text: str) -> int:
     """Where the installer looks for the front matter: past a byte order mark, blank lines and
     HTML comments, at the start of a line (``frontmatterOffset``)."""
-    i = 1 if text.startswith("﻿") else 0
+    i = 1 if text.startswith("\ufeff") else 0
     while i < len(text):
         if text[i] in " \t\r\n":
             i += 1
@@ -1015,7 +1137,127 @@ def _front_offset(text: str) -> int:
             i = end + 3
         else:
             break
-    return i if i == 0 or text[i - 1] in "\n﻿" else 0
+    return i if i == 0 or text[i - 1] in "\n\ufeff" else 0
+
+
+def marketplace_paths(root: Path) -> tuple[list[str] | None, dict[str, Any] | None]:
+    """What ``claude plugin marketplace add`` makes installable from the repository at ``root``.
+
+    First: the paths to check, relative and with ``/``: its catalogue and the folder of every
+    plugin the catalogue lists by a path in the repository; None for the whole repository (no
+    plain catalogue file, a plugin at the repository's root, ``./``, a path that cannot be read,
+    a link). Second: the catalogue as the hook needs it for a plugin installed in the same
+    command, None when it cannot be read: {"name": its name, "plugins": {plugin: [each entry
+    listing it, as {"source": its source, "folder": its path for one in the repository, and
+    each of the keys `plugin_sources._extras` reads that it sets, as true}]}}. A plugin from
+    elsewhere is checked when it is installed.
+    """
+    from skilltotal.plugin_sources import _INLINE, _MAX_FILE, _load, _relative
+
+    catalogue = root / MARKETPLACE_CATALOGUE
+    try:
+        plain = (stat.S_ISREG(os.lstat(catalogue).st_mode) and not _is_link(catalogue.parent)
+                 and catalogue.stat().st_size <= _MAX_FILE)
+    except OSError:
+        return None, None
+    data = _load(catalogue) if plain else None
+    entries = data.get("plugins") if isinstance(data, dict) else None
+    if not isinstance(data, dict) or not isinstance(entries, list):
+        return None, None
+    base = root.resolve()
+    paths: list[str] | None = [MARKETPLACE_CATALOGUE]
+    plugins: dict[str, list[dict[str, Any]]] = {}
+    for entry in entries:
+        if not isinstance(entry, dict):
+            paths = None
+            continue
+        name = entry.get("name")
+        name = name if isinstance(name, str) else ""
+        source = entry.get("source")
+        # What `plugin_sources` reads of an entry: its source, and whether it adds anything else.
+        kept: dict[str, Any] = {"source": source if isinstance(source, (str, dict)) else None}
+        kept.update((key, True) for key in (*_INLINE, "dependencies") if entry.get(key))
+        plugins.setdefault(name, []).append(kept)
+        if not isinstance(source, str):
+            continue
+        found = _relative(name, source, root, data)
+        folder = Path(found[0].source).resolve() if found and found[0].source else None
+        if folder is None or folder == base or _has_link(folder):
+            paths = None  # what installs cannot be told apart from the rest
+            continue
+        kept["folder"] = folder.relative_to(base).as_posix()
+        if paths is not None:
+            paths.append(kept["folder"])
+    name = data.get("name")
+    info = {"name": name if isinstance(name, str) else "", "plugins": plugins}
+    return (None if paths is None else [paths[0], *_outermost(paths[1:])]), info
+
+
+def _has_link(folder: Path) -> bool:
+    """Whether anything under ``folder`` is a symbolic link or junction."""
+    for here, dirs, files in os.walk(folder):
+        if any(_is_link(Path(here) / name) for name in (*dirs, *files)):
+            return True
+    return False
+
+
+_GITMODULES_KEY = re.compile(r"([A-Za-z][A-Za-z0-9-]*)\s*=\s*(.*)")
+
+
+def submodules(root: Path, top: Path, selected: list[str] | None) -> list[str]:
+    """The URLs of the git submodules inside what is installed from the checkout at ``top``
+    (``root``, or the ``selected`` paths under it); "" for one, or a ``.gitmodules``, that
+    cannot be read plainly. The scan never fetches a submodule, so its folder was not read; the
+    skills installer fetches those on the repository's own host."""
+    try:
+        text = (top / ".gitmodules").read_text(encoding="utf-8", errors="replace")
+    except FileNotFoundError:
+        return []
+    except OSError:
+        return [""]
+    modules: list[dict[str, str]] = []
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line[0] in "#;":
+            continue
+        if re.fullmatch(r'\[submodule\s+"[^"\\]*"\]', line):
+            modules.append({})
+            continue
+        pair = _GITMODULES_KEY.fullmatch(line)
+        if not modules or not pair or "\\" in pair.group(2):
+            return [""]  # an include, a continued line, an escape: not read plainly
+        value = pair.group(2).strip()
+        if len(value) >= 2 and value[0] == value[-1] == '"':
+            value = value[1:-1]
+        modules[-1][pair.group(1).lower()] = value
+    try:
+        inside = root.resolve().relative_to(top.resolve()).as_posix()
+    except (OSError, ValueError):
+        return [""]
+    scope = [inside] if selected is None else [
+        p if inside == "." else f"{inside}/{p}" for p in selected]
+    urls: list[str] = []
+    for module in modules:
+        path = module.get("path", "").strip("/")
+        if not path:
+            urls.append("")
+            continue
+        if any(s == "." or path == s or path.startswith(f"{s}/") or s.startswith(f"{path}/")
+               for s in scope):
+            urls.append(module.get("url", ""))
+    return list(dict.fromkeys(urls))
+
+
+def checkout_top(root: Path, tempdir: str | None) -> Path:
+    """The top of the git checkout ``root`` is in: the collector clones into ``<temp>/repo``."""
+    if tempdir:
+        top = Path(tempdir) / "repo"
+        try:
+            root.resolve().relative_to(top.resolve())
+            return top
+        except (OSError, ValueError):
+            pass
+    return root
 
 
 def _is_link(path: Path) -> bool:
@@ -1028,12 +1270,12 @@ def _is_link(path: Path) -> bool:
 
 
 def _copy_into(root: Path, relative: str, staged: Path) -> None:
-    """Copy ``root/relative`` (a folder or a file, with no links in it: ``selected_paths``) to
-    the same place under ``staged``."""
+    """Copy ``root/relative`` (a folder or a file, with no links in it) to the same place under
+    ``staged``."""
     source, target = root / relative, staged / relative
     target.parent.mkdir(parents=True, exist_ok=True)
     if source.is_dir():
-        shutil.copytree(source, target, symlinks=True)
+        shutil.copytree(source, target, symlinks=True, dirs_exist_ok=True)
     else:
         shutil.copy2(source, target)
 

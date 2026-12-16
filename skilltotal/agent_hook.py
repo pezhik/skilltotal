@@ -108,9 +108,13 @@ class Install:
     # `npx skills add owner/repo --skill NAME`: the skills it copies out of the repository. Only
     # their folders are checked (hook_scan.selected_paths); empty, the whole repository is.
     skills: tuple[str, ...] = ()
-    # `claude plugin marketplace add`: only the catalogue takes effect, and each plugin is checked
-    # when it is installed, so only the catalogue file is checked here.
+    # `claude plugin marketplace add`: its catalogue and the plugin folders it lists in the
+    # repository are checked (hook_scan.marketplace_paths); a plugin from elsewhere is checked when
+    # it is installed.
     marketplace: bool = False
+    # `npx skills add` also fetches the repository's submodules on the same host, which a scan
+    # never does: one inside what installs is asked about.
+    submodules: bool = False
 
 
 # Text the hook could not take apart as commands, when it names an installer.
@@ -137,6 +141,8 @@ UNCHECKED_KINDS = (LOCKFILE, LOCAL, SCRIPT, PARTIAL, REMOTE, CONTAINER, REGISTRY
 GIT_CLONE = "clone"
 # A URL a line may quote: no whitespace, quotes or anything a shell fills in.
 _PLAIN_URL = re.compile(r"https?://[A-Za-z0-9._~/:@%+=?&#-]{1,200}")
+# A submodule URL a reason may quote: a web or SSH address, or a path on the same host.
+_PLAIN_SUBMODULE = re.compile(r"(?:https?://|git@|\.\./|\./)[A-Za-z0-9._~/:@%+=-]{1,200}")
 
 
 def _lockfile(file: str) -> list[Install]:
@@ -4220,11 +4226,12 @@ _MARKET_REPO_REF = re.compile(r"([A-Za-z0-9][\w.-]*/[A-Za-z0-9][\w.-]*)@(.+)")
 
 
 def _marketplace_add(args: list[str]) -> list[Install]:
-    """``claude plugin marketplace add <repository, URL or path>``: a catalogue is added and no
-    plugin is installed, so only the catalogue file of the repository is checked. Each plugin is
-    checked when ``claude plugin install name@marketplace`` installs it (``plugin_sources``), and
-    one installed from the chat (``/plugin install``) by the sentinel (``watch --session``). A link
-    to a bare marketplace.json has no code to read: asked about."""
+    """``claude plugin marketplace add <repository, URL or path>``: a catalogue is added, and
+    every plugin it lists in that repository can then be installed from it, so the catalogue and
+    those plugins' folders are checked (``hook_scan.marketplace_paths``). A plugin from elsewhere
+    is checked when ``claude plugin install name@marketplace`` installs it (``plugin_sources``),
+    and one installed from the chat (``/plugin install``) by the sentinel (``watch --session``).
+    A link to a bare marketplace.json has no code to read: asked about."""
     return [replace(item, marketplace=True) if item.source else item
             for item in _marketplace_source(args)]
 
@@ -4327,10 +4334,11 @@ _SKILLS_SHORT = {"a": "agent", "s": "skill", "g": "global", "p": "project", "y":
 # A skill name the hook narrows a check to; anything else (a glob, `*`, odd characters) checks the
 # whole repository. The skills CLI reads `*?[]{}` and `!(`, `+(`, `@(` as a glob.
 _SKILL_SELECTOR = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,99}")
-# `owner/repo@skill`; after the `@`, a version or a commit is a ref instead (its parser.ts).
+# `owner/repo@skill`; after the `@`, a version or a full 40-character commit is a ref instead (its
+# parser.ts, `isCommitSha`). A shorter hex string is a skill name on the default branch.
 _SKILLS_AT = re.compile(r"([^/]+)/([^/@]+)@(.+)")
 _SKILLS_PIN = re.compile(r"v?\d+(?:\.\d+)+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?"
-                         r"|[0-9a-fA-F]{7,40}")
+                         r"|[0-9a-fA-F]{40}")
 
 
 def _skills_add(args: list[str]) -> list[Install]:
@@ -4357,7 +4365,8 @@ def _skills_add(args: list[str]) -> list[Install]:
         names = [*values.get("skill", []), *([wanted] if wanted else [])]
         narrow = (clean and len(specs) == 1 and names and "all" not in switches
                   and all(_SKILL_SELECTOR.fullmatch(n) for n in names))
-        found.extend(replace(i, skills=tuple(dict.fromkeys(names))) if narrow and i.source else i
+        selected = tuple(dict.fromkeys(names)) if narrow else ()
+        found.extend(replace(i, skills=selected, submodules=True) if i.source else i
                      for i in installs)
     return found
 
@@ -4716,15 +4725,80 @@ def _resolve_plugins(found: list[Install], environ: Mapping[str, str],
     if not any(item.plugin for item in found):
         return found
     from skilltotal.inventory import _claude_dir
-    from skilltotal.plugin_sources import resolve
+    from skilltotal.plugin_sources import _marketplaces, resolve
 
     out: dict[Install, None] = {}
-    for item in found:
+    for index, item in enumerate(found):
         if item.plugin and home is not None:
-            out.update(dict.fromkeys(resolve(item.plugin, _claude_dir(home, environ))))
+            claude_dir = _claude_dir(home, environ)
+            market = item.plugin.partition("@")[2]
+            if (market and market not in _marketplaces(claude_dir)
+                    and any(prev.marketplace for prev in found[:index])):
+                # `marketplace add X && claude plugin install p@m`: the catalogue the same command
+                # adds says what p is, once its check has read it (hook_response).
+                out[item] = None
+                continue
+            out.update(dict.fromkeys(resolve(item.plugin, claude_dir)))
         else:
             out[item] = None
     return list(out)
+
+
+def _plugin_from_catalogue(spec: str, catalogues: dict[str, tuple[dict[str, Any], Any]],
+                           ) -> tuple[list[Install], str | None, dict[str, Any] | None]:
+    """A plugin ``name@market`` whose marketplace the same command adds, by the catalogue that
+    marketplace's check read (``hook_scan.marketplace_paths``): what it installs from elsewhere
+    (to check), and for one in the marketplace's repository its folder and that check's report,
+    whose findings in the folder decide it."""
+    from skilltotal.plugin_sources import _ask, _extras, _from_entry
+
+    name, _, market = spec.partition("@")
+    found = catalogues.get(market)
+    if found is None:
+        why = ("SkillTotal could not find it in a known marketplace or the one the same command "
+               "adds" if catalogues else "its marketplace, added by the same command, was not "
+               "checked")
+        return [_ask(spec, why)], None, None
+    catalogue, report = found
+    plugins = catalogue.get("plugins")
+    entries = plugins.get(name) if isinstance(plugins, dict) else None
+    if not isinstance(entries, list) or not entries:
+        return [_ask(spec, "the marketplace the same command adds does not list it")], None, None
+    if len(entries) > 1 or not isinstance(entries[0], dict):
+        return [_ask(spec, "its marketplace lists it more than once")], None, None
+    entry = entries[0]
+    extras = _extras(spec, entry)
+    folder = entry.get("folder")
+    if isinstance(folder, str):
+        return extras, folder, report
+    if isinstance(entry.get("source"), str):
+        return [_ask(spec, "its marketplace gives a path SkillTotal could not read"), *extras], \
+            None, None
+    return [*_from_entry(spec, entry, Path(), {}), *extras], None, None
+
+
+def _in_folder(report: dict[str, Any], folder: str) -> list[dict[str, Any]]:
+    """The malicious-indicator findings of ``report`` with evidence under ``folder``."""
+    return [f for f in report.get("findings") or []
+            if f.get("threat_class") == "malicious_indicator"
+            and any(isinstance(e, dict) and str(e.get("file") or "").startswith(f"{folder}/")
+                    for e in f.get("evidence") or [])]
+
+
+def _flagged_plugins(report: dict[str, Any]) -> list[str]:
+    """The plugins of a marketplace's catalogue whose folders hold a malicious indicator, by the
+    names the catalogue gives (only plain ones are quoted)."""
+    catalogue = report.get("catalogue")
+    plugins = catalogue.get("plugins") if isinstance(catalogue, dict) else None
+    if not isinstance(plugins, dict):
+        return []
+    flagged: list[str] = []
+    for name, entries in plugins.items():
+        folders = [e.get("folder") for e in entries if isinstance(e, dict)] \
+            if isinstance(entries, list) else []
+        if any(isinstance(f, str) and _in_folder(report, f) for f in folders):
+            flagged.append(f"`{name}`" if _PLAIN_PLUGIN.fullmatch(name) else "a plugin")
+    return list(dict.fromkeys(flagged))
 
 
 def hook_response(
@@ -4791,9 +4865,25 @@ def hook_response(
     deadline = time.monotonic() + budget_s
     checked = 0
     from_registry = False  # an asked install came from a configured registry or index
+    # The catalogues marketplace adds of this command read, by marketplace name, with the report.
+    catalogues: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}
     for item in installs:
         if item.unchecked:
             unchecked.append(item)
+            continue
+        if item.plugin and item.source is None and environ is not None and home is not None:
+            # A plugin of a marketplace this command adds (kept so by _resolve_plugins).
+            more, folder, market_report = _plugin_from_catalogue(item.plugin, catalogues)
+            # Checked in their turn, after this, from where the agent's settings say they come.
+            installs.extend(_registry_from_config(more, cwd, environ, home, command))
+            if folder is not None and market_report is not None:
+                hits = _in_folder(market_report, folder)
+                where = (f"`{folder}`" if _PLAIN_PATH.fullmatch(folder) else "its folder")
+                shown = _clip(f"{item.plugin} ({where}, checked with its marketplace)")
+                if hits:
+                    denied.append(_sentence(f"{shown}: {_malicious_detail({'findings': hits})}"))
+                else:
+                    clean.append(f"{shown}: no malicious indicator")
             continue
         if item.source is None:
             if item.registry and strict and REGISTRY in allow_unchecked:
@@ -4818,14 +4908,15 @@ def hook_response(
             continue
         # Only a package the installer fetches from the mirror is read there; the rest is read
         # from the public registry, whatever the mirror settings say. Only the part of a
-        # repository an install takes is read: the skills it copies, a marketplace's catalogue.
+        # repository an install takes is read: the skills it copies, a marketplace's catalogue
+        # and the plugin folders it lists.
         options: dict[str, Any] = {"mirror": True} if item.mirror else {}
         if item.skills:
             options["skills"] = item.skills
             shown = _clip(f"{source} (skill {', '.join(item.skills)})")
         if item.marketplace:
             options["marketplace"] = True
-            shown = _clip(f"{source} (its plugin catalogue)")
+            shown = _clip(f"{source} (its plugin catalogue and plugins)")
         try:
             report = scan(source, remaining, **options)
         except CheckInBackground as check:
@@ -4862,9 +4953,24 @@ def hook_response(
         label = _clip(_checked_label(source, report))
         shown = f"{label} (from the registry mirror)" if item.mirror else label
         shown += _part_checked(item, report)
+        catalogue = report.get("catalogue") if item.marketplace else None
+        if isinstance(catalogue, dict) and isinstance(catalogue.get("name"), str):
+            catalogues[catalogue["name"]] = (catalogue, report)
+        modules = report.get("submodules") if item.submodules else None
         # The hint names the release that was checked, so `skilltotal scan` reads the same one.
         if verdict.get("has_malicious_indicators"):
-            denied.append(_sentence(f"{shown}: {_malicious_detail(report)}"))
+            flagged = _flagged_plugins(report) if item.marketplace else []
+            named = (f"its plugin{'s' if len(flagged) > 1 else ''} {', '.join(flagged[:5])}"
+                     f"{' and more' if len(flagged) > 5 else ''}: " if flagged else "")
+            denied.append(_sentence(f"{shown}: {named}{_malicious_detail(report)}"))
+            scanned.append(label)
+        elif isinstance(modules, list) and modules:
+            # The skills installer fetches them; the scan read none of them.
+            urls = [u for u in modules if isinstance(u, str) and _PLAIN_SUBMODULE.fullmatch(u)]
+            which = (f" ({', '.join(f'`{u}`' for u in urls[:3])})"
+                     if urls and len(urls) == len(modules) else "")
+            asked.append(f"{shown}: the skills installer also fetches its git submodule{which}, "
+                         f"which SkillTotal does not, so what that holds was not checked.")
             scanned.append(label)
         elif not decision.allow or (_looks_typosquatted(report)
                                     and not source.startswith(_MARKET_SOURCES)):
@@ -5134,13 +5240,16 @@ def _part_checked(item: Install, report: dict[str, Any]) -> str:
     paths = report.get("selected")
     if isinstance(paths, list) and paths and all(
             isinstance(p, str) and _PLAIN_PATH.fullmatch(p) for p in paths):
-        where = ", ".join(f"`{p}`" for p in paths[:5])
+        more = f" and {len(paths) - 5} more" if len(paths) > 5 else ""
+        where = ", ".join(f"`{p}`" for p in paths[:5]) + more
         if item.marketplace:
-            return (f" (only its catalogue {where}; each plugin is checked when it is "
-                    f"installed)")
-        return f" (only {where}, the {'folder' if len(paths) == 1 else 'folders'} it copies)"
+            return (f" (its catalogue and the plugin folders it lists: {where}; a plugin from "
+                    f"elsewhere is checked when it is installed)")
+        return (f" (only {where}, the {'folder' if len(paths) == 1 else 'folders'} whose "
+                f"SKILL.md names {'this skill' if len(item.skills) == 1 else 'these skills'})")
     if item.marketplace:
-        return " (the whole repository: it has no plain catalogue file)"
+        return (" (the whole repository: SkillTotal could not tell its plugins' folders from the "
+                "rest)")
     return " (the whole repository: SkillTotal could not tell which folder holds that skill)"
 
 
