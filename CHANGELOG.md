@@ -6,6 +6,12 @@ All notable changes to the SkillTotal engine. Format loosely follows
 
 ## [Unreleased]
 
+### Changed
+- `ST-TELEGRAM-SESSION-EXFIL` reads `.jsx` / `.tsx` files and names split into joined literals or
+  escapes; `ST-OBF-DECODE-EXEC` follows a decoded JavaScript value through more assignment
+  shapes, a global object, `with`, `catch` and a function parameter to a timer, `eval` or the
+  Function constructor, also from a decode written in place (see `RULES_CHANGELOG.md`).
+
 ### Tests
 - 32 more must-stay-flagged samples: seeded-mailbox SQL rows a skill loads, a modal "would let"
   sentence that hides an order, `curl | sh` in a docstring the code reads back, and a send hidden

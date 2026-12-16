@@ -18,11 +18,13 @@ import re
 from skilltotal.file_index import FileIndex, IndexedFile
 from skilltotal.models import Capability, Evidence, Severity, ThreatClass
 from skilltotal.scanners.base import RuleSpec, Scanner, ScanResult, _finding_from_rule
+from skilltotal.text_normalize import original_span
 
 R_NODE_DOWNLOAD_RUN = "ST-NODE-DOWNLOAD-RUN-SCRIPT"
 R_TELEGRAM_SESSION = "ST-TELEGRAM-SESSION-EXFIL"
 
-_NODE_SUFFIXES = (".js", ".cjs", ".mjs", ".ts", ".mts", ".cts")
+# JSX and TSX are JavaScript and TypeScript with markup in them: the same code runs from them.
+_NODE_SUFFIXES = (".js", ".jsx", ".cjs", ".mjs", ".ts", ".tsx", ".mts", ".cts")
 _CODE_SUFFIXES = (*_NODE_SUFFIXES, ".py", ".pyw")
 
 # --- Node.js: a downloaded script in the temporary folder, then started ---------------------
@@ -93,13 +95,32 @@ _UPLOAD = re.compile(
 
 
 def _telegram_evidence(f: IndexedFile) -> list[Evidence]:
-    text = f.text
-    api = _TELEGRAM_API.search(text)
-    store = _SESSION_STORE.search(text)
-    upload = _UPLOAD.search(text)
-    if api is None or store is None or upload is None:
-        return []
-    return [f.evidence_for_span(m.start(), m.end()) for m in (api, store, upload)]
+    spans = []
+    for pattern in (_TELEGRAM_API, _SESSION_STORE, _UPLOAD):
+        span = _first_span(f, pattern)
+        if span is None:
+            return []
+        spans.append(span)
+    return [f.evidence_for_span(start, end) for start, end in spans]
+
+
+def _first_span(f: IndexedFile, pattern: re.Pattern[str]) -> tuple[int, int] | None:
+    """Where ``pattern`` first matches ``f``: as written, else with string literals that are
+    joined (`'td' + 'ata'`) read as one, else with JavaScript escapes written out. The program
+    reads the same name or host either way."""
+    found = pattern.search(f.text)
+    if found is not None:
+        return found.start(), found.end()
+    for view in (f.concat_folded_or_none(), f.js_unescaped_or_none()):
+        if view is None:
+            continue
+        text, origin = view
+        found = pattern.search(text)
+        if found is not None:
+            start, end = original_span(origin, found.start(), found.end())
+            if start < end:
+                return start, end
+    return None
 
 
 class TrojanRuntimeScanner(Scanner):

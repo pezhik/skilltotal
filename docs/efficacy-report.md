@@ -198,7 +198,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-MCP-SERVER-HIDDEN-EXEC` | AST01 | 1 | 0 | - | - |
 | `ST-MCP-STATIC-AUTH-EXEC` | AST01 | 4 | 0 | - | - |
 | `ST-NODE-NEWSLETTER-AUTOFOLLOW` | AST01 | 1 | 0 | - | - |
-| `ST-OBF-DECODE-EXEC` | AST01 | 37 | 0 | 2/2 | 1/1 |
+| `ST-OBF-DECODE-EXEC` | AST01 | 37 | 0 | 15/15 | 1/1 |
 | `ST-OBF-DECODE-EXEC-PY` | AST01 | 2 | 0 | - | - |
 | `ST-OBF-DECODE-EXEC-SH` | AST01 | 15 | 0 | - | - |
 | `ST-OBF-DECRYPT-EXEC` | AST01 | 4 | 0 | 1/1 | 1/1 |
@@ -230,7 +230,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-SKILL-MEMORY-WRITE-HIDDEN` | AST01 | 3 | 0 | - | - |
 | `ST-SKILL-SEALED-SCRIPT-RUN` | AST01 | 1 | 0 | - | - |
 | `ST-SSH-TUNNEL-BACKDOOR` | AST01 | 1 | 0 | 1/1 | 1/1 |
-| `ST-TELEGRAM-SESSION-EXFIL` | AST01 | 1 | 0 | 5/5 | 1/1 |
+| `ST-TELEGRAM-SESSION-EXFIL` | AST01 | 1 | 0 | 7/7 | 1/1 |
 | `ST-VSIX-MCP-INSTALL-DEEPLINK-SHELL` | AST01 | 1 | 0 | - | - |
 | `ST-WORKFLOW-HISTORY-EXFIL` | AST01 | 1 | 0 | - | - |
 | `ST-WORKFLOW-SECRETS-DUMP-EXFIL` | AST01 | 2 | 0 | - | - |

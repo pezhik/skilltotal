@@ -4,6 +4,32 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
+## Unreleased
+
+Detection changes in 2 rules; the ruleset number is set at release. No new rule id.
+
+- `ST-TELEGRAM-SESSION-EXFIL`: `.jsx` and `.tsx` files are now read (also by
+  `ST-NODE-DOWNLOAD-RUN-SCRIPT`, which shares the file list). The session folder, the bot API
+  host and the upload call are also found when split into joined string literals
+  (`'td' + 'ata'`, Python `'td' 'ata'`) or written with JavaScript escapes (`'\x74data'`).
+- `ST-OBF-DECODE-EXEC` (JavaScript): a decoded value is now followed to a timer, `eval` or the
+  Function constructor through an assignment to a name in parentheses (`(stage) = ...`) or with
+  a block comment before the `=`, a name written with escapes (`stage`, also a sink's or a
+  helper's name), a destructuring assignment (`[stage] = [...]`, `({ stage } = {...})`), the
+  object of a member assignment (`jobs[0] = ...`), an object literal's key (which `with` and
+  `Object.assign(globalThis, ...)` turn into a variable), a property of the global object
+  (`globalThis.stage`, `globalThis["stage"]`, read as the global `stage`), a `throw` caught as a
+  `catch` parameter, and a parameter of the function around the sink (`function go(s) {
+  setTimeout(s, 0) }` called with the decoded value). A sink reached as `setTimeout.call(...)`,
+  `.apply(...)`, `.bind(...)`, `globalThis.setTimeout(...)` or `window["eval"](...)` counts.
+  These paths are followed from a decode helper's result and from a decode written in place
+  (`stage = atob(blob)` with no `const`). From a decode written in place, only the argument the
+  sink runs as code counts: a timer's first argument (after `this` for `.call`, in the array for
+  `.apply`), any argument of the Function constructor, the arguments `Reflect.apply` gives eval,
+  the Function constructor or a timer. A decoded value used inside a callback written there or as
+  a timer's delay is not reported on that path, nor a name that a function, an arrow function or
+  a block around the sink declares again, nor a `let` / `const` / `var` whose scope has closed.
+
 ## ruleset 139 (engine 1.42.0)
 
 Released 2026-12-15.
