@@ -543,66 +543,6 @@ _JS_LITERAL_AFTER = frozenset({
     "return", "typeof", "void", "in", "of", "yield", "await", "case", "new", "delete",
     "instanceof", "else", "do", "throw",
 })
-# `f.bind(` where `f` is a plain name or a chain of plain names (`this.refresh.bind(`): what
-# comes before the chain is no part of it (not a name, a `.`, a closing bracket or an escape).
-_JS_BIND_TARGET = re.compile(
-    r"(?:^|(?<=[^\w$.\])\\]))\s*([A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$][\w$]*)*)\s*\.\s*bind\s*$"
-)
-_JS_BIND = re.compile(r"\.\s*bind\s*$")
-# Names in a bound chain that may run, or hand back, the bound arguments as code: a sink, a
-# function that returns its argument as a string or a wrapper of it (`String.bind(null, x)()`),
-# and the members that reach a function's own call machinery.
-_JS_BIND_KEEPS = frozenset({
-    "eval", "Function", "setTimeout", "setInterval", "setImmediate", "execScript", "Reflect",
-    "String", "Object", "Array", "constructor", "call", "apply", "bind",
-})
-_JS_SINK_WORD = re.compile(
-    r"(?<![\w$])(?:eval|Function|setTimeout|setInterval|setImmediate|execScript|Reflect"
-    r"|constructor)(?![\w$])"
-)
-
-
-def _sink_alias(view: str, name: str) -> bool:
-    """True if ``name`` may stand for a sink: it is given a value that names one or reads a
-    bracket (`const e = eval`, `e = (0, eval)`, `e = globalThis["eval"]`, `e = (c) => eval(c)`),
-    or is the target of a sink's key in a destructuring (`{ eval: e } = globalThis`). The name
-    is searched for first (a literal), its boundary checked after, to keep one pass fast."""
-    word = re.escape(name)
-    for m in re.finditer(rf"{word}\s*=(?![=>])\s*([^;\n]{{0,160}})", view):
-        if not _starts_a_word(view, m.start(), "_$."):
-            continue
-        value = m.group(1)
-        if "[" in value or _JS_SINK_WORD.search(value):
-            return True
-    for m in re.finditer(rf":\s*{word}(?![\w$])", view):
-        if re.search(
-            r"(?<![\w$.])(?:eval|Function|setTimeout|setInterval|setImmediate)\s*$",
-            view[max(0, m.start() - 40) : m.start()],
-        ):
-            return True
-    return False
-
-
-def _bound_function(
-    view: str, start: int, opener: int, closer: int, aliases: Callable[[str], bool]
-) -> bool:
-    """True if the bracket at ``opener`` opens the arguments of a `.bind` whose value is a
-    function that does not run them as code: the bound target is a plain name or chain of names
-    (`this.refresh.bind(this, x)`, `search.bind(null, q)`) with no sink, no string or wrapper
-    builtin and no alias of one in it, and the bound function is not called on the spot
-    (`String.bind(null, x)()` gives `x` back). Anything else keeps its arguments read."""
-    before = view[max(start, opener - 200) : opener]
-    target = _JS_BIND_TARGET.search(before)
-    if target is None:
-        return False
-    names = [part.strip() for part in target.group(1).split(".")]
-    if any(name in _JS_BIND_KEEPS for name in names):
-        return False
-    if view[closer + 1 : closer + 40].lstrip().startswith(("(", "?.(")):
-        return False
-    return names[0] == "this" or not aliases(names[0])
-
-
 def _timer_delay(head: str) -> int | None:
     """The position of the delay among the arguments of the timer call ``head`` opens
     (`setTimeout(`, `setTimeout.call(`), or None for another sink or for `.apply`."""
@@ -640,14 +580,12 @@ def _top_level_question(text: str, start: int, end: int) -> int | None:
     return None
 
 
-def _not_run_spans(
-    text: str, start: int, end: int, aliases: Callable[[str], bool]
-) -> list[tuple[int, int]]:
+def _not_run_spans(text: str, start: int, end: int) -> list[tuple[int, int]]:
     """The parts of a sink's arguments ``text[start:end]`` whose value is not the code run: the
     condition of a conditional expression (`c ? a : b` runs `a` or `b`), an index (`a[i]` runs
-    the element), and the arguments of a `.bind` of a plain function (``_bound_function``;
-    ``aliases`` gives the names that may stand for a sink). Anything else, a call or an operator
-    around a name included, still counts."""
+    the element). Anything else, a call, a `.bind` or an operator around a name included,
+    still counts: the arguments of any `.bind` are read, whatever function it binds (a
+    plain-looking `run.bind(null, code)` may run them through `eval` inside `run`)."""
     pairs: list[tuple[int, int]] = []
     stack: list[int] = []
     quote, i = "", start
@@ -682,27 +620,19 @@ def _not_run_spans(
                 index = before.endswith("?.") or before[-1:] in (")", "]")
             if index:
                 spans.append((opener + 1, closer))
-        elif text[opener] == "(" and _JS_BIND.search(before) and _bound_function(
-            text, start, opener, closer, aliases
-        ):
-            spans.append((opener + 1, closer))
     return spans
 
 
 def _executed_view(
-    text: str, start: int, end: int, delay: int | None = None, view: str | None = None,
-    aliases: Callable[[str], bool] | None = None,
+    text: str, start: int, end: int, delay: int | None = None, view: str | None = None
 ) -> tuple[str, list[tuple[int, int]]]:
     """``text[start:end]`` with the parts ``_not_run_spans`` finds blanked (same length), and
     those spans. ``delay`` is the position of a timer's delay among the arguments: a number of
     milliseconds, never run, so it is blanked too. The arguments are split on ``view`` (the
     text with comments, regex literals and string contents blanked, same offsets) when given, so
-    a `?`, `[`, `,` or `.bind(` written in a comment or a regex does not count."""
+    a `?`, `[` or `,` written in a comment or a regex does not count."""
     structure = text if view is None else view
-    if aliases is None:
-        def aliases(name: str) -> bool:
-            return _sink_alias(structure, name)
-    spans = _not_run_spans(structure, start, end, aliases)
+    spans = _not_run_spans(structure, start, end)
     if delay is not None:
         parts = _top_level_parts(structure, start, end)
         if len(parts) > delay:
@@ -823,9 +753,7 @@ class _DirectRuns:
         view = self.flow.parsed()[0]
         if _JS_CALLBACK.search(view, start, end):
             return None
-        piece, skipped = _executed_view(
-            self.text, start, end, view=view, aliases=self.flow.sink_aliases
-        )
+        piece, skipped = _executed_view(self.text, start, end, view=view)
         inline = self.flow.decode_in(start, end, skipped)
         if inline is not None:
             return inline
@@ -1113,13 +1041,10 @@ _JS_MEMBER_OBJECT = re.compile(r"(?<![\w$.])[A-Za-z_$][\w$]*(?:\s*\.\s*[A-Za-z_$
 _JS_QUOTED_KEY = re.compile(r"\s*(['\"`])([A-Za-z_$][\w$]{0,60})\1\s*")
 
 
-# Where an object literal's keys become variables (see ``_keys_become_variables``).
+# Where an object literal's keys become variables (see ``_ObjectKeys``).
 _JS_WITH_END = re.compile(r"(?<![\w$.])with\s*$")
 _JS_OBJECT_ASSIGN_END = re.compile(r"(?<![\w$])Object\s*\.\s*assign\s*$")
 _JS_GLOBAL_OBJECT_WORD = re.compile(r"(?<![\w$.])(?:globalThis|global|window|self)(?![\w$])")
-# `= globalThis` ending its statement; the name before the `=` is read after (see
-# ``_global_aliases``), so the pass starts on a literal and stays fast over a bundle.
-_JS_GIVEN_GLOBAL = re.compile(r"=[ \t]*(?:globalThis|global|window|self)[ \t]*(?=[;,)}\n]|$)")
 _JS_CALLEE_END = re.compile(r"(?<![\w$.])([A-Za-z_$][\w$]*)\s*$")
 _JS_ASSIGNED_TO_END = re.compile(r"(?<![\w$.])([A-Za-z_$][\w$]*)\s*=\s*$")
 # Words that stand before a `(` without calling anything.
@@ -1130,111 +1055,176 @@ _JS_NOT_CALLEES = frozenset({
 _MAX_KEY_LEVELS = 8
 
 
-def _global_aliases(view: str) -> frozenset[str]:
-    """Names given the global object in the file (`const g = globalThis`)."""
-    names = set()
-    for m in _JS_GIVEN_GLOBAL.finditer(view):
-        if view[m.start() - 1 : m.start()] in tuple("=!<>+-*/%&|^?"):
-            continue  # a comparison or a compound assignment
-        name = _JS_ASSIGNED_TO_END.search(view, max(0, m.start() - 80), m.start() + 1)
-        if name is not None:
-            names.add(name.group(1))
-    return frozenset(names)
-
-
-def _names_global(code: str, aliases: frozenset[str]) -> bool:
-    """True if ``code`` names the global object or an alias of it."""
-    if _JS_GLOBAL_OBJECT_WORD.search(code):
-        return True
-    return any(
-        re.search(rf"(?<![\w$.]){re.escape(alias)}(?![\w$])", code) for alias in aliases
-    )
-
-
-def _keys_become_variables(
-    view: str, brace: int, key: str, aliases: frozenset[str], copied: bool
-) -> bool:
-    """True if the keys of the object literal opening at ``brace`` may become names code reads
-    bare: the literal is anywhere in the object of a `with (...)`, anywhere among the sources of
-    an `Object.assign` whose target names the global object or an alias of it, given straight to
-    a function whose parameters destructure ``key`` (`go({ stage: x })` with
-    `function go({ stage })`), or held by a name whose keys a loop copies onto the global object
-    (`for (k in src) globalThis[k] = src[k]`). ``view`` has comments, regex literals and strings
-    blanked. `{ cb: atob(data) }` anywhere else is a property."""
-    at = brace
-    for _ in range(_MAX_KEY_LEVELS):
-        opener = _enclosing_opener(view, at, _MAX_DECLARATION_CHARS)
-        if opener < 0:
-            break
-        if view[opener] == "(":
-            before = view[max(0, opener - 200) : opener].rstrip()
-            if _JS_WITH_END.search(before):
-                return True
-            if _JS_OBJECT_ASSIGN_END.search(before):
-                parts = _top_level_parts(view, opener + 1, _balanced_end(view, opener + 1))
-                if parts and _names_global(view[slice(*parts[0])], aliases):
-                    return True
-            elif at == brace:
-                callee = _JS_CALLEE_END.search(before)
-                if callee is not None and callee.group(1) not in _JS_NOT_CALLEES and (
-                    _destructures_key(view, callee.group(1), key)
-                ):
-                    return True
-        at = opener
-    return _copied_to_global(view, brace, copied)
-
-
+# The global object written as an expression: `Function("return this")()`, `(0, eval)("this")`.
+# Read on the raw text, where the strings are.
+_JS_GLOBAL_THIS_EXPR = re.compile(
+    r"Function\s*\(\s*(['\"`])return\s+this;?\1\s*\)\s*\(\s*\)"
+    r"|eval\s*\)\s*\(\s*(['\"`])this\2\s*\)"
+)
+# A global object word that is the value itself, not the owner of a member: `globalThis` in
+# `x ? globalThis : window`, not in `self.postMessage`.
+_JS_GLOBAL_VALUE = re.compile(r"(?:globalThis|global|window|self)(?![\w$.\[(])")
+# `var g = this` at the start of a line: the top-level `this` of a script is the global object.
+_JS_TOP_THIS = re.compile(r"(?m)^var[ \t]+([A-Za-z_$][\w$]*)[ \t]*=[ \t]*this[ \t]*(?=[;,\n]|$)")
+_JS_NAME_GIVEN_START = re.compile(r"(?:(?:var|let|const)\s+)?([A-Za-z_$][\w$]*)\s*=(?![=>])")
 _JS_FUNCTION_WORD_END = re.compile(r"(?<![\w$.])function\s*\*?\s*$")
 
 
-def _destructures_key(view: str, name: str, key: str) -> bool:
-    """True if a function ``name`` is declared with a destructuring parameter that names
-    ``key`` (`function go({ stage })`, `const go = ({ stage }) => ...`). The name is searched
-    for first (a literal), the declaration around it checked after."""
-    word = re.escape(name)
-    key_word = re.compile(rf"(?<![\w$.]){re.escape(key)}(?![\w$])")
-    heads = re.finditer(rf"{word}\s*(?:=\s*(?:async\s*)?(?:function\b[^(]{{0,60}})?)?\(", view)
-    for m in islice(heads, 4 * _MAX_NAME_USES):
-        if not _starts_a_word(view, m.start(), "_$."):
-            continue
-        if "=" not in m.group() and not _JS_FUNCTION_WORD_END.search(
-            view, max(0, m.start() - 30), m.start()
-        ):
-            continue  # a call, not a declaration
-        params = view[m.end() : _balanced_end(view, m.end())]
-        if "{" in params and key_word.search(params):
+class _ObjectKeys:
+    """Where an object literal's keys become names code reads bare, for one file. ``view`` is
+    the text with comments, regex literals and string contents blanked (same offsets); every
+    file-wide lookup runs once, or once per name."""
+
+    def __init__(self, text: str, view: str) -> None:
+        self.text, self.view = text, view
+        self._aliases: frozenset[str] | None = None
+        self._computed_global: bool | None = None
+        self._destructuring: dict[str, list[str]] = {}
+        self._with: dict[str, bool] = {}
+        self._walked: dict[str, bool] = {}
+
+    def become_variables(self, brace: int, key: str) -> bool:
+        """True if the keys of the object literal opening at ``brace`` may become names code
+        reads bare: the literal is anywhere in the object of a `with (...)`, or held by a name
+        that a `with (name)` takes; anywhere among the sources of an `Object.assign` whose target
+        names the global object or a name given it; given straight to a function whose
+        parameters destructure ``key`` (`go({ stage: x })` with `function go({ stage })`); or
+        held by a name whose keys a loop copies onto the global object (`for (k in src)
+        globalThis[k] = src[k]`). `{ cb: atob(data) }` anywhere else is a property."""
+        view, at = self.view, brace
+        for _ in range(_MAX_KEY_LEVELS):
+            opener = _enclosing_opener(view, at, _MAX_DECLARATION_CHARS)
+            if opener < 0:
+                break
+            if view[opener] == "(":
+                before = view[max(0, opener - 200) : opener].rstrip()
+                if _JS_WITH_END.search(before):
+                    return True
+                if _JS_OBJECT_ASSIGN_END.search(before):
+                    parts = _top_level_parts(view, opener + 1, _balanced_end(view, opener + 1))
+                    if parts and self.names_global(*parts[0]):
+                        return True
+                elif at == brace:
+                    callee = _JS_CALLEE_END.search(before)
+                    if callee is not None and callee.group(1) not in _JS_NOT_CALLEES and (
+                        self.destructures(callee.group(1), key)
+                    ):
+                        return True
+            at = opener
+        held = _JS_ASSIGNED_TO_END.search(view, max(0, brace - 100), brace)
+        if held is None:
+            return False
+        name = held.group(1)
+        return self.taken_by_with(name) or (self.computed_global() and self.walked(name))
+
+    def aliases(self) -> frozenset[str]:
+        """Names given the global object: `const g = globalThis`, a choice between global
+        objects (`g = typeof globalThis === "object" ? globalThis : window`, `g = global ||
+        self`), `g = Function("return this")()`, and `var g = this` at the start of a line."""
+        if self._aliases is not None:
+            return self._aliases
+        view, names = self.view, set()
+
+        def given(at: int) -> None:
+            """Adds the name a statement gives the global object written at ``at`` to."""
+            floor = max(0, at - 200)
+            begin = max(floor, *(view.rfind(c, floor, at) + 1 for c in ";\n{},"))
+            while begin < at and view[begin].isspace():
+                begin += 1
+            m = _JS_NAME_GIVEN_START.match(view, begin, at)
+            if m is None:
+                return
+            value = view[m.end() : at].strip()
+            if not value or "?" in value or "||" in value:
+                names.add(m.group(1))
+
+        for m in _JS_GLOBAL_VALUE.finditer(view):
+            if _starts_a_word(view, m.start(), "_$."):
+                given(m.start())
+        for m in _JS_GLOBAL_THIS_EXPR.finditer(self.text):
+            given(m.start())
+        names.update(m.group(1) for m in _JS_TOP_THIS.finditer(view))
+        self._aliases = frozenset(names)
+        return self._aliases
+
+    def names_global(self, start: int, end: int) -> bool:
+        """True if the code at ``start:end`` names the global object or a name given it."""
+        if _JS_GLOBAL_OBJECT_WORD.search(self.view, start, end):
             return True
-    return False
-
-
-def _global_copies(view: str, aliases: frozenset[str]) -> bool:
-    """True if the file assigns a computed property of the global object or an alias of it
-    (`globalThis[k] = ...`)."""
-    owners = "|".join(["globalThis", "global", "window", "self", *map(re.escape, aliases)])
-    for m in re.finditer(rf"(?:{owners})\s*\[[^\]]{{1,80}}\]\s*=(?![=>])", view):
-        if _starts_a_word(view, m.start(), "_$."):
+        if _JS_GLOBAL_THIS_EXPR.search(self.text, start, end):
             return True
-    return False
+        code = self.view[start:end]
+        return any(
+            re.search(rf"(?<![\w$.]){re.escape(alias)}(?![\w$])", code)
+            for alias in self.aliases()
+        )
 
+    def destructures(self, name: str, key: str) -> bool:
+        """True if a function ``name`` is declared with a destructuring parameter that names
+        ``key`` (`function go({ stage })`, `const go = ({ stage }) => ...`)."""
+        lists = self._destructuring.get(name)
+        if lists is None:
+            lists = self._destructuring[name] = self._destructuring_parameters(name)
+        word = re.compile(rf"(?<![\w$.]){re.escape(key)}(?![\w$])")
+        return any(word.search(params) for params in lists)
 
-def _copied_to_global(view: str, brace: int, copied: bool) -> bool:
-    """True if the object literal at ``brace`` is given to a name whose keys the file walks
-    (`for (k in src)`, `Object.keys(src)`) and ``copied``: the file assigns a computed property
-    of the global object (``_global_copies``)."""
-    if not copied:
-        return False
-    held = _JS_ASSIGNED_TO_END.search(view, max(0, brace - 100), brace)
-    if held is None:
-        return False
-    word = re.escape(held.group(1))
-    for m in re.finditer(
-        rf"in\s+{word}(?![\w$.(])"
-        rf"|Object\s*\.\s*(?:keys|entries|getOwnPropertyNames)\s*\(\s*{word}\s*\)",
-        view,
-    ):
-        if m.group().startswith("O") or _starts_a_word(view, m.start(), "_$."):
-            return True
-    return False
+    def _destructuring_parameters(self, name: str) -> list[str]:
+        """The parameter lists of the declarations of ``name`` that destructure an object. The
+        searches start on a literal (`function`, the name), so each is one fast pass."""
+        view, word, found = self.view, re.escape(name), []
+        heads = [
+            *islice(re.finditer(rf"function\s*\*?\s*{word}\s*\(", view), _MAX_NAME_USES),
+            *islice(
+                re.finditer(rf"{word}\s*=\s*(?:async\s*)?(?:function\b[^(]{{0,60}})?\(", view),
+                _MAX_NAME_USES,
+            ),
+        ]
+        for m in heads:
+            if not _starts_a_word(view, m.start(), "_$."):
+                continue
+            first_close = view.find(")", m.end(), m.end() + _FLOW_REACH)
+            if first_close < 0 or view.find("{", m.end(), first_close) < 0:
+                continue  # no `{` before the first `)`: no object pattern among the parameters
+            found.append(view[m.end() : _balanced_end(view, m.end())])
+        return found
+
+    def taken_by_with(self, name: str) -> bool:
+        """True if a `with (name)` statement takes ``name``."""
+        known = self._with.get(name)
+        if known is None:
+            known = self._with[name] = any(
+                _starts_a_word(self.view, m.start(), "_$.")
+                for m in re.finditer(rf"with\s*\(\s*{re.escape(name)}\s*\)", self.view)
+            )
+        return known
+
+    def computed_global(self) -> bool:
+        """True if the file assigns a computed property of the global object or a name given
+        it (`globalThis[k] = ...`)."""
+        if self._computed_global is None:
+            owners = "|".join(
+                ["globalThis", "global", "window", "self", *map(re.escape, self.aliases())]
+            )
+            self._computed_global = any(
+                _starts_a_word(self.view, m.start(), "_$.")
+                for m in re.finditer(rf"(?:{owners})\s*\[[^\]]{{1,80}}\]\s*=(?![=>])", self.view)
+            )
+        return self._computed_global
+
+    def walked(self, name: str) -> bool:
+        """True if the file walks the keys of ``name`` (`for (k in src)`, `Object.keys(src)`)."""
+        known = self._walked.get(name)
+        if known is None:
+            word = re.escape(name)
+            known = self._walked[name] = any(
+                m.group().startswith("O") or _starts_a_word(self.view, m.start(), "_$.")
+                for m in re.finditer(
+                    rf"in\s+{word}(?![\w$.(])"
+                    rf"|Object\s*\.\s*(?:keys|entries|getOwnPropertyNames)\s*\(\s*{word}\s*\)",
+                    self.view,
+                )
+            )
+        return known
 
 
 def _opening_brace(text: str, at: int) -> int:
@@ -1296,8 +1286,8 @@ def _matched_targets(
 
     None whenever that cannot be told, so the caller treats every name as holding the value: an
     assignment that is no declaration (`[b, a] = [a, b]` swaps values that are read again), a
-    right side that is no literal, a spread, a computed key, a getter or method, or a regex
-    literal in either bracket (the lexer may have taken a division for one)."""
+    right side that is no literal, a spread, a computed key, a getter or method, a regex literal
+    in either bracket (the lexer may have taken a division for one) or a template literal."""
     if not _JS_DECLARATION_WORD.search(view[max(0, opener - 40) : opener].rstrip()):
         return None
     while value_at < end and view[value_at].isspace():
@@ -1309,6 +1299,8 @@ def _matched_targets(
         return None
     if any(s < value_close and e > opener for s, e in regexes):
         return None
+    if "`" in text[opener : value_close + 1]:
+        return None  # a template's `${...}` may hold a `,` the view keeps as code
     values = _top_level_parts(view, value_at + 1, value_close)
     position = next((k for k, (s, e) in enumerate(values) if s <= offset < e), None)
     if position is None or any(
@@ -1866,7 +1858,7 @@ class _DecodeFlow:
     shadows: _Shadows | None = None
     # Gives ``text`` with comments, regex literals and string contents blanked (same offsets) and
     # the regex literal spans: the arguments of a sink and a destructuring are split on it, so a
-    # `?`, `,`, `[` or `.bind(` in a comment or a regex does not count. Without it, ``text``.
+    # `?`, `,` or `[` in a comment or a regex does not count. Without it, ``text``.
     parse_view: Callable[[], tuple[str, list[tuple[int, int]]]] | None = None
 
     def parsed(self) -> tuple[str, list[tuple[int, int]]]:
@@ -1875,18 +1867,9 @@ class _DecodeFlow:
             self._parsed = self.parse_view() if self.parse_view is not None else (self.text, [])
         return self._parsed
 
-    def sink_aliases(self, name: str) -> bool:
-        """``_sink_alias`` on the parse view, once per name."""
-        known = self._sink_names.get(name)
-        if known is None:
-            known = self._sink_names[name] = _sink_alias(self.parsed()[0], name)
-        return known
-
     def __post_init__(self) -> None:
         self._parsed: tuple[str, list[tuple[int, int]]] | None = None
-        self._aliases: frozenset[str] | None = None
-        self._copied = False
-        self._sink_names: dict[str, bool] = {}
+        self._keys: _ObjectKeys | None = None
         self.declared: dict[str, tuple[str, int]] = {}
         self.again: dict[str, list[tuple[int, tuple[int, int], tuple[str, int]]]] = {}
         self._code: str | None = None
@@ -1919,12 +1902,9 @@ class _DecodeFlow:
             brace = key.start() if view[key.start()] == "{" else _opening_brace(
                 view, key.start() - 1
             )
-            if self._aliases is None:
-                self._aliases = _global_aliases(view)
-                self._copied = _global_copies(view, self._aliases)
-            if brace >= 0 and _keys_become_variables(
-                view, brace, name, self._aliases, self._copied
-            ):
+            if self._keys is None:
+                self._keys = _ObjectKeys(self.text, view)
+            if brace >= 0 and self._keys.become_variables(brace, name):
                 found.append((name, offset))
         found += self._caught(offset)
         found += [
@@ -2099,7 +2079,7 @@ class _DecodeFlow:
         sink runs are not read (see ``_executed_view``)."""
         if executed:
             code, skipped = _executed_view(
-                self.text, start, end, delay, self.parsed()[0], self.sink_aliases
+                self.text, start, end, delay, self.parsed()[0]
             )
         else:
             code, skipped = self.text[start:end], []
@@ -2166,7 +2146,7 @@ class _DecodeFlow:
             return None
         name, params, params_close = function
         read = (
-            _executed_view(text, args, close, delay, self.parsed()[0], self.sink_aliases)[0]
+            _executed_view(text, args, close, delay, self.parsed()[0])[0]
             if executed
             else text[args:close]
         )
