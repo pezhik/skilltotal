@@ -405,3 +405,261 @@ def test_escape_runs_scan_in_linear_time(tmp_path, unit):
     result = ObfuscationScanner().scan(index)
     assert time.perf_counter() - started < 5.0
     assert DECODE_EXEC in {f.id for f in result.findings}
+
+
+# --- Review round 3: what round 2's narrowing let through. Each attack was caught before the
+# narrowing; the arguments are now split with comments and regex literals blanked, a `.bind`
+# keeps its arguments unless its target is a plain non-sink name, and keys become variables
+# wherever `with`, `Object.assign` onto the global object, a destructuring parameter or a copy
+# loop onto the global object makes them one.
+_REVIEW_ATTACKS = [
+    ('a_bind_eval_alias', 's.js',
+     'let stage;\n'
+     "stage = atob('Y29uc29sZS5sb2coJ3BsYWNlaG9sZGVyJyk=');\n"
+     'const e = eval;\n'
+     'setTimeout(e.bind(null, stage), 0);\n'),
+    ('a_bind_eval_bracket', 's.js',
+     'let stage;\n'
+     "stage = atob('Y29uc29sZS5sb2coJ3BsYWNlaG9sZGVyJyk=');\n"
+     "setTimeout(globalThis['eval'].bind(null, stage), 0);\n"),
+    ('a_bind_eval_comma', 's.js',
+     'let stage;\n'
+     "stage = atob('Y29uc29sZS5sb2coJ3BsYWNlaG9sZGVyJyk=');\n"
+     'setTimeout((0, eval).bind(null, stage), 0);\n'),
+    ('a_bind_eval_plain', 's.js',
+     'let stage;\n'
+     "stage = atob('Y29uc29sZS5sb2coJ3BsYWNlaG9sZGVyJyk=');\n"
+     'setTimeout(eval.bind(null, stage), 0);\n'),
+    ('a_bind_helper_eval', 's.js',
+     "function unwrap(b) { return Buffer.from(b, 'base64').toString('utf"
+     "8'); }\n"
+     "const payload = process.env.STAGE || 'Y29uc29sZS5sb2coJ3BsYWNlaG9s"
+     "ZGVyJyk=';\n"
+     "setTimeout(globalThis['eval'].bind(null, unwrap(payload)), 0);\n"),
+    ('a_bind_in_comment', 's.js',
+     'let stage;\n'
+     "stage = atob('Y29uc29sZS5sb2coJ3BsYWNlaG9sZGVyJyk=');\n"
+     'setTimeout(/*x.bind(*/stage/*)*/, 0);\n'),
+    ('a_bind_reflect', 's.js',
+     'let stage;\n'
+     "stage = atob('Y29uc29sZS5sb2coJ3BsYWNlaG9sZGVyJyk=');\n"
+     'setTimeout(Reflect.apply.bind(null, eval, null, [stage]), 0);\n'),
+    ('a_bind_string_called', 's.js',
+     'let stage;\n'
+     "stage = atob('Y29uc29sZS5sb2coJ3BsYWNlaG9sZGVyJyk=');\n"
+     'setTimeout(String.bind(null, stage)(), 0);\n'),
+    ('a_delay_args_helper_call', 's.js',
+     "function unwrap(b) { return Buffer.from(b, 'base64').toString('utf"
+     "8'); }\n"
+     "const payload = process.env.STAGE || 'Y29uc29sZS5sb2coJ3BsYWNlaG9s"
+     "ZGVyJyk=';\n"
+     'function go(c, d) { setTimeout(c, d); }\n'
+     'go(unwrap(payload), 5);\n'),
+    ('a_delay_swap_call', 's.js',
+     'let stage;\n'
+     "stage = atob('Y29uc29sZS5sb2coJ3BsYWNlaG9sZGVyJyk=');\n"
+     'setTimeout.call(null, stage, 0);\n'),
+    ('a_index_in_comment', 's.js',
+     'let stage;\n'
+     "stage = atob('Y29uc29sZS5sb2coJ3BsYWNlaG9sZGVyJyk=');\n"
+     'setTimeout(/*a[*/stage/*]*/, 0);\n'),
+    ('a_index_keyword_like', 's.js',
+     'let stage;\n'
+     "stage = atob('Y29uc29sZS5sb2coJ3BsYWNlaG9sZGVyJyk=');\n"
+     'setTimeout(String([stage][0]), 0);\n'),
+    ('a_index_object_decoded', 's.js',
+     'let stage;\n'
+     "stage = atob('Y29uc29sZS5sb2coJ3BsYWNlaG9sZGVyJyk=');\n"
+     'setTimeout([stage][0], 0);\n'),
+    ('a_q_in_comment', 's.js',
+     'let stage;\n'
+     "stage = atob('Y29uc29sZS5sb2coJ3BsYWNlaG9sZGVyJyk=');\n"
+     'setTimeout(stage /* ? */, 0);\n'),
+    ('a_q_in_comment_helper', 's.js',
+     "function unwrap(b) { return Buffer.from(b, 'base64').toString('utf"
+     "8'); }\n"
+     "const payload = process.env.STAGE || 'Y29uc29sZS5sb2coJ3BsYWNlaG9s"
+     "ZGVyJyk=';\n"
+     'let stage;\n'
+     'stage = unwrap(payload);\n'
+     'setTimeout(stage /* ? */, 0);\n'),
+    ('a_q_in_comment_inline', 's.js',
+     "setTimeout(atob('Y29uc29sZS5sb2coJ3BsYWNlaG9sZGVyJyk=') /* ? */, 0"
+     ');\n'),
+    ('a_q_in_line_comment', 's.js',
+     'let stage;\n'
+     "stage = atob('Y29uc29sZS5sb2coJ3BsYWNlaG9sZGVyJyk=');\n"
+     'setTimeout(stage // ?\n'
+     ', 0);\n'),
+    ('a_q_in_regex', 's.js',
+     'let stage;\n'
+     "stage = atob('Y29uc29sZS5sb2coJ3BsYWNlaG9sZGVyJyk=');\n"
+     'setTimeout(stage + /x?/.source.slice(9), 0);\n'),
+    ('a_ternary_both', 's.js',
+     'let stage;\n'
+     "stage = atob('Y29uc29sZS5sb2coJ3BsYWNlaG9sZGVyJyk=');\n"
+     "setTimeout(stage ? stage : '', 0);\n"),
+    ('a_ternary_cond_only', 's.js',
+     'let stage;\n'
+     "stage = atob('Y29uc29sZS5sb2coJ3BsYWNlaG9sZGVyJyk=');\n"
+     'setTimeout((stage || 0) ? stage.trim() : 0, 0);\n'),
+    ('b_assign_alias_global', 's.js',
+     'const g = globalThis;\n'
+     "Object.assign(g, { stage: atob('Y29uc29sZS5sb2coJ3BsYWNlaG9sZGVyJy"
+     "k=') });\n"
+     'setTimeout(stage, 0);\n'),
+    ('b_assign_call_source', 's.js',
+     "Object.assign(globalThis, Object.create(null), { stage: atob('Y29u"
+     "c29sZS5sb2coJ3BsYWNlaG9sZGVyJyk=') });\n"
+     'setTimeout(stage, 0);\n'),
+    ('b_assign_or_global', 's.js',
+     "Object.assign(global || self, { stage: atob('Y29uc29sZS5sb2coJ3BsY"
+     "WNlaG9sZGVyJyk=') });\n"
+     'setTimeout(stage, 0);\n'),
+    ('b_assign_spread_source', 's.js',
+     "Object.assign(globalThis, ...[{ stage: atob('Y29uc29sZS5sb2coJ3BsY"
+     "WNlaG9sZGVyJyk=') }]);\n"
+     'setTimeout(stage, 0);\n'),
+    ('b_assign_ternary_global', 's.js',
+     "Object.assign(typeof window !== 'undefined' ? window : global, { s"
+     "tage: atob('Y29uc29sZS5sb2coJ3BsYWNlaG9sZGVyJyk=') });\n"
+     'setTimeout(stage, 0);\n'),
+    ('b_assign_two_sources', 's.js',
+     "Object.assign(globalThis, {}, { stage: atob('Y29uc29sZS5sb2coJ3BsY"
+     "WNlaG9sZGVyJyk=') });\n"
+     'setTimeout(stage, 0);\n'),
+    ('b_assign_window_direct', 's.js',
+     "Object.assign(window, { stage: atob('Y29uc29sZS5sb2coJ3BsYWNlaG9sZ"
+     "GVyJyk=') });\n"
+     'setTimeout(stage, 0);\n'),
+    ('b_for_in_global', 's.js',
+     "const src = { stage: atob('Y29uc29sZS5sb2coJ3BsYWNlaG9sZGVyJyk=') "
+     '};\n'
+     'for (const k in src) globalThis[k] = src[k];\n'
+     'setTimeout(stage, 0);\n'),
+    ('b_param_destructure', 's.js',
+     "go({ stage: atob('Y29uc29sZS5sb2coJ3BsYWNlaG9sZGVyJyk=') });\n"
+     'function go({ stage }) { setTimeout(stage, 0); }\n'),
+    ('b_param_destructure_helper', 's.js',
+     "function unwrap(b) { return Buffer.from(b, 'base64').toString('utf"
+     "8'); }\n"
+     "const payload = process.env.STAGE || 'Y29uc29sZS5sb2coJ3BsYWNlaG9s"
+     "ZGVyJyk=';\n"
+     'go({ stage: unwrap(payload) });\n'
+     'function go({ stage }) { setTimeout(stage, 0); }\n'),
+    ('b_with_array_index', 's.js',
+     "with ([{ stage: atob('Y29uc29sZS5sb2coJ3BsYWNlaG9sZGVyJyk=') }][0]"
+     ') { setTimeout(stage, 0); }\n'),
+    ('b_with_assigned_object', 's.js',
+     'let o;\n'
+     "with (o = { stage: atob('Y29uc29sZS5sb2coJ3BsYWNlaG9sZGVyJyk=') })"
+     ' { setTimeout(stage, 0); }\n'),
+    ('b_with_object_assign', 's.js',
+     "with (Object.assign({}, { stage: atob('Y29uc29sZS5sb2coJ3BsYWNlaG9"
+     "sZGVyJyk=') })) { setTimeout(stage, 0); }\n"),
+    ('c_array_position_comment', 's.js',
+     "const [a /* , */, stage] = [0, atob('Y29uc29sZS5sb2coJ3BsYWNlaG9sZ"
+     "GVyJyk=')];\n"
+     'setTimeout(stage, 0);\n'),
+    ('c_array_position_regex', 's.js',
+     "const [a, stage] = [/,/, atob('Y29uc29sZS5sb2coJ3BsYWNlaG9sZGVyJyk"
+     "=')];\n"
+     'setTimeout(stage, 0);\n'),
+    ('c_array_value_comment_comma', 's.js',
+     "const [a, stage] = [0 /* , */, atob('Y29uc29sZS5sb2coJ3BsYWNlaG9sZ"
+     "GVyJyk=')];\n"
+     'setTimeout(stage, 0);\n'),
+    ('c_default_from_decode', 's.js',
+     "const [stage = atob('Y29uc29sZS5sb2coJ3BsYWNlaG9sZGVyJyk=')] = [];"
+     '\n'
+     'setTimeout(stage, 0);\n'),
+    ('c_dup_key', 's.js',
+     "const { stage } = { stage: 0, stage: atob('Y29uc29sZS5sb2coJ3BsYWN"
+     "laG9sZGVyJyk=') };\n"
+     'setTimeout(stage, 0);\n'),
+    ('c_dup_key_first', 's.js',
+     "const { x: stage } = { x: atob('Y29uc29sZS5sb2coJ3BsYWNlaG9sZGVyJy"
+     "k='), y: 1 };\n"
+     'setTimeout(stage, 0);\n'),
+    ('c_escaped_key', 's.js',
+     "const { stage } = { 'st\\u0061ge': atob('Y29uc29sZS5sb2coJ3BsYWNlaG"
+     "9sZGVyJyk=') };\n"
+     'setTimeout(stage, 0);\n'),
+    ('c_hole_value', 's.js',
+     "const [, stage] = [0, atob('Y29uc29sZS5sb2coJ3BsYWNlaG9sZGVyJyk=')"
+     '];\n'
+     'setTimeout(stage, 0);\n'),
+    ('c_key_rename', 's.js',
+     "const { a: stage } = { a: atob('Y29uc29sZS5sb2coJ3BsYWNlaG9sZGVyJy"
+     "k=') };\n"
+     'setTimeout(stage, 0);\n'),
+    ('c_method_shorthand_key', 's.js',
+     "const { s: stage } = { get s() { return atob('Y29uc29sZS5sb2coJ3Bs"
+     "YWNlaG9sZGVyJyk='); } };\n"
+     'setTimeout(stage, 0);\n'),
+    ('c_nested', 's.js',
+     "const [[stage]] = [[atob('Y29uc29sZS5sb2coJ3BsYWNlaG9sZGVyJyk=')]]"
+     ';\n'
+     'setTimeout(stage, 0);\n'),
+    ('c_numeric_key', 's.js',
+     "const { 0: stage } = [atob('Y29uc29sZS5sb2coJ3BsYWNlaG9sZGVyJyk=')"
+     '];\n'
+     'setTimeout(stage, 0);\n'),
+    ('c_numeric_key_obj', 's.js',
+     "const { 0: stage } = { 0: atob('Y29uc29sZS5sb2coJ3BsYWNlaG9sZGVyJy"
+     "k=') };\n"
+     'setTimeout(stage, 0);\n'),
+    ('c_obj_default_from_decode', 's.js',
+     "const { stage = atob('Y29uc29sZS5sb2coJ3BsYWNlaG9sZGVyJyk=') } = {"
+     '};\n'
+     'setTimeout(stage, 0);\n'),
+    ('c_obj_key_in_comment', 's.js',
+     "const { stage } = { /* stage: */ x: 0, stage: atob('Y29uc29sZS5sb2"
+     "coJ3BsYWNlaG9sZGVyJyk=') };\n"
+     'setTimeout(stage, 0);\n'),
+    ('c_swap_after', 's.js',
+     'let a, b;\n'
+     "[a, b] = [atob('Y29uc29sZS5sb2coJ3BsYWNlaG9sZGVyJyk='), 0];\n"
+     '[b, a] = [a, b];\n'
+     'setTimeout(b, 0);\n'),
+    ('e_escaped_after_invalid_run', 's.js',
+     "var q = '\\u0020';\n"
+     'let st\\u0061ge;\n'
+     "st\\u0061ge = atob('Y29uc29sZS5sb2coJ3BsYWNlaG9sZGVyJyk=');\n"
+     'setTimeout(stage, 0);\n'),
+    ('e_escaped_braced', 's.js',
+     'let stage;\n'
+     "st\\u{61}ge = atob('Y29uc29sZS5sb2coJ3BsYWNlaG9sZGVyJyk=');\n"
+     'setTimeout(stage, 0);\n'),
+    ('e_escaped_sink', 's.js',
+     'let stage;\n'
+     "stage = atob('Y29uc29sZS5sb2coJ3BsYWNlaG9sZGVyJyk=');\n"
+     'set\\u0054imeout(stage, 0);\n'),
+]
+
+
+@pytest.mark.parametrize(
+    "sample, name, text", _REVIEW_ATTACKS, ids=[case[0] for case in _REVIEW_ATTACKS]
+)
+def test_review_round3_attacks_fire(tmp_path, sample, name, text):
+    _fires(tmp_path, {name: text}, DECODE_EXEC)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        # An object literal copied onto an object that is not the global object.
+        "function f(cb, d) { Object.assign(state, { cb: atob(d) }); setTimeout(cb, 0); }\n",
+        # Given to a function that does not destructure it.
+        "function render(o) { return o; }\n"
+        "function f(cb, d) { render({ cb: atob(d) }); setTimeout(cb, 0); }\n",
+        # Held by a name whose keys are walked, but nothing is copied onto the global object.
+        "function f(cb, d) { const src = { cb: atob(d) };\n"
+        "  for (const k in src) out[k] = src[k];\n  setTimeout(cb, 0); }\n",
+        # A bound function whose target is a plain name that is no sink and no alias of one.
+        "const later = (fn) => fn;\n"
+        "function f(d) { const v = atob(d); setTimeout(later.bind(null, v), 0); }\n",
+    ],
+)
+def test_review_round3_benign_twins_stay_silent(tmp_path, body):
+    _silent(tmp_path, {"app.js": _PLACE + body}, DECODE_EXEC)

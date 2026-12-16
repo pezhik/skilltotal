@@ -31,13 +31,22 @@ Detection changes in 2 rules; the ruleset number is set at release. No new rule 
   a block around the sink declares again, nor a `let` / `const` / `var` whose scope has closed.
   On both paths, the parts of a sink's arguments whose value is not the code it runs are not
   read: the condition of a conditional (`c ? a : b`; both branches still count), an index
-  (`handlers[cmd]`), the arguments of a `.bind` of anything but a sink (`f.bind(null, value)` is
-  a function), and a timer's delay. A wrapper that keeps the value as code text still counts
+  (`handlers[cmd]`), and a timer's delay. Neither are the arguments of a `.bind` whose target is
+  a plain name or chain of names that is no sink, no `String` / `Object` / `Array`, no
+  `Reflect` and no alias of a sink, and that is not called on the spot (`f.bind(null, value)`
+  is a function; `eval.bind(...)`, `globalThis['eval'].bind(...)`, `(0, eval).bind(...)` and
+  `String.bind(null, x)()` keep their arguments read). The arguments are split on a view with
+  comments, regex literals and strings blanked, so a `?`, `[`, `,` or `.bind(` written in one
+  counts for nothing. A wrapper that keeps the value as code text still counts
   (`String(stage)`, `stage.toString()`, `stage + ''`, a template). An object literal's key is a
-  variable only in `with (...)` and `Object.assign(globalThis | window | self | global, ...)`.
-  A destructuring assignment from an array or object literal gives the value only to the name at
-  the same position or under the same key (a `...rest` takes what is left); from anything else,
-  to every name in the pattern. Escaped identifiers are written out in linear time.
+  variable when the literal is anywhere in the object of `with (...)`, anywhere among the
+  sources of an `Object.assign` whose target names the global object or a name given it
+  (`const g = globalThis`), given to a function whose parameter destructures the key, or held by
+  a name whose keys a loop copies onto the global object. A declared destructuring from an array
+  or object literal gives the value only to the name at the same position or under the same
+  plain key (a `...rest` takes what is left); from anything else, in a plain assignment
+  (`[b, a] = [a, b]`), or with a getter, method, computed key or regex literal involved, to every
+  name in the pattern. Escaped identifiers are written out in linear time.
 
 ## ruleset 139 (engine 1.42.0)
 
