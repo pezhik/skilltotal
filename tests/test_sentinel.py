@@ -161,13 +161,64 @@ def test_a_removed_component_leaves_the_state(tmp_path):
     assert flagged(state) == [] and len(state) == 1
 
 
+def _project_skill(project: Path, name: str = "s") -> DiscoveredComponent:
+    """A skill of the project's own (`<project>/.claude/skills/<name>`)."""
+    folder = project / ".claude" / "skills" / name
+    folder.mkdir(parents=True)
+    (folder / "SKILL.md").write_text("hello", encoding="utf-8")
+    return DiscoveredComponent(host="Claude skills (project)", name=name, kind="skill",
+                               source=str(folder), scannable=True,
+                               config=str(project / ".claude" / "skills"))
+
+
 def test_another_projects_components_are_kept_and_not_reported_here(tmp_path):
-    item = component(plugin_dir(tmp_path))
+    one, two = tmp_path / "one", tmp_path / "two"
+    item = _project_skill(one)
     state: dict = {}
-    run([item], state, Scanner({"p@m": MALICIOUS}), project="/one")
-    run([], state, Scanner(), project="/two")
+    run([item], state, Scanner({"s": MALICIOUS}), project=str(one))
+    run([], state, Scanner(), project=str(two))
     assert len(state) == 1
-    assert flagged(state, "/two") == [] and len(flagged(state, "/one")) == 1
+    assert flagged(state, str(two)) == [] and len(flagged(state, str(one))) == 1
+
+
+def test_a_user_level_plugin_flagged_in_one_project_is_reported_in_every_project(tmp_path):
+    """A plugin installed from the chat (`/plugin install`) while working in project A is flagged
+    by the sweep that session starts; it runs in every session, so a session in project B is told
+    too (it used to be named only in A)."""
+    one, two = tmp_path / "one", tmp_path / "two"
+    plugin = component(plugin_dir(tmp_path / "plugins"))
+    state: dict = {}
+    run([plugin], state, Scanner({"p@m": MALICIOUS}), project=str(one))
+    assert [e["name"] for e in flagged(state, str(two))] == ["p@m"]
+    assert sentinel.session_message(state, str(two))[0]
+    # A sweep in B sees the same plugin and keeps it flagged; one where it is gone drops it.
+    run([plugin], state, Scanner(), project=str(two))
+    assert [e["name"] for e in flagged(state, str(one))] == ["p@m"]
+    run([], state, Scanner(), project=str(two))
+    assert flagged(state, str(one)) == []
+
+
+def test_an_entry_kept_from_before_is_made_everyones(tmp_path):
+    """State written by an older release tied a user-level plugin to the project of the sweep that
+    found it; the next sweep, with nothing to rescan, frees it."""
+    one, two = tmp_path / "one", tmp_path / "two"
+    plugin = component(plugin_dir(tmp_path / "plugins"))
+    state: dict = {}
+    run([plugin], state, Scanner({"p@m": MALICIOUS}), project=str(one))
+    next(iter(state.values()))["project"] = str(one)
+    scanner = Scanner()
+    run([plugin], state, scanner, project=str(one))
+    assert scanner.calls == [] and len(flagged(state, str(two))) == 1
+
+
+def test_a_session_in_the_home_folder_ties_nothing_to_it(tmp_path, monkeypatch):
+    """With the home folder as the project, the user's own skills sit inside it: they are still
+    everyone's."""
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    item = _project_skill(tmp_path)
+    state: dict = {}
+    run([item], state, Scanner({"s": MALICIOUS}), project=str(tmp_path))
+    assert next(iter(state.values()))["project"] is None
 
 
 def test_a_flagged_component_stays_flagged_without_a_new_scan(tmp_path):

@@ -152,6 +152,37 @@ def _entry(component: DiscoveredComponent, project: str | None, mark: str, now: 
             "version": component.version, "risk": []}
 
 
+# A source that names a registry or a URL (`npm:x`, `https://...`), not a path on disk; a Windows
+# drive letter is one character.
+_NOT_A_PATH = re.compile(r"[A-Za-z][A-Za-z0-9+.-]+:")
+
+
+def _scope(component: DiscoveredComponent, project: str | None) -> str | None:
+    """The project an entry belongs to: the session's project for a component whose config or
+    code lies inside it (a project's skills and MCP servers), else None. A user-level plugin,
+    skill or server is in every session, so a flag found while working in one project is reported
+    in all of them (a plugin installed from the chat in project A used to be named only in A)."""
+    if project is None:
+        return None
+    try:
+        base = Path(project).expanduser().resolve()
+        home = Path.home().resolve()
+    except (OSError, RuntimeError, ValueError):
+        return project
+    if base == home or base in home.parents:
+        return None  # a session in the home folder: its "project" holds the user's own folders
+    for where in (component.config, component.source):
+        if not where or _NOT_A_PATH.match(where):
+            continue
+        try:
+            path = Path(where).expanduser().resolve()
+        except (OSError, RuntimeError, ValueError):
+            continue
+        if path == base or base in path.parents:
+            return project
+    return None
+
+
 def _is_current(old: dict[str, Any] | None, mark: str, ruleset: int) -> bool:
     return bool(old) and old.get("fingerprint") == mark and old.get("ruleset") == ruleset and (
         old.get("decision") in (ALLOW, BLOCK))
@@ -176,11 +207,13 @@ def sweep(components: list[DiscoveredComponent], state: dict[str, dict[str, Any]
         seen.add(key)
         mark = fingerprint(component)
         old = state.get(key)
+        scope = _scope(component, project)
         if not (component.scannable and component.source):
-            state[key] = {**_entry(component, project, mark, now, ruleset), "decision": UNCHECKED}
+            state[key] = {**_entry(component, scope, mark, now, ruleset), "decision": UNCHECKED}
             continue
         looked_up = ""
         if _is_current(old, mark, ruleset):
+            old["project"] = scope  # an entry kept from before a user-level one was everyone's
             age = now - old.get("checked", 0) if isinstance(old.get("checked"), (int, float)) else (
                 RELEASE_CHECK_S)
             if release is None or not _unpinned(component.source) or age < RELEASE_CHECK_S:
@@ -199,7 +232,7 @@ def sweep(components: list[DiscoveredComponent], state: dict[str, dict[str, Any]
             continue
         drift = detect(old, report, version)
         blocked, reasons = decide(report, component, drift)
-        entry = _entry(component, project, mark, now, ruleset)
+        entry = _entry(component, scope, mark, now, ruleset)
         entry.update(record(report, version))
         entry["risk"] = sorted(set(entry["risk"]) | accepted)
         verdict = report.get("verdict") or {}

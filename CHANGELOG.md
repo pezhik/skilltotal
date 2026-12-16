@@ -26,6 +26,10 @@ All notable changes to the SkillTotal engine. Format loosely follows
   plain word after it, so `skills add -s a good/repo -y evil/repo` installs from `evil/repo`. The
   hook now checks that repository (and the one an installer reading one value per option would
   take) instead of `good/repo` alone.
+- The sentinel reports a flagged user-level component (a plugin installed from the chat, a user
+  skill or MCP server) at the start of a session in every project. It was tied to the project of
+  the session whose sweep found it and named only there. A component inside a project is still
+  reported only in that project's sessions.
 
 ## [1.44.0]
 

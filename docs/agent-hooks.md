@@ -149,6 +149,9 @@ When nothing changed it reads a few sizes and times and exits.
 as in [`guard --installed`](cli.md#guard), and an update that gains risk is reported as
 [drift](installed-components.md#catching-a-malicious-update). The state is kept in
 `watch-state.json` in the [cache folder](plugin.md#git-sources-the-verdict-cache-and-timing).
+A flagged user-level component (a plugin, a skill in `~/.claude/skills`, a user MCP server) is
+reported at the start of a session in any project; a component inside a project (its
+`.claude/skills`, its `.mcp.json`) only in sessions of that project.
 
 It edits nothing unless you pass `--disable`, which sets `enabledPlugins` to `false` in Claude
 Code's user settings for a plugin with malicious indicators, and for nothing else. High risk alone
