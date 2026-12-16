@@ -18,15 +18,29 @@ check, each with a tier that says how far it has been tested.
   `pipx`, `poetry add`, `pdm add`, `pipenv install`, `rye add`, `pixi add --pypi` and
   `easy_install`
 - MCP servers: `claude mcp add`, `claude mcp add-json`, `codex mcp add` and `gemini mcp add`
-- Skills and extensions from GitHub: `npx skills add owner/repo` and `gemini extensions install`
+- Skills and extensions from GitHub: `npx skills add owner/repo` and `gemini extensions install`.
+  With `--skill NAME` (`-s`, several names, `owner/repo@NAME`), the skills installer copies only
+  the folder of each named skill, so only those folders are scanned: every folder whose `SKILL.md`
+  names the skill, wherever it is in the repository. The whole repository is scanned without
+  `--skill`, with `--all`, `--skill '*'` or a glob, when a name matches no folder, when a
+  `SKILL.md` name cannot be read exactly as the installer reads it, and when the repository holds
+  a symbolic link or junction (the installer copies what a link inside the repository points
+  to). Text in a skill that names a file outside its folder (`../shared/x.sh`) brings no file
+  along, so that file is not part of the scan.
 - Claude Code plugins: `claude plugin install name@marketplace` is looked up in the marketplace
   Claude Code has on disk (`plugins/known_marketplaces.json` and its `marketplace.json`), and what
   the entry fetches is scanned: a GitHub repository, a folder of one, an npm package or a folder of
   the marketplace. An entry SkillTotal cannot resolve is asked about, by name, and so is a git
   repository on another host, a zip archive, a `command` source, an entry that adds hooks or MCP
   servers of its own, and an entry with dependencies.
-- Marketplaces: `claude plugin marketplace add owner/repo` scans the repository. A link to a bare
-  `marketplace.json` or a repository on another host is asked about.
+- Marketplaces: `claude plugin marketplace add owner/repo` adds a catalogue and installs no
+  plugin, so only the catalogue it adds (`.claude-plugin/marketplace.json`) is scanned; a
+  repository without that file is scanned whole. Each plugin is checked when it is installed:
+  `claude plugin install name@marketplace` by this hook, and a `/plugin install` typed in the chat
+  by the [sentinel](agent-hooks.md#the-sentinel), which flags it at the next session start. A
+  link to a bare `marketplace.json` or a repository on another host is asked about.
+- `pip`, `uv` and `uvx` with `git+https://github.com/...#subdirectory=X` scan the whole
+  repository: the build runs in the full clone, where `setup.py` can read any file of it.
 - Editor extensions: `code --install-extension publisher.name[@version]` is checked on the Visual
   Studio Marketplace, and the same command of `cursor`, `windsurf` and `codium` on Open VSX. They
   block as in `guard`: on malicious indicators, not on high risk alone. A `.vsix` on disk is your

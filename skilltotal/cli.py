@@ -2260,7 +2260,8 @@ def _hook_cache_path() -> Path:
     return cache_file()
 
 
-def _hook_scan_cached(source: str, timeout: float, mirror: bool = False) -> dict:
+def _hook_scan_cached(source: str, timeout: float, mirror: bool = False, *,
+                      skills: tuple[str, ...] = (), marketplace: bool = False) -> dict:
     """``_hook_scan``, reusing a verdict. Agents run the same ``npx tsc`` again and again, and each
     must not cost a scan.
 
@@ -2273,6 +2274,10 @@ def _hook_scan_cached(source: str, timeout: float, mirror: bool = False) -> dict
     SKILLTOTAL_PYPI_INDEX names, where the installer fetches it; its verdict is kept apart from
     the public registry's, under the mirror's URL. Without it the public registry is read, even
     when a mirror is configured.
+
+    ``skills`` (the skills ``npx skills add --skill`` copies) and ``marketplace`` (the catalogue
+    ``claude plugin marketplace add`` adds) narrow the check to that part of a repository
+    (``hook_scan.selected_paths``); the verdict is kept apart from the whole repository's.
 
     One artifact is checked once at a time: while a check of it runs, the answer says so instead
     of starting another. A check that outlasts the wait goes on in the background and keeps its
@@ -2289,6 +2294,13 @@ def _hook_scan_cached(source: str, timeout: float, mirror: bool = False) -> dict
     key = release.key if release else source
     if mirror:
         key = f"{key} via {_hook_mirror_base(source)}"
+    part: dict = {}
+    if skills:
+        part["skills"] = skills
+        key = f"{key} skills {','.join(sorted({name.lower() for name in skills}))}"
+    if marketplace:
+        part["marketplace"] = True
+        key = f"{key} catalogue"
     target = release.source if release else source
     ttl = _hook_cache_ttl(key)
     path = _hook_cache_path()
@@ -2308,8 +2320,9 @@ def _hook_scan_cached(source: str, timeout: float, mirror: bool = False) -> dict
     # no marker to track it by, it never runs on alone.
     check = {**job, "token": marker.token} if marker is not None else None
     try:
-        report = (_hook_scan(target, timeout - (time.monotonic() - started), check, mirror=True)
-                  if mirror else _hook_scan(target, timeout - (time.monotonic() - started), check))
+        options: dict = {"mirror": True} if mirror else {}
+        options.update(part)
+        report = _hook_scan(target, timeout - (time.monotonic() - started), check, **options)
     except ScanContinues as late:
         try:
             # Raises unless the check ended in the meantime.
@@ -2474,6 +2487,9 @@ def _hook_remember(job: dict, report: dict, deadline: float | None = None) -> di
             ],
         },
     }
+    if isinstance(report.get("selected"), list):
+        # The part of a repository the check read (hook_scan.scan_into), for the line.
+        entry["report"]["selected"] = [p for p in report["selected"] if isinstance(p, str)]
     scanned = str((report.get("component") or {}).get("download_url") or "").rsplit("/", 1)[-1]
     if job["artifact"] and scanned != job["artifact"]:
         # A file was added to the release between the lookup and the scan: the verdict is good
@@ -2551,7 +2567,8 @@ def _number(value: object) -> float:
 
 
 def _hook_scan(source: str, timeout: float, job: dict | None = None, *,
-               mirror: bool = False) -> dict:
+               mirror: bool = False, skills: tuple[str, ...] = (),
+               marketplace: bool = False) -> dict:
     """Scan ``source`` in processes of its own and wait up to ``timeout`` seconds for the report.
 
     The scan outlives the wait: past it, this raises ``ScanContinues`` (a TimeoutError) with the
@@ -2559,12 +2576,17 @@ def _hook_scan(source: str, timeout: float, job: dict | None = None, *,
     under, and the check's marker token) lets the check keep its verdict even if this hook goes
     away. The check runs in an empty directory with a temp directory of its own, never in the
     agent's project (see ``RunningScan.start``). Only a ``mirror`` check gets the registry mirror
-    settings and token.
+    settings and token. ``skills`` and ``marketplace`` narrow it to part of a repository.
     """
     from skilltotal.hook_scan import GRACE_S, RunningScan
 
     deadline = time.monotonic() + timeout + GRACE_S
-    return RunningScan.start(source, job, deadline, mirror=mirror).wait(timeout)
+    part: dict = {}
+    if skills:
+        part["skills"] = skills
+    if marketplace:
+        part["marketplace"] = True
+    return RunningScan.start(source, job, deadline, mirror=mirror, **part).wait(timeout)
 
 
 def _cmd_rules(args: argparse.Namespace) -> int:

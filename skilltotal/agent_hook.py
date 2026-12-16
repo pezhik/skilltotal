@@ -46,7 +46,7 @@ import re
 import stat
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -105,6 +105,12 @@ class Install:
     # `name@marketplace`: a Claude Code plugin, until its marketplace says where it comes from.
     plugin: str | None = None
     lockfile: str | None = None  # the file an unchecked lockfile install reads
+    # `npx skills add owner/repo --skill NAME`: the skills it copies out of the repository. Only
+    # their folders are checked (hook_scan.selected_paths); empty, the whole repository is.
+    skills: tuple[str, ...] = ()
+    # `claude plugin marketplace add`: only the catalogue takes effect, and each plugin is checked
+    # when it is installed, so only the catalogue file is checked here.
+    marketplace: bool = False
 
 
 # Text the hook could not take apart as commands, when it names an installer.
@@ -3850,6 +3856,8 @@ def _py_spec(spec: str, index: str | None) -> list[Install]:
         return _local(spec)
     gh = _github(spec, pip=True) if ("://" in spec or spec.startswith("git+")) else None
     if gh:
+        # `#subdirectory=X` is not narrowed: the build runs in the full clone, and setup.py can
+        # read any file of it (`../x`), so the whole repository is checked.
         return [gh]
     if "://" in spec or spec.startswith("git+"):
         return [Install(None, f"{spec} (a remote archive or repository)")]
@@ -4212,8 +4220,16 @@ _MARKET_REPO_REF = re.compile(r"([A-Za-z0-9][\w.-]*/[A-Za-z0-9][\w.-]*)@(.+)")
 
 
 def _marketplace_add(args: list[str]) -> list[Install]:
-    """``claude plugin marketplace add <repository, URL or path>``: the repository is scanned.
-    A link to a bare marketplace.json has no code to read: asked about."""
+    """``claude plugin marketplace add <repository, URL or path>``: a catalogue is added and no
+    plugin is installed, so only the catalogue file of the repository is checked. Each plugin is
+    checked when ``claude plugin install name@marketplace`` installs it (``plugin_sources``), and
+    one installed from the chat (``/plugin install``) by the sentinel (``watch --session``). A link
+    to a bare marketplace.json has no code to read: asked about."""
+    return [replace(item, marketplace=True) if item.source else item
+            for item in _marketplace_source(args)]
+
+
+def _marketplace_source(args: list[str]) -> list[Install]:
     specs = _positionals(args, {"-s", "--scope"})
     if not specs:
         return []
@@ -4296,14 +4312,149 @@ def _repository_source(spec: str) -> list[Install]:
 # the agents' skill folders.
 _SKILLS_CLIS = frozenset({"skills", "add-skill"})
 _SKILLS_VALUE_FLAGS = {"-s", "--skill", "-a", "--agent"}
+# The options of `skills add` that take a value (vercel-labs/skills, src/commands/add/add.ts
+# ADD_OPTIONS, read 2026-12-16), as its parser reads them: a list option takes its value and every
+# plain word after it, up to the next option; `--skill=x` takes one. The other known options are
+# switches; short ones by their letter.
+_SKILLS_LISTS = frozenset({"agent", "skill", "exclude", "subagent"})
+_SKILLS_STRINGS = frozenset({"metadata", "rename"})
+_SKILLS_SWITCHES = frozenset({
+    "global", "project", "yes", "list", "all", "full-depth", "no-full-depth", "include-internal",
+    "no-include-internal", "no-lockfile", "no-telemetry", "no-config", "json", "quiet", "copy",
+    "symlink", "bypass-audit", "audit", "gitignore", "no-gitignore", "color", "no-color"})
+_SKILLS_SHORT = {"a": "agent", "s": "skill", "g": "global", "p": "project", "y": "yes", "l": "list",
+                 "q": "quiet"}
+# A skill name the hook narrows a check to; anything else (a glob, `*`, odd characters) checks the
+# whole repository. The skills CLI reads `*?[]{}` and `!(`, `+(`, `@(` as a glob.
+_SKILL_SELECTOR = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,99}")
+# `owner/repo@skill`; after the `@`, a version or a commit is a ref instead (its parser.ts).
+_SKILLS_AT = re.compile(r"([^/]+)/([^/@]+)@(.+)")
+_SKILLS_PIN = re.compile(r"v?\d+(?:\.\d+)+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?"
+                         r"|[0-9a-fA-F]{7,40}")
 
 
 def _skills_add(args: list[str]) -> list[Install]:
+    """``npx skills add <source> [--skill NAME...]``: the source repository is checked. With
+    ``--skill``, the installer copies only the folders of the named skills, so only those are
+    checked (the scan finds them by their SKILL.md, ``hook_scan.selected_paths``); without it, with
+    ``--all``, ``--skill '*'`` or a glob, the whole repository is."""
     sub, rest = _subcommand(args, _SKILLS_VALUE_FLAGS)
-    if sub not in ("add", "a", "install", "i") or any(a in ("-l", "--list") for a in rest):
+    if sub not in ("add", "a", "install", "i"):
         return []
-    specs = _positionals(rest, _SKILLS_VALUE_FLAGS)
-    return _repository_source(specs[0]) if specs else []
+    positionals, values, switches, clean = _skills_add_options(rest)
+    if "list" in switches or any(a in ("-l", "--list") for a in rest):
+        return []
+    # Read as an installer with one-value options would read it too: a word the list options
+    # swallowed is still checked if an older installer would take it as the source.
+    older = _positionals(rest, _SKILLS_VALUE_FLAGS)
+    specs = list(dict.fromkeys(positionals[:1] + older[:1]))
+    if not specs:
+        return []
+    found: list[Install] = []
+    for spec in specs:
+        source, wanted = _skills_source(spec)
+        installs = _repository_source(source)
+        names = [*values.get("skill", []), *([wanted] if wanted else [])]
+        narrow = (clean and len(specs) == 1 and names and "all" not in switches
+                  and all(_SKILL_SELECTOR.fullmatch(n) for n in names))
+        found.extend(replace(i, skills=tuple(dict.fromkeys(names))) if narrow and i.source else i
+                     for i in installs)
+    return found
+
+
+def _skills_source(spec: str) -> tuple[str, str | None]:
+    """The repository in a skills source and the skill it names: ``owner/repo@skill`` and
+    ``source#ref@skill`` name one; ``owner/repo@v1.2`` pins a ref (``owner/repo#v1.2``)."""
+    base, hashed, fragment = spec.partition("#")
+    ref: str | None = None
+    skill: str | None = None
+    if hashed:
+        ref, at, named = fragment.partition("@")
+        skill = named if at else None
+    pinned = (None if ":" in base or base.startswith((".", "/"))
+              else _SKILLS_AT.fullmatch(base))
+    if pinned:
+        base = f"{pinned.group(1)}/{pinned.group(2)}"
+        after = pinned.group(3)
+        if not hashed and _SKILLS_PIN.fullmatch(after):
+            ref = after
+        else:
+            skill = skill or after
+    return (f"{base}#{ref}" if ref else base), skill
+
+
+def _skills_add_options(args: list[str]) -> tuple[list[str], dict[str, list[str]], set[str], bool]:
+    """``skills add``'s words as its parser reads them (node's ``util.parseArgs``, not strict, then
+    its own pass): (positionals, list and string values, switches, clean). ``clean`` is False when
+    a word is an option it does not know or is missing a value: the installer stops on that, and
+    the hook narrows nothing."""
+    tokens: list[tuple[str, str, str | None, bool]] = []  # (kind, name, value, inline)
+    takes_value = _SKILLS_LISTS | _SKILLS_STRINGS
+    i = 0
+    while i < len(args):
+        arg = args[i]
+        i += 1
+        if arg == "--":
+            tokens.append(("end", "", None, False))
+            tokens.extend(("positional", "", a, False) for a in args[i:])
+            break
+        if arg.startswith("--"):
+            name, eq, inline = arg[2:].partition("=")
+            if eq:
+                tokens.append(("option", name, inline, True))
+            elif name in takes_value and i < len(args):
+                tokens.append(("option", name, args[i], False))
+                i += 1
+            else:
+                tokens.append(("option", name, None, False))
+        elif arg.startswith("-") and len(arg) > 1:
+            letters = arg[1:]
+            for n, letter in enumerate(letters):  # `-gy`; a value option takes the rest: `-sNAME`
+                name = _SKILLS_SHORT.get(letter, f"-{letter}")
+                rest = letters[n + 1:]
+                if name in takes_value and rest:
+                    # `-s=NAME` is NAME, as the installer reads it (getopt style).
+                    tokens.append(("option", name, rest[1:] if rest.startswith("=") else rest,
+                                   True))
+                    break
+                if name in takes_value and n == len(letters) - 1 and i < len(args):
+                    tokens.append(("option", name, args[i], False))
+                    i += 1
+                else:
+                    tokens.append(("option", name, None, False))
+        else:
+            tokens.append(("positional", "", arg, False))
+    positionals: list[str] = []
+    values: dict[str, list[str]] = {}
+    switches: set[str] = set()
+    clean = True
+    n = 0
+    while n < len(tokens):
+        kind, name, value, inline = tokens[n]
+        n += 1
+        if kind == "positional":
+            if value:
+                positionals.append(value)
+            continue
+        if kind == "end":
+            continue
+        if name in _SKILLS_SWITCHES:
+            switches.add(name)
+            clean = clean and value is None
+            continue
+        if name not in takes_value:
+            clean = False  # an option it does not know: it stops with an error
+            continue
+        if not value or (not inline and value.startswith("-")):
+            clean = False
+            continue
+        values.setdefault(name, []).append(value)
+        if name in _SKILLS_LISTS and not inline:
+            while n < len(tokens) and tokens[n][0] == "positional":
+                if tokens[n][2]:
+                    values[name].append(str(tokens[n][2]))
+                n += 1
+    return positionals, values, switches, clean
 
 
 _SMITHERY_VALUE_FLAGS = {"--client", "-c", "--config", "--key", "--profile"}
@@ -4665,11 +4816,18 @@ def hook_response(
         if remaining <= 0:
             late.append(source)
             continue
+        # Only a package the installer fetches from the mirror is read there; the rest is read
+        # from the public registry, whatever the mirror settings say. Only the part of a
+        # repository an install takes is read: the skills it copies, a marketplace's catalogue.
+        options: dict[str, Any] = {"mirror": True} if item.mirror else {}
+        if item.skills:
+            options["skills"] = item.skills
+            shown = _clip(f"{source} (skill {', '.join(item.skills)})")
+        if item.marketplace:
+            options["marketplace"] = True
+            shown = _clip(f"{source} (its plugin catalogue)")
         try:
-            # Only a package the installer fetches from the mirror is read there; the rest is read
-            # from the public registry, whatever the mirror settings say.
-            report = scan(source, remaining, mirror=True) if item.mirror else scan(
-                source, remaining)
+            report = scan(source, remaining, **options)
         except CheckInBackground as check:
             asked.append(_background_detail(shown, check, budget_s))
             continue
@@ -4703,6 +4861,7 @@ def hook_response(
         verdict = report.get("verdict") or {}
         label = _clip(_checked_label(source, report))
         shown = f"{label} (from the registry mirror)" if item.mirror else label
+        shown += _part_checked(item, report)
         # The hint names the release that was checked, so `skilltotal scan` reads the same one.
         if verdict.get("has_malicious_indicators"):
             denied.append(_sentence(f"{shown}: {_malicious_detail(report)}"))
@@ -4964,6 +5123,25 @@ def _checked_label(source: str, report: dict[str, Any]) -> str:
     if source.startswith("pypi:") and "==" not in source:
         return f"{source}=={version}"
     return source
+
+
+def _part_checked(item: Install, report: dict[str, Any]) -> str:
+    """For the line: the part of a repository the check read, when the install takes only part of
+    it (``selected``: the paths the scan read, set by ``hook_scan.scan_into``). The paths come
+    from the repository, so they are quoted only when plain."""
+    if not (item.skills or item.marketplace):
+        return ""
+    paths = report.get("selected")
+    if isinstance(paths, list) and paths and all(
+            isinstance(p, str) and _PLAIN_PATH.fullmatch(p) for p in paths):
+        where = ", ".join(f"`{p}`" for p in paths[:5])
+        if item.marketplace:
+            return (f" (only its catalogue {where}; each plugin is checked when it is "
+                    f"installed)")
+        return f" (only {where}, the {'folder' if len(paths) == 1 else 'folders'} it copies)"
+    if item.marketplace:
+        return " (the whole repository: it has no plain catalogue file)"
+    return " (the whole repository: SkillTotal could not tell which folder holds that skill)"
 
 
 def _evidence_at(finding: dict[str, Any]) -> str:

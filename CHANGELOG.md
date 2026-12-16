@@ -4,6 +4,29 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [Unreleased]
+
+### Changed
+- The install hook checks only the part of a repository an install takes. `npx skills add
+  owner/repo --skill NAME` (also `-s`, several names, `owner/repo@NAME`) scans only the folders
+  whose `SKILL.md` names the selected skills, wherever they sit, so the harmless twin of an attack
+  in the same repository is no longer blocked by the attack; an attack in a selected folder still
+  is. Without `--skill`, with `--all`, `*` or a glob, for a name that matches no folder, a
+  `SKILL.md` name the hook cannot read exactly, or a repository with a symbolic link or junction,
+  the whole repository is scanned as before. The console line names the folders checked.
+- `claude plugin marketplace add` scans only the catalogue it adds
+  (`.claude-plugin/marketplace.json`) instead of every plugin the repository holds: adding a
+  marketplace installs nothing, and each plugin is checked when `claude plugin install` installs
+  it, or by the sentinel when it is installed from the chat.
+- `pip`, `uv` and `uvx` installs of `git+...#subdirectory=X` still scan the whole repository: the
+  build runs in the full clone, where `setup.py` can read any file of it.
+
+### Fixed
+- `npx skills add` is read the way the skills installer reads its options: `--skill` takes every
+  plain word after it, so `skills add -s a good/repo -y evil/repo` installs from `evil/repo`. The
+  hook now checks that repository (and the one an installer reading one value per option would
+  take) instead of `good/repo` alone.
+
 ## [1.44.0]
 
 ### Added

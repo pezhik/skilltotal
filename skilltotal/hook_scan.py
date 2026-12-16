@@ -55,6 +55,7 @@ import hmac
 import json
 import math
 import os
+import re
 import secrets
 import shutil
 import signal
@@ -420,7 +421,8 @@ class RunningScan:
 
     @classmethod
     def start(cls, source: str, job: dict | None = None,
-              deadline: float | None = None, *, mirror: bool = False) -> RunningScan:
+              deadline: float | None = None, *, mirror: bool = False,
+              skills: tuple[str, ...] = (), marketplace: bool = False) -> RunningScan:
         """Start checking ``source`` in a supervisor that outlives this process.
 
         The check gets a temp directory of its own, removed by whoever finishes last (see the
@@ -435,6 +437,9 @@ class RunningScan:
 
         The registry mirror settings and token reach the check only for a ``mirror`` check: any
         other package is read from the public registry, and nothing else gets the token.
+
+        ``skills`` and ``marketplace`` narrow the check to the part of a repository the install
+        takes (see ``selected_paths``).
         """
         root = tempfile.gettempdir()
         tmp = tempfile.mkdtemp(prefix=_CHECK_PREFIX, dir=root)
@@ -446,6 +451,10 @@ class RunningScan:
                     "secret": secret}
             if job is not None:
                 spec["job"] = job
+            if skills:
+                spec["skills"] = list(skills)
+            if marketplace:
+                spec["marketplace"] = True
             Path(tmp, "scan.json").write_text(json.dumps(spec), encoding="utf-8")
             # The supervisor gets this process's temp directory, where it finds the check's.
             env = {**os.environ, **_interpreter()[1], "TMPDIR": root, "TEMP": root, "TMP": root,
@@ -847,11 +856,23 @@ def scan_into(tmp: Path) -> int:
         except OSError:
             pass  # the hook then waits as it would have anyway; the scan goes on
 
+    names = spec.get("skills")
+    names = [n for n in names if isinstance(n, str)] if isinstance(names, list) else []
     try:
         with collect(source, on_size=report_size) as ctx:
             if not size_file.exists():
                 report_size(tree_size(ctx.root))
-            report = analyze_directory(ctx.root, ctx.component)
+            selected = selected_paths(ctx.root, names, bool(spec.get("marketplace")))
+            if selected is None:
+                result = analyze_directory(ctx.root, ctx.component).to_dict()
+            else:
+                # The selected paths, copied where they sit in the repository (so a finding names
+                # the file as the repository does), are all that is read.
+                with tempfile.TemporaryDirectory(dir=tmp) as staged:
+                    for path in selected:
+                        _copy_into(ctx.root, path, Path(staged))
+                    result = analyze_directory(Path(staged), ctx.component).to_dict()
+                result["selected"] = selected
     except SizeLimitError as exc:
         # Which limit refused it, so the hook can name the setting instead of "the scan failed".
         write_atomic(tmp / "limit", exc.variable)
@@ -862,8 +883,159 @@ def scan_into(tmp: Path) -> int:
         if category is not None:
             write_atomic(tmp / "why", category)
         raise
-    write_atomic(tmp / "report.json", json.dumps(report.to_dict()))
+    write_atomic(tmp / "report.json", json.dumps(result))
     return 0
+
+
+# --- The part of a repository an install takes ---------------------------------------------------
+
+# Where Claude Code reads a marketplace's catalogue.
+MARKETPLACE_CATALOGUE = ".claude-plugin/marketplace.json"
+# A skill's name as its SKILL.md gives it, when plain; anything else is not read as a name.
+_SKILL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9 ._-]{0,127}")
+# A top-level key of the YAML block a SKILL.md starts with, read only when plain.
+_FRONT_KEY = re.compile(r"([A-Za-z_][A-Za-z0-9_.-]*):(?: (.*)|)")
+_FRONTMATTER = re.compile(r"---\r?\n([\s\S]*?)\r?\n---\r?\n?[\s\S]*\Z")
+
+
+def selected_paths(root: Path, skills: list[str], marketplace: bool) -> list[str] | None:
+    """The paths under ``root`` an install takes, relative and with ``/``; None for all of it.
+
+    ``skills``: the skills ``npx skills add --skill`` installs. It copies the folder of each, the
+    folder whose SKILL.md names that skill (vercel-labs/skills: ``discoverSkills``,
+    ``filterSkills``, ``copyDirectory``, read 2026-12-16), wherever in the repository it is: its
+    standard folders first, then any folder at all when a name is not found there. So every
+    folder whose SKILL.md gives one of the names, in any letter case or with spaces and ``_`` read
+    as ``-``, is taken, which holds whatever the installer picks. Text in a skill pointing to
+    files outside its folder (``../shared/x.sh``) does not bring those files along; a link in the
+    folder does, so a repository with any symbolic link or junction is read whole. So is one with
+    a name that matches no folder, or with a SKILL.md whose name is not plain text the hook can
+    read exactly as the installer does (the selection would then be a guess).
+
+    ``marketplace``: ``claude plugin marketplace add`` adds the catalogue and installs nothing, so
+    only the catalogue file is taken; a repository without one as a plain file is read whole.
+
+    pip, uv and uvx installing ``git+...#subdirectory=X`` are never narrowed: they build in a full
+    checkout, where setup.py can read any file of it.
+    """
+    if marketplace:
+        catalogue = root / MARKETPLACE_CATALOGUE
+        try:
+            plain = stat.S_ISREG(os.lstat(catalogue).st_mode) and not _is_link(catalogue.parent)
+        except OSError:
+            plain = False
+        return [MARKETPLACE_CATALOGUE] if plain else None
+    if not skills or any(not _SKILL_NAME.fullmatch(name) for name in skills):
+        return None
+    wanted = {_skill_key(name) for name in skills} | {name.lower() for name in skills}
+    found: list[str] = []
+    matched: set[str] = set()
+    for folder, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if d != ".git"]  # the checkout's own git data
+        here = Path(folder)
+        if any(_is_link(here / name) for name in (*dirs, *files)):
+            return None  # the installer follows links inside the repository
+        candidates = sorted(f for f in files if f.lower() == "skill.md")
+        if not candidates:
+            continue
+        name = _skill_md_name(here / ("SKILL.md" if "SKILL.md" in candidates else candidates[0]))
+        if name is False:
+            return None  # a name that cannot be read exactly: the selection would be a guess
+        if name is None or not ({name.lower(), _skill_key(name)} & wanted):
+            continue
+        relative = here.relative_to(root).as_posix()
+        if relative == ".":
+            return None  # the skill is the whole repository
+        found.append(relative)
+        matched.update(s for s in skills if {s.lower(), _skill_key(s)} & {name.lower(),
+                                                                          _skill_key(name)})
+    if not found or matched != set(skills):
+        return None
+    # A folder inside another one taken is read with it.
+    found.sort()
+    return [f for f in found if not any(f.startswith(f"{o}/") for o in found if o != f)]
+
+
+def _skill_key(name: str) -> str:
+    """A skill name as the installer compares it after an exact match: lower case, runs of
+    spaces and ``_`` as ``-``."""
+    return re.sub(r"[\s_]+", "-", name.lower())
+
+
+def _skill_md_name(path: Path) -> str | None | bool:
+    """The ``name`` a SKILL.md's front matter gives, read as the skills installer reads it
+    (``frontmatter-fast.ts``); None when it has none (the installer skips it); False when the hook
+    cannot be sure what the installer reads there."""
+    try:
+        text = path.read_bytes().decode("utf-8", "replace")
+    except OSError:
+        return False
+    match = _FRONTMATTER.match(text, _front_offset(text))
+    if not match:
+        return None
+    lines = re.split(r"\r?\n", match.group(1))
+    if any(c in line for line in lines for c in "\r\x85  "):
+        return False  # a line end YAML may read where this reading does not
+    names: list[str] = []
+    started = False
+    for line in lines:
+        if not line.strip() or line.startswith("#"):
+            continue
+        if line[0] in " \t":
+            if not started or line[0] == "\t":
+                return False
+            continue  # part of the value or the mapping of the key above
+        key = _FRONT_KEY.fullmatch(line)
+        if not key:
+            return False  # a flow mapping, a quoted or merged key, a directive...
+        started = True
+        if key.group(1) == "name":
+            names.append((key.group(2) or "").strip())
+    if not names:
+        return None
+    if len(names) > 1:
+        return False
+    value = names[0]
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+        value = value[1:-1]
+    return value if _SKILL_NAME.fullmatch(value) and "  " not in value else False
+
+
+def _front_offset(text: str) -> int:
+    """Where the installer looks for the front matter: past a byte order mark, blank lines and
+    HTML comments, at the start of a line (``frontmatterOffset``)."""
+    i = 1 if text.startswith("﻿") else 0
+    while i < len(text):
+        if text[i] in " \t\r\n":
+            i += 1
+        elif text.startswith("<!--", i):
+            end = text.find("-->", i + 4)
+            if end == -1:
+                return 0
+            i = end + 3
+        else:
+            break
+    return i if i == 0 or text[i - 1] in "\n﻿" else 0
+
+
+def _is_link(path: Path) -> bool:
+    """A symbolic link, or on Windows a junction (any reparse point)."""
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISLNK(info.st_mode) or bool(getattr(info, "st_file_attributes", 0) & 0x400)
+
+
+def _copy_into(root: Path, relative: str, staged: Path) -> None:
+    """Copy ``root/relative`` (a folder or a file, with no links in it: ``selected_paths``) to
+    the same place under ``staged``."""
+    source, target = root / relative, staged / relative
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if source.is_dir():
+        shutil.copytree(source, target, symlinks=True)
+    else:
+        shutil.copy2(source, target)
 
 
 # Folders an index never opens, so they are no part of the work ahead.

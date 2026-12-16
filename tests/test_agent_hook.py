@@ -2543,3 +2543,122 @@ def test_words_handed_on_without_a_shell_lose_the_redirection_mark():
     assert install_targets("echo \"'7>1.0'\" | xargs pip install") == ["pypi:7"]
     assert install_targets("Start-Process pip -ArgumentList 'install','\"7>1.0\"'",
                            "powershell") == ["pypi:7"]
+
+
+# --- Installs that take part of a repository ----------------------------------------------------
+
+GH = "https://github.com/acme/skills"
+# `npx skills add`: the repository checked, and the skills whose folders alone are checked (empty:
+# the whole repository). The installer's `--skill` takes every plain word after it
+# (vercel-labs/skills, src/commands/args.ts).
+SKILL_SCOPES = [
+    ("npx skills add acme/skills", [(GH, ())]),
+    ("npx skills add acme/skills --skill twin", [(GH, ("twin",))]),
+    ("npx -y skills add acme/skills -s twin -a claude-code -y", [(GH, ("twin",))]),
+    ("npx skills add acme/skills --skill twin other", [(GH, ("twin", "other"))]),
+    ("npx skills add acme/skills -s twin -s other", [(GH, ("twin", "other"))]),
+    ("npx skills add acme/skills --skill=twin", [(GH, ("twin",))]),
+    ("npx skills add acme/skills -stwin", [(GH, ("twin",))]),
+    ("npx skills add acme/skills -ys twin", [(GH, ("twin",))]),
+    ("npx skills add acme/skills@twin", [(GH, ("twin",))]),
+    ("npx skills add acme/skills#main@twin", [(f"{GH}/tree/main", ("twin",))]),
+    ("npx skills add acme/skills@v1.2.0 --skill twin", [(f"{GH}/tree/v1.2.0", ("twin",))]),
+    (f"npx skills add {GH}/tree/main/skills --skill twin", [(f"{GH}/tree/main/skills",
+                                                             ("twin",))]),
+    # The whole repository: every skill, a glob, an option the installer does not know.
+    ("npx skills add acme/skills --all", [(GH, ())]),
+    ("npx skills add acme/skills --skill twin --all", [(GH, ())]),
+    ("npx skills add acme/skills --skill '*'", [(GH, ())]),
+    ("npx skills add acme/skills --skill 'tw*'", [(GH, ())]),
+    ("npx skills add acme/skills --skill twin --frobnicate", [(GH, ())]),
+    # `--skill` swallowed the words after it, and a switch ended the list: the installer takes
+    # evil/repo as the source; an installer reading one value per option would take good/repo.
+    # Both are checked, whole.
+    ("npx skills add -s twin acme/good -y acme/evil",
+     [("https://github.com/acme/evil", ()), ("https://github.com/acme/good", ())]),
+]
+
+
+@pytest.mark.parametrize(("command", "expected"), SKILL_SCOPES)
+def test_skills_add_checks_only_the_skills_it_copies(command, expected):
+    found = [(i.source, i.skills) for i in parse_installs(command) if i.source != "npm:skills"]
+    assert found == expected
+
+
+def test_a_skills_list_installs_nothing():
+    assert [i.source for i in parse_installs("npx skills add acme/skills --skill twin --list")] \
+        == ["npm:skills"]
+
+
+def _scoped_scan(calls):
+    """A repository with an attack and its twin side by side: the whole of it, or the attack's
+    folder, is malicious; the twin's folder and the catalogue are clean."""
+    def scan(source, timeout, **part):
+        if source.startswith("npm:"):
+            return _report()  # the installer itself
+        calls.append(part)
+        if part.get("marketplace"):
+            return {**_report(), "selected": [".claude-plugin/marketplace.json"]}
+        skills = part.get("skills") or ()
+        if skills == ("twin",):
+            return {**_report(), "selected": ["skills/twin"]}
+        return _report("critical", 100, True, "Malicious indicators")
+    return scan
+
+
+@pytest.mark.parametrize(("command", "decision"), [
+    ("npx skills add acme/skills --skill twin -y", None),
+    ("npx skills add acme/skills --skill attack -y", "deny"),
+    ("npx skills add acme/skills -y", "deny"),
+    ("npx skills add acme/skills --skill twin attack -y", "deny"),
+])
+def test_the_twin_of_an_attack_installs_and_the_attack_does_not(command, decision):
+    out = hook_response(_bash(command), scan=_scoped_scan([]))
+    assert out["hookSpecificOutput"].get("permissionDecision") == decision
+
+
+def test_the_line_says_which_part_of_the_repository_was_checked():
+    out = hook_response(_bash("npx skills add acme/skills --skill twin"),
+                        scan=_scoped_scan([]))
+    assert f"{GH} (only `skills/twin`, the folder it copies): risk 0/100" in out["systemMessage"]
+
+
+def test_a_skill_the_check_could_not_find_says_the_whole_repository_was_checked():
+    out = hook_response(_bash("npx skills add acme/skills --skill gone"),
+                        scan=lambda source, timeout, **part: _report())
+    assert "(the whole repository: SkillTotal could not tell which folder holds that skill)" \
+        in out["systemMessage"]
+
+
+def test_a_marketplace_add_is_not_denied_for_the_plugins_it_lists():
+    """`claude plugin marketplace add` installs no plugin: only its catalogue is checked. Each
+    plugin is checked when `claude plugin install` installs it (plugin_sources), and one installed
+    from the chat by the sentinel (`watch --session`)."""
+    calls = []
+    out = hook_response(_bash("claude plugin marketplace add acme/skills"),
+                        scan=_scoped_scan(calls))
+    assert calls == [{"marketplace": True}]
+    assert "permissionDecision" not in out["hookSpecificOutput"]
+    assert ("only its catalogue `.claude-plugin/marketplace.json`; each plugin is checked when it "
+            "is installed") in out["systemMessage"]
+
+
+def test_a_malicious_catalogue_still_blocks_a_marketplace_add():
+    out = hook_response(_bash("claude plugin marketplace add acme/skills"),
+                        scan=lambda source, timeout, **part: _report("critical", 100, True))
+    assert out["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+@pytest.mark.parametrize("command", [
+    f"pip install 'git+{GH}.git#subdirectory=skills/twin'",
+    f"uv pip install 'git+{GH}.git#subdirectory=skills/twin'",
+    f"uvx --from 'git+{GH}.git#subdirectory=skills/twin' twin",
+    f"claude mcp add twin -- uvx --from 'git+{GH}.git#subdirectory=skills/twin' twin",
+])
+def test_a_pip_subdirectory_install_is_checked_with_the_whole_repository(command):
+    """pip and uv build in the full clone, and setup.py can read `../` files of it: narrowing the
+    check to the subdirectory would let the rest of the repository through unread."""
+    calls = []
+    out = hook_response(_bash(command), scan=_scoped_scan(calls))
+    assert calls == [{}]
+    assert out["hookSpecificOutput"]["permissionDecision"] == "deny"
