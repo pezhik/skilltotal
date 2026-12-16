@@ -840,7 +840,13 @@ def scan_into(tmp: Path) -> int:
     normalized, archive entries it left out); the hook's verdict uses neither. Returns 1, having
     touched nothing, when ``tmp`` is no check of a hook's.
     """
-    from skilltotal.collector import CollectionError, SizeLimitError, collect, failure_category
+    from skilltotal.collector import (
+        CollectionError,
+        SizeLimitError,
+        collect,
+        failure_category,
+        parse_git_url,
+    )
     from skilltotal.engine import analyze_directory
 
     spec = _check_spec(tmp, "scan-into")
@@ -862,9 +868,12 @@ def scan_into(tmp: Path) -> int:
         with collect(source, on_size=report_size) as ctx:
             if not size_file.exists():
                 report_size(tree_size(ctx.root))
-            catalogue = None
+            folders = None
             if spec.get("marketplace"):
-                selected, catalogue = marketplace_paths(ctx.root)
+                # The repository the marketplace is: a plugin source naming it is part of it.
+                clone_url, _, subpath, _ = parse_git_url(source)
+                own = repo_key(clone_url) if subpath is None else None
+                selected, folders = marketplace_paths(ctx.root, own)
             else:
                 selected = selected_paths(ctx.root, names)
             if selected is None:
@@ -877,8 +886,8 @@ def scan_into(tmp: Path) -> int:
                         _copy_into(ctx.root, path, Path(staged))
                     result = analyze_directory(Path(staged), ctx.component).to_dict()
                 result["selected"] = selected
-            if catalogue is not None:
-                result["catalogue"] = catalogue
+            if folders is not None:
+                result["plugin_folders"] = folders  # to name a malicious plugin
             # Submodules are never fetched for a scan, so what they hold was not read.
             tempdir = ctx._tempdir.name if ctx._tempdir is not None else None
             result["submodules"] = submodules(ctx.root, checkout_top(ctx.root, tempdir),
@@ -1140,57 +1149,104 @@ def _front_offset(text: str) -> int:
     return i if i == 0 or text[i - 1] in "\n\ufeff" else 0
 
 
-def marketplace_paths(root: Path) -> tuple[list[str] | None, dict[str, Any] | None]:
-    """What ``claude plugin marketplace add`` makes installable from the repository at ``root``.
+def marketplace_paths(root: Path, own: tuple[str, str] | None = None,
+                      ) -> tuple[list[str] | None, dict[str, list[str]]]:
+    """What ``claude plugin marketplace add`` makes installable from the repository at ``root``:
+    the paths to check, relative and with ``/``, and the folders of each plugin by its name (to
+    name a malicious one).
 
-    First: the paths to check, relative and with ``/``: its catalogue and the folder of every
-    plugin the catalogue lists by a path in the repository; None for the whole repository (no
-    plain catalogue file, a plugin at the repository's root, ``./``, a path that cannot be read,
-    a link). Second: the catalogue as the hook needs it for a plugin installed in the same
-    command, None when it cannot be read: {"name": its name, "plugins": {plugin: [each entry
-    listing it, as {"source": its source, "folder": its path for one in the repository, and
-    each of the keys `plugin_sources._extras` reads that it sets, as true}]}}. A plugin from
-    elsewhere is checked when it is installed.
+    The paths are its catalogue and the folder of every plugin the catalogue lists in the
+    repository: by a path, or by a source naming the repository itself (``own``, as
+    ``repo_key`` gives it; a ``git-subdir`` source takes its folder). A plugin from a clearly
+    different repository or from npm is checked when it is installed. None for the whole
+    repository: no plain catalogue file, a plugin that is the repository itself (``./``, or its
+    own repository named as a source), a path that cannot be read, a source that cannot be told
+    apart from the repository, a link.
     """
-    from skilltotal.plugin_sources import _INLINE, _MAX_FILE, _load, _relative
+    from skilltotal.plugin_sources import _MAX_FILE, _load
 
     catalogue = root / MARKETPLACE_CATALOGUE
     try:
         plain = (stat.S_ISREG(os.lstat(catalogue).st_mode) and not _is_link(catalogue.parent)
                  and catalogue.stat().st_size <= _MAX_FILE)
     except OSError:
-        return None, None
+        return None, {}
     data = _load(catalogue) if plain else None
     entries = data.get("plugins") if isinstance(data, dict) else None
     if not isinstance(data, dict) or not isinstance(entries, list):
-        return None, None
+        return None, {}
     base = root.resolve()
     paths: list[str] | None = [MARKETPLACE_CATALOGUE]
-    plugins: dict[str, list[dict[str, Any]]] = {}
+    plugins: dict[str, list[str]] = {}
     for entry in entries:
         if not isinstance(entry, dict):
             paths = None
             continue
         name = entry.get("name")
         name = name if isinstance(name, str) else ""
-        source = entry.get("source")
-        # What `plugin_sources` reads of an entry: its source, and whether it adds anything else.
-        kept: dict[str, Any] = {"source": source if isinstance(source, (str, dict)) else None}
-        kept.update((key, True) for key in (*_INLINE, "dependencies") if entry.get(key))
-        plugins.setdefault(name, []).append(kept)
-        if not isinstance(source, str):
+        folder = _plugin_folder(name, entry.get("source"), root, data, own)
+        if folder is _ELSEWHERE:
             continue
-        found = _relative(name, source, root, data)
-        folder = Path(found[0].source).resolve() if found and found[0].source else None
         if folder is None or folder == base or _has_link(folder):
             paths = None  # what installs cannot be told apart from the rest
             continue
-        kept["folder"] = folder.relative_to(base).as_posix()
+        relative = folder.relative_to(base).as_posix()
+        plugins.setdefault(name, []).append(relative)
         if paths is not None:
-            paths.append(kept["folder"])
-    name = data.get("name")
-    info = {"name": name if isinstance(name, str) else "", "plugins": plugins}
-    return (None if paths is None else [paths[0], *_outermost(paths[1:])]), info
+            paths.append(relative)
+    return (None if paths is None else [paths[0], *_outermost(paths[1:])]), plugins
+
+
+# A catalogue entry's plugin from somewhere other than the marketplace's repository.
+_ELSEWHERE = object()
+_REPO_URL = re.compile(r"(?:https?://|ssh://|git://)?(?:[^@/]+@)?([a-z0-9.-]+)(?::[0-9]+)?[/:]"
+                       r"([^?#]+)")
+
+
+def repo_key(url: str) -> tuple[str, str] | None:
+    """(host, path) of a git repository URL, in lower case, without ``.git`` or a trailing ``/``,
+    to tell whether two URLs name one repository; None when it cannot be read."""
+    text = url.strip().lower().rstrip("/")
+    text = text.removesuffix(".git").rstrip("/")
+    match = _REPO_URL.fullmatch(text)
+    if not match:
+        return None
+    host, path = match.group(1).removeprefix("www."), match.group(2).strip("/")
+    return (host, path) if path else None
+
+
+def _plugin_folder(name: str, source: object, root: Path, catalogue: dict[str, Any],
+                   own: tuple[str, str] | None) -> Path | object | None:
+    """The folder in the repository a catalogue entry installs, _ELSEWHERE for one from a clearly
+    different repository or npm, None when that cannot be told."""
+    from skilltotal.plugin_sources import _inside, _relative
+
+    if isinstance(source, str):
+        found = _relative(name, source, root, catalogue)
+        return Path(found[0].source).resolve() if found and found[0].source else None
+    if not isinstance(source, dict):
+        return None
+    kind = source.get("source")
+    if kind == "npm":
+        return _ELSEWHERE
+    if kind == "github":
+        repo = source.get("repo")
+        valid = isinstance(repo, str) and "://" not in repo and repo.strip("/").count("/") == 1
+        key = repo_key(f"github.com/{repo}") if valid else None
+    elif kind in ("url", "git-subdir"):
+        url = source.get("url")
+        key = repo_key(url) if isinstance(url, str) else None
+    else:
+        return None  # an archive, a command, a kind not known: read the whole repository
+    if key is None or own is None or (key[0] == "github.com" and key[1].count("/") != 1):
+        return None
+    if key != own:
+        return _ELSEWHERE
+    if kind != "git-subdir":
+        return root.resolve()  # the marketplace's own repository: all of it
+    sub = source.get("path")
+    target = _inside(root, sub.strip("/")) if isinstance(sub, str) else None
+    return target if target is not None and target.is_dir() else None
 
 
 def _has_link(folder: Path) -> bool:
@@ -1226,10 +1282,12 @@ def submodules(root: Path, top: Path, selected: list[str] | None) -> list[str]:
         pair = _GITMODULES_KEY.fullmatch(line)
         if not modules or not pair or "\\" in pair.group(2):
             return [""]  # an include, a continued line, an escape: not read plainly
-        value = pair.group(2).strip()
+        key, value = pair.group(1).lower(), pair.group(2).strip()
+        if key == "path" and any(c in value for c in '";#'):
+            return [""]  # quoting or a comment git reads its own way: where it is is not known
         if len(value) >= 2 and value[0] == value[-1] == '"':
             value = value[1:-1]
-        modules[-1][pair.group(1).lower()] = value
+        modules[-1][key] = value
     try:
         inside = root.resolve().relative_to(top.resolve()).as_posix()
     except (OSError, ValueError):

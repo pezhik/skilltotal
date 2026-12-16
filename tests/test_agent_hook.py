@@ -2671,9 +2671,9 @@ def test_a_pip_install_is_not_asked_about_submodules():
 MARKET = "https://github.com/acme/market"
 
 
-def _market_report(malicious: str | None, plugins: dict | None = None) -> dict:
-    """A marketplace's check: its catalogue lists `tool` and `twin` in the repository and `far`
-    from elsewhere; ``malicious`` names the plugin folder holding an attack."""
+def _market_report(malicious: str | None) -> dict:
+    """A marketplace's check: its catalogue lists `tool` and `twin` in the repository;
+    ``malicious`` names the plugin folder holding an attack."""
     report = _report("critical", 100, True) if malicious else _report()
     if malicious:
         report["findings"] = [{"id": "ST-OBF-DECODE-EXEC", "title": "Decode-and-execute",
@@ -2681,11 +2681,7 @@ def _market_report(malicious: str | None, plugins: dict | None = None) -> dict:
                                "evidence": [{"file": f"plugins/{malicious}/hooks/run.js",
                                              "line_start": 1}]}]
     report["selected"] = [".claude-plugin/marketplace.json", "plugins/tool", "plugins/twin"]
-    report["catalogue"] = {"name": "acme-market", "plugins": plugins or {
-        "tool": [{"source": "./plugins/tool", "folder": "plugins/tool"}],
-        "twin": [{"source": "./plugins/twin", "folder": "plugins/twin"}],
-        "far": [{"source": {"source": "github", "repo": "acme/far"}}],
-        "inline": [{"source": "./plugins/twin", "folder": "plugins/twin", "hooks": True}]}}
+    report["plugin_folders"] = {"tool": ["plugins/tool"], "twin": ["plugins/twin"]}
     return report
 
 
@@ -2715,52 +2711,17 @@ def test_a_marketplace_listing_a_malicious_plugin_is_denied_and_names_it():
             in out["hookSpecificOutput"]["permissionDecisionReason"])
 
 
-def _add_then_install(tmp_path, plugin, scan):
-    return hook_response(
-        _bash(f"claude plugin marketplace add acme/market && claude plugin install {plugin}"),
-        scan=scan, environ={}, home=tmp_path)
-
-
-def test_a_plugin_installed_with_its_marketplace_is_decided_on_its_folder(tmp_path):
-    """`marketplace add X && claude plugin install p@m` in one command: the marketplace is not on
-    disk yet, so the catalogue the add's check read says what p is."""
+def test_a_plugin_installed_with_its_marketplace_in_one_command_is_asked_about(tmp_path):
+    """`marketplace add X && claude plugin install p@m`: the marketplace is not on disk yet, so
+    what p is cannot be looked up; it is asked about (the add itself is still checked)."""
     calls = []
-    out = _add_then_install(tmp_path, "twin@acme-market", _market_scan(calls))
-    assert "permissionDecision" not in out["hookSpecificOutput"]
-    assert "twin@acme-market (`plugins/twin`, checked with its marketplace)" \
-        in out["systemMessage"]
-    assert [source for source, _ in calls] == [MARKET]
-    out = _add_then_install(tmp_path, "tool@acme-market", _market_scan([], malicious="tool"))
-    reason = out["hookSpecificOutput"]["permissionDecisionReason"]
-    assert out["hookSpecificOutput"]["permissionDecision"] == "deny"
-    assert "tool@acme-market (`plugins/tool`, checked with its marketplace): Decode" in reason
-
-
-def test_a_plugin_from_elsewhere_installed_with_its_marketplace_is_checked_there(tmp_path):
-    calls = []
-    out = _add_then_install(tmp_path, "far@acme-market", _market_scan(calls))
-    assert [source for source, _ in calls] == [MARKET, "https://github.com/acme/far"]
-    assert "permissionDecision" not in out["hookSpecificOutput"]
-
-
-@pytest.mark.parametrize(("plugin", "why"), [
-    ("gone@acme-market", "the marketplace the same command adds does not list it"),
-    ("inline@acme-market", "its marketplace entry adds code the scan does not read"),
-    ("tool@other-market", "could not find it in a known marketplace or the one the same command "
-                          "adds"),
-])
-def test_a_plugin_its_marketplace_cannot_vouch_for_is_asked_about(tmp_path, plugin, why):
-    out = _add_then_install(tmp_path, plugin, _market_scan([]))
+    out = hook_response(
+        _bash("claude plugin marketplace add acme/market && claude plugin install "
+              "twin@acme-market"), scan=_market_scan(calls), environ={}, home=tmp_path)
     assert out["hookSpecificOutput"]["permissionDecision"] == "ask"
-    assert why in out["hookSpecificOutput"]["permissionDecisionReason"]
-
-
-def test_a_plugin_whose_marketplace_was_not_checked_is_asked_about(tmp_path):
-    def scan(source, timeout, **part):
-        raise TimeoutError
-    out = _add_then_install(tmp_path, "twin@acme-market", scan)
-    assert "its marketplace, added by the same command, was not checked" \
-        in out["hookSpecificOutput"]["permissionDecisionReason"]
+    assert "twin@acme-market (a Claude Code plugin: SkillTotal could not find it in a known " \
+        "marketplace)" in out["hookSpecificOutput"]["permissionDecisionReason"]
+    assert [source for source, _ in calls] == [MARKET]
 
 
 @pytest.mark.parametrize("command", [

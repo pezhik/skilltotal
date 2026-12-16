@@ -4725,56 +4725,15 @@ def _resolve_plugins(found: list[Install], environ: Mapping[str, str],
     if not any(item.plugin for item in found):
         return found
     from skilltotal.inventory import _claude_dir
-    from skilltotal.plugin_sources import _marketplaces, resolve
+    from skilltotal.plugin_sources import resolve
 
     out: dict[Install, None] = {}
-    for index, item in enumerate(found):
+    for item in found:
         if item.plugin and home is not None:
-            claude_dir = _claude_dir(home, environ)
-            market = item.plugin.partition("@")[2]
-            if (market and market not in _marketplaces(claude_dir)
-                    and any(prev.marketplace for prev in found[:index])):
-                # `marketplace add X && claude plugin install p@m`: the catalogue the same command
-                # adds says what p is, once its check has read it (hook_response).
-                out[item] = None
-                continue
-            out.update(dict.fromkeys(resolve(item.plugin, claude_dir)))
+            out.update(dict.fromkeys(resolve(item.plugin, _claude_dir(home, environ))))
         else:
             out[item] = None
     return list(out)
-
-
-def _plugin_from_catalogue(spec: str, catalogues: dict[str, tuple[dict[str, Any], Any]],
-                           ) -> tuple[list[Install], str | None, dict[str, Any] | None]:
-    """A plugin ``name@market`` whose marketplace the same command adds, by the catalogue that
-    marketplace's check read (``hook_scan.marketplace_paths``): what it installs from elsewhere
-    (to check), and for one in the marketplace's repository its folder and that check's report,
-    whose findings in the folder decide it."""
-    from skilltotal.plugin_sources import _ask, _extras, _from_entry
-
-    name, _, market = spec.partition("@")
-    found = catalogues.get(market)
-    if found is None:
-        why = ("SkillTotal could not find it in a known marketplace or the one the same command "
-               "adds" if catalogues else "its marketplace, added by the same command, was not "
-               "checked")
-        return [_ask(spec, why)], None, None
-    catalogue, report = found
-    plugins = catalogue.get("plugins")
-    entries = plugins.get(name) if isinstance(plugins, dict) else None
-    if not isinstance(entries, list) or not entries:
-        return [_ask(spec, "the marketplace the same command adds does not list it")], None, None
-    if len(entries) > 1 or not isinstance(entries[0], dict):
-        return [_ask(spec, "its marketplace lists it more than once")], None, None
-    entry = entries[0]
-    extras = _extras(spec, entry)
-    folder = entry.get("folder")
-    if isinstance(folder, str):
-        return extras, folder, report
-    if isinstance(entry.get("source"), str):
-        return [_ask(spec, "its marketplace gives a path SkillTotal could not read"), *extras], \
-            None, None
-    return [*_from_entry(spec, entry, Path(), {}), *extras], None, None
 
 
 def _in_folder(report: dict[str, Any], folder: str) -> list[dict[str, Any]]:
@@ -4787,16 +4746,15 @@ def _in_folder(report: dict[str, Any], folder: str) -> list[dict[str, Any]]:
 
 def _flagged_plugins(report: dict[str, Any]) -> list[str]:
     """The plugins of a marketplace's catalogue whose folders hold a malicious indicator, by the
-    names the catalogue gives (only plain ones are quoted)."""
-    catalogue = report.get("catalogue")
-    plugins = catalogue.get("plugins") if isinstance(catalogue, dict) else None
+    names the catalogue gives (``plugin_folders``, set by ``hook_scan.scan_into``; only plain
+    names are quoted)."""
+    plugins = report.get("plugin_folders")
     if not isinstance(plugins, dict):
         return []
     flagged: list[str] = []
-    for name, entries in plugins.items():
-        folders = [e.get("folder") for e in entries if isinstance(e, dict)] \
-            if isinstance(entries, list) else []
-        if any(isinstance(f, str) and _in_folder(report, f) for f in folders):
+    for name, folders in plugins.items():
+        if isinstance(folders, list) and any(
+                isinstance(f, str) and _in_folder(report, f) for f in folders):
             flagged.append(f"`{name}`" if _PLAIN_PLUGIN.fullmatch(name) else "a plugin")
     return list(dict.fromkeys(flagged))
 
@@ -4865,25 +4823,9 @@ def hook_response(
     deadline = time.monotonic() + budget_s
     checked = 0
     from_registry = False  # an asked install came from a configured registry or index
-    # The catalogues marketplace adds of this command read, by marketplace name, with the report.
-    catalogues: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}
     for item in installs:
         if item.unchecked:
             unchecked.append(item)
-            continue
-        if item.plugin and item.source is None and environ is not None and home is not None:
-            # A plugin of a marketplace this command adds (kept so by _resolve_plugins).
-            more, folder, market_report = _plugin_from_catalogue(item.plugin, catalogues)
-            # Checked in their turn, after this, from where the agent's settings say they come.
-            installs.extend(_registry_from_config(more, cwd, environ, home, command))
-            if folder is not None and market_report is not None:
-                hits = _in_folder(market_report, folder)
-                where = (f"`{folder}`" if _PLAIN_PATH.fullmatch(folder) else "its folder")
-                shown = _clip(f"{item.plugin} ({where}, checked with its marketplace)")
-                if hits:
-                    denied.append(_sentence(f"{shown}: {_malicious_detail({'findings': hits})}"))
-                else:
-                    clean.append(f"{shown}: no malicious indicator")
             continue
         if item.source is None:
             if item.registry and strict and REGISTRY in allow_unchecked:
@@ -4953,9 +4895,6 @@ def hook_response(
         label = _clip(_checked_label(source, report))
         shown = f"{label} (from the registry mirror)" if item.mirror else label
         shown += _part_checked(item, report)
-        catalogue = report.get("catalogue") if item.marketplace else None
-        if isinstance(catalogue, dict) and isinstance(catalogue.get("name"), str):
-            catalogues[catalogue["name"]] = (catalogue, report)
         modules = report.get("submodules") if item.submodules else None
         # The hint names the release that was checked, so `skilltotal scan` reads the same one.
         if verdict.get("has_malicious_indicators"):

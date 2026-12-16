@@ -2491,9 +2491,9 @@ def _hook_remember(job: dict, report: dict, deadline: float | None = None) -> di
     if isinstance(report.get("selected"), list):
         # The part of a repository the check read (hook_scan.scan_into), for the line.
         entry["report"]["selected"] = [p for p in report["selected"] if isinstance(p, str)]
-    if isinstance(report.get("catalogue"), dict):
-        # A marketplace's catalogue, for a plugin the same command installs from it.
-        entry["report"]["catalogue"] = report["catalogue"]
+    if isinstance(report.get("plugin_folders"), dict):
+        # A marketplace's plugin folders by name, to name a malicious one.
+        entry["report"]["plugin_folders"] = report["plugin_folders"]
     if isinstance(report.get("submodules"), list):
         # The submodules inside what installs, which the scan never fetches.
         entry["report"]["submodules"] = [u for u in report["submodules"] if isinstance(u, str)]

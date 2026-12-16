@@ -21,6 +21,7 @@ from skilltotal import cli, hook_scan
 from skilltotal.hook_scan import (
     MARKETPLACE_CATALOGUE,
     marketplace_paths,
+    repo_key,
     selected_paths,
     submodules,
 )
@@ -209,15 +210,18 @@ def _catalogue(repo: Path, plugins: list[dict]) -> None:
         {"name": "m", "owner": {"name": "t"}, "plugins": plugins}), encoding="utf-8")
 
 
+OWN = ("github.com", "acme/market")
+
+
 def test_a_marketplace_add_takes_the_catalogue_and_the_plugin_folders_it_lists(repo):
     _catalogue(repo, [{"name": "twin", "source": "./skills/twin"},
-                      {"name": "far", "source": {"source": "github", "repo": "acme/far"},
-                       "hooks": {"x": 1}}])
-    paths, info = marketplace_paths(repo)
+                      {"name": "far", "source": {"source": "github", "repo": "acme/far"}},
+                      {"name": "web", "source": {"source": "url",
+                                                 "url": "https://gitlab.com/acme/web.git"}},
+                      {"name": "pkg", "source": {"source": "npm", "package": "acme-pkg"}}])
+    paths, folders = marketplace_paths(repo, OWN)
     assert paths == [MARKETPLACE_CATALOGUE, "skills/twin"]
-    assert info == {"name": "m", "plugins": {
-        "twin": [{"source": "./skills/twin", "folder": "skills/twin"}],
-        "far": [{"source": {"source": "github", "repo": "acme/far"}, "hooks": True}]}}
+    assert folders == {"twin": ["skills/twin"]}
 
 
 def test_a_plugin_root_relative_source_is_a_folder_too(repo):
@@ -225,23 +229,60 @@ def test_a_plugin_root_relative_source_is_a_folder_too(repo):
     (repo / MARKETPLACE_CATALOGUE).write_text(json.dumps(
         {"name": "m", "metadata": {"pluginRoot": "./skills"},
          "plugins": [{"name": "twin", "source": "twin"}]}), encoding="utf-8")
-    assert marketplace_paths(repo)[0] == [MARKETPLACE_CATALOGUE, "skills/twin"]
+    assert marketplace_paths(repo, OWN)[0] == [MARKETPLACE_CATALOGUE, "skills/twin"]
 
 
-@pytest.mark.parametrize("source", ["./", ".", "./missing", "../outside", "a/b/../../c"])
+@pytest.mark.parametrize("source", [
+    "./", ".", "./missing", "../outside", "a/b/../../c",
+    # The marketplace's own repository named as a source: it is all of it.
+    {"source": "github", "repo": "acme/market"},
+    {"source": "github", "repo": "Acme/Market", "ref": "main"},
+    {"source": "url", "url": "https://github.com/ACME/market.git/"},
+    {"source": "url", "url": "git@github.com:acme/market.git"},
+    # Sources that cannot be told apart from the repository.
+    {"source": "github", "repo": "acme"},
+    {"source": "url", "url": "https://github.com/acme/market/tree/main/x"},
+    {"source": "url", "url": "not a url"},
+    {"source": "git-subdir", "url": "https://github.com/acme/market", "path": "missing"},
+    {"source": "archive", "url": "https://example.invalid/x.zip"},
+    {"source": "command", "command": "make"},
+    {"source": "kind-not-known"},
+    None,
+])
 def test_a_plugin_that_is_the_whole_repository_or_cannot_be_found_reads_it_whole(repo, source):
     _catalogue(repo, [{"name": "twin", "source": "./skills/twin"},
                       {"name": "odd", "source": source}])
-    paths, info = marketplace_paths(repo)
+    paths, folders = marketplace_paths(repo, OWN)
     assert paths is None
-    assert info["plugins"]["twin"] == [{"source": "./skills/twin", "folder": "skills/twin"}]
+    assert folders["twin"] == ["skills/twin"]
+
+
+def test_a_git_subdir_of_the_marketplaces_own_repository_is_that_folder(repo):
+    _catalogue(repo, [{"name": "attack", "source": {
+        "source": "git-subdir", "url": "https://github.com/acme/market.git",
+        "path": "skills/attack"}}])
+    assert marketplace_paths(repo, OWN) == ([MARKETPLACE_CATALOGUE, "skills/attack"],
+                                            {"attack": ["skills/attack"]})
+
+
+def test_a_repository_source_with_no_known_marketplace_repository_reads_it_whole(repo):
+    _catalogue(repo, [{"name": "far", "source": {"source": "github", "repo": "acme/far"}}])
+    assert marketplace_paths(repo, None)[0] is None
+    assert marketplace_paths(repo, OWN)[0] == [MARKETPLACE_CATALOGUE]
 
 
 def test_a_marketplace_without_a_catalogue_file_is_read_whole(repo):
-    assert marketplace_paths(repo) == (None, None)
+    assert marketplace_paths(repo, OWN) == (None, {})
     (repo / ".claude-plugin").mkdir()
     (repo / MARKETPLACE_CATALOGUE).write_text("{not json", encoding="utf-8")
-    assert marketplace_paths(repo) == (None, None)
+    assert marketplace_paths(repo, OWN) == (None, {})
+
+
+def test_repository_urls_compare_as_one_repository():
+    assert repo_key("https://github.com/Acme/Market.git/") == ("github.com", "acme/market")
+    assert repo_key("git@github.com:acme/market") == ("github.com", "acme/market")
+    assert repo_key("https://www.github.com/acme/market") == ("github.com", "acme/market")
+    assert repo_key("not a url") is None
 
 
 def test_submodules_inside_what_installs_are_named(tmp_path):
@@ -260,6 +301,19 @@ def test_submodules_inside_what_installs_are_named(tmp_path):
     assert submodules(top, top, None) == [""]
     (top / ".gitmodules").unlink()
     assert submodules(top, top, None) == []
+
+
+@pytest.mark.parametrize("path", ['"skills"/twin/lib', '"skills/twin/lib"', "skills/twin/lib;x",
+                                  "skills/twin/lib # x"])
+def test_a_submodule_path_git_reads_its_own_way_is_not_guessed(tmp_path, path):
+    """git unquotes and strips comments in a value; where such a path is cannot be told, so the
+    submodule is reported as one that could not be read (asked about)."""
+    top = tmp_path / "repo"
+    top.mkdir()
+    (top / ".gitmodules").write_text(
+        f'[submodule "lib"]\n\tpath = {path}\n\turl = https://example.invalid/p\n',
+        encoding="utf-8")
+    assert submodules(top, top, ["skills/other"]) == [""]
 
 
 def _check(tmp_path, monkeypatch, spec: dict) -> dict:
@@ -306,7 +360,7 @@ def test_a_marketplace_add_is_judged_by_the_plugins_it_lists_in_the_repository(
     report = _check(tmp_path, monkeypatch, {"source": str(repo), "marketplace": True})
     assert _malicious(report)
     assert report["selected"] == [MARKETPLACE_CATALOGUE, "skills/attack"]
-    assert report["catalogue"]["plugins"]["attack"][0]["folder"] == "skills/attack"
+    assert report["plugin_folders"] == {"attack": ["skills/attack"]}
     _catalogue(repo, [{"name": "twin", "source": "./skills/twin"}])
     report = _check(tmp_path, monkeypatch, {"source": str(repo), "marketplace": True})
     assert not _malicious(report)

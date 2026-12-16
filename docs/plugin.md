@@ -31,7 +31,7 @@ check, each with a tier that says how far it has been tested.
   name. Text in a skill that names a file outside its folder (`../shared/x.sh`) brings no file
   along, so that file is not part of the scan. The skills installer also fetches the
   repository's git submodules, which the scan never does: a submodule inside what installs is
-  asked about, with its URL.
+  asked about, with its URL, and so is a `.gitmodules` path that is quoted or carries a comment.
 - Claude Code plugins: `claude plugin install name@marketplace` is looked up in the marketplace
   Claude Code has on disk (`plugins/known_marketplaces.json` and its `marketplace.json`), and what
   the entry fetches is scanned: a GitHub repository, a folder of one, an npm package or a folder of
@@ -41,14 +41,16 @@ check, each with a tier that says how far it has been tested.
 - Marketplaces: `claude plugin marketplace add owner/repo` scans the catalogue it adds
   (`.claude-plugin/marketplace.json`) and the folder of every plugin it lists in that repository,
   so a catalogue that lists a malicious plugin is blocked when it is added, with the plugin named.
-  The whole repository is scanned when it has no plain catalogue file, a plugin is the repository
-  itself (`./`), a plugin path cannot be found, or a plugin folder holds a link. A plugin the
-  catalogue takes from elsewhere (another repository, npm, a URL) is checked when
-  `claude plugin install name@marketplace` installs it, and a `/plugin install` typed in the chat
-  by the [sentinel](agent-hooks.md#the-sentinel), which flags it at the next session start. In
-  `claude plugin marketplace add X && claude plugin install p@m`, the catalogue just checked says
-  what `p` is: one in the repository is decided on its folder, one from elsewhere is checked
-  there. A link to a bare `marketplace.json` or a repository on another host is asked about.
+  A plugin whose source names the marketplace's own repository is part of it (a `git-subdir`
+  source: that folder). The whole repository is scanned when it has no plain catalogue file, a
+  plugin is the repository itself (`./`, or its own repository as a source), a plugin path cannot
+  be found, a source cannot be told apart from the repository (an archive, a command, a URL that
+  cannot be read), or a plugin folder holds a link. A plugin the catalogue takes from a clearly
+  different repository or from npm is checked when `claude plugin install name@marketplace`
+  installs it, and a `/plugin install` typed in the chat by the
+  [sentinel](agent-hooks.md#the-sentinel), which flags it at the next session start. A plugin
+  installed in the same command that adds its marketplace cannot be looked up yet and is asked
+  about. A link to a bare `marketplace.json` or a repository on another host is asked about.
 - `pip`, `uv` and `uvx` with `git+https://github.com/...#subdirectory=X` scan the whole
   repository: the build runs in the full clone, where `setup.py` can read any file of it.
 - Editor extensions: `code --install-extension publisher.name[@version]` is checked on the Visual
