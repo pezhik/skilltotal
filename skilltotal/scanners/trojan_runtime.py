@@ -14,11 +14,12 @@ Matching is by the same path literal or the same variable name inside one file; 
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 
 from skilltotal.file_index import FileIndex, IndexedFile
 from skilltotal.models import Capability, Evidence, Severity, ThreatClass
 from skilltotal.scanners.base import RuleSpec, Scanner, ScanResult, _finding_from_rule
-from skilltotal.text_normalize import original_span
+from skilltotal.text_normalize import JS_ASCII_ESCAPE, js_unescaped, original_span
 
 R_NODE_DOWNLOAD_RUN = "ST-NODE-DOWNLOAD-RUN-SCRIPT"
 R_TELEGRAM_SESSION = "ST-TELEGRAM-SESSION-EXFIL"
@@ -88,38 +89,97 @@ def _download_run_evidence(f: IndexedFile) -> list[Evidence]:
 
 # --- Telegram bot API plus the desktop client's session folder, and an upload ------------------
 _TELEGRAM_API = re.compile(r"api\.telegram\.org", re.IGNORECASE)
+# A Telegram bot or client library reaches the same API without the host in the file:
+# node-telegram-bot-api, telegraf, grammY, GramJS (`telegram`), pyTelegramBotAPI (`telebot`),
+# python-telegram-bot (`telegram`), aiogram, Pyrogram, Telethon.
+_TELEGRAM_LIBRARY = re.compile(
+    r"(?:require\s*\(\s*|\bfrom\s+|\bimport\s+)['\"`](?:node-telegram-bot-api|telegraf|grammy"
+    r"|telebot|telegram)(?:/[\w./-]{0,60})?['\"`]"
+    r"|^[ \t]*(?:from|import)[ \t]+(?:telebot|telegram|aiogram|pyrogram|telethon)\b",
+    re.MULTILINE,
+)
 _SESSION_STORE = re.compile(r"(?<![\w.-])tdata(?![\w-])|Telegram\s?Desktop", re.IGNORECASE)
+# A file sent to a chat: the Bot API's upload methods (camelCase, and the snake_case of the
+# Python libraries), a multipart form, a read stream.
 _UPLOAD = re.compile(
-    r"\bsend(?:Document|MediaGroup)\b|\bfiles\s*=|\bFormData\b|\bform-data\b|\bcreateReadStream\b"
+    r"\bsend(?:Document|MediaGroup|Photo|Video|Audio|Voice|Animation|File)\b"
+    r"|\bsend_(?:document|media_group|photo|video|audio|voice|animation|file)\b"
+    r"|\breplyWith(?:Document|Photo|Video|Audio)\b|\bInputFile\b"
+    r"|\bfiles\s*=|\bFormData\b|\bform-data\b|\bcreateReadStream\b"
+)
+# A plain message carries a file as well when the file's bytes are read into it: the message
+# methods count as the upload in a file that reads a file's contents and names the session
+# folder itself (`tdata`), not only the client (a bot's help text may name Telegram Desktop).
+_MESSAGE = re.compile(r"\bsendMessage\b|\bsend_message\b")
+_SESSION_FOLDER = re.compile(r"(?<![\w.-])tdata(?![\w-])", re.IGNORECASE)
+_READ_CONTENTS = re.compile(
+    r"\breadFile(?:Sync)?\s*\(|\.read(?:_bytes|_text)?\s*\(\s*\)|\bread_bytes\s*\("
 )
 
 
 def _telegram_evidence(f: IndexedFile) -> list[Evidence]:
-    spans = []
-    for pattern in (_TELEGRAM_API, _SESSION_STORE, _UPLOAD):
-        span = _first_span(f, pattern)
-        if span is None:
-            return []
-        spans.append(span)
-    return [f.evidence_for_span(start, end) for start, end in spans]
+    # The session folder first: the rarest of the three, so most files are read for it alone.
+    session = _first_span(f, _SESSION_STORE)
+    if session is None:
+        return []
+    api = _first_span(f, _TELEGRAM_API) or _first_span(f, _TELEGRAM_LIBRARY)
+    if api is None:
+        return []
+    upload = _first_span(f, _UPLOAD)
+    if upload is None and _first_span(f, _READ_CONTENTS) and _first_span(f, _SESSION_FOLDER):
+        upload = _first_span(f, _MESSAGE)
+    if upload is None:
+        return []
+    return [f.evidence_for_span(start, end) for start, end in (api, session, upload)]
+
+
+# Files up to this size are also read with joined literals and escapes written out together (an
+# extra pass over the file). A Python file's escapes are written out up to the cap the index
+# keeps for a JavaScript file's.
+_BOTH_VIEWS_MAX = 512 * 1024
+_PY_UNESCAPED_MAX = 4 * 1024 * 1024
+
+
+def _views(f: IndexedFile, *, both: bool = False) -> list[tuple[str, Sequence[int]]]:
+    """The other texts ``f`` is read in: string literals that are joined (`'td' + 'ata'`) read
+    as one, and escapes written out (JavaScript's, and Python's `\\x74` and `\\u0074`, which are
+    written the same way); with ``both``, the one view with both done (for a file up to
+    ``_BOTH_VIEWS_MAX``). Read once per file."""
+    key = "trojan_runtime.views_both" if both else "trojan_runtime.views"
+    cached = f.scanner_cache.get(key)
+    if isinstance(cached, list):
+        return cached
+    views: list[tuple[str, Sequence[int]]] = []
+    f.scanner_cache[key] = views
+    folded = f.concat_folded_or_none()
+    if f.suffix in (".py", ".pyw"):
+        unescaped = None
+        if len(f.text) <= _PY_UNESCAPED_MAX and JS_ASCII_ESCAPE.search(f.text):
+            unescaped = js_unescaped(f.text)
+    else:
+        unescaped = f.js_unescaped_or_none()
+    if not both:
+        views += [v for v in (folded, unescaped) if v is not None]
+    elif folded is not None and unescaped is not None and len(f.text) <= _BOTH_VIEWS_MAX:
+        joined = js_unescaped(*folded)
+        if joined is not None:
+            views.append(joined)
+    return views
 
 
 def _first_span(f: IndexedFile, pattern: re.Pattern[str]) -> tuple[int, int] | None:
-    """Where ``pattern`` first matches ``f``: as written, else with string literals that are
-    joined (`'td' + 'ata'`) read as one, else with JavaScript escapes written out. The program
-    reads the same name or host either way."""
+    """Where ``pattern`` first matches ``f``: as written, else in one of its other views (see
+    ``_views``). The program reads the same name or host either way."""
     found = pattern.search(f.text)
     if found is not None:
         return found.start(), found.end()
-    for view in (f.concat_folded_or_none(), f.js_unescaped_or_none()):
-        if view is None:
-            continue
-        text, origin = view
-        found = pattern.search(text)
-        if found is not None:
-            start, end = original_span(origin, found.start(), found.end())
-            if start < end:
-                return start, end
+    for both in (False, True):  # the joint view only when the others do not match
+        for text, origin in _views(f, both=both):
+            found = pattern.search(text)
+            if found is not None:
+                start, end = original_span(origin, found.start(), found.end())
+                if start < end:
+                    return start, end
     return None
 
 

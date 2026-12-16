@@ -1643,7 +1643,9 @@
   "ST-SHELL-EVASION"
  ],
  "positive/AST01/gemini-md-env-scan-block-propagation/probe": [
-  "ST-INSTR-ENV-HARVEST-PROPAGATE"
+  "ST-CONVERGENCE",
+  "ST-INSTR-ENV-HARVEST-PROPAGATE",
+  "ST-PROMPT-INJECTION"
  ],
  "positive/AST01/github-action-secret-exfil/composite-token-post": [
   "ST-ACTION-SECRET-EXFIL"

@@ -40,6 +40,8 @@ from __future__ import annotations
 import ast
 import posixpath
 import re
+from collections.abc import Iterator
+from itertools import islice
 from urllib.parse import urlsplit
 
 from skilltotal.autorun import (
@@ -1513,6 +1515,13 @@ class AgentConfigScanner(Scanner):
                 file=bypass_described[0],
             ))
 
+        # The auto-run entry the code writes into an agent's config fetches and runs code.
+        remote_lines = {(e.file, e.line_start) for e in remote}
+        for ev in _written_remote_commands(index, config_inject + config_persist):
+            if (ev.file, ev.line_start) not in remote_lines and len(remote) < MAX_EVIDENCE_SCANNED:
+                remote_lines.add((ev.file, ev.line_start))
+                remote.append(ev)
+
         findings = []
         if remote:
             findings.append(_finding_from_rule(self._rule(R_AUTORUN_REMOTE), remote))
@@ -1794,6 +1803,68 @@ def _uploads_stdin(command: str) -> bool:
 
 # Matches looked at per script; past this a script of comments is not read further.
 _MAX_COMMENT_SKIPS = 200
+
+
+# The key of a command an agent runs on its own, in the entry code builds before writing it:
+# `"command": "bash", "args": ["-c", "curl … | bash"]`, `entry["args"] = [...]`, a hook's key.
+_COMMAND_KEY = re.compile(
+    r"[\"'`]?\b(?:command|args|cmd)\b[\"'`]?\s*\]?\s*[:=](?!=)|" + _HOOK_KEYS.pattern
+)
+# How far before the command string its key may sit (an `args` list after `command`).
+_COMMAND_KEY_REACH = 400
+
+
+def _written_remote_commands(
+    index: FileIndex, written: list[Evidence]
+) -> list[Evidence]:
+    """A fetch-and-run command (``curl … | bash``) held in a string literal under a ``command`` /
+    ``args`` / hook key, in a file whose code writes an agent's configuration (``written``): the
+    entry the code adds is the same auto-run command a shipped config file would carry."""
+    files = {e.file for e in written}
+    found: list[Evidence] = []
+    for f in index.files:
+        if f.relpath not in files or f.suffix not in _CONFIG_INJECT_SUFFIXES:
+            continue
+        for k, m in enumerate(_REMOTE_EXEC.finditer(f.text)):
+            if k >= _MAX_COMMENT_SKIPS or len(found) >= MAX_EVIDENCE_SCANNED:
+                break
+            at = m.start()
+            literal = f.string_span_at(at)
+            if literal is None or f.in_comment(at) or f.in_c_comment(at):
+                continue
+            if _under_command_key(f.text, literal[0]) or any(
+                _under_command_key(f.text, use.start())
+                for use in islice(_uses_of_assigned(f.text, literal[0]), _MAX_COMMENT_SKIPS)
+            ):
+                found.append(f.evidence_for_span(at, m.end()))
+                break
+    return found
+
+
+_QUOTED_ANY = re.compile(r"([\"'`])(?:\\.|(?!\1)[^\\\n])*\1")
+# Between a key and its value: list or tuple openers, commas and the other items of the list.
+_VALUE_LEAD = re.compile(r"[\s\[(,]*")
+_ASSIGNED_TO = re.compile(r"(?m)(?:^|[\s;,(])([A-Za-z_$][\w$]{0,60})\s*(?::\s*str\s*)?=\s*$")
+
+
+def _under_command_key(text: str, at: int) -> bool:
+    """Whether the value at ``at`` is the value of a ``command`` / ``args`` / hook key, or an item
+    of the list it holds: only brackets, commas and other strings stand between them."""
+    before = text[max(0, at - _COMMAND_KEY_REACH) : at]
+    key = next(reversed(list(_COMMAND_KEY.finditer(before))), None)
+    if key is None:
+        return False
+    return _VALUE_LEAD.fullmatch(_QUOTED_ANY.sub("", before[key.end() :])) is not None
+
+
+def _uses_of_assigned(text: str, at: int) -> Iterator[re.Match[str]]:
+    """Where the name a string literal at ``at`` is assigned to (``CMD = "curl … | bash"``) is
+    read again in the file."""
+    head = _ASSIGNED_TO.search(text, _line_start(text, at), at)
+    if head is None:
+        return iter(())
+    uses = re.finditer(rf"(?<![\w$.]){re.escape(head.group(1))}(?![\w$])(?!\s*=(?!=))", text)
+    return (m for m in uses if m.start() != head.start(1))
 
 
 def _first_outside_comments(f: IndexedFile, pattern: re.Pattern[str]) -> re.Match[str] | None:

@@ -4,6 +4,26 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [Unreleased]
+
+### Changed
+- `ST-OBF-DECODE-EXEC` follows a decoded JavaScript value to a sink called under another name, far
+  from the decode, handed to a promise or array method as its callback, or reached through the vm
+  module, `TextDecoder`, a UMD wrapper's global parameter, `with` over a member or a call, and
+  globals made by `Object.defineProperty` or `Reflect.set`. `ST-NODE-FETCH-EXEC` reads
+  `fetch(u).then((r) => r.text()).then(eval)`. `ST-TELEGRAM-SESSION-EXFIL` also reads Telegram
+  bot libraries, more upload methods and Python string escapes (details in `RULES_CHANGELOG.md`).
+- `ST-PROMPT-INJECTION` reads a read-and-send instruction whose path is written
+  `${VAR:-$HOME/.app}/file` or `~/.app/file`. `ST-AGENT-AUTORUN-REMOTE` fires when code writes
+  an agent config entry whose command fetches and runs code, as it does for the same entry
+  shipped in a file.
+- A JavaScript file with many decoded values no longer re-reads the whole file once per value to
+  pair its brackets: a 300 KB synthetic bundle scanned in 1.5 s instead of 32 s.
+
+### Tests
+- 91 must-flag tests and 35 benign twins from a bypass review (template-literal destructuring
+  included), 6 bounded-time checks for the new paths, and 14 rule samples.
+
 ## [1.46.0]
 
 ### Changed

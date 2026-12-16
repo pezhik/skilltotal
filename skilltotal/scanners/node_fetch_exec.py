@@ -32,6 +32,7 @@ from skilltotal.scanners.obfuscation import (
     _JS_SINK_HANDLE,
     _MAX_CODE_TRIES,
     _balanced_end,
+    _chain_start,
     _DecodeFlow,
     _expression_names,
     _names,
@@ -83,6 +84,8 @@ _SINK_WORDS = ("eval", "Function", "exec", "child_process", "runIn", "Script", "
 # Matches of the sink patterns looked at per view; `_MAX_CODE_TRIES` of them are kept.
 _MAX_SINK_TRIES = 4000
 _OPEN = re.compile(r"\s*\(")
+# A promise or array method given a sink as its callback (`.then(eval)`): the sink follows.
+_CALLBACK_METHOD = re.compile(r"\.\s*(?:then|catch|forEach|map)\s*\(\s*")
 _TAKES_BODY_LAST = re.compile(r"Function|constructor")
 
 # The parameters of the callbacks in a statement: `(a, b) =>`, `a =>`, `function (a, b)`.
@@ -286,17 +289,40 @@ def fetched_text_sinks(
     if not sources:
         return []
     sinks = _sink_sites(f, text, heads)
-    if not sinks:
+    callbacks = _callback_sites(f, text, heads)
+    if not sinks and not callbacks:
         return []
-    found = _linked(f, text, sources, sinks, whole_argument, None)
+    found = _linked(f, text, sources, sinks, whole_argument, None, callbacks)
     # A link found by name alone is read again with each block's own variables told apart (few
     # files get here, and the table costs a pass over the file). Not where the code view may be
     # wrong about what is code: JSX (the text between tags declares nothing), and line ends the
     # lexer does not know, which end a `//` comment for JavaScript only.
     if found and f.suffix not in (".jsx", ".tsx") and not _OTHER_LINE_ENDS.search(f.text):
         shadows = _Shadows(f.c_code_view(), f.c_regex_spans())
-        found = _linked(f, text, sources, sinks, whole_argument, shadows)
+        found = _linked(f, text, sources, sinks, whole_argument, shadows, callbacks)
     return found
+
+
+def _callback_sites(
+    f: IndexedFile, text: str, heads: Callable[[IndexedFile, str], str | None]
+) -> list[tuple[int, int, int]]:
+    """``(start, end, chain start)`` of each sink handed to a promise or array method as its
+    callback (`fetch(u).then((r) => r.text()).then(eval)`): the method calls it with the value
+    the chain before it gives, which starts at the chain start."""
+    if not _CALLBACK_METHOD.search(text):
+        return []
+    alternation = heads(f, text)
+    if not alternation:
+        return []
+    pattern = re.compile(rf"{_CALLBACK_METHOD.pattern}(?:{alternation})\s*(?=[,)])")
+    view = f.c_code_view()
+    sites = []
+    for m in islice(pattern.finditer(text), _MAX_CODE_TRIES):
+        if _in_code(f, m.start()):
+            start = _chain_start(view, m.start())
+            if start < m.start():
+                sites.append((m.start(), m.end(), start))
+    return sites
 
 
 def _linked(
@@ -306,6 +332,7 @@ def _linked(
     sinks: list[tuple[int, int, int]],
     whole_argument: bool,
     shadows: _Shadows | None,
+    callbacks: Sequence[tuple[int, int, int]] = (),
 ) -> list[tuple[tuple[int, int], tuple[int, int]]]:
     flow = _DecodeFlow(
         text, sources, reach=_FLOW_REACH, code_view=f.c_code_view, shadows=shadows
@@ -341,6 +368,10 @@ def _linked(
                 if read & callback_names[lo]:
                     origin = source
                     break
+        if origin is not None:
+            found.append((origin, (start, end)))
+    for start, end, chain in callbacks:
+        origin = flow.decoded_in(chain, start, start)
         if origin is not None:
             found.append((origin, (start, end)))
     return found

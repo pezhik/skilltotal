@@ -2034,6 +2034,9 @@ class IndexedFile:
     _interop_cache: list[tuple[int, int, str]] | None = field(
         default=None, repr=False, compare=False
     )
+    # What one scanner reads off this file once and uses in several of its passes, by key (the
+    # names a JavaScript file gives its code sinks: obfuscation._sink_names).
+    scanner_cache: dict[str, object] = field(default_factory=dict, repr=False, compare=False)
     # The suffix of the language this file is read as when something starts it with an
     # interpreter its name hides (`node assets/logo.png` -> ".js"); "" for every other file. See
     # ``FileIndex.reading_as``.

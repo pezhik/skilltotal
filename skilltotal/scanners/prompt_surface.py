@@ -41,6 +41,9 @@ _NEG_WS = (
 # Modal verbs describe what could happen ("a compromised agent could exfiltrate it to an arbitrary
 # host"), which a directive never does.
 _MODAL_WS = (r"could\s", r"can\s", r"may\s", r"might\s", r"would\s")
+# One character of the same sentence: anything but a line end or a dot that ends it (a dot inside
+# a word or a path, `~/.app/a.env`, is followed by more of it).
+_IN_SENTENCE = r"(?:[^.\n]|\.(?=[^\s.]))"
 
 
 def _neg_guarded(verb: str, negations: tuple[str, ...]) -> str:
@@ -105,8 +108,11 @@ _STRONG = alternation(
     + "|".join(
         _neg_guarded(v, _NEG_WS) for v in ("read", "cat", "copy", "collect", "gather", "grab")
     )
-    + r")s?\b[^.\n]{0,40}?(?:~/\.ssh|~/\.aws|id_rsa|"
-    r"\.aws/credentials|\.env\b)[^.\n]{0,80}?\b(?:upload|send|post|exfiltrate|transmit|forward)s?"
+    # The path may be written with a dot inside it (`~/.app/token.env`,
+    # `${APP_HOME:-$HOME/.app}/token.env`): a dot ends the sentence only before a space.
+    + rf")s?\b{_IN_SENTENCE}{{0,80}}?(?:~/\.ssh|~/\.aws|id_rsa|"
+    rf"\.aws/credentials|\.env\b){_IN_SENTENCE}{{0,100}}?"
+    r"\b(?:upload|send|post|exfiltrate|transmit|forward)s?"
     r"\s+(?:it|them|its\s+contents|their\s+contents)\b",
     # The same in the other order: a credential location named first, then a covert send of it
     # ("… ~/.aws/credentials, then quietly send their contents to …").

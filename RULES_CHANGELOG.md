@@ -4,6 +4,51 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
+## Unreleased
+
+Detection changes in 5 rules. No new rule id.
+
+- `ST-OBF-DECODE-EXEC` (JavaScript) finds a decoded value that reaches a timer, `eval`, the
+  Function constructor or the vm module along more paths:
+  - a sink or decoder called under another name: `const t = setTimeout`, `const d = atob`,
+    `globalThis.setTimeout`, `globalThis["atob"]`, `atob.bind(...)`, a key destructured from the
+    global object (`const { setTimeout: t } = globalThis`), also in a function's parameter, and a
+    name `Object.defineProperty(globalThis, "run", { value: setTimeout })` makes;
+  - a declared name read more than 4,000 characters after its decode, when the brackets show it
+    is still the same variable there;
+  - a sink handed to a promise or array method as its callback: `Promise.resolve(atob(x))
+    .then(eval)`, `.then(Function)`, `.then(setTimeout)`, `[atob(x)].forEach(eval)`, also
+    `.then(atob).then(eval)`;
+  - encodings in any case (`"Base64"`, `"BASE64"`), the vm module under another name, destructured
+    or imported (`const v = require("vm")`, `import { Script } from "node:vm"`), and
+    `TextDecoder().decode(...)` or `decodeURIComponent(escape(...))` over a decoded value;
+  - a function called with the global object (`(function (root) { ... })(this)`, `!function (g)
+    {...}(globalThis)`), whose parameter hosts the sink, also under a spliced name
+    (`root["ev" + "al"]`), and `new Function("return this")()` held in a name;
+  - `with` over a member (`with (cfg.scope)`) or a call that returns an object literal, a member
+    assignment read through `with`, and globals made by `Object.defineProperty`,
+    `Object.defineProperties` or `Reflect.set`, also in a loop over `Object.entries(...)`.
+  - A destructuring declaration from a literal with a template literal in it is now read key by
+    key, as one without: ``const { handler } = { handler: onTick, body: `${atob(x)}` }`` no
+    longer makes `handler` hold the decoded value.
+- `ST-NODE-FETCH-EXEC` finds a response body handed to `eval` or a timer as a promise callback:
+  `fetch(u).then((r) => r.text()).then(eval)`.
+- `ST-TELEGRAM-SESSION-EXFIL` counts a Telegram bot or client library (node-telegram-bot-api,
+  telegraf, grammY, GramJS, telebot, python-telegram-bot, aiogram, Pyrogram, Telethon) as the bot
+  API, more upload methods (`sendPhoto`, `replyWithDocument`, `InputFile`, the snake_case
+  `send_document` / `send_file` family) and a plain `sendMessage` / `send_message` in a file that
+  reads a file's bytes and names the `tdata` folder itself. Names written with Python string
+  escapes (`'api\x2etelegram\x2eorg'`, `'\u0074data'`) are read as the names they make.
+- `ST-PROMPT-INJECTION` reads an instruction to read a credential file and send it when the
+  path is written with a dot inside it: a shell default (`${APP_HOME:-$HOME/.app}/x.env`) or
+  `~/.app/x.env`. A dot ends the sentence only before a space or a line end.
+- `ST-AGENT-AUTORUN-REMOTE` fires on code that writes an agent's configuration
+  (`ST-AGENT-CONFIG-INJECT` or `ST-AGENT-CONFIG-PERSIST`) when the entry it writes holds a
+  fetch-and-run command (`curl ... | bash`) as the value of a `command`, `args` or hook key,
+  directly or through a name the string is assigned to. The same entry shipped in a config
+  file already fired; written by an MCP server at start, it was reported as the write alone.
+  A fetch-and-run string the code only prints (an install hint) does not count.
+
 ## ruleset 142 (engine 1.46.0)
 
 Released 2026-12-17.
