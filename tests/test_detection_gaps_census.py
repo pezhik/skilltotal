@@ -2348,6 +2348,9 @@ def test_review_round11_template_lookalikes_stay_silent(tmp_path, text):
         ("a.js", "const s = `\\${eval(x)}`;\n", False),
         ("a.js", "const s = `${'eval(x)'}`;\n", False),
         ("a.js", "const s = `${a} eval(x)`;\n", False),
+        ("a.js", "const s = `${a / 2} ${b} eval(x)`;\n", False),
+        ("a.js", "const s = `${ /'/.test(y) && eval(x) }`;\n", True),
+        ("a.js", "const s = `${ o.return / 2 } eval(x)`;\n", True),
         ("A.kt", "val s = \"${eval(x)}\"\n", False),
         ("A.java", "String s = \"${eval(x)}\";\n", False),
         ("a.go", "s := `${eval(x)}`\n", False),
@@ -2374,6 +2377,73 @@ def test_round11_alias_held_runs_scan_in_bounded_time(tmp_path):
         "(function (root) { const { setTimeout: t } = root; })(foo);\n"
         + "var s = d(payload); t(s); t(s); t(s);\n" * 10_000
         + "eval(d(payload));\n"
+    )
+    (tmp_path / "b.js").write_text(text, encoding="utf-8", newline="\n")
+    index = FileIndex.build(tmp_path, keep_minified=["b.js"], keep_max_bytes=20_000_000)
+    started = time.perf_counter()
+    result = ObfuscationScanner().scan(index)
+    assert time.perf_counter() - started < 10.0
+    assert DECODE_EXEC in {f.id for f in result.findings}
+
+
+# --- Eighth review: a regex literal inside a template's value before the decode, a comment
+# ending in `;` / `{` in front of an alias call, `"<!--"` in a string and a division after a
+# keyword-named property next to a real second declaration, and many wrappers that each run a
+# held decode through their global parameter.
+
+_R12_D = "const d = atob;\n"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "eval(`${ /^'/.test(payload) ? '' : atob(payload) }`);\n",
+        "eval(`${ /^\\/\\//.test(payload) ? '' : atob(payload) }`);\n",
+        "eval(`${ /}/.test(payload) ? '' : atob(payload) }`);\n",
+        "eval(`${ /* " + "x" * 300 + " */ atob(payload) }`);\n",
+        _R12_D + "eval(`${ // run it;\nd(payload)}`);\n",
+        _R12_D + "eval(`${ // {\nd(payload)}`);\n",
+        _R12_D + "eval({ code: // it;\nd(payload) }.code);\n",
+    ],
+    ids=["value-regex-quote", "value-regex-slashes", "value-regex-brace", "value-far-from-opener",
+         "comment-semicolon-before-call",
+         "comment-brace-before-call", "comment-before-object-value"],
+)
+def test_review_round12_decode_attacks_fire(tmp_path, body):
+    _fires(tmp_path, {"s.js": _R6_PAYLOAD + body}, DECODE_EXEC)
+
+
+@pytest.mark.parametrize(
+    "name, text",
+    [
+        ("m.js", "var t=setTimeout;function k(e){t(function(){},e)}function strip(s){var "
+         "o=\"<!--\",c=\"-->\";var t=s.cb;t=t||String;return t(atob(s.v))}"
+         "module.exports={k:k,strip:strip};\n"),
+        ("m.js", "var t = setTimeout;\nfunction k(e) { t(function () {}, e); }\n"
+         "function f(o, s) { var r = o.return / 2; var t = s.cb; t = t || String; "
+         "var q = o.in / 3; return t(atob(s.v)) + r + q; }\nmodule.exports = { k, f };\n"),
+        ("m.ts", "var t = setTimeout;\nfunction k(e: number) { t(function () {}, e); }\n"
+         "function f(el: any, s: any) { const w = el!.width / 2; var t = s.cb; "
+         "const h = el!.height / 2; t = t || String; return t(atob(s.v)) + w + h; }\n"
+         "export { k, f };\n"),
+    ],
+    ids=["html-opener-in-string", "division-after-keyword-property", "division-after-ts-bang"],
+)
+def test_review_round12_real_second_declaration_stays_silent(tmp_path, name, text):
+    _silent(tmp_path, {name: text}, DECODE_EXEC)
+
+
+def test_round12_wrapper_runs_scan_in_bounded_time(tmp_path):
+    """Thousands of wrappers that each run a held decode through their global parameter: each
+    call through a name not yet told apart is checked once, and each check is a binary search
+    over the wrappers (was quadratic: 14 s here, 32 s on 1 MB)."""
+    import time
+
+    from skilltotal.file_index import FileIndex
+    from skilltotal.scanners.obfuscation import ObfuscationScanner
+
+    text = _R6_PAYLOAD + "var s = atob(payload);\n" + "".join(
+        f"(function (root) {{ root.setTimeout(s, {k}); }})(globalThis);\n" for k in range(4000)
     )
     (tmp_path / "b.js").write_text(text, encoding="utf-8", newline="\n")
     index = FileIndex.build(tmp_path, keep_minified=["b.js"], keep_max_bytes=20_000_000)

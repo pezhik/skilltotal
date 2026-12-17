@@ -75,6 +75,14 @@ All notable changes to the SkillTotal engine. Format loosely follows
   for objects that may be a wrapper's global parameter. A file of thousands of alias-held names
   run through a name a wrapper may make a sink scans in about 1 s per 200 KB (was 24 s): each
   run is checked once.
+- An eighth review: a regex literal in a template's `${...}` before the decode no longer ends the
+  value early (`` `${ /^'/.test(x) ? '' : atob(x) }` `` is flagged again), and the `${` may open
+  up to 1,000 characters back. A `;` or `{` at the end of a comment in front of an alias call no
+  longer makes the call look unused. `"<!--"` in a string, and a declaration after a division
+  that could be misread as a regex (`o.return / 2`), count again. A file with thousands of
+  wrappers that each run a held decode through their global parameter scans in linear time
+  again (1 MB took 32 s): a call is checked only when a decode has it in reach, and each check
+  is a binary search over the wrappers.
 
 ### Tests
 - 91 must-flag tests and 35 benign twins from a bypass review (template-literal destructuring
@@ -88,6 +96,8 @@ All notable changes to the SkillTotal engine. Format loosely follows
 - Sixth review: 22 must-flag tests. The three Telegram benign twins with the client's name in a
   comment were removed: such files are flagged on purpose.
 - Seventh review: 12 must-flag tests, 3 benign twins, 9 checks of where a template literal's
+  value counts as code, and a bounded-time check.
+- Eighth review: 7 must-flag tests, 3 benign twins, 3 more checks of where a template literal's
   value counts as code, and a bounded-time check.
 
 ## [1.46.0]

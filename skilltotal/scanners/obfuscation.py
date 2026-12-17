@@ -369,26 +369,32 @@ def _decoded_then_executed(index: FileIndex) -> list[Evidence]:
                     run = inner
             runs.setdefault(run.group(1), []).append(run)
         starts = {name: [r.start() for r in found] for name, found in runs.items()}
-        # Per name, the index of the first run at or after each one that is a sink there: each
-        # run is checked once, however many decodes have it in reach.
-        sinks_from: dict[str, list[int]] = {}
+        # A run through a name not yet told apart is checked only when a decode has it in reach,
+        # and once: per name, ``skip[k]`` leads past the runs already found to be no sink (a
+        # chain shortened as it is followed), ``sure`` holds the runs that are one.
+        skip: dict[str, list[int]] = {}
+        sure: set[int] = set()
         for m in decoded:
             found = runs.get(m.group(1))
             if not found:
                 continue
-            if m.group(1) not in sinks_from:
-                after, nearest = [0] * len(found), len(found)
-                for j in range(len(found) - 1, -1, -1):
-                    run = found[j]
-                    if not (run.start() in unconfirmed and names is not None) or names.kind_at(
-                        text, run.start(), run.group(), _span(idx, run.start(), run.end())[0],
-                    ) is not None:
-                        nearest = j
-                    after[j] = nearest
-                sinks_from[m.group(1)] = after
+            nxt = skip.get(m.group(1))
+            if nxt is None:
+                nxt = skip[m.group(1)] = list(range(len(found) + 1))
             k = bisect.bisect_left(starts[m.group(1)], m.end())
-            if k < len(found):
-                k = sinks_from[m.group(1)][k]
+            while True:
+                k = _skip_to(nxt, k)
+                if k == len(found) or found[k].start() >= m.end() + _FLOW_REACH:
+                    break
+                run = found[k]
+                if run.start() in sure or not (
+                    run.start() in unconfirmed and names is not None
+                ) or names.kind_at(
+                    text, run.start(), run.group(), _span(idx, run.start(), run.end())[0],
+                ) is not None:
+                    sure.add(run.start())
+                    break
+                nxt[k] = k + 1
             if k == len(found) or found[k].start() >= m.end() + _FLOW_REACH:
                 continue
             run = found[k]
@@ -405,6 +411,17 @@ def _decoded_then_executed(index: FileIndex) -> list[Evidence]:
             if len(evidence) >= MAX_EVIDENCE_SCANNED:
                 return evidence
     return evidence
+
+
+def _skip_to(nxt: list[int], k: int) -> int:
+    """The first index from ``k`` that ``nxt`` does not lead past (``nxt[i] == i``), each index
+    on the way then led straight to it."""
+    end = k
+    while nxt[end] != end:
+        end = nxt[end]
+    while nxt[k] != end:
+        nxt[k], k = end, nxt[k]
+    return end
 
 
 _JS_FLOW_SINK = re.compile(
@@ -1581,6 +1598,8 @@ class _SinkNames:
         self.vm: set[str] = set()
         # name -> [(kind, or "owner", body start, body end)]
         self.scoped: dict[str, list[tuple[str, int, int]]] = {}
+        # name -> (bodies indexed, piece starts, the kinds in each piece): see ``_scoped_at``
+        self._scope_index: dict[str, tuple[int, list[int], list[tuple[str, ...]]]] = {}
         self._in_code = in_code if in_code is not None else (lambda at: True)
         self._facts: _NameFacts | None = None  # read on the first name asked about
         if folded is not None and not any(
@@ -1960,6 +1979,33 @@ class _SinkNames:
                 return True
         return False
 
+    def _scoped_at(self, name: str, at: int) -> tuple[str, ...]:
+        """The kinds ``self.scoped`` gives ``name`` in the bodies around ``at``, in the order
+        they were added. The bodies of one name are cut into pieces once (read again when more
+        were added), so each lookup is a binary search, not a pass over thousands of bodies."""
+        bodies = self.scoped.get(name)
+        if not bodies:
+            return ()
+        index = self._scope_index.get(name)
+        if index is None or index[0] != len(bodies):
+            order = list(dict.fromkeys(kind for kind, _, _ in bodies))
+            events = sorted(
+                [(s, 1, kind) for kind, s, e in bodies if s < e]
+                + [(e, -1, kind) for kind, s, e in bodies if s < e]
+            )
+            bounds: list[int] = []
+            kinds: list[tuple[str, ...]] = []
+            active = dict.fromkeys(order, 0)
+            for k, (place, step, kind) in enumerate(events):
+                active[kind] += step
+                if k + 1 < len(events) and events[k + 1][0] == place:
+                    continue  # one piece per place
+                bounds.append(place)
+                kinds.append(tuple(kind for kind in order if active[kind] > 0))
+            index = self._scope_index[name] = (len(bodies), bounds, kinds)
+        k = bisect.bisect_right(index[1], at) - 1
+        return index[2][k] if k >= 0 else ()
+
     def kind_at(
         self, text: str, start: int, head: str, at: int | None = None, *, resolve: bool = True
     ) -> str | None:
@@ -1982,7 +2028,7 @@ class _SinkNames:
                 return self.maybe_callees[name]
         elif name in self.maybe_owners or name in self.maybe_callees:
             self._resolve()
-        scoped = [kind for kind, s, e in self.scoped.get(name, ()) if s <= at < e]
+        scoped = self._scoped_at(name, at)
         if re.match(rf"\s*(?:\.\s*{_JS_SINK_WORD}(?![\w$])|{_JS_QUOTED_SINK})", rest):
             if name in self.owners or "owner" in scoped:
                 return _sink_kind(rest)
@@ -3985,26 +4031,72 @@ def _file_scope_code_at(f: IndexedFile, at: int) -> bool:
     misread string (`"${ var t = 0 }"`) would be: a value there that declares a name declares
     another one, and a second write that drops a sink name is what an attacker would plant. So
     are a regex literal, a hashbang line and the rest of a line after an HTML-like comment
-    opener (`<!--`, or `-->` that starts a line), which JavaScript reads as comments."""
+    opener (`<!--`, or `-->` that starts a line), which JavaScript reads as comments, where the
+    reading is certain: a regex literal only where a `/` cannot be a division
+    (``_certain_regex``), an opener only in code (`"<!--"` in a string opens nothing)."""
     if f.in_comment(at) or f.in_c_comment(at) or f.in_string(at) or f.in_c_string(at):
         return False
-    if f.in_js_regex(at):
+    if f.in_js_regex(at) and _certain_regex(f, at):
         return False
     spans = f.scanner_cache.get("obfuscation.line_comments")
     if spans is None:  # read once per file
         text = f.text
-        spans = [m.span() for m in _JS_HTML_COMMENT.finditer(text)] if (
-            "<!--" in text or "-->" in text
-        ) else []
+        spans = [
+            m.span() for m in _JS_HTML_COMMENT.finditer(text)
+            if not (
+                f.in_c_comment(opener := max(m.start(1), m.start(2))) or f.in_c_string(opener)
+                or (f.in_js_regex(opener) and _certain_regex(f, opener))
+            )
+        ] if ("<!--" in text or "-->" in text) else []
         if text.startswith("#!"):
             spans.append((0, len(text) if (nl := text.find("\n")) < 0 else nl))
         f.scanner_cache["obfuscation.line_comments"] = spans
     return not _offset_in_spans(spans, at)
 
 
+# Before a `/`, the marks after which it can only open a regex literal: also the `)` of a
+# statement header and a block's `}`, which the lexer already told apart (a division after an
+# object literal's `}` is not written in practice). Not a name, `]`, `!` in TypeScript
+# (`x! / 2`), nor `++` / `--`.
+_JS_SURE_REGEX_AFTER = frozenset("(,=:[&|?{};*%<>~^)")
+_JS_SURE_REGEX_WORDS = frozenset(
+    {"return", "typeof", "case", "do", "else", "new", "delete", "void", "throw", "yield", "await"}
+)
+
+
+def _certain_regex(f: IndexedFile, at: int) -> bool:
+    """True if the regex literal around ``at`` cannot have been a division misread: the mark
+    before its `/` is one of ``_JS_SURE_REGEX_AFTER``, a lone `+` / `-`, `!` outside TypeScript,
+    or a keyword that is not a property (`return /x/`, not `o.return / 2`)."""
+    spans = f.c_regex_spans()
+    k = bisect.bisect_right(spans, (at, len(f.text) + 1)) - 1
+    if k < 0 or not spans[k][0] <= at < spans[k][1]:
+        return False
+    text, j = f.text, spans[k][0] - 1
+    while j >= 0 and text[j].isspace():
+        j -= 1
+    if j < 0:
+        return True
+    c = text[j]
+    if c in _JS_SURE_REGEX_AFTER:
+        return True
+    if c in "+-":
+        return j == 0 or text[j - 1] != c
+    if c == "!":
+        return f.suffix not in (".ts", ".tsx")
+    word_end = j + 1
+    while j >= 0 and (text[j].isalnum() or text[j] in "_$"):
+        j -= 1
+    if text[j + 1 : word_end] not in _JS_SURE_REGEX_WORDS:
+        return False
+    while j >= 0 and text[j].isspace():
+        j -= 1
+    return j < 0 or text[j] != "."
+
+
 # What JavaScript reads as a comment to the end of the line outside a module: `<!--` anywhere,
 # `-->` at a line's start. (The hashbang line is added on its own.)
-_JS_HTML_COMMENT = re.compile(r"<!--[^\n]*|^[ \t]*-->[^\n]*", re.MULTILINE)
+_JS_HTML_COMMENT = re.compile(r"(?:(<!--)|^[ \t]*(-->))[^\n]*", re.MULTILINE)
 
 
 def _decode_in_code(f: IndexedFile, text: str, m: re.Match[str]) -> bool:
@@ -4073,7 +4165,7 @@ def _alias_calls(
             name, at = call.group(1), call.start()
             if not _starts_a_word(text, at, "_$.") or not _js_code_at(f, at):
                 continue
-            if _discarded_call(text, at, call.end()):
+            if _discarded_call(f, text, at, call.end()):
                 continue
             if uses.get(name, 0) >= _MAX_NAME_USES:
                 complete = False
@@ -4085,25 +4177,32 @@ def _alias_calls(
     return result
 
 
-def _discarded_call(text: str, start: int, opened: int) -> bool:
+def _discarded_call(f: IndexedFile, text: str, start: int, opened: int) -> bool:
     """True if the call at ``start`` (its `(` just before ``opened``) is a statement of its own
     whose value nothing reads: `d("QQ==");` after a `;`, a `{` or a `}`, with plain arguments
-    (no bracket inside, 200 characters at most) and a `;` or a `}` after it."""
+    (no bracket inside, 200 characters at most) and a `;` or a `}` after it. Each of those marks
+    must be code: one in a comment or a string (`// run it;` above the call) proves nothing, and
+    when unsure the call is kept."""
+
+    def code(at: int) -> bool:
+        return not (f.in_c_comment(at) or f.in_c_string(at) or f.in_js_regex(at))
+
     before = start - 1
     while before >= 0 and text[before] in " \t\r\n":
         before -= 1
     if before >= 0 and (
         text[before] not in ";{}"
         or (before > 0 and text.startswith("${", before - 1))  # a template literal's value
+        or not code(before)
     ):
         return False
     close = text.find(")", opened, opened + 200)
-    if close < 0 or any(c in text[opened:close] for c in "([{"):
+    if close < 0 or any(c in text[opened:close] for c in "([{") or not code(close):
         return False
     after = close + 1
     while after < len(text) and text[after] in " \t\r\n":
         after += 1
-    return after == len(text) or text[after] in ";}"
+    return after == len(text) or (text[after] in ";}" and code(after))
 
 
 # atob written as a value, and a name bound to it: `const d = atob`, `const d =

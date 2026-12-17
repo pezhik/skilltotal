@@ -68,12 +68,20 @@ Detection changes in 5 rules. No new rule id.
     there are no longer sent to needs-review as text in a string. Only a backtick literal in a
     JS / TS file counts, with the `${` unescaped and the place not in a string or a comment
     written inside the value: `"${ eval(atob(x)) }"` is text (Java and Go read `${` as text,
-    Kotlin and Dart strings are not read this way).
+    Kotlin and Dart strings are not read this way). A regex literal in the value
+    (`` `${ /^'/.test(x) ? '' : atob(x) }` ``) is stepped over, a `/` that may be either a regex
+    or a division keeps the place as code, and the `${` may open up to 1,000 characters back.
+  - A comment, string or regex is never what makes an alias call a statement of its own: a
+    `// run it;` in front of `d(x)` keeps the call. A `<!--` inside a string opens no comment,
+    and a declaration after a `/` that may be a division (`o.return / 2`, `el!.width / 2` in
+    TypeScript) counts as a second one.
   - Known limits: about 1 MB of short promise-chain decoys in front of the real call use up the
     callback budget; a name bound to a sink is the sink everywhere in the file, so a minified
     bundle that reuses it as a callback parameter may be flagged; 64 different atob-alias calls
     whose values are kept, or 16 names held by plain decodes, in front of the real one use up
-    their limits; a second declaration written as JSX text still counts.
+    their limits; a second declaration written as JSX text still counts; a decode after a closed
+    template nested in the value (`` `${ `${a}` + atob(x) }` ``) and a sink alias called in a
+    value (`` `${t(atob(x))}` ``) are not read as code.
   - More callbacks: the rejection handler (`.then(null, eval)`), a bound sink
     (`.then(eval.bind(null))`), the first item a parameter destructures
     (`Promise.all([atob(x)]).then(([s]) => eval(s))`) and the element a `reduce` callback gets.
