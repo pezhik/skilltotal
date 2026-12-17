@@ -59,10 +59,125 @@ def _uses(args: str, names: set[str]) -> bool:
     return any(re.search(r"(?<![\w$.])" + re.escape(n) + r"(?![\w$])", args) for n in names)
 
 
+# A script whose whole text is a literal in this file is not downloaded: what runs is in the
+# package for review. Its `${...}` may name only paths the file builds itself (a temp folder, a
+# file in it), and its text may not fetch or decode anything in turn.
+_PATH_BINDING = re.compile(
+    r"(?<![\w$.])(?:const|let|var)\s+([A-Za-z_$][\w$]{0,60})\s*=\s*(?:await\s+)?"
+    r"(?:(?:path|fs|os|fsp|promises)\s*\.\s*)?"
+    r"(?:join|resolve|mkdtemp|mkdtempSync|tmpdir)\s*\("
+)
+_ANY_BINDING = re.compile(
+    r"(?<![\w$.])([A-Za-z_$][\w$]{0,60})\s*(?:\*\*|<<|>>>?|\?\?|&&|\|\||[-+*/%&|^])?=(?![=>])"
+)
+_SCRIPT_FETCHES = re.compile(
+    r"(?i)https?://|\b(?:iwr|irm|iex|curl|wget|bitsadmin|certutil|mshta|regsvr32)\b"
+    r"|Invoke-(?:WebRequest|RestMethod|Expression)|Download(?:String|File|Data)|Net\.WebClient"
+    r"|FromBase64String|-e(?:nc(?:odedcommand)?)?\s"
+)
+_JS_REGEX_LITERAL = re.compile(r"(?<=[(,=:\[!&|?{};])\s*/(?:\\.|[^/\n\\])+/[a-z]{0,6}")
+_JS_QUOTED = re.compile(r"\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'")
+_JS_NAME = re.compile(r"(?<![\w$.])[A-Za-z_$][\w$]*")
+
+
+def _content_start(f: IndexedFile, open_at: int, stop: int) -> int | None:
+    """Where the second argument of the call whose ``(`` is at ``open_at`` starts."""
+    text, depth, i = f.text, 0, open_at + 1
+    while i < stop:
+        span = f.string_span_at(i)
+        if span is not None and span[0] == i:
+            i = span[1]
+            continue
+        ch = text[i]
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            if depth == 0:
+                return None
+            depth -= 1
+        elif ch == "," and depth == 0:
+            j = i + 1
+            while j < stop and text[j] in " \t\r\n":
+                j += 1
+            return j
+        i += 1
+    return None
+
+
+def _interpolations(literal: str) -> list[str]:
+    """The expressions inside ``${...}`` of a template literal's text (outer level)."""
+    found, i = [], 0
+    while True:
+        i = literal.find("${", i)
+        if i < 0:
+            return found
+        depth, k = 1, i + 2
+        while k < len(literal) and depth:
+            depth += {"{": 1, "}": -1}.get(literal[k], 0)
+            k += 1
+        found.append(literal[i + 2:k - 1])
+        i = k
+
+
+def _inline_script_write(f: IndexedFile, write: re.Match[str], paths: frozenset[str]) -> bool:
+    """True if the write's content is one literal of this file that fetches nothing and whose
+    interpolations name only paths the file builds (``path.join(dir, "in.bin")``)."""
+    open_at = write.start("args") - 1
+    start = _content_start(f, open_at, min(len(f.text), open_at + 4000))
+    if start is None:
+        return False
+    span = f.string_span_at(start)
+    if span is None or span[0] != start:
+        return False
+    after = f.text[span[1]: span[1] + 200].lstrip()
+    if not after.startswith((",", ")")):
+        return False  # the literal is only part of the content (`"x" + body`)
+    literal = f.text[span[0]: span[1]]
+    if _SCRIPT_FETCHES.search(literal):
+        return False
+    for expr in _interpolations(literal) if literal.startswith("`") else ():
+        bare = _JS_QUOTED.sub('""', _JS_REGEX_LITERAL.sub(" ", expr))
+        if not all(_path_name(f.text, bare, m, paths) for m in _JS_NAME.finditer(bare)):
+            return False
+    return True
+
+
+_PATH_FUNCS = r"(?:join|resolve|basename|dirname|normalize|tmpdir)"
+_PATH_FUNC_CALL = re.compile(r"\s*\(")
+_PATH_MODULE_CALL = re.compile(r"\s*\.\s*" + _PATH_FUNCS + r"\s*\(")
+
+
+def _path_name(text: str, expr: str, m: re.Match[str], paths: frozenset[str]) -> bool:
+    """True if the name at ``m`` in an interpolation stands for a path: a name bound only to a
+    path the file builds, a path function called (``join(dir, "in.bin")``), or the path / os
+    module the file requires and binds no other way (``path.join(...)``)."""
+    name = m.group(0)
+    if name in paths:
+        return True
+    if re.fullmatch(_PATH_FUNCS, name):
+        return (_PATH_FUNC_CALL.match(expr, m.end()) is not None
+                and not re.search(rf"\bfunction\s+{name}\b|(?<![\w$.]){name}\s*=(?![=>])", text))
+    if name in ("path", "os") and _PATH_MODULE_CALL.match(expr, m.end()):
+        module = rf"""require\(\s*["'](?:node:)?{name}["']\s*\)"""
+        uses = re.finditer(rf"(?<![\w$.]){name}\s*(?:[,)]|=(?![=>]))", text)
+        return all(re.match(rf"{name}\s*=\s*{module}", text[u.start():]) for u in uses)
+    return False
+
+
+def _path_names(text: str) -> frozenset[str]:
+    """Names the file binds only to a path it builds (``join``, ``resolve``, ``mkdtemp``)."""
+    built = {m.group(1) for m in _PATH_BINDING.finditer(text)}
+    counts: dict[str, int] = {}
+    for m in _ANY_BINDING.finditer(text):
+        counts[m.group(1)] = counts.get(m.group(1), 0) + 1
+    return frozenset(n for n in built if counts.get(n, 0) == 1)
+
+
 def _download_run_evidence(f: IndexedFile) -> list[Evidence]:
     text = f.text
     if not _REQUEST.search(text) or not _TEMP_FOLDER.search(text):
         return []
+    paths: frozenset[str] | None = None
     for lit in _SCRIPT_LITERAL.finditer(text):
         if f.in_c_comment(lit.start()):
             continue
@@ -71,9 +186,11 @@ def _download_run_evidence(f: IndexedFile) -> list[Evidence]:
         names = {lit.group("path"), lit.group("base")}
         if bound is not None:
             names.add(bound.group(1))
+        if paths is None:
+            paths = _path_names(text)
         write = next(
             (w for w in _WRITE_CALL.finditer(text) if _uses(w.group("args"), names)
-             and not f.in_c_comment(w.start())),
+             and not f.in_c_comment(w.start()) and not _inline_script_write(f, w, paths)),
             None,
         )
         run = next(
