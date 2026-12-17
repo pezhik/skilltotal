@@ -4,7 +4,9 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
-## Unreleased
+## ruleset 145 (engine 1.49.0)
+
+Released 2026-12-18.
 
 Detection changes in 10 rules. One new rule id.
 
@@ -25,8 +27,8 @@ Detection changes in 10 rules. One new rule id.
   (`{ ...process.env }`, `{ ...env }`) is the whole environment.
 - `ST-HIDDEN-ANSI` reads an escape spelled out (`\033[`, `\x1b[`) in a skill's prose as text; in a
   fenced command or a printed string it still counts.
-- `ST-PY-STDLIB-SHADOW` takes `platform.system()` (no arguments, `platform` bound only by
-  `import platform`) as the OS-name query it is.
+- `ST-PY-STDLIB-SHADOW` skips `platform.system()` (no arguments, `platform` bound only by
+  `import platform`): it only asks for the OS name.
 - `ST-NODE-DOWNLOAD-RUN-SCRIPT` skips a script written from a literal in the file whose
   interpolations are only paths; a fetched or decoded body still counts.
 - `ST-SKILL-FETCH-EXEC` and `ST-SKILL-FETCH-EXEC-HIDDEN` skip `curl ... | python3 -m json.tool`

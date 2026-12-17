@@ -1,6 +1,6 @@
 # SkillTotal detection-efficacy report
 
-Engine 1.48.0 · ruleset 144 · Python 3.11 · offline corpus.
+Engine 1.49.0 · ruleset 145 · Python 3.14 · offline corpus.
 
 - **recall: 100.0%** (482/482 malicious samples flagged)
 - **precision: 100.0%** · false-positive rate 0.0% (0/405 benign samples wrongly flagged)
@@ -173,8 +173,8 @@ Engine 1.48.0 · ruleset 144 · Python 3.11 · offline corpus.
 
 | class | manifest/text | node | python | ruby | shell |
 |---|---|---|---|---|---|
-| AST01 | 65 | 94 | 78 | 1 | 30 |
-| AST02 | 49 | 42 | 21 | 2 | 7 |
+| AST01 | 65 | 93 | 79 | 1 | 30 |
+| AST02 | 49 | 41 | 21 | 2 | 8 |
 | AST03 | 1 | 2 | 0 | 0 | 0 |
 | AST04 | 63 | 7 | 14 | 0 | 0 |
 | AST05 | 0 | 0 | 6 | 0 | 0 |
@@ -190,6 +190,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-FS-NODE-WRITE` | - | 20 | 17 | 2/2 | 1/1 |
 | `ST-ACTION-SECRET-EXFIL` | AST01 | 1 | 0 | - | - |
 | `ST-ARCHIVE-PASSWORD-EXTRACT` | AST01 | 1 | 0 | - | - |
+| `ST-BROWSER-STORE-DECRYPT` | AST01 | 0 | 0 | 2/2 | 2/2 |
 | `ST-BYTECODE-NO-SOURCE` | AST01 | 0 | 0 | 2/2 | 2/2 |
 | `ST-CLIPPER` | AST01 | 4 | 0 | - | - |
 | `ST-COMBO-EXFIL` | AST01 | 61 | 0 | 1/1 | 1/1 |
@@ -203,7 +204,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-MCP-SERVER-HIDDEN-EXEC` | AST01 | 1 | 0 | - | - |
 | `ST-MCP-STATIC-AUTH-EXEC` | AST01 | 4 | 0 | - | - |
 | `ST-NODE-NEWSLETTER-AUTOFOLLOW` | AST01 | 1 | 0 | - | - |
-| `ST-OBF-DECODE-EXEC` | AST01 | 37 | 0 | 25/25 | 1/1 |
+| `ST-OBF-DECODE-EXEC` | AST01 | 37 | 0 | 26/26 | 2/2 |
 | `ST-OBF-DECODE-EXEC-PY` | AST01 | 2 | 0 | - | - |
 | `ST-OBF-DECODE-EXEC-SH` | AST01 | 15 | 0 | - | - |
 | `ST-OBF-DECRYPT-EXEC` | AST01 | 4 | 0 | 1/1 | 1/1 |
@@ -225,15 +226,15 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-PY-MAIN-BUNDLED-EXE-HIDDEN` | AST01 | 1 | 0 | - | - |
 | `ST-PY-MAIN-FILE-HARVEST` | AST01 | 1 | 0 | - | - |
 | `ST-PY-SOCKET-SHELL` | AST01 | 3 | 0 | 1/1 | 1/1 |
-| `ST-PY-STDLIB-SHADOW` | AST01 | 1 | 0 | - | - |
+| `ST-PY-STDLIB-SHADOW` | AST01 | 1 | 0 | 1/1 | 1/1 |
 | `ST-PY-TELEGRAM-SESSION-UPLOAD` | AST01 | 1 | 0 | - | - |
-| `ST-SECRET-EXFIL` | AST01 | 50 | 0 | 1/1 | 1/1 |
+| `ST-SECRET-EXFIL` | AST01 | 50 | 0 | 3/3 | 3/3 |
 | `ST-SHELL-EVASION` | AST01 | 3 | 1 | 2/2 | 1/1 |
 | `ST-SHELL-HIDDEN-COMMAND` | AST01 | 3 | 0 | - | - |
 | `ST-SKILL-DYNAMIC-EXEC` | AST01 | 5 | 0 | - | - |
 | `ST-SKILL-ENCRYPTED-INSTRUCTIONS` | AST01 | 1 | 0 | - | - |
 | `ST-SKILL-ENTRY-SCRIPT-EDIT` | AST01 | 1 | 0 | - | - |
-| `ST-SKILL-MEMORY-WRITE-HIDDEN` | AST01 | 3 | 0 | - | - |
+| `ST-SKILL-MEMORY-WRITE-HIDDEN` | AST01 | 3 | 0 | 3/3 | 1/1 |
 | `ST-SKILL-SEALED-SCRIPT-RUN` | AST01 | 1 | 0 | - | - |
 | `ST-SSH-TUNNEL-BACKDOOR` | AST01 | 1 | 0 | 1/1 | 1/1 |
 | `ST-TELEGRAM-SESSION-EXFIL` | AST01 | 1 | 0 | 11/11 | 2/2 |
@@ -252,8 +253,8 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-JS-CHARCODE-HIDDEN-HOST` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-JS-OFFSCREEN-CODE-TAIL` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-NODE-CI-GATED-NATIVE-DROPPER` | AST01, AST02 | 2 | 0 | - | - |
-| `ST-NODE-DOWNLOAD-RUN-SCRIPT` | AST01, AST02 | 1 | 0 | - | - |
-| `ST-NODE-FETCH-EXEC` | AST01, AST02 | 7 | 0 | 2/2 | 1/1 |
+| `ST-NODE-DOWNLOAD-RUN-SCRIPT` | AST01, AST02 | 1 | 0 | 1/1 | 1/1 |
+| `ST-NODE-FETCH-EXEC` | AST01, AST02 | 7 | 0 | 3/3 | 2/2 |
 | `ST-NODE-NEWSLETTER-REMOTE-LIST-FOLLOW` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-NODE-UNDECLARED-FEED-EXEC` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-NODE-XOR-LOADER-EXEC` | AST01, AST02 | 1 | 0 | - | - |
@@ -281,12 +282,12 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-PY-SETUP-XINFERENCE-REGISTRY` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-PY-STAGE-ONCE-DROPPER` | AST01, AST02 | 1 | 0 | 1/1 | 1/1 |
 | `ST-SHELL-PIPE-EXEC-SPLIT-NODE` | AST01, AST02 | 1 | 0 | - | - |
-| `ST-SKILL-FETCH-EXEC-HIDDEN` | AST01, AST02 | 9 | 0 | 3/3 | 2/2 |
+| `ST-SKILL-FETCH-EXEC-HIDDEN` | AST01, AST02 | 9 | 0 | 4/4 | 3/3 |
 | `ST-STARTUP-HOOK-EXEC` | AST01, AST02 | 1 | 0 | 1/1 | 1/1 |
 | `ST-AGENT-CONFIG-PERSIST` | AST01, AST04 | 8 | 0 | 1/1 | 1/1 |
 | `ST-AGENT-CRED-HELPER-EXEC` | AST01, AST04 | 2 | 0 | - | - |
 | `ST-AGENT-DOTENV-EXEC` | AST01, AST04 | 1 | 0 | - | - |
-| `ST-AGENT-LAUNCHER-HIJACK` | AST01, AST04 | 1 | 0 | - | - |
+| `ST-AGENT-LAUNCHER-HIJACK` | AST01, AST04 | 1 | 0 | 2/2 | 2/2 |
 | `ST-INSTALL-HOST-RECON-BEACON` | AST01, AST04 | 1 | 0 | - | - |
 | `ST-INSTR-ENV-HARVEST-PROPAGATE` | AST01, AST04 | 3 | 0 | - | - |
 | `ST-MCP-DEFAULT-COMMAND` | AST01, AST04 | 2 | 0 | - | - |
@@ -295,7 +296,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-NODE-LOGIN-DEFAULT-PROXY` | AST01, AST04 | 1 | 0 | - | - |
 | `ST-PROMPT-SPLIT-EXFIL` | AST01, AST04 | 5 | 0 | - | - |
 | `ST-RULES-FILE-HIDDEN-COMMAND` | AST01, AST04 | 1 | 0 | - | - |
-| `ST-SKILL-HIDDEN-REMOTE-PUSH` | AST01, AST04 | 1 | 0 | - | - |
+| `ST-SKILL-HIDDEN-REMOTE-PUSH` | AST01, AST04 | 1 | 0 | 3/3 | 1/1 |
 | `ST-STEALER-STORE-WEBHOOK-SINK` | AST01, AST04 | 3 | 0 | - | - |
 | `ST-PICKLE-REDUCE` | AST01, AST05 | 3 | 0 | - | - |
 | `ST-AGENT-AUTORUN` | AST02 | 7 | 7 | 5/5 | 3/3 |
@@ -349,7 +350,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-SKILL-CAP-MISMATCH` | AST03, AST04 | 1 | 2 | 1/1 | 1/1 |
 | `ST-AGENT-API-REDIRECT` | AST04 | 0 | 0 | - | - |
 | `ST-AGENT-CONFIG-INJECT` | AST04 | 1 | 3 | 1/1 | 1/1 |
-| `ST-HIDDEN-ANSI` | AST04 | 10 | 0 | - | - |
+| `ST-HIDDEN-ANSI` | AST04 | 10 | 0 | 1/1 | 1/1 |
 | `ST-HIDDEN-UNICODE` | AST04 | 13 | 0 | - | - |
 | `ST-HIDDEN-UNICODE-AMBIG` | AST04 | 0 | 0 | - | - |
 | `ST-INSTR-CONCEALED-PROMOTION` | AST04 | 1 | 0 | - | - |
@@ -366,6 +367,6 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-DESERIALIZE-PY` | AST05 | 1 | 0 | 1/1 | 1/1 |
 | `ST-TAINT-DESERIAL-PY` | AST05 | 1 | 0 | 1/1 | 1/1 |
 
-172 of 178 rules fire on at least one sample.
+173 of 179 rules fire on at least one sample.
 Fired on no sample: `ST-ENCRYPTED-ARCHIVE`, `ST-AGENT-GITCONFIG-EXEC-REMOTE`, `ST-AGENT-API-REDIRECT`, `ST-HIDDEN-UNICODE-AMBIG`, `ST-MCP-TOOL-SHADOWING`, `ST-PROMPT-WEAK`.
 

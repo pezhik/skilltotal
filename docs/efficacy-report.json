@@ -1,7 +1,7 @@
 {
-  "engine_version": "1.48.0",
-  "ruleset_version": 144,
-  "python_version": "3.11",
+  "engine_version": "1.49.0",
+  "ruleset_version": 145,
+  "python_version": "3.14",
   "positives": 482,
   "negatives": 405,
   "recall": 1.0,
@@ -167,16 +167,16 @@
   },
   "coverage_matrix": {
     "AST01": {
-      "node": 94,
+      "node": 93,
       "manifest/text": 65,
-      "python": 78,
+      "python": 79,
       "shell": 30,
       "ruby": 1
     },
     "AST02": {
       "manifest/text": 49,
-      "shell": 7,
-      "node": 42,
+      "shell": 8,
+      "node": 41,
       "python": 21,
       "ruby": 2
     },
@@ -382,10 +382,10 @@
       ],
       "malicious_samples": 1,
       "benign_samples": 0,
-      "should_fire": 0,
-      "fired": 0,
-      "should_stay_silent": 0,
-      "stayed_silent": 0
+      "should_fire": 2,
+      "fired": 2,
+      "should_stay_silent": 2,
+      "stayed_silent": 2
     },
     "ST-ARCHIVE-PASSWORD-EXTRACT": {
       "owasp": [
@@ -442,6 +442,17 @@
       "fired": 0,
       "should_stay_silent": 0,
       "stayed_silent": 0
+    },
+    "ST-BROWSER-STORE-DECRYPT": {
+      "owasp": [
+        "AST01"
+      ],
+      "malicious_samples": 0,
+      "benign_samples": 0,
+      "should_fire": 2,
+      "fired": 2,
+      "should_stay_silent": 2,
+      "stayed_silent": 2
     },
     "ST-BYTECODE-NO-SOURCE": {
       "owasp": [
@@ -637,10 +648,10 @@
       ],
       "malicious_samples": 10,
       "benign_samples": 0,
-      "should_fire": 0,
-      "fired": 0,
-      "should_stay_silent": 0,
-      "stayed_silent": 0
+      "should_fire": 1,
+      "fired": 1,
+      "should_stay_silent": 1,
+      "stayed_silent": 1
     },
     "ST-HIDDEN-UNICODE": {
       "owasp": [
@@ -1089,10 +1100,10 @@
       ],
       "malicious_samples": 1,
       "benign_samples": 0,
-      "should_fire": 0,
-      "fired": 0,
-      "should_stay_silent": 0,
-      "stayed_silent": 0
+      "should_fire": 1,
+      "fired": 1,
+      "should_stay_silent": 1,
+      "stayed_silent": 1
     },
     "ST-NODE-FETCH-EXEC": {
       "owasp": [
@@ -1101,10 +1112,10 @@
       ],
       "malicious_samples": 7,
       "benign_samples": 0,
-      "should_fire": 2,
-      "fired": 2,
-      "should_stay_silent": 1,
-      "stayed_silent": 1
+      "should_fire": 3,
+      "fired": 3,
+      "should_stay_silent": 2,
+      "stayed_silent": 2
     },
     "ST-NODE-LOGIN-DEFAULT-PROXY": {
       "owasp": [
@@ -1318,10 +1329,10 @@
       ],
       "malicious_samples": 37,
       "benign_samples": 0,
-      "should_fire": 25,
-      "fired": 25,
-      "should_stay_silent": 1,
-      "stayed_silent": 1
+      "should_fire": 26,
+      "fired": 26,
+      "should_stay_silent": 2,
+      "stayed_silent": 2
     },
     "ST-OBF-DECODE-EXEC-PY": {
       "owasp": [
@@ -1845,10 +1856,10 @@
       ],
       "malicious_samples": 1,
       "benign_samples": 0,
-      "should_fire": 0,
-      "fired": 0,
-      "should_stay_silent": 0,
-      "stayed_silent": 0
+      "should_fire": 1,
+      "fired": 1,
+      "should_stay_silent": 1,
+      "stayed_silent": 1
     },
     "ST-PY-TELEGRAM-SESSION-UPLOAD": {
       "owasp": [
@@ -1890,10 +1901,10 @@
       ],
       "malicious_samples": 50,
       "benign_samples": 0,
-      "should_fire": 1,
-      "fired": 1,
-      "should_stay_silent": 1,
-      "stayed_silent": 1
+      "should_fire": 3,
+      "fired": 3,
+      "should_stay_silent": 3,
+      "stayed_silent": 3
     },
     "ST-SHELL-EVASION": {
       "owasp": [
@@ -2048,10 +2059,10 @@
       ],
       "malicious_samples": 9,
       "benign_samples": 0,
-      "should_fire": 3,
-      "fired": 3,
-      "should_stay_silent": 2,
-      "stayed_silent": 2
+      "should_fire": 4,
+      "fired": 4,
+      "should_stay_silent": 3,
+      "stayed_silent": 3
     },
     "ST-SKILL-HIDDEN-REMOTE-PUSH": {
       "owasp": [
@@ -2060,10 +2071,10 @@
       ],
       "malicious_samples": 1,
       "benign_samples": 0,
-      "should_fire": 0,
-      "fired": 0,
-      "should_stay_silent": 0,
-      "stayed_silent": 0
+      "should_fire": 3,
+      "fired": 3,
+      "should_stay_silent": 1,
+      "stayed_silent": 1
     },
     "ST-SKILL-MEMORY-WRITE-HIDDEN": {
       "owasp": [
@@ -2071,10 +2082,10 @@
       ],
       "malicious_samples": 3,
       "benign_samples": 0,
-      "should_fire": 0,
-      "fired": 0,
-      "should_stay_silent": 0,
-      "stayed_silent": 0
+      "should_fire": 3,
+      "fired": 3,
+      "should_stay_silent": 1,
+      "stayed_silent": 1
     },
     "ST-SKILL-SEALED-SCRIPT-RUN": {
       "owasp": [

@@ -4,18 +4,19 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
-## [Unreleased]
+## [1.49.0]
 
 ### Added
 - `ST-BROWSER-STORE-DECRYPT`: code that unlocks a Chromium-family key store (`Local State`
   `encrypted_key`) with DPAPI and uses the network, whatever the destination.
 
 ### Changed
-- `ST-AGENT-LAUNCHER-HIJACK` reads any alignment padding before `=` and skips PowerShell
-  comments. `ST-SECRET-EXFIL` (Node) reads the environment handed whole to the file's own URL
-  builder, and a spread `{ ...process.env }`.
-- Fewer false positives, each with attack twins that still fire: escapes spelled in skill prose
-  (`ST-HIDDEN-ANSI`), `platform.system()` (`ST-PY-STDLIB-SHADOW`), scripts written
+- `ST-AGENT-LAUNCHER-HIJACK` reads any alignment padding before `=`, skips shell, PowerShell and
+  C-family comments, and reads `Set-ExecutionPolicy ... Bypass` with its parameters in any order.
+  `ST-SECRET-EXFIL` (Node) reads the environment handed whole to the file's own URL builder, and
+  a spread `{ ...process.env }`.
+- Fewer false positives; the attack form of each case still fires: escapes spelled out in
+  skill prose (`ST-HIDDEN-ANSI`), `platform.system()` (`ST-PY-STDLIB-SHADOW`), scripts written
   from a literal (`ST-NODE-DOWNLOAD-RUN-SCRIPT`), `| python3 -m json.tool` (`ST-SKILL-FETCH-EXEC`),
   a name inside a string (`ST-NODE-FETCH-EXEC`), and `eval(atob(...))` named with an ellipsis in
   markdown (`ST-OBF-DECODE-EXEC`). Details in `RULES_CHANGELOG.md`.
