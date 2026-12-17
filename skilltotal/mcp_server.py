@@ -525,24 +525,27 @@ def unsupported_version_error(msg_id: Any, requested: str) -> dict[str, Any]:
     return response
 
 
-def complete_result(result: dict[str, Any], *, ttl_ms: int | None = None) -> dict[str, Any]:
+def complete_result(result: dict[str, Any], *, ttl_ms: int | None = None,
+                    cache_scope: str = "public") -> dict[str, Any]:
     """``result`` as a modern revision answers it: ``resultType`` "complete", the server's
-    identity in ``_meta``, and, for a cacheable result (``ttl_ms`` given), the cache hints. The
-    hints say "public": nothing this server lists differs from one caller to another."""
+    identity in ``_meta``, and, for a cacheable result (``ttl_ms`` given), the cache hints.
+    ``cache_scope`` "public" lets a shared cache keep the answer (nothing this server lists
+    differs from one caller to another); pass "private" for an answer that does."""
     meta = {**(result.get("_meta") or {}), META_SERVER_INFO: _server_info()}
     answer = {**result, "resultType": "complete", "_meta": meta}
     if ttl_ms is not None:
-        answer.update(ttlMs=ttl_ms, cacheScope="public")
+        answer.update(ttlMs=ttl_ms, cacheScope=cache_scope)
     return answer
 
 
-def discover_result(instructions: str) -> dict[str, Any]:
-    """The result of ``server/discover``: every version spoken, capabilities and identity."""
+def discover_result(instructions: str, *, cache_scope: str = "public") -> dict[str, Any]:
+    """The result of ``server/discover``: every version spoken, capabilities and identity.
+    Pass ``cache_scope="private"`` when ``instructions`` differ from one caller to another."""
     return complete_result({
         "supportedVersions": list(SUPPORTED_PROTOCOL_VERSIONS),
         "capabilities": _capabilities(),
         "instructions": instructions,
-    }, ttl_ms=LIST_TTL_MS)
+    }, ttl_ms=LIST_TTL_MS, cache_scope=cache_scope)
 
 
 # The methods whose Mcp-Name header mirrors a body field, and which field.

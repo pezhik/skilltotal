@@ -19,6 +19,7 @@ from skilltotal.mcp_server import (
     TOOLS,
     check_http_headers,
     check_request_meta,
+    discover_result,
     handle_message,
     serve,
     unsupported_version_error,
@@ -83,6 +84,13 @@ def test_discover_names_every_version_capabilities_and_identity():
     assert "scan_component" in result["instructions"]
     assert isinstance(result["ttlMs"], int) and result["ttlMs"] > 0
     assert result["cacheScope"] == "public"
+
+
+def test_discover_result_takes_a_private_cache_scope():
+    # A front end whose instructions differ per caller must not let a shared cache keep them.
+    assert discover_result("hi")["cacheScope"] == "public"
+    private = discover_result("per caller", cache_scope="private")
+    assert private["cacheScope"] == "private" and private["instructions"] == "per caller"
 
 
 def test_discover_without_a_protocol_version_is_invalid_params():
