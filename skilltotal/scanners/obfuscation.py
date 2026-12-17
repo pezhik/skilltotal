@@ -4060,7 +4060,7 @@ def _unclear_lines(f: IndexedFile) -> list[tuple[int, int]]:
         spans = [(0, len(text))]
     else:
         spans, pos = [], 0
-        if text.lstrip("﻿").startswith("#!"):
+        if text.lstrip("\ufeff").startswith("#!"):
             spans.append(lines(0, 0))
             pos = spans[-1][1]
         while (m := _JS_UNCLEAR_MARK.search(text, pos)) is not None:
