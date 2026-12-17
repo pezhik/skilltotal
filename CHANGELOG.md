@@ -18,7 +18,8 @@ All notable changes to the SkillTotal engine. Format loosely follows
   step or negated (`ST-SKILL-HIDDEN-REMOTE-PUSH`, `ST-SKILL-MEMORY-WRITE-HIDDEN`), escapes spelled
   in skill prose (`ST-HIDDEN-ANSI`), `platform.system()` (`ST-PY-STDLIB-SHADOW`), scripts written
   from a literal (`ST-NODE-DOWNLOAD-RUN-SCRIPT`), `| python3 -m json.tool` (`ST-SKILL-FETCH-EXEC`),
-  and a name inside a string (`ST-NODE-FETCH-EXEC`). Details in `RULES_CHANGELOG.md`.
+  a name inside a string (`ST-NODE-FETCH-EXEC`), and `eval(atob(...))` named with an ellipsis in
+  markdown (`ST-OBF-DECODE-EXEC`). Details in `RULES_CHANGELOG.md`.
 - The release smoke job runs macOS once (newest Python, wheel); Linux and Windows keep the full
   matrix.
 

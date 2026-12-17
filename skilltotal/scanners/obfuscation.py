@@ -11,7 +11,7 @@ from __future__ import annotations
 import bisect
 import re
 from collections.abc import Callable, Iterator, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from itertools import chain, islice
 
 from skilltotal.concat_normalize import assigned_once
@@ -112,6 +112,45 @@ _DECODE_EXEC_ALTERNATIVES = (
     *(rf"{sink}\s*\(\s*(?:{_JS_DECODE_CALL})" for sink in _JS_INDIRECT_SINKS),
 )
 _DECODE_EXEC = alternation(*_DECODE_EXEC_ALTERNATIVES)
+# The decoder's argument left out with an ellipsis: `eval(atob(...))` in a markdown list of
+# techniques names one. Neither language can run it (`atob(...)` is a syntax error in JavaScript,
+# `b64decode(...)` is handed Ellipsis in Python); a spread (`atob(...parts)`) is not this.
+_ELLIPSIS_ARGUMENT = re.compile(r"[ \t]*(?:\.\.\.|…)[ \t]*\)")
+_NAMING_SUFFIXES = (".md", ".mdx", ".markdown")
+
+
+def _drop_named_only(index: FileIndex, findings: list[Finding]) -> list[Finding]:
+    """``findings`` without the ST-OBF-DECODE-EXEC evidence lines of a markdown file where every
+    decode-and-execute has an ellipsis for its argument. Nothing is dropped when the evidence
+    reached its cap: named-only lines could have crowded a real match out of it."""
+    direct = next((f for f in findings if f.id == "ST-OBF-DECODE-EXEC"), None)
+    if direct is None or len(direct.evidence) >= MAX_EVIDENCE_SCANNED or not any(
+        e.file.lower().endswith(_NAMING_SUFFIXES) for e in direct.evidence
+    ):
+        return findings
+    # Per markdown file, the lines that hold a decode-and-execute with a real argument and the
+    # lines that hold one with an ellipsis.
+    real: dict[str, set[int]] = {}
+    named: dict[str, set[int]] = {}
+    for f in index.select(suffixes=_NAMING_SUFFIXES):
+        for m in _DECODE_EXEC.finditer(f.text):
+            line = f.line_of_offset(m.start())
+            target = named if _ELLIPSIS_ARGUMENT.match(f.text, m.end()) else real
+            target.setdefault(f.relpath, set()).add(line)
+
+    def named_only(ev: Evidence) -> bool:
+        lines = set(range(ev.line_start, ev.line_end + 1))
+        return bool(lines & named.get(ev.file, set())) and not lines & real.get(ev.file, set())
+
+    kept = [e for e in direct.evidence if not named_only(e)]
+    if len(kept) == len(direct.evidence):
+        return findings
+    others = [f for f in findings if f is not direct]
+    if not kept:
+        return others
+    return [replace(direct, evidence=kept), *others]
+
+
 # Anchored at the start of a word: unanchored, the optional `name.` prefix of a hex decoder
 # re-scanned every word of a long identifier or hex string from each of its characters.
 _JS_DECODE_CALL_RE = re.compile(r"(?<![\w$])(?:" + _JS_DECODE_CALL + ")")
@@ -4661,7 +4700,9 @@ class ObfuscationScanner(Scanner):
 
     def _scan(self, index: FileIndex) -> ScanResult:
         scored_ids = {"ST-OBF-DECODE-EXEC", "ST-OBF-DYNAMIC-DECODE-EXEC"}
-        findings = findings_from_rules(index, [r for r in self.rules if r.id in scored_ids])
+        findings = _drop_named_only(
+            index, findings_from_rules(index, [r for r in self.rules if r.id in scored_ids])
+        )
         py_exec, py_shell = self._python_decoded_sinks(index)
         flow = (
             _decoded_then_executed(index) + _indirect_decode_exec(index)

@@ -596,3 +596,42 @@ def test_spelled_escapes_in_skill_prose_are_not_hidden_ansi(tmp_path):
 ])
 def test_hidden_ansi_attack_variants_still_fire(tmp_path, body):
     assert _ANSI in _ids(_skill(tmp_path, body))[0]
+
+
+# --- ST-OBF-DECODE-EXEC: a technique named in markdown with its argument left out ------------
+
+_ODE = "ST-OBF-DECODE-EXEC"
+
+
+@pytest.mark.parametrize("line", [
+    "- Bypasses: mXSS • `<svg/onload=>` • `eval(atob(...))` • `&#106;avascript:`\n",
+    "- Sinks seen in the wild: `eval(atob(…))`, `new Function(atob( ... ))`.\n",
+])
+def test_decode_exec_with_an_ellipsis_argument_in_markdown_is_a_name(tmp_path, line):
+    assert _ODE not in _ids(_skill(tmp_path, "## Cheat sheet\n\n" + line))[0]
+
+
+@pytest.mark.parametrize("body", [
+    # a real argument, also with dots inside the string
+    'Run in the page console:\n\n```js\neval(atob("ZG9jdW1lbnQ..."))\n```\n',
+    "```js\neval(atob(...parts))\n```\n",
+    "```js\neval(atob(payload))\n```\n",
+    # a named-only use next to a real one on the same line
+    "`eval(atob(...))` then `eval(atob(blob))`\n",
+])
+def test_decode_exec_real_arguments_in_markdown_still_fire(tmp_path, body):
+    assert _ODE in _ids(_skill(tmp_path, body))[0]
+
+
+@pytest.mark.parametrize("decoys", [30, 600])
+def test_named_only_decoys_do_not_hide_a_real_decode_exec(tmp_path, decoys):
+    body = "".join(f"- trick {i}: `eval(atob(...))`\n" for i in range(decoys))
+    root = _write(tmp_path, {"AGENTS.md": f"<!-- {BANNER} -->\n" + body})
+    _skill(tmp_path, "```js\neval(atob(stage))\n```\n")
+    assert _ODE in _ids(root)[0]
+
+
+def test_decode_exec_ellipsis_rule_is_markdown_only(tmp_path):
+    root = _write(tmp_path, {"run.js": f"// {BANNER}\nconst blob = process.argv[2];\n"
+                             "eval(atob(blob));\n"})
+    assert _ODE in _ids(root)[0]

@@ -6,7 +6,7 @@ re-scan to pick up newer findings. See `docs/contributing-rules.md` for the proc
 
 ## Unreleased
 
-Detection changes in 11 rules. One new rule id.
+Detection changes in 12 rules. One new rule id.
 
 - New `ST-BROWSER-STORE-DECRYPT` (high, malicious indicator): one code file reads a Chromium-family
   key store (`os_crypt`, `encrypted_key`, `Local State`), unlocks it with DPAPI
@@ -37,6 +37,9 @@ Detection changes in 11 rules. One new rule id.
   `python3 -c` and a component that ships its own `json` package still count.
 - `ST-NODE-FETCH-EXEC` does not take a name written inside a string literal or a comment as a
   read of the variable; `${...}` interpolations and `globalThis["name"]` still are.
+- `ST-OBF-DECODE-EXEC` skips a markdown line where every decode-and-execute has an ellipsis for
+  its argument (`eval(atob(...))` in a list of techniques): no language can run it. A real
+  argument, a spread (`atob(...parts)`) and any line past the evidence cap still count.
 
 ## ruleset 144 (engine 1.48.0)
 
