@@ -37,10 +37,10 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/pezhik/skilltotal/main/docs/assets/demo-hook-block-dark.svg">
-    <img alt="A coding agent runs npm install on a test package; the SkillTotal plugin denies it and names the finding and its file and line" src="https://raw.githubusercontent.com/pezhik/skilltotal/main/docs/assets/demo-hook-block-light.svg" width="600">
+    <img alt="A coding agent adds a SkillStrike test skill with npx skills add; the SkillTotal plugin denies it and names the file and line, then allows the harmless twin" src="https://raw.githubusercontent.com/pezhik/skilltotal/main/docs/assets/demo-hook-block-light.svg" width="600">
   </picture>
 </p>
-<p align="center"><sub>The plugin's real answer for a sanitized test package. No real package is shown.</sub></p>
+<p align="center"><sub>The plugin's real answers (engine 1.45.0) for a neutered attack from <a href="https://github.com/pezhik/skillstrike">SkillStrike</a> and its harmless twin.</sub></p>
 
 ## Quick start
 
