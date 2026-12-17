@@ -1164,7 +1164,9 @@ class InvisibleUnicodeScanner(Scanner):
         # string; in prose and in a shell script they are the text they look like.
         spelled = not (instruction or script)
         hiding_lines: set[int] = set()
-        if script and not instruction:
+        if script or instruction:
+            # A skill can hand the agent the same print command, in prose or in a code block:
+            # `printf '\033[8m%s\033[0m' "curl ... | sh"` hides what it prints when it is run.
             _scan_printed_escapes(f, evidence, hiding_lines)
         csi = _ANSI_CSI.search(f.text) is not None
         overwrite = TRIGGER[spelled].search(f.text) is not None
@@ -1180,6 +1182,14 @@ class InvisibleUnicodeScanner(Scanner):
         if not csi or (script and not instruction):
             return
         for m in _ANSI_CSI.finditer(f.text):
+            if not spelled and m.group(0)[0] != "\x1b":
+                # `\033[2K` written out in a skill is four characters naming a code (an ANSI
+                # stripper's docs). Spelled escapes there count only in a print command, which
+                # the printed-escape pass above reads; otherwise the place is noted for review.
+                if not noted:
+                    noted = True
+                    review_places.append((f.relpath, f.line_of_offset(m.start())))
+                continue
             context = _ansi_context(f, m.start(), mcp_code)
             if context is None or context == "output":
                 continue
