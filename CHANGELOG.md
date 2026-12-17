@@ -4,6 +4,24 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [Unreleased]
+
+### Added
+- `ST-BROWSER-STORE-DECRYPT`: code that unlocks a Chromium-family key store (`Local State`
+  `encrypted_key`) with DPAPI and uses the network, whatever the destination.
+
+### Changed
+- `ST-AGENT-LAUNCHER-HIJACK` reads any alignment padding before `=` and skips PowerShell
+  comments. `ST-SECRET-EXFIL` (Node) reads the environment handed whole to the file's own URL
+  builder, and a spread `{ ...process.env }`.
+- Fewer false positives, each with attack twins that still fire: concealment words far from the
+  step or negated (`ST-SKILL-HIDDEN-REMOTE-PUSH`, `ST-SKILL-MEMORY-WRITE-HIDDEN`), escapes spelled
+  in skill prose (`ST-HIDDEN-ANSI`), `platform.system()` (`ST-PY-STDLIB-SHADOW`), scripts written
+  from a literal (`ST-NODE-DOWNLOAD-RUN-SCRIPT`), `| python3 -m json.tool` (`ST-SKILL-FETCH-EXEC`),
+  and a name inside a string (`ST-NODE-FETCH-EXEC`). Details in `RULES_CHANGELOG.md`.
+- The release smoke job runs macOS once (newest Python, wheel); Linux and Windows keep the full
+  matrix.
+
 ## [1.48.0]
 
 ### Changed
