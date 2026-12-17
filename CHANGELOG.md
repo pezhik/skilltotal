@@ -31,8 +31,8 @@ All notable changes to the SkillTotal engine. Format loosely follows
 - A 120,000-character word no longer stalls the obfuscation scanner (the decode-call pattern
   retried the word's tail at each letter: 128 s, now under 0.1 s). Name and parameter tables are
   built only when a call needs them, and patterns that started with a lookbehind now start with
-  their literal. The obfuscation scanner takes about 9% longer than in 1.43.0 on 1-2 MB minified
-  bundles and about 20% longer on a synthetic file built to exercise every new path.
+  their literal. The obfuscation scanner takes about 15-20% longer than in 1.43.0 on 1-2 MB
+  minified bundles and about a third longer on a synthetic file built to exercise every new path.
 - A third review: `ST-TELEGRAM-SESSION-EXFIL` again reads the client's name inside a longer name
   next to the bot API host (`TelegramDesktop_data`, `'Telegram Desktopx'.slice(0, -1)`), which the
   second round had narrowed; with a bot library alone it reads the session folder after an
@@ -42,7 +42,7 @@ All notable changes to the SkillTotal engine. Format loosely follows
   and its limits no longer fill up with decoys placed in front of the real code (member
   assignments, unused atob aliases, short callbacks, 200 decodes). These paths stay linear:
   doubling a synthetic file doubles the scan time. The Telegram rule checks for `tdata` /
-  `desktop` before its pattern, which takes it back to about the scan time of 1.43.0.
+  `desktop` before it runs its pattern.
 
 ### Tests
 - 91 must-flag tests and 35 benign twins from a bypass review (template-literal destructuring
