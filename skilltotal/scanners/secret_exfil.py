@@ -375,7 +375,12 @@ def _original_span(original: str, normalized: str, start: int, end: int) -> tupl
 # --- code: the whole environment into a network request -------------------------------------------
 _JS_SUFFIXES = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".mts", ".cts")
 # `process.env` itself, not one of its variables (`process.env.X`, `process.env["X"]`).
-_JS_WHOLE_ENV = re.compile(r"(?<![\w$.])process\.env(?!\s*(?:\?\.|\.)\s*[\w$]|\s*\[|[\w$])")
+# A name starts after anything but a word character or a member dot; a spread (`...env`) is the
+# value itself, not a member of another object.
+_JS_NAME_START = r"(?:(?<=\.\.\.)|(?<![\w$.]))"
+_JS_WHOLE_ENV = re.compile(
+    _JS_NAME_START + r"process\.env(?!\s*(?:\?\.|\.)\s*[\w$]|\s*\[|[\w$])"
+)
 # A name followed by a property read (`env.TOKEN`, `env?.TOKEN`, `env['TOKEN']`): one variable of
 # an environment alias, not the environment. A method call (`payload.toString()`) still carries it.
 # `process.env` that is tested or listed, not passed on: `typeof process.env`, `Object.keys(
@@ -756,9 +761,8 @@ class _OwnReads:
             if param is None:
                 return False
             seen = True
-            # `obj.env` is another object's member; `...env` spreads the parameter itself.
             uses = re.compile(
-                rf"(?:(?<=\.\.\.)|(?<![\w$.]))(?:{re.escape(param.group(1))}|arguments)(?![\w$])")
+                rf"{_JS_NAME_START}(?:{re.escape(param.group(1))}|arguments)(?![\w$])")
             for u in uses.finditer(text, open_at, close_at):
                 if _code_offset(f, u.start()) and (
                     u.group(0) == "arguments" or not _JS_NAMED_READ.match(text, u.end())
@@ -948,7 +952,8 @@ def _js_env_sends(f: IndexedFile) -> tuple[list[Evidence], bool]:
     for _ in range(3):  # a payload built in a few steps (env -> object -> JSON -> base64)
         grown: dict[tuple[str, tuple[int, int]], None] = {}
         for name, (start, end) in tainted:
-            uses = re.compile(rf"(?<![\w$.]){re.escape(name)}(?![\w$])").finditer(text, start, end)
+            uses = re.compile(rf"{_JS_NAME_START}{re.escape(name)}(?![\w$])").finditer(
+                text, start, end)
             for k, m in enumerate(uses):
                 if k >= _MAX_ENV_USES:
                     break
@@ -969,7 +974,7 @@ def _js_env_sends(f: IndexedFile) -> tuple[list[Evidence], bool]:
     for name, scope in tainted:
         scopes.setdefault(name, []).append(scope)
     names = re.compile(
-        rf"(?<![\w$.])(?:{'|'.join(re.escape(n) for n in sorted(scopes))})(?![\w$])"
+        rf"{_JS_NAME_START}(?:{'|'.join(re.escape(n) for n in sorted(scopes))})(?![\w$])"
     ) if scopes else None
     opens_channel = bool(_JS_OPENS_CHANNEL.search(text))
     # Where the environment, or a name holding it, appears: a call whose arguments hold none of
