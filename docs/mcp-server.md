@@ -64,9 +64,28 @@ A local path must be absolute, because the server's working directory is not the
 home folder (under any name for it, a link included), any folder above it and a filesystem root
 are refused, and `~` is not expanded. So are network shares and device paths (`\\host\share`,
 `\\?\...`) and NTFS streams. The server runs two requests at a time and answers `ping` at once; a cancelled request gets no
-answer. It speaks protocol versions 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05, and offers
-2025-11-25 to a client that asks for any other. Send one message per line. It refuses a JSON-RPC
-batch, which only revision 2025-03-26 allowed, with error -32600. Scans run locally with the same never-execute static engine; the component's code is not
+answer. Send one message per line. It refuses a JSON-RPC batch, which only revision 2025-03-26
+allowed, with error -32600.
+
+It speaks protocol versions 2026-07-28, 2025-11-25, 2025-06-18, 2025-03-26 and 2024-11-05, both
+eras on the same process:
+
+- 2026-07-28 has no handshake. Each request names its version in
+  `_meta["io.modelcontextprotocol/protocolVersion"]` and carries
+  `_meta["io.modelcontextprotocol/clientCapabilities"]`; a request without the capabilities, or
+  with a version that is not a string, gets -32602. `server/discover` returns the versions above,
+  the capabilities, the instructions and the server's identity. Every result carries
+  `resultType: "complete"` and the server's identity in `_meta`; `server/discover` and
+  `tools/list` add `ttlMs` (one hour) and `cacheScope: "public"`, since the tool list is the same
+  for every caller. `initialize` and `ping` do not exist in this revision and get -32601.
+- An unknown version in `_meta` gets error -32022 (`Unsupported protocol version`) with
+  `data.supported` and `data.requested`, so the client can retry with one it shares.
+- The older revisions open with `initialize`, which echoes the client's version and offers
+  2025-11-25 to a client that asks for any other (never 2026-07-28, which has no handshake).
+  Their answers are unchanged: no `resultType`, no cache hints. A request that names one of them
+  in `_meta` without a handshake is served under that revision's rules.
+
+Scans run locally with the same never-execute static engine; the component's code is not
 uploaded anywhere. The server reads no `.skilltotal.toml`, baseline or inline marker: it reports a
 component as published. To raise a size limit for the server, set the variable in the `env` of its
 entry in the client's config.

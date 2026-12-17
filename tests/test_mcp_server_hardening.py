@@ -15,6 +15,7 @@ import pytest
 import skilltotal.mcp_server as mcp
 from skilltotal.collector import CollectionError, SourceTooLargeError, collect
 from skilltotal.mcp_server import (
+    LEGACY_PROTOCOL_VERSIONS,
     NOT_CHECKED,
     SUPPORTED_PROTOCOL_VERSIONS,
     TOOLS,
@@ -464,7 +465,8 @@ def test_tools_have_titles_and_say_how_to_read_the_answer():
 
 
 def test_the_newest_protocol_version_is_offered():
-    assert SUPPORTED_PROTOCOL_VERSIONS[0] == "2025-11-25"
+    assert SUPPORTED_PROTOCOL_VERSIONS[0] == "2026-07-28"
+    assert LEGACY_PROTOCOL_VERSIONS[0] == "2025-11-25"
     for version in ("2025-11-25", "2025-06-18", "2024-11-05"):
         resp = handle_message({"jsonrpc": "2.0", "id": 0, "method": "initialize",
                                "params": {"protocolVersion": version}})

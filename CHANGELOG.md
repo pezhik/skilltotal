@@ -6,6 +6,22 @@ All notable changes to the SkillTotal engine. Format loosely follows
 
 ## [Unreleased]
 
+### Added
+- `skilltotal mcp` speaks MCP protocol 2026-07-28 next to the four older revisions. A request
+  that names its version in `_meta` is served without a handshake. `server/discover` answers
+  with the supported versions, capabilities and identity. Results carry `resultType`, and
+  `server/discover` and `tools/list` carry cache hints (`ttlMs`, `cacheScope: "public"`). An
+  unknown version gets error -32022 with the versions to retry with. `initialize` still works
+  for 2025-11-25 and older, and their answers are unchanged.
+- `skilltotal.mcp_server` exposes pure helpers for an HTTP front end: `check_request_meta`,
+  `check_http_headers` (MCP-Protocol-Version, Mcp-Method and Mcp-Name against the body, error
+  -32020), `complete_result`, `discover_result` and `unsupported_version_error`.
+
+### Changed
+- `SUPPORTED_PROTOCOL_VERSIONS` now starts with 2026-07-28. The versions `initialize` can agree
+  on are the new `LEGACY_PROTOCOL_VERSIONS`. Code that picks an `initialize` fallback from
+  `SUPPORTED_PROTOCOL_VERSIONS[0]` must switch to `LEGACY_PROTOCOL_VERSIONS[0]`.
+
 ### Changed
 - `ST-OBF-DECODE-EXEC` follows a decoded JavaScript value to a sink called under another name, far
   from the decode, handed to a promise or array method as its callback, or reached through the vm

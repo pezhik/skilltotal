@@ -8,6 +8,7 @@ from pathlib import Path
 
 import skilltotal
 from skilltotal.mcp_server import (
+    LEGACY_PROTOCOL_VERSIONS,
     SUPPORTED_PROTOCOL_VERSIONS,
     TOOLS,
     handle_message,
@@ -65,7 +66,7 @@ def test_initialize_falls_back_to_latest_supported_version():
     resp = handle_message(
         {"jsonrpc": "2.0", "id": 0, "method": "initialize", "params": {"protocolVersion": "9.9"}}
     )
-    assert resp["result"]["protocolVersion"] == SUPPORTED_PROTOCOL_VERSIONS[0]
+    assert resp["result"]["protocolVersion"] == LEGACY_PROTOCOL_VERSIONS[0]
 
 
 def test_notification_gets_no_response():
