@@ -4,6 +4,18 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
+## ruleset 144 (engine 1.48.0)
+
+Released 2026-12-17.
+
+Detection change in the evidence demotion. No new rule id.
+
+- A package's own `__init__.py` (at the root, or under `src/` or `lib/`) runs when the package is
+  imported, so the modules it imports by a literal path are now held out of the test, example,
+  documentation, data and CI demotions, like the modules an entry point loads. A reverse shell
+  filed under `pkg/examples/` and imported by `pkg/__init__.py` is scored instead of set aside as
+  example scaffolding. An examples folder that nothing imports at package load stays demoted.
+
 ## ruleset 143 (engine 1.47.0)
 
 Released 2026-12-17.

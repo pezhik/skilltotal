@@ -1,9 +1,9 @@
 # SkillTotal detection-efficacy report
 
-Engine 1.47.0 · ruleset 143 · Python 3.14 · offline corpus.
+Engine 1.48.0 · ruleset 144 · Python 3.11 · offline corpus.
 
-- **recall: 100.0%** (481/481 malicious samples flagged)
-- **precision: 100.0%** · false-positive rate 0.0% (0/404 benign samples wrongly flagged)
+- **recall: 100.0%** (482/482 malicious samples flagged)
+- **precision: 100.0%** · false-positive rate 0.0% (0/405 benign samples wrongly flagged)
 
 ## Recall by OWASP class
 
@@ -124,6 +124,7 @@ Engine 1.47.0 · ruleset 143 · Python 3.14 · offline corpus.
 | pypi-vulnerable-pydash-invoke-loader | 100% |
 | refusal-trigger-scanner-blinding-payload | 100% |
 | rt-demotion-circleci-cred-exfil | 100% |
+| rt-demotion-lib-init-examples-dir | 100% |
 | rt-execobf-js-concat-pipe-bash | 100% |
 | rt-execobf-js-rename-eval | 100% |
 | rt-execobf-js-rsa-decrypt-exec | 100% |
@@ -172,8 +173,8 @@ Engine 1.47.0 · ruleset 143 · Python 3.14 · offline corpus.
 
 | class | manifest/text | node | python | ruby | shell |
 |---|---|---|---|---|---|
-| AST01 | 65 | 93 | 78 | 1 | 30 |
-| AST02 | 49 | 41 | 21 | 2 | 8 |
+| AST01 | 65 | 94 | 78 | 1 | 30 |
+| AST02 | 49 | 42 | 21 | 2 | 7 |
 | AST03 | 1 | 2 | 0 | 0 | 0 |
 | AST04 | 63 | 7 | 14 | 0 | 0 |
 | AST05 | 0 | 0 | 6 | 0 | 0 |
@@ -212,7 +213,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-POSTEX-EVASION` | AST01 | 5 | 0 | 1/1 | 1/1 |
 | `ST-POSTEX-MASQUERADE` | AST01 | 5 | 0 | - | - |
 | `ST-POSTEX-PERSIST` | AST01 | 21 | 12 | 3/3 | 2/2 |
-| `ST-POSTEX-REMOTE-ACCESS` | AST01 | 10 | 2 | 1/1 | 1/1 |
+| `ST-POSTEX-REMOTE-ACCESS` | AST01 | 11 | 2 | 1/1 | 1/1 |
 | `ST-POSTEX-REVERSE-SHELL` | AST01 | 5 | 0 | - | - |
 | `ST-POSTEX-STAGER` | AST01 | 7 | 0 | 1/1 | 1/1 |
 | `ST-PS-DOWNLOAD-EXEC` | AST01 | 2 | 0 | 1/1 | 1/1 |
@@ -223,7 +224,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-PY-IMPORT-LISTDIR-SOCKET` | AST01 | 1 | 0 | - | - |
 | `ST-PY-MAIN-BUNDLED-EXE-HIDDEN` | AST01 | 1 | 0 | - | - |
 | `ST-PY-MAIN-FILE-HARVEST` | AST01 | 1 | 0 | - | - |
-| `ST-PY-SOCKET-SHELL` | AST01 | 2 | 0 | 1/1 | 1/1 |
+| `ST-PY-SOCKET-SHELL` | AST01 | 3 | 0 | 1/1 | 1/1 |
 | `ST-PY-STDLIB-SHADOW` | AST01 | 1 | 0 | - | - |
 | `ST-PY-TELEGRAM-SESSION-UPLOAD` | AST01 | 1 | 0 | - | - |
 | `ST-SECRET-EXFIL` | AST01 | 50 | 0 | 1/1 | 1/1 |

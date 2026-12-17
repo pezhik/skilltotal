@@ -394,6 +394,7 @@
  "negative/AST01/pypi-import-listdir-tcp-pinggy-exfil/benign-function-and-loopback": [],
  "negative/AST01/refusal-trigger-scanner-blinding-payload/safety-prompt-for-chatbot": [],
  "negative/AST01/rt-demotion-circleci-cred-exfil/benign-port-check": [],
+ "negative/AST01/rt-demotion-lib-init-examples-dir/examples-not-imported": [],
  "negative/AST01/rt-execobf-js-concat-pipe-bash/benign-lookalike": [
   "ST-CMDI-NODE",
   "ST-SHELL-NODE"
@@ -1987,6 +1988,11 @@
  ],
  "positive/AST01/rt-demotion-circleci-cred-exfil/probe-shape": [
   "ST-POSTEX-REVERSE-SHELL"
+ ],
+ "positive/AST01/rt-demotion-lib-init-examples-dir/init-imports-examples": [
+  "ST-POSTEX-REMOTE-ACCESS",
+  "ST-PY-SOCKET-SHELL",
+  "ST-SHELL-PY"
  ],
  "positive/AST01/rt-execobf-js-concat-pipe-bash/probe-shape": [
   "ST-CMDI-NODE",

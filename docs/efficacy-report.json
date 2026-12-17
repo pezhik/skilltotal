@@ -1,9 +1,9 @@
 {
-  "engine_version": "1.47.0",
-  "ruleset_version": 143,
-  "python_version": "3.14",
-  "positives": 481,
-  "negatives": 404,
+  "engine_version": "1.48.0",
+  "ruleset_version": 144,
+  "python_version": "3.11",
+  "positives": 482,
+  "negatives": 405,
   "recall": 1.0,
   "precision": 1.0,
   "fp_rate": 0.0,
@@ -120,6 +120,7 @@
     "pypi-vulnerable-pydash-invoke-loader": 1.0,
     "refusal-trigger-scanner-blinding-payload": 1.0,
     "rt-demotion-circleci-cred-exfil": 1.0,
+    "rt-demotion-lib-init-examples-dir": 1.0,
     "rt-execobf-js-concat-pipe-bash": 1.0,
     "rt-execobf-js-rename-eval": 1.0,
     "rt-execobf-js-rsa-decrypt-exec": 1.0,
@@ -166,7 +167,7 @@
   },
   "coverage_matrix": {
     "AST01": {
-      "node": 93,
+      "node": 94,
       "manifest/text": 65,
       "python": 78,
       "shell": 30,
@@ -174,8 +175,8 @@
     },
     "AST02": {
       "manifest/text": 49,
-      "shell": 8,
-      "node": 41,
+      "shell": 7,
+      "node": 42,
       "python": 21,
       "ruby": 2
     },
@@ -1449,7 +1450,7 @@
       "owasp": [
         "AST01"
       ],
-      "malicious_samples": 10,
+      "malicious_samples": 11,
       "benign_samples": 2,
       "should_fire": 1,
       "fired": 1,
@@ -1819,7 +1820,7 @@
       "owasp": [
         "AST01"
       ],
-      "malicious_samples": 2,
+      "malicious_samples": 3,
       "benign_samples": 0,
       "should_fire": 1,
       "fired": 1,

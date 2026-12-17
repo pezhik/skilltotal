@@ -472,6 +472,9 @@ def analyze_directory(
     # So is what an entry point loads by a relative require/import, transitively.
     install_files = frozenset(install_scripts)
     held_files = install_files | entry_points | _loaded_by(index, entry_points)
+    # A package's own ``__init__.py`` runs when the package is imported, so what it imports by a
+    # relative or package-name path runs on import too, even from an examples/ or tests/ folder.
+    held_files |= _loaded_by(index, _package_init_files(index))
     findings, test_review = _hold_out(held_files, _split_test_evidence, findings, index)
     needs_review.extend(test_review)
     # Skills, subagents and commands: their markdown is read by the agent, not by a person.
@@ -1020,6 +1023,19 @@ _TOML_HEADER_LINE = re.compile(r"\s*\[\[?([^\]\n]+)\]\]?\s*(?:#.*)?")
 _TOML_STRING_VALUE = re.compile(r"""=\s*(["'])([^"'\n]*)\1""")
 # Where a Python package's modules are looked up: the project root and the src/ and lib/ layouts.
 _PY_SOURCE_ROOTS = ("", "src", "lib")
+
+
+_TOP_PACKAGE_INIT = re.compile(r"(?:(?:src|lib)/)?[A-Za-z_]\w{0,60}/__init__\.py")
+
+
+def _package_init_files(index: FileIndex) -> set[str]:
+    """The ``__init__.py`` of each top-level Python package (under the root, ``src/`` or ``lib/``)
+    that is not itself a test, example or doc file: code that runs when the package is imported."""
+    return {
+        f.relpath for f in index.files
+        if _TOP_PACKAGE_INIT.fullmatch(f.relpath)
+        and not (is_test_path(f.relpath) or is_example_path(f.relpath) or is_doc_path(f.relpath))
+    }
 
 
 def _python_entry_point_files(root: Path) -> set[str]:

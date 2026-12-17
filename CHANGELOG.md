@@ -4,6 +4,13 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.48.0]
+
+### Changed
+- Modules that a Python package's top-level `__init__.py` imports are no longer demoted as
+  example, test or documentation scaffolding: they run on import. See `RULES_CHANGELOG.md`
+  (ruleset 144).
+
 ## [1.47.0]
 
 ### Added
