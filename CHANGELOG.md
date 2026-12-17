@@ -62,10 +62,19 @@ All notable changes to the SkillTotal engine. Format loosely follows
   atob alias off; a sink handed over as a callback inside a template literal's `${...}` counts
   (`` `${Promise.resolve(atob(x)).then(eval)}` ``); a decode in a callback's receiver or a sink's
   arguments is read in every form (`globalThis['atob'](x)`, `.then(atob)`, an atob alias) when
-  decoys fill the file's list; the same call of an atob alias written again takes up no place
-  in its limit; a name given a call of an atob alias is followed as one given atob; the binding
-  limits count only code; and `const { setTimeout: t } = root` inside a wrapper called with the
-  global object makes `t` the timer.
+  decoys fill the file's list; a name given a call of an atob alias is followed as one given
+  atob; the binding limits count only code; and `const { setTimeout: t } = root` inside a
+  wrapper called with the global object makes `t` the timer.
+- A seventh review: a call of an atob alias whose value nothing reads (`d("QQ==");`) takes up
+  no place in the alias's limit, and every other call is kept (the same call assigned twice was
+  dropped as a duplicate). Only a backtick template literal's unescaped `${...}` in a JS / TS
+  file counts as code: `"${ eval(atob(x)) }"` in a plain string, or after a `'${'` token
+  constant, is text again. A `var t = 0` inside a template's value, a regex literal, the
+  hashbang line or the rest of a line after `<!--` (or a `-->` that starts it) no longer counts
+  as a second declaration of a sink name. Names the file declares do not use up the 16 places
+  for objects that may be a wrapper's global parameter. A file of thousands of alias-held names
+  run through a name a wrapper may make a sink scans in about 1 s per 200 KB (was 24 s): each
+  run is checked once.
 
 ### Tests
 - 91 must-flag tests and 35 benign twins from a bypass review (template-literal destructuring
@@ -78,6 +87,8 @@ All notable changes to the SkillTotal engine. Format loosely follows
   telling another binding of a sink name apart were removed.
 - Sixth review: 22 must-flag tests. The three Telegram benign twins with the client's name in a
   comment were removed: such files are flagged on purpose.
+- Seventh review: 12 must-flag tests, 3 benign twins, 9 checks of where a template literal's
+  value counts as code, and a bounded-time check.
 
 ## [1.46.0]
 

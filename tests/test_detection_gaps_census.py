@@ -2275,3 +2275,109 @@ _R10_WRAPPER = (
 )
 def test_review_round10_decode_attacks_fire(tmp_path, body):
     _fires(tmp_path, {"s.js": _R6_PAYLOAD + body}, DECODE_EXEC)
+
+
+# --- Seventh review: a call of an atob alias assigned after the same call, a fake second
+# declaration of a sink name in a plain string with `${`, in a string or a comment inside a
+# template's value, in a regex literal, after `<!--` / `-->` or on the hashbang line, and object
+# literals whose sinks fill the cap on owner candidates.
+
+_R11_TIMER = "const t = setTimeout;\n"
+_R11_RUN = "t(atob(payload), 0);\n"
+
+
+@pytest.mark.parametrize(
+    "name, body",
+    [
+        ("s.js", "const d = atob;\nlet s;\nconst junk = d(payload);\ns = d(payload);\neval(s);\n"),
+        ("s.js", "const d = atob;\nlet s;\nconst junk = d(payload);\ns = d(payload);\n"
+         + "".join(f"const pad{k} = {k};\n" for k in range(400)) + "setTimeout(s, 0);\n"),
+        ("s.js", _R11_TIMER + "const usage = '${ var t = 0';\n" + _R11_RUN),
+        ("s.js", _R11_TIMER + "const usage = `${'var t = 0'}`;\n" + _R11_RUN),
+        ("s.js", _R11_TIMER + "const usage = `${/* var t = 0 */ ''}`;\n" + _R11_RUN),
+        ("s.js", _R11_TIMER + "const re = /var t = 0/;\n" + _R11_RUN),
+        ("s.js", _R11_TIMER + "{}\n/var t = 0; var t = 1/.test('');\n" + _R11_RUN),
+        ("s.js", _R11_TIMER + "<!-- var t = 0\n" + _R11_RUN),
+        ("s.js", _R11_TIMER + "--> var t = 0\n" + _R11_RUN),
+        ("s.js", "const d = atob;\nconst usage = '${ var d = 0';\neval(d(payload));\n"),
+        ("s.js", "const f = () => 0;\n"
+         + "".join(f"const o{k} = {{ setTimeout: f }}; o{k}.setTimeout(f);\n" for k in range(17))
+         + "(function (root) { const { setTimeout: t } = root; t(atob(payload), 0); })"
+         "(globalThis);\n"),
+    ],
+    ids=["alias-same-call-assigned", "alias-same-call-far-timer", "plain-string-dollar-brace",
+         "template-value-string", "template-value-comment", "regex-literal", "regex-after-block",
+         "html-open-comment", "html-close-comment", "alias-plain-string-dollar-brace",
+         "owner-candidates-filled"],
+)
+def test_review_round11_decode_attacks_fire(tmp_path, name, body):
+    _fires(tmp_path, {name: _R6_PAYLOAD + body}, DECODE_EXEC)
+
+
+def test_review_round11_hashbang_second_declaration_fires(tmp_path):
+    _fires(
+        tmp_path,
+        {"s.js": "#!/usr/bin/env node ; var t = 0\n" + _R6_PAYLOAD + _R11_TIMER + _R11_RUN},
+        DECODE_EXEC,
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "const render = require('./render');\n"
+        "const page = \"<script>${ eval(atob(cfg.boot)) }</script>\";\n"
+        "module.exports = (cfg) => render(page, { cfg });\n",
+        "const OPEN = '${';\n"
+        "const HELP = 'Never write setTimeout(atob(x)) in a template: it runs decoded text';\n"
+        "module.exports = { OPEN, HELP };\n",
+        "const page = `<script>\\${ eval(atob(cfg.boot)) }</script>`;\nmodule.exports = page;\n",
+    ],
+    ids=["plain-string-placeholder", "token-constant-then-help", "escaped-placeholder"],
+)
+def test_review_round11_template_lookalikes_stay_silent(tmp_path, text):
+    _silent(tmp_path, {"s.js": text}, DECODE_EXEC)
+
+
+@pytest.mark.parametrize(
+    "name, text, expected",
+    [
+        ("a.js", "const s = `${eval(x)}`;\n", True),
+        ("a.ts", "const s = `a ${b} ${eval(x)}`;\n", True),
+        ("a.js", "const s = \"${eval(x)}\";\n", False),
+        ("a.js", "const s = `\\${eval(x)}`;\n", False),
+        ("a.js", "const s = `${'eval(x)'}`;\n", False),
+        ("a.js", "const s = `${a} eval(x)`;\n", False),
+        ("A.kt", "val s = \"${eval(x)}\"\n", False),
+        ("A.java", "String s = \"${eval(x)}\";\n", False),
+        ("a.go", "s := `${eval(x)}`\n", False),
+    ],
+)
+def test_template_value_only_in_js_backtick_literals(tmp_path, name, text, expected):
+    from skilltotal.file_index import FileIndex
+
+    (tmp_path / name).write_text(text, encoding="utf-8", newline="\n")
+    f = FileIndex.build(tmp_path).files[0]
+    assert f.in_template_value(text.index("eval(x)")) is expected
+
+
+def test_round11_alias_held_runs_scan_in_bounded_time(tmp_path):
+    """A name given an atob alias call, run by a name a wrapper may make a sink, thousands of
+    times: each run is checked once (was 24 s on 200 KB)."""
+    import time
+
+    from skilltotal.file_index import FileIndex
+    from skilltotal.scanners.obfuscation import ObfuscationScanner
+
+    text = (
+        _R6_PAYLOAD + "const d = atob;\n"
+        "(function (root) { const { setTimeout: t } = root; })(foo);\n"
+        + "var s = d(payload); t(s); t(s); t(s);\n" * 10_000
+        + "eval(d(payload));\n"
+    )
+    (tmp_path / "b.js").write_text(text, encoding="utf-8", newline="\n")
+    index = FileIndex.build(tmp_path, keep_minified=["b.js"], keep_max_bytes=20_000_000)
+    started = time.perf_counter()
+    result = ObfuscationScanner().scan(index)
+    assert time.perf_counter() - started < 10.0
+    assert DECODE_EXEC in {f.id for f in result.findings}

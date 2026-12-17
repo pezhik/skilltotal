@@ -51,20 +51,29 @@ Detection changes in 5 rules. No new rule id.
     read once), up to 1,000 copies of a sink's name, and any number of atob aliases (each `var`
     twice, or called) in front of a destructured one. Sink calls, decodes, calls of an atob
     alias, sink bindings, destructured or array bindings, renamed sink keys and copies written in
-    comments or strings do not count toward a limit, and a `var t = 0` written there does not
-    make `t` a second variable. The same call of an atob alias written again (`d("QQ==")`) takes
-    up no place among its 64. A decode written in a callback's receiver or a sink's arguments is
-    read there in every form (`atob(x)`, `globalThis['atob'](x)`, `.then(atob)`, an alias call)
-    when decoys fill the file's lists. A name declared with a call of an atob alias (`var s =
-    d(x)`) or of `globalThis['atob']` is followed like one declared with `atob(x)`, however many
-    decodes come before it. A sink of a wrapper's global parameter handed over as a callback
-    (`.then(root.eval)`) or renamed out of it (`const { setTimeout: t } = root`) counts.
+    comments or strings do not count toward a limit, and a `var t = 0` written there, inside a
+    template literal's `${...}` value, in a regex literal, on the hashbang line or after `<!--`
+    does not make `t` a second variable. A call of an atob alias whose value nothing reads
+    (`d("QQ==");` as a statement of its own) takes up no place among its 64. Names the file
+    declares (`const o = { setTimeout: f }; o.setTimeout(f)`) do not use up the 16 places for
+    objects that may be a wrapper's global parameter. A decode written in a callback's receiver
+    or a sink's arguments is read there in every form (`atob(x)`, `globalThis['atob'](x)`,
+    `.then(atob)`, an alias call) when decoys fill the file's lists. A name declared with a call
+    of an atob alias (`var s = d(x)`) or of `globalThis['atob']` is followed like one declared
+    with `atob(x)`, however many decodes come before it. A sink of a wrapper's global parameter
+    handed over as a callback (`.then(root.eval)`) or renamed out of it (`const { setTimeout: t }
+    = root`) counts.
   - A template literal's `${...}` value is code: a sink handed over as a callback there
     (`` `${Promise.resolve(atob(x)).then(eval)}` ``) counts, and a decode and a sink both written
-    there are no longer sent to needs-review as text in a string.
+    there are no longer sent to needs-review as text in a string. Only a backtick literal in a
+    JS / TS file counts, with the `${` unescaped and the place not in a string or a comment
+    written inside the value: `"${ eval(atob(x)) }"` is text (Java and Go read `${` as text,
+    Kotlin and Dart strings are not read this way).
   - Known limits: about 1 MB of short promise-chain decoys in front of the real call use up the
     callback budget; a name bound to a sink is the sink everywhere in the file, so a minified
-    bundle that reuses it as a callback parameter may be flagged.
+    bundle that reuses it as a callback parameter may be flagged; 64 different atob-alias calls
+    whose values are kept, or 16 names held by plain decodes, in front of the real one use up
+    their limits; a second declaration written as JSX text still counts.
   - More callbacks: the rejection handler (`.then(null, eval)`), a bound sink
     (`.then(eval.bind(null))`), the first item a parameter destructures
     (`Promise.all([atob(x)]).then(([s]) => eval(s))`) and the element a `reduce` callback gets.

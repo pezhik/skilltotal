@@ -21,7 +21,7 @@ from skilltotal.file_index import (
     _c_code_spans,
     _js_opens_statement_header,
     _js_regex_end,
-    in_template_value,
+    _offset_in_spans,
 )
 from skilltotal.models import Capability, Evidence, Finding, NeedsReview, Severity, ThreatClass
 from skilltotal.scanners.base import (
@@ -369,21 +369,26 @@ def _decoded_then_executed(index: FileIndex) -> list[Evidence]:
                     run = inner
             runs.setdefault(run.group(1), []).append(run)
         starts = {name: [r.start() for r in found] for name, found in runs.items()}
+        # Per name, the index of the first run at or after each one that is a sink there: each
+        # run is checked once, however many decodes have it in reach.
+        sinks_from: dict[str, list[int]] = {}
         for m in decoded:
             found = runs.get(m.group(1))
             if not found:
                 continue
+            if m.group(1) not in sinks_from:
+                after, nearest = [0] * len(found), len(found)
+                for j in range(len(found) - 1, -1, -1):
+                    run = found[j]
+                    if not (run.start() in unconfirmed and names is not None) or names.kind_at(
+                        text, run.start(), run.group(), _span(idx, run.start(), run.end())[0],
+                    ) is not None:
+                        nearest = j
+                    after[j] = nearest
+                sinks_from[m.group(1)] = after
             k = bisect.bisect_left(starts[m.group(1)], m.end())
-            while (
-                k < len(found) and found[k].start() < m.end() + _FLOW_REACH
-                and found[k].start() in unconfirmed and names is not None
-            ) and (
-                names.kind_at(
-                    text, found[k].start(), found[k].group(),
-                    _span(idx, found[k].start(), found[k].end())[0],
-                ) is None
-            ):
-                k += 1
+            if k < len(found):
+                k = sinks_from[m.group(1)][k]
             if k == len(found) or found[k].start() >= m.end() + _FLOW_REACH:
                 continue
             run = found[k]
@@ -560,7 +565,7 @@ def _function_decoded_then_executed(index: FileIndex) -> list[Evidence]:
             # front of the real one do not.
             return (
                 m for m in pattern.finditer(text)
-                if starts(m.start()) and _js_code_at(f, text, m.start())
+                if starts(m.start()) and _js_code_at(f, m.start())
             )
 
         def word(at: int, text: str = text) -> bool:
@@ -609,7 +614,7 @@ def _function_decoded_then_executed(index: FileIndex) -> list[Evidence]:
         pairs: dict[int, int] = {}
         for sink in names.callback.finditer(text):
             at = sink.start()
-            if not _js_code_at(f, text, at):
+            if not _js_code_at(f, at):
                 continue
             if f.in_c_string(at):
                 # In a template literal's `${...}` value, which the parse view blanks with the
@@ -1014,7 +1019,7 @@ class _DirectRuns:
                 if (
                     not any(s <= m.start() < e for s, e in skipped)
                     and _starts_a_word(text, m.start(), "_$.")
-                    and _js_code_at(self.f, text, m.start())
+                    and _js_code_at(self.f, m.start())
                 ):
                     found.append((m.start(), m.end()))
                     break
@@ -1559,15 +1564,18 @@ class _SinkNames:
     A file-wide name must be one variable in the file (``_one_variable``). ``text`` keeps the
     file's offsets; ``folded`` (the text with spliced literals joined) adds the names it alone
     shows. ``in_code`` tells a place in ``text`` that is code from a comment or a string: only
-    bindings and copies there count toward the caps. The parameters are read only when a call
-    through one of their candidate names needs it (``kind_at``): telling them takes a pass that
-    pairs the file's brackets."""
+    bindings and copies there count toward the caps. ``in_file_scope`` tells a place whose
+    writes and declarations count for ``_one_variable`` (by default ``in_code``). The parameters
+    are read only when a call through one of their candidate names needs it (``kind_at``):
+    telling them takes a pass that pairs the file's brackets."""
 
     def __init__(
         self, text: str, view: Callable[[], str] | None, folded: str | None = None,
         in_code: Callable[[int], bool] | None = None,
+        in_file_scope: Callable[[int], bool] | None = None,
     ) -> None:
         self.text = text
+        self._in_file_scope = in_file_scope
         self.callees: dict[str, str] = {}
         self.owners: set[str] = set()
         self.vm: set[str] = set()
@@ -1602,9 +1610,13 @@ class _SinkNames:
 
     def _one(self, name: str, binding: re.Pattern[str] | None = None) -> bool:
         """``_one_variable`` for ``name``."""
+        return _one_variable(self._name_facts(), name, binding)
+
+    def _name_facts(self) -> _NameFacts:
+        """The file's ``_NameFacts``, read on the first name asked about."""
         if self._facts is None:
-            self._facts = _NameFacts(self.text, self._in_code)
-        return _one_variable(self._facts, name, binding)
+            self._facts = _NameFacts(self.text, self._in_file_scope or self._in_code)
+        return self._facts
 
     def _copies(self, text: str) -> None:
         """Names given a copy of a sink's name where it is that sink (`const u = t`), a few
@@ -1724,7 +1736,25 @@ class _SinkNames:
             self._parameters(text, view, folded)
 
     def _owner_candidates(self, text: str, folded: str | None) -> set[str]:
+        """Names that may be a parameter holding the global object: an object a sink is called
+        on or read from (`root.setTimeout(`), or a sink key is renamed out of (`const {
+        setTimeout: t } = root`). A name the file declares with `const` / `let` / `var` (an
+        object literal's name, `const o = { setTimeout: f }`) does not use up the cap of 16;
+        200 at most in all."""
         candidates: set[str] = set()
+        counted = 0
+        skip = _JS_GLOBAL_WORDS | self.owners | {"this"}
+
+        def add(name: str) -> bool:
+            """Add ``name``; False once the caps are reached."""
+            nonlocal counted
+            if name in skip or name in candidates:
+                return True
+            candidates.add(name)
+            if not self._name_facts().kinds(name):
+                counted += 1
+            return counted < _MAX_OWNER_CANDIDATES and len(candidates) < _MAX_CODE_TRIES
+
         for t in (text, folded):
             if t is None:
                 continue
@@ -1733,25 +1763,21 @@ class _SinkNames:
                 self._capped(t, _JS_OWNED_SINK_READ.finditer(t), _MAX_CODE_TRIES),
                 self._capped(t, _JS_OWNED_SINK_ARGUMENT.finditer(t), _MAX_CODE_TRIES),
             )
-            for m in owned:
-                owner = _JS_CALLEE_END.search(t, max(0, m.start() - 64), m.start())
-                if owner is not None and owner.group(1) not in _JS_GLOBAL_WORDS | self.owners | {
-                    "this"
-                }:
-                    candidates.add(owner.group(1))
-                    if len(candidates) >= _MAX_OWNER_CANDIDATES:
-                        break
             # An object a sink key is renamed out of: `const { setTimeout: t } = root`.
-            if _JS_SINK_KEY.search(t):
-                renamed = (
+            renamed = (
+                (
                     m for m in _JS_DESTRUCTURE_BINDING.finditer(t)
                     if _JS_SINK_KEY.search(m.group(1))
-                    and m.group(2) not in _JS_GLOBAL_WORDS | self.owners | {"this"}
                 )
-                for m in self._capped(t, renamed, _MAX_CODE_TRIES):
-                    if len(candidates) >= _MAX_OWNER_CANDIDATES:
-                        break
-                    candidates.add(m.group(2))
+                if _JS_SINK_KEY.search(t) else iter(())
+            )
+            for m in owned:
+                owner = _JS_CALLEE_END.search(t, max(0, m.start() - 64), m.start())
+                if owner is not None and not add(owner.group(1)):
+                    return candidates
+            for m in self._capped(t, renamed, _MAX_CODE_TRIES):
+                if not add(m.group(2)):
+                    return candidates
         return candidates
 
     def _parameters(self, text: str, code: Callable[[], str], folded: str | None) -> None:
@@ -1984,7 +2010,8 @@ def _sink_names(f: IndexedFile) -> _SinkNames:
             text,
             (lambda: _code_view(f)) if code is None else (lambda: code),
             folded[0] if folded is not None else None,
-            lambda at: _js_code_at(f, text, at),
+            lambda at: _js_code_at(f, at),
+            lambda at: _file_scope_code_at(f, at),
         )
     return cached
 
@@ -3943,19 +3970,47 @@ def _written_once(text: str, name: str) -> bool:
     return _writes(text, name) == 1
 
 
-def _js_code_at(f: IndexedFile, text: str, at: int) -> bool:
-    """True if ``at`` in ``text`` (which keeps ``f``'s offsets) is code: not in a comment, not in
-    a string other than a template literal's `${...}` value."""
+def _js_code_at(f: IndexedFile, at: int) -> bool:
+    """True if ``at`` in ``f`` (or a view that keeps its offsets) is code: not in a comment,
+    not in a string other than a JS template literal's `${...}` value."""
     return not (
         f.in_comment(at) or f.in_c_comment(at) or f.in_string(at)
-        or (f.in_c_string(at) and not in_template_value(text, at))
+        or (f.in_c_string(at) and not f.in_template_value(at))
     )
+
+
+def _file_scope_code_at(f: IndexedFile, at: int) -> bool:
+    """True if a write or a declaration at ``at`` counts against a name being one variable: code
+    outside every string. One inside a template literal's `${...}` value is left out too, as a
+    misread string (`"${ var t = 0 }"`) would be: a value there that declares a name declares
+    another one, and a second write that drops a sink name is what an attacker would plant. So
+    are a regex literal, a hashbang line and the rest of a line after an HTML-like comment
+    opener (`<!--`, or `-->` that starts a line), which JavaScript reads as comments."""
+    if f.in_comment(at) or f.in_c_comment(at) or f.in_string(at) or f.in_c_string(at):
+        return False
+    if f.in_js_regex(at):
+        return False
+    spans = f.scanner_cache.get("obfuscation.line_comments")
+    if spans is None:  # read once per file
+        text = f.text
+        spans = [m.span() for m in _JS_HTML_COMMENT.finditer(text)] if (
+            "<!--" in text or "-->" in text
+        ) else []
+        if text.startswith("#!"):
+            spans.append((0, len(text) if (nl := text.find("\n")) < 0 else nl))
+        f.scanner_cache["obfuscation.line_comments"] = spans
+    return not _offset_in_spans(spans, at)
+
+
+# What JavaScript reads as a comment to the end of the line outside a module: `<!--` anywhere,
+# `-->` at a line's start. (The hashbang line is added on its own.)
+_JS_HTML_COMMENT = re.compile(r"<!--[^\n]*|^[ \t]*-->[^\n]*", re.MULTILINE)
 
 
 def _decode_in_code(f: IndexedFile, text: str, m: re.Match[str]) -> bool:
     """True if the decode call ``m`` (of ``_JS_DECODE_SOURCE``) is code, not in a comment or a
     string, and a `Buffer.from` there names a decoding encoding."""
-    if not _js_code_at(f, text, m.start()):
+    if not _js_code_at(f, m.start()):
         return False
     if m.group().startswith("Buffer"):
         args = text[m.end() : _balanced_end(text, m.end())]
@@ -4001,36 +4056,54 @@ def _alias_calls(
 ) -> tuple[list[str], re.Pattern[str] | None, list[tuple[int, int]], bool]:
     """The calls in ``text`` through a name bound to atob, which decode as surely (`const d =
     atob; d(blob)`): the aliases, the pattern of a call of one, and the spans of the calls in
-    code, one pass for every alias (led by their names). Each alias gives its first 64 calls
-    that differ in text: the same call written again (`d("QQ==")` in front of the real one)
-    takes up no place. Last, whether every call was kept. Read once per text of the file."""
-    cached = f.scanner_cache.get("obfuscation.alias_calls")
-    if isinstance(cached, tuple) and cached[0] is text:
+    code, one pass for every alias (led by their names). Each alias gives its first 64 calls;
+    a call that is a statement of its own (`d("QQ==");`), whose value nothing reads, is not
+    one of them. Last, whether every call was kept. Read once per text of the file."""
+    cache = f.scanner_cache.setdefault("obfuscation.alias_calls", {})
+    cached = cache.get(id(text))
+    if cached is not None and cached[0] is text:
         return cached[1]
     decodes: list[tuple[int, int]] = []
     complete = True
     aliases = _decoder_aliases(f, text)
     calls = re.compile(rf"({_names(sorted(aliases))})\s*\(") if aliases else None
     if calls is not None:
-        seen: dict[str, set[str]] = {}
+        uses: dict[str, int] = {}
         for call in calls.finditer(text):
             name, at = call.group(1), call.start()
-            if not _starts_a_word(text, at, "_$.") or not _js_code_at(f, text, at):
+            if not _starts_a_word(text, at, "_$.") or not _js_code_at(f, at):
                 continue
-            written = seen.setdefault(name, set())
-            # The call up to its first `)` (200 characters at most) stands for it.
-            close = text.find(")", call.end(), call.end() + 200)
-            whole = text[at : close + 1 if close >= 0 else call.end() + 200]
-            if whole in written:
+            if _discarded_call(text, at, call.end()):
                 continue
-            if len(written) >= _MAX_NAME_USES:
+            if uses.get(name, 0) >= _MAX_NAME_USES:
                 complete = False
                 continue
-            written.add(whole)
+            uses[name] = uses.get(name, 0) + 1
             decodes.append((at, call.end()))
     result = (aliases, calls, decodes, complete)
-    f.scanner_cache["obfuscation.alias_calls"] = (text, result)
+    cache[id(text)] = (text, result)
     return result
+
+
+def _discarded_call(text: str, start: int, opened: int) -> bool:
+    """True if the call at ``start`` (its `(` just before ``opened``) is a statement of its own
+    whose value nothing reads: `d("QQ==");` after a `;`, a `{` or a `}`, with plain arguments
+    (no bracket inside, 200 characters at most) and a `;` or a `}` after it."""
+    before = start - 1
+    while before >= 0 and text[before] in " \t\r\n":
+        before -= 1
+    if before >= 0 and (
+        text[before] not in ";{}"
+        or (before > 0 and text.startswith("${", before - 1))  # a template literal's value
+    ):
+        return False
+    close = text.find(")", opened, opened + 200)
+    if close < 0 or any(c in text[opened:close] for c in "([{"):
+        return False
+    after = close + 1
+    while after < len(text) and text[after] in " \t\r\n":
+        after += 1
+    return after == len(text) or text[after] in ";}"
 
 
 # atob written as a value, and a name bound to it: `const d = atob`, `const d =
@@ -4195,7 +4268,7 @@ def _decoder_aliases(f: IndexedFile, text: str) -> list[str]:
         return []
     # Every name is read (the facts answer each in one lookup): decoys bound and called in front
     # of the real alias, each `var` twice, take up no place.
-    facts = _NameFacts(text, lambda at: _js_code_at(f, text, at))
+    facts = _NameFacts(text, lambda at: _file_scope_code_at(f, at))
     return [
         name for name in dict.fromkeys(names)
         if name in called and _one_variable(facts, name, _JS_ATOB_BINDING)

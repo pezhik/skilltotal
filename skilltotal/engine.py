@@ -40,7 +40,6 @@ from skilltotal.file_index import (
     _is_minified,
     _matches_any,
     agent_prompt_dirs,
-    in_template_value,
     is_binary_content,
     is_build_output_path,
     is_ci_path,
@@ -2635,7 +2634,7 @@ def _is_noncode_context(
     # A JS template literal's `${...}` value is code the program runs, not text: the decode rule
     # reads a decode and a sink written there (`` `${Promise.resolve(atob(b)).then(eval)}` ``).
     return everything and f.in_c_string(e.match_offset) and not (
-        rule_id in _TEMPLATE_VALUE_CODE_RULES and in_template_value(f.text, e.match_offset)
+        rule_id in _TEMPLATE_VALUE_CODE_RULES and f.in_template_value(e.match_offset)
     )
 
 
