@@ -960,8 +960,8 @@ _JS_RUNS_TEXT = re.compile(
 )
 _JS_BRACKET = re.compile(r"[()\[\]{}]")
 # What the lexer behind the code view does not read as JavaScript does (markup, an HTML-like
-# comment, line ends it does not know): its brackets may then be paired wrong.
-_JS_NOT_PLAIN = re.compile(r"</|/>|<!--|-->")
+# comment and its `--!>` end, line ends it does not know): its brackets may then be paired wrong.
+_JS_NOT_PLAIN = re.compile(r"</|/>|<!--|--!?>")
 _JS_OTHER_LINE_END = re.compile(r"[  ]|\r(?!\n)")
 
 

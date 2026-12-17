@@ -4,6 +4,13 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.46.0]
+
+### Changed
+- `ST-AGENT-CLI-RELAY`: a module whose code holds `--!>`, the other end of an HTML comment,
+  counts as text the JavaScript lexer may misread, as `-->` already did, so every network client
+  in it stays on the launcher's path (ruleset 142).
+
 ## [1.45.0]
 
 ### Changed

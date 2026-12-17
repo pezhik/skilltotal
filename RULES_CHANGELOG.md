@@ -4,6 +4,17 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
+## ruleset 142 (engine 1.46.0)
+
+Released 2026-12-17.
+
+One precision boundary made stricter. No new rule id.
+
+- `ST-AGENT-CLI-RELAY`: the exemption for a network client in a function of an imported module
+  that the import does not take now also stands down when the module's code holds `--!>` (an
+  HTML comment end, like `-->`). Such text may be read differently by the lexer that pairs the
+  brackets, so every client in that module counts again.
+
 ## ruleset 141 (engine 1.44.0)
 
 Released 2026-12-16.
