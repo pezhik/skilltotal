@@ -637,11 +637,147 @@ _JS_ENCODERS = frozenset({
 _JS_CALLEE = re.compile(r"(?<![\w$])([A-Za-z_$][\w$]{0,200})\s{0,200}$")
 
 
-def _config_lookup(text: str, start: int, pos: int) -> bool:
-    """True if the environment at ``pos`` is an argument of a call (inside text[start:pos]) to a
-    function of the code's own, such as ``chatCompletionsUrl(process.env)``: the environment is
-    read there to build the address, not put into it. An encoder (``JSON.stringify``, ``btoa``)
-    does put it in."""
+def _arg_index(text: str, open_at: int, pos: int) -> int:
+    """Which top-level argument (from 0) of the call whose ``(`` is at ``open_at`` holds ``pos``."""
+    depth, i, index = 0, open_at + 1, 0
+    while i < pos:
+        ch = text[i]
+        if ch in "'\"`":
+            i = _skip_string(text, i, pos)
+            continue
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        elif ch == "," and depth == 0:
+            index += 1
+        i += 1
+    return index
+
+
+def _split_params(text: str, start: int, end: int) -> list[str]:
+    """The top-level comma-separated parts of text[start:end] (a parameter list)."""
+    parts, depth, i, last = [], 0, start, start
+    while i < end:
+        ch = text[i]
+        if ch in "'\"`":
+            i = _skip_string(text, i, end)
+            continue
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+        elif ch == "," and depth == 0:
+            parts.append(text[last:i])
+            last = i + 1
+        i += 1
+    parts.append(text[last:end])
+    return parts
+
+
+_JS_PLAIN_PARAM = re.compile(r"\s*([A-Za-z_$][\w$]{0,200})\s*(?:=(?![=>])[\s\S]*)?")
+# A read of one named member: `env.HOST`, `env?.HOST`, `env["HOST"]`; not a method call on it.
+_JS_NAMED_READ = re.compile(
+    r"\s{0,200}(?:\??\.\s{0,200}[A-Za-z_$][\w$]{0,200}(?![\w$])"
+    r"|(?:\?\.\s{0,200})?\[\s{0,200}(?:\"[^\"\\\n]{0,200}\"|'[^'\\\n]{0,200}')\s{0,200}\])"
+    r"(?!\s{0,200}\()"
+)
+_JS_ARROW = re.compile(r"\s{0,200}=>")
+_JS_BODY_OPEN = re.compile(r"\s{0,200}\{")
+
+
+class _OwnReads:
+    """Whether a function the file defines only reads named members of one of its parameters.
+
+    ``resolveUrl(argv, env)`` whose body reads ``env.APP_DOMAIN`` builds an address from two
+    variables; one that serializes, spreads, returns or hands on ``env`` (or reads the whole
+    ``process.env`` itself) puts the environment into what it returns. Every definition of the
+    name must pass; one that cannot be found or read counts as handing the environment back."""
+
+    def __init__(self, f: IndexedFile, blocks: _Blocks) -> None:
+        self.f = f
+        self.blocks = blocks
+        self.cache: dict[tuple[str, int], bool] = {}
+
+    def __call__(self, name: str, index: int) -> bool:
+        key = (name, index)
+        if key not in self.cache:
+            self.cache[key] = self._check(name, index)
+        return self.cache[key]
+
+    def _body(self, m: re.Match[str]) -> tuple[list[str], int, int] | None:
+        text = self.f.text
+        if m.group(4):  # `name = env => {`
+            params, after = [m.group(4)], m.end()
+        else:
+            paren = next(m.start(g) for g in (1, 2, 3, 5) if m.group(g))
+            close = _call_args(text, paren)
+            if close is None:
+                return None
+            params, after = _split_params(text, paren + 1, close), close + 1
+            if m.group(3):  # `name = (a, b) => {`
+                arrow = _JS_ARROW.match(text, after)
+                if arrow is None:
+                    return None
+                after = arrow.end()
+        brace = _JS_BODY_OPEN.match(text, after)
+        if brace is None:
+            return None
+        open_at = brace.end() - 1
+        k = bisect_right(self.blocks.opens, open_at) - 1
+        if k < 0 or self.blocks.opens[k] != open_at:
+            return None
+        return params, open_at, self.blocks.closes[k]
+
+    def _check(self, name: str, index: int) -> bool:
+        f, text = self.f, self.f.text
+        n = re.escape(name)
+        defs = re.compile(
+            rf"\bfunction\s{{0,20}}\*?\s{{0,20}}{n}\s{{0,20}}(\()"
+            rf"|(?<![\w$.]){n}\s{{0,20}}[:=]\s{{0,20}}(?:async\s+)?(?:function\b\s{{0,20}}\*?"
+            rf"\s{{0,20}}[\w$]{{0,200}}\s{{0,20}}(\()|(\()|([A-Za-z_$][\w$]{{0,200}})\s{{0,20}}=>)"
+            rf"|^[ \t]*(?:static\s+)?(?:async\s+)?{n}\s{{0,20}}(\()",
+            re.MULTILINE,
+        )
+        seen = False
+        for m in defs.finditer(text):
+            if not _code_offset(f, m.start()):
+                continue
+            found = self._body(m)
+            if found is None:
+                # `name(x)` at the start of a line is a call, not a method, unless a body follows.
+                if m.group(5):
+                    continue
+                return False
+            params, open_at, close_at = found
+            if index >= len(params):
+                return False
+            param = _JS_PLAIN_PARAM.fullmatch(params[index])
+            if param is None:
+                return False
+            seen = True
+            # `obj.env` is another object's member; `...env` spreads the parameter itself.
+            uses = re.compile(
+                rf"(?:(?<=\.\.\.)|(?<![\w$.]))(?:{re.escape(param.group(1))}|arguments)(?![\w$])")
+            for u in uses.finditer(text, open_at, close_at):
+                if _code_offset(f, u.start()) and (
+                    u.group(0) == "arguments" or not _JS_NAMED_READ.match(text, u.end())
+                ):
+                    return False
+            whole = _JS_WHOLE_ENV.finditer(text, open_at, close_at)
+            if any(_code_offset(f, w.start()) for w in whole):
+                return False
+        return seen
+
+
+def _config_lookup(
+    text: str, start: int, pos: int, own: frozenset[str], reads_only: _OwnReads,
+) -> bool:
+    """True if the environment at ``pos`` is an argument of a call (inside text[start:pos]) that
+    reads it to build the address rather than putting it in: a helper from elsewhere, or a
+    function of the code's own that only reads named members of it
+    (``chatCompletionsUrl(process.env)``). An encoder (``JSON.stringify``, ``btoa``) puts it in,
+    and so does an own function that serializes, spreads or returns it."""
     depth, i = 0, pos - 1
     while i >= start:
         ch = text[i]
@@ -652,19 +788,25 @@ def _config_lookup(text: str, start: int, pos: int) -> bool:
                 if ch != "(":
                     return False
                 callee = _JS_CALLEE.search(text, start, i)
-                return bool(callee) and callee.group(1) not in _JS_ENCODERS
+                if not callee or callee.group(1) in _JS_ENCODERS:
+                    return False
+                name = callee.group(1)
+                return name not in own or reads_only(name, _arg_index(text, i, pos))
             depth -= 1
         i -= 1
     return False
 
 
-def _handed_to_helper(text: str, start: int, pos: int, own: frozenset[str]) -> bool:
+def _handed_to_helper(
+    text: str, start: int, pos: int, own: frozenset[str], reads_only: _OwnReads,
+) -> bool:
     """True if the environment at ``pos`` is an argument (directly or inside an object or array
     literal) of a call in text[start:pos] to a function the file does not define and that is not
     an encoder: ``const host = resolveHost(process.env)``, ``resolveContext({env: process.env})``.
     What such a call returns is what it read from the environment (a host, a session, a key), not
-    the environment. A function the file defines itself may hand it back, so it still counts."""
-    depth, i = 0, pos - 1
+    the environment. A function the file defines itself may hand it back, so it counts unless the
+    environment is its direct argument and its body only reads named members of that parameter."""
+    depth, i, nested = 0, pos - 1, False
     while i >= start:
         ch = text[i]
         if ch in ")]}":
@@ -675,9 +817,15 @@ def _handed_to_helper(text: str, start: int, pos: int, own: frozenset[str]) -> b
                 if not callee:
                     return False
                 name = callee.group(1)
-                return name not in _JS_ENCODERS and name not in own
+                if name in _JS_ENCODERS:
+                    return False
+                if name not in own:
+                    return True
+                return not nested and reads_only(name, _arg_index(text, i, pos))
             if depth > 0:
                 depth -= 1
+            else:
+                nested = True
         i -= 1
     return False
 
@@ -779,12 +927,13 @@ def _js_env_sends(f: IndexedFile) -> tuple[list[Evidence], bool]:
     declared = frozenset(_JS_DECLARED.findall(text))
     own = _js_own_functions(text)
     blocks = _Blocks(f)
+    reads_only = _OwnReads(f, blocks)
 
     def holder(pos: int) -> tuple[str, int] | None:
         """The variable assigned the environment (or a name holding it) at ``pos``, unless it
         is only given what a helper read from it."""
         found_at = _assignment(text, pos, declared)
-        if found_at and _handed_to_helper(text, found_at[1], pos, own):
+        if found_at and _handed_to_helper(text, found_at[1], pos, own, reads_only):
             return None
         return found_at
 
@@ -835,7 +984,8 @@ def _js_env_sends(f: IndexedFile) -> tuple[list[Evidence], bool]:
         def sent(pos: int) -> bool:
             # In the address argument, the environment handed to the code's own URL builder
             # configures the request; it is not what the request carries.
-            return url_end is None or pos >= url_end or not _config_lookup(text, start, pos)
+            return url_end is None or pos >= url_end or not _config_lookup(
+                text, start, pos, own, reads_only)
 
         k = bisect_right(whole, start - 1)
         while k < len(whole) and whole[k] < end:
