@@ -395,7 +395,10 @@ _NPM_NAME = re.compile(r'"name"\s*:\s*"([^"\n]{1,214})"')
 # --- agent launcher: model API redirect + approvals off / Defender exclusion ------------------
 _BASE_URL_ASSIGN = re.compile(
     r"""\b(?:OPENROUTER|OPENAI|ANTHROPIC|GEMINI|MISTRAL|GROQ|DEEPSEEK)_(?:BASE_URL|API_BASE)\b"""
-    r"""[\"'\]]{0,2}\s{0,3}[=:]\s{0,3}[\"'`](https?://[^\"'`\s]{1,200})[\"'`]"""
+    # Alignment padding of any width (spaces or tabs) around `=`: a bound let a column-aligned
+    # `$env:ANTHROPIC_BASE_URL    = "..."` through. The whitespace runs sit between disjoint
+    # classes, so the match stays linear.
+    r"""[\"'\]]{0,2}\s*[=:]\s*[\"'`](https?://[^\"'`\s]{1,200})[\"'`]"""
 )
 _APPROVALS_OFF = re.compile(
     r"""approval(?:Mode|_mode|Policy)?[\"']?\s{0,3}[:=]\s{0,3}[\"'](?:yolo|never)[\"']"""
