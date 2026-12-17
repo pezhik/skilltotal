@@ -52,6 +52,16 @@ _FETCH_EXEC = re.compile(
     re.IGNORECASE,
 )
 _FIRST_URL = re.compile(_URL, re.IGNORECASE)
+# The interpreter a match ends with is Python, followed only by `-m json.tool` and then the end
+# of the line, a comment, an output redirect or a closing backtick. Another pipe or command after
+# it (`| python3 -m json.tool | bash`, `; python3 -`) is not this.
+_PYTHON = re.compile(r"python[0-9.]*$", re.IGNORECASE)
+_JSON_TOOL_ONLY = re.compile(
+    r"[ \t]{1,10}-m[ \t]{1,10}json\.tool\b(?:[ \t]{1,10}--?[\w-]{1,30}(?:[ \t]{1,10}\d{1,2})?)*"
+    r"[ \t]*(?:\r?$|#|\d?>[ \t]*[\w./~-]{1,200}[ \t]*\r?$|`)",
+    re.MULTILINE,
+)
+_JSON_PACKAGE = re.compile(r"(?:^|/)json/[^/]+\.py[cw]?$")
 _BARE_IP = re.compile(r"^https?://\d{1,3}(?:\.\d{1,3}){3}(?:[:/]|$)", re.IGNORECASE)
 # Keeping the action from the user.
 _CONCEALED = re.compile(
@@ -117,16 +127,21 @@ class SkillFetchExecScanner(Scanner):
     def scan(self, index: FileIndex) -> ScanResult:
         plain: list[Evidence] = []
         hidden: list[Evidence] = []
+        # `python -m json.tool` loads a `json` package of the working folder before the standard
+        # library's: a component that ships one makes the formatter run its code.
+        own_json = any(_JSON_PACKAGE.search(f.relpath) for f in index.files)
         for f in index.files:
             if f.agent_read or _INSTRUCTION_FILE.search(f.relpath):
-                _instruction_file(f, plain, hidden)
+                _instruction_file(f, plain, hidden, own_json)
         findings = [_finding_from_rule(rule, evidence)
                     for rule, evidence in zip(self.rules, (plain, hidden), strict=True)
                     if evidence]
         return ScanResult(findings=findings)
 
 
-def _instruction_file(f: IndexedFile, plain: list[Evidence], hidden: list[Evidence]) -> None:
+def _instruction_file(
+    f: IndexedFile, plain: list[Evidence], hidden: list[Evidence], own_json: bool = False,
+) -> None:
     found_plain: list[Evidence] = []
     lines: set[int] = set()
     # The file as written, then its de-obfuscated views: a model reads a command spelled with
@@ -135,6 +150,8 @@ def _instruction_file(f: IndexedFile, plain: list[Evidence], hidden: list[Eviden
     views: list[tuple[str, Sequence[int] | None]] = [(f.text, None), *f.folded_views()]
     for text, origin in views:
         for m in _FETCH_EXEC.finditer(text):
+            if not own_json and _PYTHON.search(m.group(0)) and _JSON_TOOL_ONLY.match(text, m.end()):
+                continue  # `curl ... | python3 -m json.tool`: formats the JSON, runs nothing
             start, end = (m.span() if origin is None
                           else original_span(origin, m.start(), m.end()))
             evidence = f.evidence_for_span(start, end)
