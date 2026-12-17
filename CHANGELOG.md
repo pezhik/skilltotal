@@ -4,7 +4,7 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
-## [Unreleased]
+## [1.47.0]
 
 ### Added
 - `skilltotal mcp` speaks MCP protocol 2026-07-28 next to the four older revisions. A request
@@ -21,119 +21,106 @@ All notable changes to the SkillTotal engine. Format loosely follows
 - `SUPPORTED_PROTOCOL_VERSIONS` now starts with 2026-07-28. The versions `initialize` can agree
   on are the new `LEGACY_PROTOCOL_VERSIONS`. Code that picks an `initialize` fallback from
   `SUPPORTED_PROTOCOL_VERSIONS[0]` must switch to `LEGACY_PROTOCOL_VERSIONS[0]`.
-
-### Changed
 - `ST-OBF-DECODE-EXEC` follows a decoded JavaScript value to a sink called under another name, far
   from the decode, handed to a promise or array method as its callback, or reached through the vm
   module, `TextDecoder`, a UMD wrapper's global parameter, `with` over a member or a call, and
-  globals made by `Object.defineProperty` or `Reflect.set`. `ST-NODE-FETCH-EXEC` reads
-  `fetch(u).then((r) => r.text()).then(eval)`. `ST-TELEGRAM-SESSION-EXFIL` also reads Telegram
-  bot libraries, more upload methods and Python string escapes (details in `RULES_CHANGELOG.md`).
+  globals made by `Object.defineProperty` or `Reflect.set`. It also follows sink aliases written
+  other ways, `Reflect.apply` with an alias, `.then(null, eval)`, `.then(eval.bind(...))`,
+  destructured and `reduce` callback parameters, `__defineGetter__`, a `defineProperty` key held
+  in a constant, and far reads past `-->`, a U+2028 or a split declaration. A sink handed over as
+  a callback inside a template literal's `${...}` counts
+  (`` `${Promise.resolve(atob(x)).then(eval)}` ``), a name given a call of an atob alias is
+  followed as one given atob, and `const { setTimeout: t } = root` inside a wrapper called with
+  the global object makes `t` the timer. An object literal with a `__proto__` key is no longer
+  read key by key, which had hidden a decode behind its prototype. Details in
+  `RULES_CHANGELOG.md`.
+- `ST-OBF-DECODE-EXEC` keeps a sink name as the sink after a dead second write, and a call
+  argument or another function's parameter no longer turns it off for the whole file. A
+  `var t = 0` in a comment or a string no longer turns a sink name or an atob alias off. A second
+  declaration turns one off only where it is code beyond doubt: code as the lexer reads it, on a
+  line with no `/`, backtick, `<!--` or `-->` (a regex after a comment or a spread, or a `-->`
+  after a block comment, read as code had hidden a fake `var t = 0`). These lines are unclear
+  too: the line after one that ends in a backslash, the lines from a `/*` to its `*/` found in
+  the text, the lines from a template the lexer closed with a `${` still open (a nested
+  template) to the next backtick, and every line of a file in which the lexer left a backtick, a
+  `/*` or a quote open at the end.
+- `ST-OBF-DECODE-EXEC` accepts these false positives:
+  - Another binding of a sink name (a parameter, an inner `let`) is not told apart from the
+    sink, so a file that binds `t` to a sink and calls another `t` with a decoded value is
+    flagged. Reading scopes for that took up to 48 s on a 90 KB file, and each way of reading
+    them missed a shape (an arrow before a `:`, a computed key).
+  - Evidence anywhere inside a JS / TS backtick template literal, its text included, is kept, so
+    a code generator whose template text holds a decode and a timer or `eval` is flagged.
+    Reading a template literal's `${...}` value by hand was fooled by a `'${'` string, a regex
+    literal or a nested template in the value. Plain strings, and Kotlin, Dart, Java and Go
+    strings, are text as before.
+  - A real redeclaration on a line that has a `/`, a backtick, `<!--` or `-->` keeps the sink
+    name.
+- `ST-OBF-DECODE-EXEC` limits no longer fill up with decoys placed in front of the real code:
+  member assignments, unused atob aliases, atob aliases in front of the real one, short
+  callbacks, promise chains longer than a walk, and 200 decodes. Nested callbacks
+  (`f(f(x).then(eval)).then(eval)`) read each bracket pair once, so 400 of them in front of the
+  real call no longer use up the budget. The limits count only calls and bindings in code, not
+  ones written in comments or strings. A call of an atob alias whose value nothing reads
+  (`d("QQ==");`) takes up no place in the alias's limit, and every other call is kept (the same
+  call assigned twice was dropped as a duplicate). Whether an alias call is a statement of its
+  own is read past comments, so a `// run it;` in front of the call no longer makes it look
+  unused. Names the file declares do not use up the 16 places for objects that may be a
+  wrapper's global parameter. A decode in a callback's receiver or a sink's arguments is read in
+  every form (`globalThis['atob'](x)`, `.then(atob)`, an atob alias) when decoys fill the file's
+  list. These paths stay linear: doubling a synthetic file doubles the scan time.
+- `ST-OBF-DECODE-EXEC` counts a decode the lexer puts in a plain string when a `${` opens within
+  200 characters before it, as in ruleset 140: a misread regex or division can open a quote over
+  a real `atob`. An alias call inside what the lexer read as a regex is kept without a walk back.
+- The C-family lexer continues a string past a backslash before a CR LF line end, as it already
+  did before a LF.
+- `ST-NODE-FETCH-EXEC` reads `fetch(u).then((r) => r.text()).then(eval)`.
+- `ST-TELEGRAM-SESSION-EXFIL` also reads Telegram bot libraries, more upload methods and Python
+  string escapes. With a bot library and no bot API host, it reads the session folder after an
+  interpolation (`${root}${path.sep}tdata`) and not when quoted inside a sentence. With the bot
+  API host, the client's name counts wherever the file writes it, comments included, as in
+  ruleset 140: inside a longer name (`TelegramDesktop_data`, `'Telegram Desktopx'.slice(0, -1)`)
+  and behind a GitHub-looking prefix (`'github.com/TelegramDesktop'.slice(11)`). Telling a
+  comment apart was fooled into reading code as one (a nested template literal, a regex in a
+  spread, JSX text with `//`), so a bot that names the desktop app only in a comment is flagged
+  on purpose. The rule checks for `tdata` / `desktop` before it runs its pattern.
 - `ST-PROMPT-INJECTION` reads a read-and-send instruction whose path is written
   `${VAR:-$HOME/.app}/file` or `~/.app/file`. `ST-AGENT-AUTORUN-REMOTE` fires when code writes
   an agent config entry whose command fetches and runs code, as it does for the same entry
   shipped in a file.
-- A JavaScript file with many decoded values no longer re-reads the whole file once per value to
-  pair its brackets: a 300 KB synthetic bundle scanned in 1.5 s instead of 32 s.
-- A second review closed more of the same: sink aliases written other ways, a dead second write,
-  `Reflect.apply` with an alias, `.then(null, eval)`, `.then(eval.bind(...))`, destructured and
-  `reduce` callback parameters, `__defineGetter__`, a `defineProperty` key held in a constant,
-  and far reads past `-->`, a U+2028 or a split declaration. An object literal with a
-  `__proto__` key is no longer read key by key, which had hidden a decode behind its prototype.
 - Fewer false positives: `ST-TELEGRAM-SESSION-EXFIL` no longer fires on a Telegram client
   library that cites the desktop app's source in comments, nor on bot help texts naming the
-  session folder; `ST-AGENT-AUTORUN-REMOTE` reads only `command`, `args` and hook keys, not an
+  session folder. `ST-AGENT-AUTORUN-REMOTE` reads only `command`, `args` and hook keys, not an
   install hint kept under `cmd`.
-- A 120,000-character word no longer stalls the obfuscation scanner (the decode-call pattern
-  retried the word's tail at each letter: 128 s, now under 0.1 s). Name and parameter tables are
-  built only when a call needs them, and patterns that started with a lookbehind now start with
-  their literal. The obfuscation scanner takes about 15-35% longer than in 1.43.0 on 1-2 MB
-  minified bundles and about a third longer on a synthetic file built to exercise every new path.
-- A third review: `ST-TELEGRAM-SESSION-EXFIL` again reads the client's name inside a longer name
-  next to the bot API host (`TelegramDesktop_data`, `'Telegram Desktopx'.slice(0, -1)`), which the
-  second round had narrowed; with a bot library alone it reads the session folder after an
-  interpolation (`${root}${path.sep}tdata`) and not when quoted inside a sentence.
-  `ST-OBF-DECODE-EXEC` keeps a sink name with a second write as the sink (a call argument or
-  another function's parameter had turned it off for the whole file), and its limits no longer fill up with decoys placed in front of the real code (member
-  assignments, unused atob aliases, short callbacks, 200 decodes). These paths stay linear:
-  doubling a synthetic file doubles the scan time. The Telegram rule checks for `tdata` /
-  `desktop` before it runs its pattern.
-- A fourth review: `ST-TELEGRAM-SESSION-EXFIL` reads the client's name next to the bot API host
-  behind a GitHub-looking prefix again (`'github.com/TelegramDesktop'.slice(11)`).
-  Atob aliases in front of the real one and promise chains longer than a walk no longer use up a
-  limit for `ST-OBF-DECODE-EXEC`. A file's names are read in three passes for all of them: a
-  1 MB file of written-twice copies scans in 3.9 s instead of 43 s.
-- A fifth review: `ST-OBF-DECODE-EXEC` no longer tells another binding of a sink name (a
-  parameter, an inner `let`) apart from the sink. Reading scopes for that took up to 48 s on a
-  90 KB file and each way of reading them missed a shape (an arrow before a `:`, a computed key),
-  so a file that binds `t` to a sink and calls another `t` with a decoded value is flagged. Its
-  limits count only calls and bindings in code, not ones written in comments or strings, and
-  nested callbacks (`f(f(x).then(eval)).then(eval)`) read each bracket pair once: 400 of them in
-  front of the real call no longer use up the budget.
-- A sixth review: `ST-TELEGRAM-SESSION-EXFIL` counts the client's name next to the bot API host
-  wherever the file writes it, comments included, as in ruleset 140. Telling a comment apart was
-  fooled into reading code as one (a nested template literal, a regex in a spread, JSX text with
-  `//`), so a bot that names the desktop app only in a comment is flagged again.
-  `ST-OBF-DECODE-EXEC`: a `var t = 0` in a comment or a string no longer turns a sink name or an
-  atob alias off; a sink handed over as a callback inside a template literal's `${...}` counts
-  (`` `${Promise.resolve(atob(x)).then(eval)}` ``); a decode in a callback's receiver or a sink's
-  arguments is read in every form (`globalThis['atob'](x)`, `.then(atob)`, an atob alias) when
-  decoys fill the file's list; a name given a call of an atob alias is followed as one given
-  atob; the binding limits count only code; and `const { setTimeout: t } = root` inside a
-  wrapper called with the global object makes `t` the timer.
-- A seventh review: a call of an atob alias whose value nothing reads (`d("QQ==");`) takes up
-  no place in the alias's limit, and every other call is kept (the same call assigned twice was
-  dropped as a duplicate). Names the file declares do not use up the 16 places for objects that
-  may be a wrapper's global parameter. A file of thousands of alias-held names run through a
-  name a wrapper may make a sink scans in about 1 s per 200 KB (was 24 s): each run is checked
-  once.
-- An eighth review: whether an alias call is a statement of its own is read past comments, so
-  a `// run it;` in front of the call no longer makes it look unused. A file with thousands of
-  wrappers that each run a held decode through their global parameter scans in linear time
-  again (1 MB took 32 s): a call is checked only when a decode has it in reach, and each check
-  is a binary search over the wrappers.
-- A ninth review, two simpler rules for `ST-OBF-DECODE-EXEC` in place of reading a template
-  literal's `${...}` value by hand, which a `'${'` string, a regex literal or a nested template
-  in the value fooled in three reviews running. Evidence anywhere inside a JS / TS backtick
-  template literal, its text included, is kept: a code generator whose template text holds a
-  decode and a timer or `eval` is flagged, an accepted false positive. Plain strings, and
-  Kotlin, Dart, Java and Go strings, are text as before.
-- A tenth review: a second declaration turns a sink name or an atob alias off only where it is
-  code beyond doubt: code as the lexer reads it, on a line with no `/`, backtick, `<!--` or
-  `-->` (a regex after a comment or a spread, or a `-->` after a block comment, read as code
-  had hidden a fake `var t = 0`). A real redeclaration on such a line keeps the sink name: an
-  accepted false positive. A decode the lexer puts in a plain string counts again when a `${`
-  opens within 200 characters before it, as in ruleset 140 (a misread regex or division can
-  open a quote over a real `atob`). An alias call inside what the lexer read as a regex is
-  kept without a walk back, and a 128 KB line of such calls scans in about a second (was 36 s).
-- An eleventh review: the C-family lexer continues a string past a backslash before a CR LF
-  line end, as it already did before a LF. More lines are unclear for a second declaration: the
-  line after one that ends in a backslash, the lines from a `/*` to its `*/` found in the text,
-  the lines from a template the lexer closed with a `${` still open (a nested template) to the
-  next backtick, and every line of a file in which the lexer left a backtick, a `/*` or a quote
-  open at the end.
+- Scan time:
+  - A JavaScript file with many decoded values no longer re-reads the whole file once per value
+    to pair its brackets: a 300 KB synthetic bundle scans in 1.5 s instead of 32 s.
+  - A 120,000-character word no longer stalls the obfuscation scanner. The decode-call pattern
+    retried the word's tail at each letter: 128 s, now under 0.1 s.
+  - A file's names are read in three passes for all of them: a 1 MB file of written-twice copies
+    scans in 3.9 s instead of 43 s.
+  - A file of thousands of alias-held names run through a name a wrapper may make a sink scans in
+    about 1 s per 200 KB (was 24 s): each run is checked once.
+  - A file with thousands of wrappers that each run a held decode through their global parameter
+    scans in linear time (1 MB took 32 s): a call is checked only when a decode has it in reach,
+    and each check is a binary search over the wrappers.
+  - A 128 KB line of alias calls inside what the lexer read as a regex scans in about a second
+    (was 36 s).
+  - Name and parameter tables are built only when a call needs them, and patterns that started
+    with a lookbehind now start with their literal.
+  - The obfuscation scanner takes about 15-35% longer than in 1.43.0 on 1-2 MB minified bundles
+    and about a third longer on a synthetic file built to exercise every new path.
 
 ### Tests
-- 91 must-flag tests and 35 benign twins from a bypass review (template-literal destructuring
-  included), 6 bounded-time checks for the new paths, and 14 rule samples.
-- Second review: 32 must-flag tests, 9 benign twins, a bounded-time check with a 120,000
-  character word, and 6 rule samples.
-- Third review: 26 must-flag tests, 3 benign twins and 5 bounded-time checks.
-- Fourth review: 22 must-flag tests, 1 benign twin and 6 bounded-time checks.
-- Fifth review: 21 must-flag tests and 5 bounded-time checks. The benign twins that relied on
-  telling another binding of a sink name apart were removed.
-- Sixth review: 22 must-flag tests. The three Telegram benign twins with the client's name in a
-  comment were removed: such files are flagged on purpose.
-- Seventh review: 12 must-flag tests, 3 benign twins and a bounded-time check.
-- Eighth review: 7 must-flag tests, 3 benign twins and a bounded-time check.
-- Ninth review: 9 must-flag tests and 9 checks of what counts as a JS template literal (in
-  place of the checks of where a `${...}` value ends). Two benign twins were removed (an escaped
-  placeholder in a template, a declaration after `o.return / 2`): such files are flagged on
-  purpose.
-- Tenth review: 11 must-flag tests and 2 bounded-time checks of one long line. The two benign
-  twins with a redeclaration next to `"<!--"` or `el!.width / 2` now keep it on a line of its
-  own: on the same line it is flagged on purpose.
-- Eleventh review: 7 must-flag tests, each with a twin that declares another name.
+- Added: 260 must-flag tests and 54 benign twins (template-literal destructuring included), 27
+  bounded-time checks (one with a 120,000-character word, two of one long line) and 20 rule
+  samples. 7 of the must-flag tests each have a twin that declares another name. The checks of
+  where a `${...}` value ends are replaced by 9 checks of what counts as a JS template literal.
+- Removed, because such files are now flagged on purpose: the benign twins that relied on
+  telling another binding of a sink name apart, the three Telegram benign twins with the
+  client's name in a comment, and two benign twins with an escaped placeholder in a template or
+  a declaration after `o.return / 2`. The two benign twins with a redeclaration next to `"<!--"`
+  or `el!.width / 2` now keep it on a line of its own: on the same line it is flagged on purpose.
 
 ## [1.46.0]
 

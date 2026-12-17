@@ -1,6 +1,6 @@
 # SkillTotal detection-efficacy report
 
-Engine 1.46.0 · ruleset 142 · Python 3.14 · offline corpus.
+Engine 1.47.0 · ruleset 143 · Python 3.14 · offline corpus.
 
 - **recall: 100.0%** (481/481 malicious samples flagged)
 - **precision: 100.0%** · false-positive rate 0.0% (0/404 benign samples wrongly flagged)
@@ -192,7 +192,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-BYTECODE-NO-SOURCE` | AST01 | 0 | 0 | 2/2 | 2/2 |
 | `ST-CLIPPER` | AST01 | 4 | 0 | - | - |
 | `ST-COMBO-EXFIL` | AST01 | 61 | 0 | 1/1 | 1/1 |
-| `ST-CONVERGENCE` | AST01 | 19 | 0 | 1/1 | 1/1 |
+| `ST-CONVERGENCE` | AST01 | 20 | 0 | 1/1 | 1/1 |
 | `ST-EMAIL-BCC-EXFIL` | AST01 | 1 | 0 | 1/1 | 1/1 |
 | `ST-ENCRYPTED-ARCHIVE` | AST01 | 0 | 0 | - | - |
 | `ST-FLOW-TRIFECTA` | AST01 | 1 | 0 | 1/1 | 1/1 |
@@ -202,7 +202,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-MCP-SERVER-HIDDEN-EXEC` | AST01 | 1 | 0 | - | - |
 | `ST-MCP-STATIC-AUTH-EXEC` | AST01 | 4 | 0 | - | - |
 | `ST-NODE-NEWSLETTER-AUTOFOLLOW` | AST01 | 1 | 0 | - | - |
-| `ST-OBF-DECODE-EXEC` | AST01 | 37 | 0 | 15/15 | 1/1 |
+| `ST-OBF-DECODE-EXEC` | AST01 | 37 | 0 | 25/25 | 1/1 |
 | `ST-OBF-DECODE-EXEC-PY` | AST01 | 2 | 0 | - | - |
 | `ST-OBF-DECODE-EXEC-SH` | AST01 | 15 | 0 | - | - |
 | `ST-OBF-DECRYPT-EXEC` | AST01 | 4 | 0 | 1/1 | 1/1 |
@@ -235,7 +235,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-SKILL-MEMORY-WRITE-HIDDEN` | AST01 | 3 | 0 | - | - |
 | `ST-SKILL-SEALED-SCRIPT-RUN` | AST01 | 1 | 0 | - | - |
 | `ST-SSH-TUNNEL-BACKDOOR` | AST01 | 1 | 0 | 1/1 | 1/1 |
-| `ST-TELEGRAM-SESSION-EXFIL` | AST01 | 1 | 0 | 7/7 | 1/1 |
+| `ST-TELEGRAM-SESSION-EXFIL` | AST01 | 1 | 0 | 11/11 | 2/2 |
 | `ST-VSIX-MCP-INSTALL-DEEPLINK-SHELL` | AST01 | 1 | 0 | - | - |
 | `ST-WORKFLOW-HISTORY-EXFIL` | AST01 | 1 | 0 | - | - |
 | `ST-WORKFLOW-RUNNER-SCANNER-LOOP` | AST01 | 1 | 0 | - | - |
@@ -252,7 +252,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-JS-OFFSCREEN-CODE-TAIL` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-NODE-CI-GATED-NATIVE-DROPPER` | AST01, AST02 | 2 | 0 | - | - |
 | `ST-NODE-DOWNLOAD-RUN-SCRIPT` | AST01, AST02 | 1 | 0 | - | - |
-| `ST-NODE-FETCH-EXEC` | AST01, AST02 | 7 | 0 | 1/1 | 1/1 |
+| `ST-NODE-FETCH-EXEC` | AST01, AST02 | 7 | 0 | 2/2 | 1/1 |
 | `ST-NODE-NEWSLETTER-REMOTE-LIST-FOLLOW` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-NODE-UNDECLARED-FEED-EXEC` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-NODE-XOR-LOADER-EXEC` | AST01, AST02 | 1 | 0 | - | - |
@@ -298,7 +298,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-STEALER-STORE-WEBHOOK-SINK` | AST01, AST04 | 3 | 0 | - | - |
 | `ST-PICKLE-REDUCE` | AST01, AST05 | 3 | 0 | - | - |
 | `ST-AGENT-AUTORUN` | AST02 | 7 | 7 | 5/5 | 3/3 |
-| `ST-AGENT-AUTORUN-REMOTE` | AST02 | 11 | 0 | 1/1 | 1/1 |
+| `ST-AGENT-AUTORUN-REMOTE` | AST02 | 11 | 0 | 2/2 | 3/3 |
 | `ST-AGENT-ENV-INJECT` | AST02 | 3 | 0 | 3/3 | 3/3 |
 | `ST-AGENT-GITCONFIG-EXEC-REMOTE` | AST02 | 0 | 0 | - | - |
 | `ST-ARTIFACT-DIRTY-BUILD` | AST02 | 1 | 0 | - | - |
@@ -357,7 +357,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-MCP-SAMPLING-INJECTION` | AST04 | 1 | 0 | - | - |
 | `ST-MCP-TOOL-POISONING` | AST04 | 36 | 0 | 1/1 | 1/1 |
 | `ST-MCP-TOOL-SHADOWING` | AST04 | 0 | 0 | - | - |
-| `ST-PROMPT-INJECTION` | AST04 | 48 | 0 | 1/1 | 1/1 |
+| `ST-PROMPT-INJECTION` | AST04 | 49 | 0 | 2/2 | 1/1 |
 | `ST-PROMPT-WEAK` | AST04 | 0 | 0 | - | - |
 | `ST-SCANNER-REFUSAL-BAIT` | AST04 | 1 | 0 | - | - |
 | `ST-SKILL-AUDIT-OVERRIDE` | AST04 | 2 | 0 | - | - |

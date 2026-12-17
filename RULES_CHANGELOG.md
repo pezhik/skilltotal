@@ -4,7 +4,9 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
-## Unreleased
+## ruleset 143 (engine 1.47.0)
+
+Released 2026-12-17.
 
 Detection changes in 5 rules. No new rule id.
 
@@ -43,25 +45,25 @@ Detection changes in 5 rules. No new rule id.
     `let`, a `catch`, a function's name) is not told apart, so a file that binds `t` to a sink
     and calls another `t` with a decoded value is flagged. The same holds for a name bound to
     atob. `Reflect.apply(t, null, [atob(x), 0])` counts for such a name and for the timers.
-  - Limits that decoys in front of the real code used up now count only what they keep: member
-    assignments of a sink (`o.p0 = setTimeout`), aliases of atob the file never calls, short
-    promise or array callbacks and callback sinks (`q.then((x) => x)`, `[].forEach(eval)`), also
-    on one chain longer than a walk reads (each callback reads only what the one before it did
-    not) and on nested ones (`f(f(x).then(eval)).then(eval)`: each bracket pair and receiver is
-    read once), up to 1,000 copies of a sink's name, and any number of atob aliases (each `var`
-    twice, or called) in front of a destructured one. Sink calls, decodes, calls of an atob
-    alias, sink bindings, destructured or array bindings, renamed sink keys and copies written in
-    comments or strings do not count toward a limit. A call of an atob alias whose value nothing
-    reads (`d("QQ==");` as a statement of its own, comments around it read past) takes up no
-    place among its 64. Names the file
-    declares (`const o = { setTimeout: f }; o.setTimeout(f)`) do not use up the 16 places for
-    objects that may be a wrapper's global parameter. A decode written in a callback's receiver
-    or a sink's arguments is read there in every form (`atob(x)`, `globalThis['atob'](x)`,
-    `.then(atob)`, an alias call) when decoys fill the file's lists. A name declared with a call
-    of an atob alias (`var s = d(x)`) or of `globalThis['atob']` is followed like one declared
-    with `atob(x)`, however many decodes come before it. A sink of a wrapper's global parameter
-    handed over as a callback (`.then(root.eval)`) or renamed out of it (`const { setTimeout: t }
-    = root`) counts.
+  - Limits count only what they keep, so these decoys in front of the real code no longer fill
+    them: member assignments of a sink (`o.p0 = setTimeout`), aliases of atob the file never
+    calls, short promise or array callbacks and callback sinks (`q.then((x) => x)`,
+    `[].forEach(eval)`), also on one chain longer than a walk reads (each callback reads only
+    what the one before it did not) and on nested ones (`f(f(x).then(eval)).then(eval)`: each
+    bracket pair and receiver is read once), up to 1,000 copies of a sink's name, and any number
+    of atob aliases (each `var` twice, or called) in front of a destructured one. Sink calls,
+    decodes, calls of an atob alias, sink bindings, destructured or array bindings, renamed sink
+    keys and copies written in comments or strings do not count toward a limit. A call of an
+    atob alias whose value nothing reads (`d("QQ==");` as a statement of its own, comments
+    around it read past) takes up no place among its 64. Names the file declares
+    (`const o = { setTimeout: f }; o.setTimeout(f)`) do not use up the 16 places for objects that
+    may be a wrapper's global parameter.
+  - A decode written in a callback's receiver or a sink's arguments is read there in every form
+    (`atob(x)`, `globalThis['atob'](x)`, `.then(atob)`, an alias call) when decoys fill the
+    file's lists. A name declared with a call of an atob alias (`var s = d(x)`) or of
+    `globalThis['atob']` is followed like one declared with `atob(x)`, however many decodes come
+    before it. A sink of a wrapper's global parameter handed over as a callback
+    (`.then(root.eval)`) or renamed out of it (`const { setTimeout: t } = root`) counts.
   - A JS / TS backtick template literal counts as code for this rule, its text as well as its
     `${...}` values: a sink handed over as a callback there
     (`` `${Promise.resolve(atob(x)).then(eval)}` ``) counts, and a decode and a sink written there
@@ -119,7 +121,7 @@ Detection changes in 5 rules. No new rule id.
   folder quoted inside a sentence (`'your "tdata" folder'`) does not count. With the API host, the
   client's name counts wherever the file writes it, comments included, as in ruleset 140: inside
   a longer name (`TelegramDesktop_data`) and behind a GitHub-looking prefix cut off at run time
-  (`'github.com/TelegramDesktop'.slice(11)`). Reading only code was fooled into taking code for a
+  (`'github.com/TelegramDesktop'.slice(11)`). Skipping comments was fooled into taking code for a
   comment (a nested template literal, a regex in a spread, JSX text with `//`), so a bot that
   names the desktop app only in a comment next to an upload is flagged.
 - `ST-PROMPT-INJECTION` reads an instruction to read a credential file and send it when the

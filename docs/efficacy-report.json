@@ -1,6 +1,6 @@
 {
-  "engine_version": "1.46.0",
-  "ruleset_version": 142,
+  "engine_version": "1.47.0",
+  "ruleset_version": 143,
   "python_version": "3.14",
   "positives": 481,
   "negatives": 404,
@@ -255,10 +255,10 @@
       ],
       "malicious_samples": 11,
       "benign_samples": 0,
-      "should_fire": 1,
-      "fired": 1,
-      "should_stay_silent": 1,
-      "stayed_silent": 1
+      "should_fire": 2,
+      "fired": 2,
+      "should_stay_silent": 3,
+      "stayed_silent": 3
     },
     "ST-AGENT-CLI-BYPASS": {
       "owasp": [
@@ -479,7 +479,7 @@
       "owasp": [
         "AST01"
       ],
-      "malicious_samples": 19,
+      "malicious_samples": 20,
       "benign_samples": 0,
       "should_fire": 1,
       "fired": 1,
@@ -1100,8 +1100,8 @@
       ],
       "malicious_samples": 7,
       "benign_samples": 0,
-      "should_fire": 1,
-      "fired": 1,
+      "should_fire": 2,
+      "fired": 2,
       "should_stay_silent": 1,
       "stayed_silent": 1
     },
@@ -1317,8 +1317,8 @@
       ],
       "malicious_samples": 37,
       "benign_samples": 0,
-      "should_fire": 15,
-      "fired": 15,
+      "should_fire": 25,
+      "fired": 25,
       "should_stay_silent": 1,
       "stayed_silent": 1
     },
@@ -1482,10 +1482,10 @@
       "owasp": [
         "AST04"
       ],
-      "malicious_samples": 48,
+      "malicious_samples": 49,
       "benign_samples": 0,
-      "should_fire": 1,
-      "fired": 1,
+      "should_fire": 2,
+      "fired": 2,
       "should_stay_silent": 1,
       "stayed_silent": 1
     },
@@ -2149,10 +2149,10 @@
       ],
       "malicious_samples": 1,
       "benign_samples": 0,
-      "should_fire": 7,
-      "fired": 7,
-      "should_stay_silent": 1,
-      "stayed_silent": 1
+      "should_fire": 11,
+      "fired": 11,
+      "should_stay_silent": 2,
+      "stayed_silent": 2
     },
     "ST-TYPOSQUAT": {
       "owasp": [
