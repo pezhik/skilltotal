@@ -4029,115 +4029,56 @@ def _js_code_at(f: IndexedFile, at: int) -> bool:
 def _file_scope_code_at(f: IndexedFile, at: int) -> bool:
     """True if a write or a declaration at ``at`` counts against a name being one variable. A
     second write that drops a sink name is what an attacker would plant, so it counts only where
-    it is code beyond doubt: not in a comment, a string or any part of a template literal, not
-    in a regex literal however sure the lexer is of it, not where a `/` the lexer read as a
-    division could open a regex literal around it (``_maybe_in_regex``), and not on a hashbang
-    line or after an HTML-like comment opener (`<!--`, or `-->` that starts a line), which
-    JavaScript reads as comments. An opener counts unless it is surely not code: in a comment, a
-    plain string, or a regex literal that cannot be a division (``_certain_regex``)."""
+    it is code beyond doubt: code as the lexer reads it (not in a comment, a string, any part of
+    a template literal or a regex literal) on a line with none of `/`, a backtick, `<!--` or
+    `-->` (``_unclear_lines``), where a regex, a template or an HTML-like comment the lexer
+    misread could hide it."""
     if f.in_comment(at) or f.in_c_comment(at) or f.in_string(at) or f.in_c_string(at):
         return False
-    if f.in_js_regex(at) or _maybe_in_regex(f, at):
-        return False
-    spans = f.scanner_cache.get("obfuscation.line_comments")
-    if spans is None:  # read once per file
-        text = f.text
-        spans = [
-            m.span() for m in _JS_HTML_COMMENT.finditer(text)
-            if not (
-                f.in_c_comment(opener := max(m.start(1), m.start(2)))
-                or (f.in_c_string(opener) and not f.in_js_template(opener))
-                or (f.in_js_regex(opener) and _certain_regex(f, opener))
-            )
-        ] if ("<!--" in text or "-->" in text) else []
+    return not (f.in_js_regex(at) or _offset_in_spans(_unclear_lines(f), at))
+
+
+# What makes a line unclear to the lexer: a `/` (a comment, a regex literal or a division), a
+# backtick, an HTML-like comment opener.
+_JS_UNCLEAR_MARK = re.compile(r"[/`]|<!--|-->")
+
+
+def _unclear_lines(f: IndexedFile) -> list[tuple[int, int]]:
+    """The spans of ``f``'s lines with one of ``_JS_UNCLEAR_MARK`` in them, and of a hashbang
+    first line; read once per file, each line once."""
+    spans = f.scanner_cache.get("obfuscation.unclear_lines")
+    if spans is None:
+        text, spans, pos = f.text, [], 0
         if text.startswith("#!"):
-            spans.append((0, len(text) if (nl := text.find("\n")) < 0 else nl))
-        f.scanner_cache["obfuscation.line_comments"] = spans
-    return not _offset_in_spans(spans, at)
+            pos = len(text) if (nl := text.find("\n")) < 0 else nl
+            spans.append((0, pos))
+        while (m := _JS_UNCLEAR_MARK.search(text, pos)) is not None:
+            start = text.rfind("\n", 0, m.start()) + 1
+            end = text.find("\n", m.end())
+            end = len(text) if end < 0 else end
+            spans.append((start, end))
+            pos = end
+        f.scanner_cache["obfuscation.unclear_lines"] = spans
+    return spans
 
 
-# A `/` after a word the lexer does not take for one that opens an expression, though a regex
-# literal may follow it (`x instanceof /re/`, `class A extends /re/`, `export default /re/`).
-_JS_MISSED_REGEX_SLASH = re.compile(r"(?<![\w$])(?:instanceof|extends|default)\s*/(?![/*])")
-
-
-def _maybe_in_regex(f: IndexedFile, at: int) -> bool:
-    """True if ``at`` lies where a regex literal would run if a `/` the lexer read as a division
-    (one of ``_JS_MISSED_REGEX_SLASH``) opened one: such a reading is in doubt, so what it covers
-    is not code beyond doubt."""
-    spans = f.scanner_cache.get("obfuscation.maybe_regex")
-    if spans is None:  # read once per file
-        text, spans = f.text, []
-        for m in _JS_MISSED_REGEX_SLASH.finditer(text):
-            slash = m.end() - 1
-            if f.in_c_comment(slash) or f.in_c_string(slash) or f.in_js_regex(slash):
-                continue
-            k, in_class = slash + 1, False
-            while k < len(text) and text[k] != "\n":
-                c = text[k]
-                if c == "\\":
-                    k += 1
-                elif c == "[":
-                    in_class = True
-                elif c == "]":
-                    in_class = False
-                elif c == "/" and not in_class:
-                    spans.append((slash, k + 1))
-                    break
-                k += 1
-        f.scanner_cache["obfuscation.maybe_regex"] = spans
-    return _offset_in_spans(spans, at)
-
-
-# Before a `/`, the marks after which it can only open a regex literal: also the `)` of a
-# statement header and a block's `}`, which the lexer already told apart (a division after an
-# object literal's `}` is not written in practice). Not a name, `]`, `!` in TypeScript
-# (`x! / 2`), nor `++` / `--`.
-_JS_SURE_REGEX_AFTER = frozenset("(,=:[&|?{};*%<>~^)")
-_JS_SURE_REGEX_WORDS = frozenset(
-    {"return", "typeof", "case", "do", "else", "new", "delete", "void", "throw", "yield", "await"}
-)
-
-
-def _certain_regex(f: IndexedFile, at: int) -> bool:
-    """True if the regex literal around ``at`` cannot have been a division misread: the mark
-    before its `/` is one of ``_JS_SURE_REGEX_AFTER``, a lone `+` / `-`, `!` outside TypeScript,
-    or a keyword that is not a property (`return /x/`, not `o.return / 2`)."""
-    spans = f.c_regex_spans()
-    k = bisect.bisect_right(spans, (at, len(f.text) + 1)) - 1
-    if k < 0 or not spans[k][0] <= at < spans[k][1]:
-        return False
-    text, j = f.text, spans[k][0] - 1
-    while j >= 0 and text[j].isspace():
-        j -= 1
-    if j < 0:
-        return True
-    c = text[j]
-    if c in _JS_SURE_REGEX_AFTER:
-        return True
-    if c in "+-":
-        return j == 0 or text[j - 1] != c
-    if c == "!":
-        return f.suffix not in (".ts", ".tsx")
-    word_end = j + 1
-    while j >= 0 and (text[j].isalnum() or text[j] in "_$"):
-        j -= 1
-    if text[j + 1 : word_end] not in _JS_SURE_REGEX_WORDS:
-        return False
-    while j >= 0 and text[j].isspace():
-        j -= 1
-    return j < 0 or text[j] != "."
-
-
-# What JavaScript reads as a comment to the end of the line outside a module: `<!--` anywhere,
-# `-->` at a line's start. (The hashbang line is added on its own.)
-_JS_HTML_COMMENT = re.compile(r"(?:(<!--)|^[ \t]*(-->))[^\n]*", re.MULTILINE)
+def _after_open_value(text: str, at: int) -> bool:
+    """True if a `${` opens within 200 characters before ``at`` with no `}` between."""
+    opened = text.rfind("${", max(0, at - 200), at)
+    return opened >= 0 and "}" not in text[opened:at]
 
 
 def _decode_in_code(f: IndexedFile, text: str, m: re.Match[str]) -> bool:
     """True if the decode call ``m`` (of ``_JS_DECODE_SOURCE``) is code, not in a comment or a
-    string, and a `Buffer.from` there names a decoding encoding."""
-    if not _js_code_at(f, m.start()):
+    string, and a `Buffer.from` there names a decoding encoding. A decode in what the lexer took
+    for a plain string still counts when a `${` opens within 200 characters before it with no
+    `}` between (``_after_open_value``, the earlier reading): a regex or a division the lexer
+    misread can open a quote over a real decode (`{} / 2 + "/${"; s = atob(x)`)."""
+    at = m.start()
+    if not _js_code_at(f, at) and not (
+        f.in_c_string(at) and not (f.in_comment(at) or f.in_c_comment(at) or f.in_string(at))
+        and _after_open_value(text, at)
+    ):
         return False
     if m.group().startswith("Buffer"):
         args = text[m.end() : _balanced_end(text, m.end())]
@@ -4218,9 +4159,10 @@ def _discarded_call(f: IndexedFile, text: str, start: int, opened: int) -> bool:
     (no bracket inside, 200 characters at most) and a `;` or a `}` after it. The marks are read
     on the code view, where comments, strings, templates and regex literals are blank: a comment
     between them is stepped over (`d("QQ=="); // step;` then the next call), one that ends in a
-    `;` (`// run it;` above the call) proves nothing, and a call in a template is kept."""
+    `;` (`// run it;` above the call) proves nothing, and a call in a template or in what the
+    lexer read as a regex literal is kept."""
     view = _code_view(f)
-    if len(view) != len(text) or f.in_c_string(start):
+    if len(view) != len(text) or f.in_c_string(start) or f.in_js_regex(start):
         return False
     before, floor = start - 1, start - _FLOW_REACH
     while before >= 0 and view[before] in " \t\r\n":

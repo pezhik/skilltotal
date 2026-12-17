@@ -2412,15 +2412,14 @@ def test_review_round12_decode_attacks_fire(tmp_path, body):
 @pytest.mark.parametrize(
     "name, text",
     [
-        ("m.js", "var t=setTimeout;function k(e){t(function(){},e)}function strip(s){var "
-         "o=\"<!--\",c=\"-->\";var t=s.cb;t=t||String;return t(atob(s.v))}"
-         "module.exports={k:k,strip:strip};\n"),
+        ("m.js", "var t = setTimeout;\nfunction k(e) { t(function () {}, e); }\n"
+         "function strip(s) {\n  var o = \"<!--\", c = \"-->\";\n  var t = s.cb;\n"
+         "  t = t || String;\n  return t(atob(s.v)) + o + c;\n}\nmodule.exports = { k, strip };\n"),
         ("m.ts", "var t = setTimeout;\nfunction k(e: number) { t(function () {}, e); }\n"
-         "function f(el: any, s: any) { const w = el!.width / 2; var t = s.cb; "
-         "const h = el!.height / 2; t = t || String; return t(atob(s.v)) + w + h; }\n"
-         "export { k, f };\n"),
+         "function f(el: any, s: any) {\n  const w = el!.width / 2;\n  var t = s.cb;\n"
+         "  t = t || String;\n  return t(atob(s.v)) + w;\n}\nexport { k, f };\n"),
     ],
-    ids=["html-opener-in-string", "division-after-ts-bang-property"],
+    ids=["html-opener-in-string-line-above", "division-line-above"],
 )
 def test_review_round12_real_second_declaration_stays_silent(tmp_path, name, text):
     _silent(tmp_path, {name: text}, DECODE_EXEC)
@@ -2478,3 +2477,68 @@ _R13_RUN = "const s = atob(payload);\nt(s, 0);\n"
 )
 def test_review_round13_decode_attacks_fire(tmp_path, name, body):
     _fires(tmp_path, {name: _R6_PAYLOAD + body}, DECODE_EXEC)
+
+
+# --- Tenth review: a fake declaration of the timer alias the lexer reads as code (a regex after
+# a comment, a spread or `instanceof`, a `-->` after a block comment), a quote the lexer opens
+# over a real decode after a misread regex or division, and alias calls inside a misread regex.
+
+_R14_RUN = "t(atob(payload), 0);\n"
+
+
+@pytest.mark.parametrize(
+    "name, body",
+    [
+        ("s.js", _R13_TIMER + "const re = /*x*/ /var t = 0/;\n" + _R14_RUN),
+        ("s.js", _R13_TIMER + "const a = [.../var t = 0/.source];\n" + _R14_RUN),
+        ("s.js", _R13_TIMER + "if (payload instanceof /*x*/ /var t = 0/) {}\n" + _R14_RUN),
+        ("s.js", _R13_TIMER + "/* a\n b */ --> var t = 0;\n" + _R14_RUN),
+        ("s.js", _R13_TIMER + "function z() { return /*x*/ /var t = 0/; }\n" + _R14_RUN),
+        ("s.js", "let s = 0;\nif (!(payload instanceof /\"${/)) s = atob(payload);\neval(s);\n"),
+        ("s.js", "let s = 0;\nconst n = {} / 2 + \"/${\"; s = atob(payload);\neval(s);\n"),
+        ("s.js", "let s = 0;\nif (!(/*x*/ /\"${/.test(payload))) s = atob(payload);\neval(s);\n"),
+        ("s.ts", "let s: any = 0;\nconst n = (payload as any)! / 2 + \"/${\"; "
+         "s = atob(payload);\neval(s);\n"),
+        ("s.js", "let s = 0;\nconst n = {} / 2 + \"/${\"; s = atob(payload);\nsetTimeout(s, 0);\n"),
+        ("s.js", "const d = atob;\nlet v = 0;\nfunction f() {}\nf({} / 1, v = d(payload), 2 / 1);\n"
+         "setTimeout(v, 0);\n"),
+    ],
+    ids=["comment-then-regex-declaration", "spread-regex-declaration",
+         "instanceof-comment-regex-declaration", "html-close-after-block-comment",
+         "return-comment-regex-declaration", "instanceof-quote-over-decode",
+         "object-division-quote-over-decode", "comment-regex-quote-over-decode",
+         "ts-bang-quote-over-decode", "object-division-quote-over-decode-timer",
+         "alias-call-in-misread-regex"],
+)
+def test_review_round14_decode_attacks_fire(tmp_path, name, body):
+    _fires(tmp_path, {name: _R6_PAYLOAD + body}, DECODE_EXEC)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "a instanceof /[ ",
+        "d(a), ",
+    ],
+    ids=["unclosed-regex-classes", "alias-calls-in-misread-regex"],
+)
+def test_round14_one_long_line_scans_in_bounded_time(tmp_path, line):
+    """One 128 KB line of possible regex openers, or of alias calls inside what the lexer reads
+    as a regex: each line and each call is read once (was 46 s on 64 KB, 36 s on 128 KB)."""
+    import time
+
+    from skilltotal.file_index import FileIndex
+    from skilltotal.scanners.obfuscation import ObfuscationScanner
+
+    count = 128_000 // len(line)
+    if line.startswith("d("):
+        body = "const x = {} / 1 + [" + line * count + "].length / 1;\n"
+    else:
+        body = "var z = " + line * count + "\n"
+    text = _R6_PAYLOAD + "const d = atob;\nconst t = setTimeout;\n" + body + _R14_RUN
+    (tmp_path / "b.js").write_text(text, encoding="utf-8", newline="\n")
+    index = FileIndex.build(tmp_path, keep_minified=["b.js"], keep_max_bytes=20_000_000)
+    started = time.perf_counter()
+    result = ObfuscationScanner().scan(index)
+    assert time.perf_counter() - started < 10.0
+    assert DECODE_EXEC in {f.id for f in result.findings}

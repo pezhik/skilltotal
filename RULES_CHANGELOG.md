@@ -71,19 +71,24 @@ Detection changes in 5 rules. No new rule id.
     accepted false positive. A plain string (`"${ eval(atob(x)) }"`) is text, and so are
     Kotlin, Dart, Java and Go strings.
   - A second declaration or write (`var t = 0`) turns a sink name or an atob alias off only where
-    it is code beyond doubt: not in a comment, a string, any part of a template literal, a regex
-    literal (whatever stands before it), the regex a `/` after `instanceof`, `extends` or
-    `default` could open, the hashbang line, or the rest of a line after an HTML-like comment
-    opener (`<!--`, or `-->` that starts a line) written as code (one in a string opens
-    nothing). A real redeclaration on a line the lexer reads as a regex
-    (`var r = o.return / 2; var t = s.cb; var q = o.in / 3`) keeps the sink name: an accepted
-    false positive.
+    it is code beyond doubt: code as the lexer reads it (not in a comment, a string, any part of
+    a template literal or a regex literal) on a line with no `/`, backtick, `<!--` or `-->`, and
+    not on a hashbang line. On such a line a misread regex (`/*x*/ /var t = 0/`,
+    `[.../var t = 0/.source]`), template or HTML-like comment (`/* a\n b */ --> var t = 0`)
+    could hide it, so a real redeclaration there (`var r = o.return / 2; var t = s.cb;`) keeps
+    the sink name: an accepted false positive.
+  - A decode the lexer puts in a plain string counts when a `${` opens within 200 characters
+    before it with no `}` between, as in ruleset 140: a regex or a division the lexer misread
+    can open a quote over a real decode (`{} / 2 + "/${"; s = atob(x)`).
   - Known limits: about 1 MB of short promise-chain decoys in front of the real call use up the
     callback budget; a name bound to a sink is the sink everywhere in the file, so a minified
     bundle that reuses it as a callback parameter may be flagged; 64 different atob-alias calls
     whose values are kept, or 16 names held by plain decodes, in front of the real one use up
-    their limits; a second declaration written as JSX text still counts; a sink alias called
-    inside a template (`` `${t(atob(x))}` ``) is not followed.
+    their limits, and so do 64 alias calls written in a template's text or each right after a
+    template with no `;` between; a fake declaration the lexer reads as code on a clean line,
+    after it misread something that spans lines, still counts; a real but dead redeclaration
+    (`if (0) { var t = 0; }`) turns the name off; a sink alias called inside a template
+    (`` `${t(atob(x))}` ``) is not followed.
   - More callbacks: the rejection handler (`.then(null, eval)`), a bound sink
     (`.then(eval.bind(null))`), the first item a parameter destructures
     (`Promise.all([atob(x)]).then(([s]) => eval(s))`) and the element a `reduce` callback gets.

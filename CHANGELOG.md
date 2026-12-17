@@ -81,13 +81,15 @@ All notable changes to the SkillTotal engine. Format loosely follows
   in the value fooled in three reviews running. Evidence anywhere inside a JS / TS backtick
   template literal, its text included, is kept: a code generator whose template text holds a
   decode and a timer or `eval` is flagged, an accepted false positive. Plain strings, and
-  Kotlin, Dart, Java and Go strings, are text as before. A second declaration turns a sink name
-  off only where it is code beyond doubt: not in a comment, a string, a template literal, a
-  regex literal (whatever word stands before it), the regex a `/` after `instanceof`,
-  `extends` or `default` could open, a hashbang line, or the rest of a line after an HTML-like
-  comment opener (`<!--`, or `-->` that starts a line) that is code. A real redeclaration on a
-  line the lexer reads as a regex (`o.return / 2; var t = s.cb; ... / 3`) keeps the sink name,
-  another accepted false positive.
+  Kotlin, Dart, Java and Go strings, are text as before.
+- A tenth review: a second declaration turns a sink name or an atob alias off only where it is
+  code beyond doubt: code as the lexer reads it, on a line with no `/`, backtick, `<!--` or
+  `-->` (a regex after a comment or a spread, or a `-->` after a block comment, read as code
+  had hidden a fake `var t = 0`). A real redeclaration on such a line keeps the sink name: an
+  accepted false positive. A decode the lexer puts in a plain string counts again when a `${`
+  opens within 200 characters before it, as in ruleset 140 (a misread regex or division can
+  open a quote over a real `atob`). An alias call inside what the lexer read as a regex is
+  kept without a walk back, and a 128 KB line of such calls scans in about a second (was 36 s).
 
 ### Tests
 - 91 must-flag tests and 35 benign twins from a bypass review (template-literal destructuring
@@ -106,6 +108,9 @@ All notable changes to the SkillTotal engine. Format loosely follows
   place of the checks of where a `${...}` value ends). Two benign twins were removed (an escaped
   placeholder in a template, a declaration after `o.return / 2`): such files are flagged on
   purpose.
+- Tenth review: 11 must-flag tests and 2 bounded-time checks of one long line. The two benign
+  twins with a redeclaration next to `"<!--"` or `el!.width / 2` now keep it on a line of its
+  own: on the same line it is flagged on purpose.
 
 ## [1.46.0]
 
