@@ -38,8 +38,17 @@ Detection changes in 5 rules. No new rule id.
     (`const [t] = [setTimeout]`), copied (`const u = t`), through optional chaining
     (`globalThis?.setTimeout`), and taken from a parameter that holds the global object
     (`var f = root.setTimeout`). A name declared once stays the sink after a later write
-    (`if (never) t = noop`), unless it is also a parameter, a function's name or a pattern item.
-    `Reflect.apply(t, null, [atob(x), 0])` counts for such a name and for the timers.
+    (`if (never) t = noop`), also when it is declared with `let` / `const` in more than one block.
+    Another binding of the name (a parameter, a block's `let`, a `catch` parameter, a function's
+    name, a destructured item) turns it off only where its scope holds the call; a call argument
+    (`f(t)`) or a parameter of another function no longer does. The same holds for a name bound
+    to atob. `Reflect.apply(t, null, [atob(x), 0])` counts for such a name and for the timers.
+  - Limits that decoys in front of the real code used up now count only what they keep: member
+    assignments of a sink (`o.p0 = setTimeout`), aliases of atob the file never calls, short
+    promise or array callbacks and callback sinks (`q.then((x) => x)`, `[].forEach(eval)`), and
+    up to 1,000 copies of a sink's name. A decode written in a callback's receiver or a sink's
+    arguments is read there when 200 decodes in front of it fill the file's list. A sink of a
+    wrapper's global parameter handed over as a callback (`.then(root.eval)`) counts.
   - More callbacks: the rejection handler (`.then(null, eval)`), a bound sink
     (`.then(eval.bind(null))`), the first item a parameter destructures
     (`Promise.all([atob(x)]).then(([s]) => eval(s))`) and the element a `reduce` callback gets.
@@ -58,9 +67,12 @@ Detection changes in 5 rules. No new rule id.
   Python string escapes (`'api\x2etelegram\x2eorg'`, `'\u0074data'`) are read as the names they
   make. A library is also found by its package name in a string (`const lib =
   "node-telegram-bot-api"; require(lib)`). With a library and no bot API host in the file, the
-  session folder must be a path part (`tdata` between quotes or slashes) in a string of the code: a
-  comment, a help text or a URL with `telegramdesktop` in it does not count, and `Telegram Desktop`
-  counts only as a word of its own.
+  session folder must be a path part in a string of the code: the whole literal (`'tdata'`), or
+  between path separators and interpolations (`'Telegram Desktop/tdata'`,
+  `` `${root}${path.sep}tdata` ``, `f"{home}{os.sep}tdata"`). A comment, a help text or the
+  folder quoted inside a sentence (`'your "tdata" folder'`) does not count. With the API host, the
+  client's name counts inside a longer name as in ruleset 140 (`TelegramDesktop_data`), except as
+  the `telegramdesktop` owner of a GitHub URL.
 - `ST-PROMPT-INJECTION` reads an instruction to read a credential file and send it when the
   path is written with a dot inside it: a shell default (`${APP_HOME:-$HOME/.app}/x.env`) or
   `~/.app/x.env`. A dot ends the sentence only before a space or a line end, and not after

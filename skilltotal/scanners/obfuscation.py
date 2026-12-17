@@ -168,6 +168,12 @@ _PY_DECODED_VARIABLE = re.compile(
 # Builtins only: `re.compile(pattern)` is not a sink, so a `.` in front rules a match out (in code).
 _PY_CODE_SINK = re.compile(r"(?:exec|eval|compile)\s*\(\s*([A-Za-z_]\w{0,60})\b")
 _FLOW_REACH = 4000
+# The characters one file's promise and array callbacks may walk back to find what each is
+# called on (``_chain_walk``): as much as 200 chains of the longest reach. The first
+# ``_FREE_CHAIN_WALK`` characters of each walk are free, so short ones (`q.then(...)`,
+# `[].forEach(eval)`) never use it up, however many there are.
+_CHAIN_WALK_BUDGET = 200 * _FLOW_REACH
+_FREE_CHAIN_WALK = 64
 # Every sink above contains one of the first tokens, every decoded source one of the second.
 _JS_SINK_TOKENS = (
     "eval", "Function", "setTimeout", "setInterval", "runIn", "Script", "constructor",
@@ -533,9 +539,14 @@ def _function_decoded_then_executed(index: FileIndex) -> list[Evidence]:
         if "vm" in text:
             sinks += [(m, "vm") for m in islice(_JS_VM_SINK.finditer(text), _MAX_CODE_TRIES)]
         if names.pattern is not None:
-            sinks += [
-                (m, "named") for m in islice(names.pattern.finditer(text), _MAX_CODE_TRIES)
-            ]
+            # A call through a name that is another variable where it is read (a parameter of
+            # the same name) does not use up the cap.
+            named = (
+                m for m in names.pattern.finditer(text)
+                if (n := _JS_IDENT_AT.match(text, m.start())) is None
+                or names.usable(n.group(), m.start())
+            )
+            sinks += [(m, "named") for m in islice(named, _MAX_CODE_TRIES)]
         for sink, source in sinks:
             at = sink.start()
             kind = None
@@ -567,13 +578,19 @@ def _function_decoded_then_executed(index: FileIndex) -> list[Evidence]:
             if len(evidence) >= MAX_EVIDENCE_SCANNED:
                 return evidence
         # A sink handed over as a callback runs the value the chain in front of it gives it:
-        # `Promise.resolve(atob(blob)).then(eval)`, `[stage].forEach(setTimeout)`.
-        for sink in islice(names.callback.finditer(text), _MAX_CODE_TRIES):
+        # `Promise.resolve(atob(blob)).then(eval)`, `[stage].forEach(setTimeout)`. Every one is
+        # read until the chains walked reach the budget: short decoys (`[].forEach(eval)`) in
+        # front of the real one cost next to nothing.
+        budget = _CHAIN_WALK_BUDGET
+        for sink in names.callback.finditer(text):
             at = sink.start()
             if f.in_c_comment(at) or f.in_c_string(at):
                 continue
             view = flow.parsed()[0]
-            start = _chain_start(view, at)
+            start, walked = _chain_walk(view, at)
+            budget -= max(0, walked - _FREE_CHAIN_WALK)
+            if budget < 0:
+                break
             if start >= at:
                 continue
             origin = direct.receiver(start, at)
@@ -847,8 +864,14 @@ class _DirectRuns:
         called on is read only when a sink reads the parameter (``_held_origin``): a bundle
         passes thousands of callbacks, and reading each receiver pairs the file's brackets."""
         view = self.flow.parsed()[0]
-        for m in islice(_JS_CALLBACK_PARAMETER.finditer(view), _MAX_CODE_TRIES):
-            start = _chain_start(view, m.start())
+        # Every callback is read until the chains walked reach the budget (see the callback sinks
+        # in ``_function_decoded_then_executed``).
+        budget = _CHAIN_WALK_BUDGET
+        for m in _JS_CALLBACK_PARAMETER.finditer(view):
+            start, walked = _chain_walk(view, m.start())
+            budget -= max(0, walked - _FREE_CHAIN_WALK)
+            if budget < 0:
+                break
             if start >= m.start():
                 continue
             name = next(g for g in m.groups() if g)
@@ -856,6 +879,7 @@ class _DirectRuns:
             if m.group(3):
                 opener = view.rfind("(", m.start(), m.start(3))
                 since = _balanced_end(view, opener + 1) + 1
+                budget -= max(0, since - opener - _FREE_CHAIN_WALK)
             body = _skip_space(view, since)
             if view.startswith("{", body):
                 since = body + 1  # inside the block, so the block's parameter is this one
@@ -865,10 +889,26 @@ class _DirectRuns:
         """The decode the expression ``text[start:end]`` (what a `.then(` or `.forEach(` is called
         on) holds or resolves to: one written in it (`Promise.resolve(atob(blob))`, `new
         Promise((r) => r(atob(blob)))`) or a name holding one (`[stage]`)."""
-        inline = self.flow.decode_in(start, end)
+        inline = self._decode_in(start, end)
         if inline is not None:
             return inline
         return self._held_origin(_expression_names(self.text[start:end]), end)
+
+    def _decode_in(
+        self, start: int, end: int, skipped: Sequence[tuple[int, int]] = ()
+    ) -> tuple[int, int] | None:
+        """The first decode written in ``text[start:end]`` outside the ``skipped`` spans. One the
+        file's list of decodes does not hold (it keeps the first 200: decoys in front of the
+        real one use it up) is read in the span itself."""
+        inline = self.flow.decode_in(start, end, skipped)
+        if inline is not None:
+            return inline
+        for m in _JS_DECODE_SOURCE.finditer(self.text, start, end):
+            if not any(s <= m.start() < e for s, e in skipped) and _decode_in_code(
+                self.f, self.text, m
+            ):
+                return m.start(), m.end()
+        return None
 
     def run_by(self, sink: re.Match[str], kind: str | None = None) -> tuple[int, int] | None:
         """The decode whose value ``sink`` runs as code, if any. Arguments are split on the
@@ -991,7 +1031,7 @@ class _DirectRuns:
         if _JS_CALLBACK.search(view, start, end):
             return None
         piece, skipped = _executed_view(self.text, start, end, view=view)
-        inline = self.flow.decode_in(start, end, skipped)
+        inline = self._decode_in(start, end, skipped)
         if inline is not None:
             return inline
         return self._held_origin(_expression_names(piece), before)
@@ -1289,6 +1329,10 @@ _JS_OWNED_SINK = re.compile(rf"(?:\.\s*{_JS_SINK_WORD}(?![\w$])|{_JS_QUOTED_SINK
 _JS_OWNED_SINK_READ = re.compile(
     rf"(?:\.\s*{_JS_SINK_WORD}(?![\w$])|{_JS_QUOTED_SINK}){_JS_BINDING_END}"
 )
+# The same sink handed over as the last argument, a promise's callback (`.then(root.eval)`).
+_JS_OWNED_SINK_ARGUMENT = re.compile(
+    rf"(?:\.\s*{_JS_SINK_WORD}(?![\w$])|{_JS_QUOTED_SINK})\s*(?=\))"
+)
 # A sink key renamed in an object pattern: `{ setTimeout: t }`.
 _JS_SINK_KEY = re.compile(rf"{_JS_SINK_WORD}\s*:")
 # The word comes first and the boundary before it is checked after it (each lookbehind can hold
@@ -1402,19 +1446,25 @@ class _SinkNames:
       such a parameter destructures (`(({ setTimeout: t }) => ...)(globalThis)`): within that
       function's body only.
 
-    A file-wide name must be one variable in the file (``_one_variable``). ``text`` keeps the
-    file's offsets; ``folded`` (the text with spliced literals joined) adds the names it alone
-    shows. The parameters are read only when a call through one of their candidate names needs
-    it (``kind_at``): telling them takes a pass that pairs the file's brackets."""
+    A file-wide name must be one variable in the file (``_one_variable``), and where it is one
+    only outside other bindings of the name, not shadowed where it is read (``_Scopes``).
+    ``text`` keeps the file's offsets; ``folded`` (the text with spliced literals joined) adds
+    the names it alone shows. The parameters are read only when a call through one of their
+    candidate names needs it (``kind_at``): telling them takes a pass that pairs the file's
+    brackets."""
 
     def __init__(
-        self, text: str, view: Callable[[], str] | None, folded: str | None = None
+        self, text: str, view: Callable[[], str] | None, folded: str | None = None,
+        table: Callable[[], _Shadows | None] | None = None,
     ) -> None:
+        self.text = text
         self.callees: dict[str, str] = {}
         self.owners: set[str] = set()
         self.vm: set[str] = set()
         # name -> [(kind, or "owner", body start, body end)]
         self.scoped: dict[str, list[tuple[str, int, int]]] = {}
+        self._scopes = _Scopes(text, table if table is not None else lambda: None)
+        self._shadowable: set[str] = set()  # names ``_one_variable`` gave ``_SCOPED``
         if folded is not None and not any(
             folded.count(word) > text.count(word) for word in _FOLDED_SINK_WORDS
         ):
@@ -1422,9 +1472,11 @@ class _SinkNames:
         for t in (text, folded):
             if t is not None:
                 self._bindings(t, t)
-        self.callees = {n: k for n, k in self.callees.items() if _one_variable(text, n)}
-        self.owners = {n for n in self.owners if _one_variable(text, n)}
-        self.vm = {n for n in self.vm if _one_variable(text, n)}
+        self.callees = {
+            n: k for n, k in self.callees.items() if self._one(n, _JS_SINK_REF_BINDING)
+        }
+        self.owners = {n for n in self.owners if self._one(n)}
+        self.vm = {n for n in self.vm if self._one(n)}
         if self.callees:
             self._copies(text)
         # Names that may turn out to be parameters given the global object, or sinks taken out
@@ -1438,14 +1490,37 @@ class _SinkNames:
                 self._unresolved = (text, view, folded)
         self.pattern, self.callback = self._patterns()
 
+    def _one(self, name: str, binding: re.Pattern[str] | None = None) -> bool:
+        """``_one_variable`` for ``name``, noting a name that is one only where not shadowed."""
+        reach = _one_variable(self.text, name, binding)
+        if reach == _SCOPED:
+            self._shadowable.add(name)
+            self._scopes.binding[name] = binding
+        return reach != 0
+
+    def usable(self, name: str, at: int) -> bool:
+        """True if the sink name ``name`` read at ``at`` is the variable bound to the sink there,
+        not another binding of the name whose scope holds the read (``_Scopes``)."""
+        return name not in self._shadowable or not self._scopes.shadowed(name, at)
+
     def _copies(self, text: str) -> None:
-        """Names given a copy of a sink's name (`const u = t`), a few copies deep."""
+        """Names given a copy of a sink's name where it is that sink (`const u = t`), a few
+        copies deep. Only a copy of a sink counts toward the cap: other assignments of a name
+        (`var n = e` for any `e`) do not use it up."""
+        copies = 0
         for _ in range(3):
             added = False
-            for m in islice(_JS_NAME_COPY.finditer(text), _MAX_CODE_TRIES):
+            for m in _JS_NAME_COPY.finditer(text):
                 kind = self.callees.get(m.group(1))
-                name = _assigned_name(text, m.start()) if kind is not None else None
-                if name is not None and name not in self.callees and _one_variable(text, name):
+                if kind is None or not self.usable(m.group(1), m.start(1)):
+                    continue
+                name = _assigned_name(text, m.start())
+                if name is None or name in self.callees:
+                    continue
+                copies += 1
+                if copies > _MAX_COPIES:
+                    return
+                if self._one(name):
                     self.callees[name] = kind
                     added = True
             if not added:
@@ -1454,10 +1529,16 @@ class _SinkNames:
     def _bindings(self, text: str, view: str) -> None:
         if not any(w in text for w in ("setTimeout", "setInterval", "eval", "Function", "vm")):
             return
-        for m in islice(_JS_SINK_REF_BINDING.finditer(text), _MAX_CODE_TRIES):
+        # Only a binding to a plain name counts toward the cap: member assignments in front
+        # (`o.p0 = setTimeout`) do not use it up.
+        bound = 0
+        for m in _JS_SINK_REF_BINDING.finditer(text):
             name = _assigned_name(text, m.start())
             if name is not None:
                 self.callees.setdefault(name, _sink_kind(m.group(2)))
+                bound += 1
+                if bound >= _MAX_CODE_TRIES:
+                    break
         if "[" in text:
             for m in islice(_JS_ARRAY_BINDING.finditer(text), _MAX_CODE_TRIES):
                 values = m.group(2).split(",")
@@ -1530,6 +1611,7 @@ class _SinkNames:
             owned = chain(
                 islice(_JS_OWNED_SINK.finditer(t), _MAX_CODE_TRIES),
                 islice(_JS_OWNED_SINK_READ.finditer(t), _MAX_CODE_TRIES),
+                islice(_JS_OWNED_SINK_ARGUMENT.finditer(t), _MAX_CODE_TRIES),
             )
             for m in owned:
                 owner = _JS_CALLEE_END.search(t, max(0, m.start() - 64), m.start())
@@ -1735,12 +1817,13 @@ class _SinkNames:
         elif name in self.maybe_owners or name in self.maybe_callees:
             self._resolve()
         scoped = [kind for kind, s, e in self.scoped.get(name, ()) if s <= at < e]
+        here = self.usable(name, at)
         if re.match(rf"\s*(?:\.\s*{_JS_SINK_WORD}(?![\w$])|{_JS_QUOTED_SINK})", rest):
-            if name in self.owners or "owner" in scoped:
+            if (name in self.owners and here) or "owner" in scoped:
                 return _sink_kind(rest)
-        if name in self.vm and re.match(rf"\s*\.\s*{_JS_VM_RUNNER_WORD}", rest):
+        if name in self.vm and here and re.match(rf"\s*\.\s*{_JS_VM_RUNNER_WORD}", rest):
             return "vm"
-        if name in self.callees:
+        if name in self.callees and here:
             return self.callees[name]
         return next((kind for kind in scoped if kind != "owner"), None)
 
@@ -1762,6 +1845,7 @@ def _sink_names(f: IndexedFile) -> _SinkNames:
             text,
             (lambda: _code_view(f)) if code is None else (lambda: code),
             folded[0] if folded is not None else None,
+            lambda: _shadows_of(f),
         )
     return cached
 
@@ -1771,18 +1855,24 @@ def _chain_start(view: str, end: int) -> int:
     `Promise` in `Promise.resolve(x).then(eval)`, at `new` in `new Promise(f).then(eval)`, at
     `fetch` in `fetch(u).then(f).then(eval)`. Read on ``view`` (strings blanked); ``end`` itself
     when there is none."""
+    return _chain_walk(view, end)[0]
+
+
+def _chain_walk(view: str, end: int) -> tuple[int, int]:
+    """``_chain_start``, and about how many characters it read to find it (up to about
+    ``_FLOW_REACH``): what a caller that walks many chains counts against its budget."""
     floor = max(0, end - _FLOW_REACH)
     start, i = end, end - 1
     while True:
         while i >= floor and view[i].isspace():
             i -= 1
         if i < floor:
-            return start
+            return start, end - floor
         ch = view[i]
         if ch in ")]":
             opener = _matching_opener(view, i, _FLOW_REACH)
             if opener < floor:
-                return start
+                return start, end - max(0, i - _FLOW_REACH)
             start = j = opener
             j -= 1
             while j >= floor and view[j].isspace():
@@ -1793,7 +1883,7 @@ def _chain_start(view: str, end: int) -> int:
             if j > floor and view[j - 1 : j + 1] == "?.":
                 i = j - 2
                 continue
-            return start
+            return start, end - max(floor, j)
         if ch.isalnum() or ch in "_$":
             j = i
             while j > floor and (view[j - 1].isalnum() or view[j - 1] in "_$"):
@@ -1808,11 +1898,11 @@ def _chain_start(view: str, end: int) -> int:
             new = re.search(r"(?<![\w$.])new\s*$", view[max(floor, j - 12) : j])
             if new is not None:
                 start = max(floor, j - 12) + new.start()
-            return start
+            return start, end - max(floor, j - 12)
         if ch in "'\"`":
             quote = view.rfind(ch, floor, i)
-            return quote if quote >= 0 else start
-        return start
+            return (quote, end - quote) if quote >= 0 else (start, end - floor)
+        return start, end - i
 
 
 _JS_INLINE_DECODER_TOKENS = (
@@ -2633,6 +2723,8 @@ _MAX_CODE_TRIES = 200
 # loader, and a bound on what a large bundle can cost.
 _MAX_FLOW_NAMES = 16
 _MAX_NAME_USES = 64
+# Copies of a sink's name checked per file (each check reads the file once).
+_MAX_COPIES = 1000
 
 
 def _matches_in_code(f: IndexedFile, pattern: re.Pattern[str]) -> Iterator[re.Match[str]]:
@@ -3625,6 +3717,21 @@ def _in_template_value(text: str, at: int) -> bool:
     return opened >= 0 and "}" not in text[opened:at]
 
 
+def _decode_in_code(f: IndexedFile, text: str, m: re.Match[str]) -> bool:
+    """True if the decode call ``m`` (of ``_JS_DECODE_SOURCE``) is code, not in a comment or a
+    string, and a `Buffer.from` there names a decoding encoding."""
+    at = m.start()
+    if (
+        f.in_comment(at) or f.in_c_comment(at) or f.in_string(at)
+        or (f.in_c_string(at) and not _in_template_value(text, at))
+    ):
+        return False
+    if m.group().startswith("Buffer"):
+        args = text[m.end() : _balanced_end(text, m.end())]
+        return _JS_DECODE_ENCODING.search(args) is not None
+    return True
+
+
 def _js_decodes(f: IndexedFile, text: str | None = None) -> list[tuple[int, int]]:
     """The spans of the decode calls in ``f`` that are code, read in ``text`` (by default the
     file's own; any view given keeps the file's offsets)."""
@@ -3640,24 +3747,21 @@ def _js_decodes(f: IndexedFile, text: str | None = None) -> list[tuple[int, int]
     if len(sources) > 1:
         matches.sort(key=lambda m: m.start())
     for m in matches[:_MAX_CODE_TRIES]:
-        at = m.start()
-        if (
-            f.in_comment(at) or f.in_c_comment(at) or f.in_string(at)
-            or (f.in_c_string(at) and not _in_template_value(text, at))
-        ):
-            continue
-        if m.group().startswith("Buffer"):
-            args = text[m.end() : _balanced_end(text, m.end())]
-            if not _JS_DECODE_ENCODING.search(args):
-                continue
-        decodes.append((m.start(), m.end()))
+        if _decode_in_code(f, text, m):
+            decodes.append((m.start(), m.end()))
     if "atob" in text:
-        # A call through a name bound to atob decodes as surely (`const d = atob; d(blob)`).
-        for name in _decoder_aliases(text):
+        # A call through a name bound to atob decodes as surely (`const d = atob; d(blob)`),
+        # where no other binding of the name holds the call.
+        scopes = _Scopes(text, lambda: _shadows_of(f))
+        for name, reach in _decoder_aliases(text):
+            scopes.binding[name] = _JS_ATOB_BINDING
             for call in islice(_calls_to(text, name), _MAX_NAME_USES):
                 at = call.start()
-                if not (f.in_c_comment(at) or f.in_c_string(at)):
-                    decodes.append((at, call.end()))
+                if f.in_c_comment(at) or f.in_c_string(at):
+                    continue
+                if reach == _SCOPED and scopes.shadowed(name, at):
+                    continue
+                decodes.append((at, call.end()))
         decodes.sort()
     return decodes
 
@@ -3722,42 +3826,203 @@ def _writes(text: str, name: str, limit: int = 2) -> int:
     return count
 
 
-def _one_variable(text: str, name: str) -> bool:
-    """True if ``name`` is one variable throughout ``text``, so a name bound to a sink keeps it
-    whatever else is assigned to it later (a dead `if (never) t = noop` turns nothing off): given
-    a value in one place, or declared once (`const` / `let` / `var`) and never a parameter, a
-    function's name or an item of a list (where another variable of that name could be made)."""
+_ONE, _SCOPED = 1, 2
+# Each pattern starts with its literal word, the word boundary checked after it: a leading
+# lookbehind makes the regex engine try every offset of a megabyte bundle.
+_JS_DECLARING = r"(?:const|let|var)(?<!\wconst)(?<!\wlet)(?<!\wvar)"
+
+
+def _one_variable(text: str, name: str, binding: re.Pattern[str] | None = None) -> int:
+    """Whether ``name`` is one variable in ``text``, so a name bound to a sink keeps it whatever
+    else is assigned to it later (a dead `if (never) t = noop` turns nothing off):
+
+    * ``_ONE``: given a value in one place, or declared once (`const` / `let` / `var`) and never
+      a parameter, a function's name, a `catch` parameter or an item of a destructuring
+      declaration;
+    * ``_SCOPED``: declared once and one of those elsewhere in the file, or declared only with
+      `let` / `const`, several times (each in a block of its own), when ``binding`` (the
+      assignment that made it a sink, read at the `=`) tells its own declarations apart. It is
+      that variable wherever no other binding of the name holds the read: ``_Scopes.shadowed``,
+      asked at each read. A call argument (`f(t)`) or a parameter of another function makes
+      no other variable where it is read;
+    * 0 otherwise (a name `var` declares more than once is many variables)."""
     if _writes(text, name) <= 1:
-        return True
+        return _ONE
     ident = re.escape(name)
-    # Each pattern starts with its literal word, the word boundary checked after it: a leading
-    # lookbehind makes the regex engine try every offset of a megabyte bundle.
-    keyword = r"(?:const|let|var)(?<!\wconst)(?<!\wlet)(?<!\wvar)"
-    declared = re.compile(rf"{keyword}\s+{ident}(?![\w$])")
-    if sum(1 for _ in islice(declared.finditer(text), 2)) != 1:
-        return False
-    others = (
-        rf"function(?<![\w$.]function)\s*\*?\s*{ident}(?![\w$])",
-        rf"{ident}(?<![\w$.]{ident})\s*=>",
-        rf"[(,]\s*{ident}\s*[,)]",
-        rf"{keyword}\s*[\[{{][^;=]{{0,200}}?(?<![\w$.]){ident}(?![\w$])",
-        rf"catch(?<!\wcatch)\s*\(\s*{ident}(?![\w$])",
-    )
-    return not any(re.search(other, text) for other in others)
+    declared = re.compile(rf"({_JS_DECLARING})\s+{ident}(?![\w$])")
+    kinds = [m.group(1) for m in islice(declared.finditer(text), _MAX_NAME_USES + 1)]
+    if len(kinds) == 1:
+        others = (
+            rf"function(?<![\w$.]function)\s*\*?\s*{ident}(?![\w$])",
+            rf"{ident}(?<![\w$.]{ident})\s*=>",
+            rf"[(,]\s*{ident}\s*[,)]",
+            rf"{_JS_DECLARING}\s*[\[{{][^;=]{{0,200}}?(?<![\w$.]){ident}(?![\w$])",
+            rf"catch(?<!\wcatch)\s*\(\s*{ident}(?![\w$])",
+        )
+        return _SCOPED if any(re.search(other, text) for other in others) else _ONE
+    if binding is not None and 1 < len(kinds) <= _MAX_NAME_USES and "var" not in kinds:
+        return _SCOPED
+    return 0
 
 
-def _decoder_aliases(text: str) -> list[str]:
-    """The names ``text`` binds to atob and gives no other value."""
+class _Scopes:
+    """Where a name a file binds to a sink or to atob (``_one_variable`` gave ``_SCOPED``) is
+    another variable of that name: the parameter of a function, a block's own `let` / `const`, a
+    `catch` parameter, a function's own name, an item of a destructuring declaration, whose
+    scope holds the read. Read on the file's bracket and declaration table (``_Shadows``), built
+    on the first question. Where the lexer may misread (no table), no read is shadowed: the name
+    stays the sink."""
+
+    def __init__(self, text: str, table: Callable[[], _Shadows | None]) -> None:
+        self.text = text
+        self._table_of: Callable[[], _Shadows | None] | None = table
+        self._table: _Shadows | None = None
+        # name -> the assignment that binds it to the sink (read at its `=`), or None.
+        self.binding: dict[str, re.Pattern[str] | None] = {}
+        self._own: dict[str, list[int]] = {}
+        self._others: dict[str, list[tuple[int, int]]] = {}
+
+    def table(self) -> _Shadows | None:
+        if self._table_of is not None:
+            self._table = self._table_of()
+            self._table_of = None
+        return self._table
+
+    def shadowed(self, name: str, at: int) -> bool:
+        """True if ``name`` read at ``at`` is not the variable the file bound to the sink."""
+        table = self.table()
+        if table is None or not table.opens:
+            return False
+        own = self._declarations(name, table.code)
+        inner, shadowed = -1, False  # where the innermost binding around ``at`` opens
+        block = table._around(at)
+        while block >= 0:
+            place = table.declared.get(block, {}).get(name)
+            if place is not None:
+                inner, shadowed = table.opens[block], not self._binds(name, place, own)
+                break
+            block = table.parent[block]
+        for start, end in self._other_scopes(name, table):
+            if start <= at < end and start > inner:
+                inner, shadowed = start, True
+        if inner >= 0:
+            return shadowed
+        if len(own) <= 1:
+            return False
+        # Read where no block declares it: the declaration no block holds (`let` at the top).
+        return not any(self._binds(name, p, own) for p in own if p not in table.sites)
+
+    def _binds(self, name: str, place: int, own: list[int]) -> bool:
+        """True if the declaration of ``name`` at ``place`` is the one bound to the sink."""
+        if len(own) == 1:
+            return place == own[0]
+        binding = self.binding.get(name)
+        eq = _skip_space(self.text, place + len(name))
+        return binding is not None and binding.match(self.text, eq) is not None
+
+    def _declarations(self, name: str, code: str) -> list[int]:
+        """Where ``code`` declares ``name`` with `const` / `let` / `var` (the name's offsets)."""
+        found = self._own.get(name)
+        if found is None:
+            pattern = re.compile(rf"{_JS_DECLARING}\s+({re.escape(name)})(?![\w$])")
+            found = self._own[name] = [
+                m.start(1) for m in islice(pattern.finditer(code), _MAX_NAME_USES + 1)
+            ]
+        return found
+
+    def _other_scopes(self, name: str, table: _Shadows) -> list[tuple[int, int]]:
+        """The spans where a `catch` parameter, a function's name or an item of a destructuring
+        declaration named ``name`` is that other variable (the table holds the rest)."""
+        found = self._others.get(name)
+        if found is not None:
+            return found
+        code, ident = table.code, re.escape(name)
+        found = self._others[name] = []
+        for m in islice(re.finditer(rf"catch(?<![\w$.]catch)\s*\(\s*{ident}(?![\w$])", code),
+                        _MAX_NAME_USES):
+            paren = table.at.get(code.index("(", m.start()))
+            if paren is not None:
+                found.append(_body_after(table, table.closes[paren]) or (m.start(), m.end()))
+        for m in islice(re.finditer(rf"function(?<![\w$.]function)\s*\*?\s*{ident}(?![\w$])",
+                                    code), _MAX_NAME_USES):
+            # A declaration names a variable of the block around it; an expression only its body.
+            lead = code[max(0, m.start() - 40) : m.start()].rstrip()
+            for word in ("default", "export", "async"):
+                lead = lead.removesuffix(word).rstrip()
+            if not lead or lead[-1] in ";{}":
+                found.append(_block_of(table, m.start()))
+            else:
+                paren = table.at.get(_skip_space(code, m.end()))
+                body = _body_after(table, table.closes[paren]) if paren is not None else None
+                if body is not None:
+                    found.append(body)
+        pattern = rf"{_JS_DECLARING}\s*[\[{{][^;=]{{0,200}}?(?<![\w$.]){ident}(?![\w$])"
+        for m in islice(re.finditer(pattern, code), _MAX_NAME_USES):
+            found.append(_block_of(table, m.start()))
+        return found
+
+
+def _body_after(table: _Shadows, close: int) -> tuple[int, int] | None:
+    """The span of the `{ ... }` right after the bracket closed at ``close``, if there is one."""
+    brace = _skip_space(table.code, close + 1)
+    k = table.at.get(brace)
+    return (brace, table.closes[k]) if k is not None and table.code[brace] == "{" else None
+
+
+def _block_of(table: _Shadows, pos: int) -> tuple[int, int]:
+    """The span of the `{ ... }` around ``pos``, or the whole file at the top level."""
+    k = table._around(pos)
+    while k >= 0 and table.code[table.opens[k]] != "{":
+        k = table.parent[k]
+    return (table.opens[k], table.closes[k]) if k >= 0 else (0, len(table.code))
+
+
+def _shadows_of(f: IndexedFile) -> _Shadows | None:
+    """The bracket and declaration table of ``f`` (None where its lexer may misread), read once
+    per file while this scanner runs."""
+    cached = f.scanner_cache.get(_SHADOWS_KEY)
+    if isinstance(cached, tuple):
+        return cached[0]
+    view = _bracket_view(f)
+    table = _Shadows(*view) if view is not None else None
+    f.scanner_cache[_SHADOWS_KEY] = (table,)
+    return table
+
+
+_SHADOWS_KEY = "obfuscation.shadows"
+
+
+def _decoder_aliases(text: str) -> list[tuple[str, int]]:
+    """The names ``text`` binds to atob and gives no other value, with what ``_one_variable``
+    gave each. Only a name the file calls is read: aliases it never calls (decoys bound in
+    front of the one it uses) take up no place."""
     names = [
-        name for m in islice(_JS_ATOB_BINDING.finditer(text), _MAX_CODE_TRIES)
+        name for m in _JS_ATOB_BINDING.finditer(text)
         if (name := _assigned_name(text, m.start())) is not None
     ]
     for m in _JS_DESTRUCTURE_BINDING.finditer(text):
         if m.group(2) in _JS_GLOBAL_WORDS and "atob" in m.group(1):
             names += [local for key, local in _renamed_keys(m.group(1)) if key == "atob"]
-    return [
-        n for n in dict.fromkeys(names) if n != "atob" and _one_variable(text, n)
-    ][:_MAX_FLOW_NAMES]
+    candidates = set(names) - {"atob"}
+    if not candidates:
+        return []
+    # One pass for all of them, led by the names (a trie when there are many).
+    calls = re.compile(rf"({_names(sorted(candidates))})(?![\w$]){_JS_CALL_TAIL}")
+    called = {m.group(1) for m in calls.finditer(text) if _starts_a_word(text, m.start(), "_$.")}
+    found: list[tuple[str, int]] = []
+    tried = 0
+    for name in dict.fromkeys(names):
+        if name not in called:
+            continue
+        tried += 1
+        if tried > _MAX_CODE_TRIES:
+            break
+        reach = _one_variable(text, name, _JS_ATOB_BINDING)
+        if reach:
+            found.append((name, reach))
+            if len(found) >= _MAX_NAME_USES:
+                break
+    return found
 
 
 # A bare interpreter started with no script and no inline-code flag reads its program from stdin:

@@ -14,7 +14,8 @@ Matching is by the same path literal or the same variable name inside one file; 
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+import string
+from collections.abc import Callable, Sequence
 
 from skilltotal.file_index import FileIndex, IndexedFile
 from skilltotal.models import Capability, Evidence, Severity, ThreatClass
@@ -100,15 +101,24 @@ _TELEGRAM_LIBRARY = re.compile(
     r"|['\"`](?:node-telegram-bot-api|grammy|telebot|aiogram|pyrogram|telethon)['\"`]",
     re.MULTILINE,
 )
-# The session folder, or the client named as a word (not the `telegramdesktop` owner of a
-# GitHub URL, which the client's own sources and their ports cite).
+# The session folder, or the client by name, also inside a longer name (`TelegramDesktop_data`,
+# `'Telegram Desktopx'.slice(0, -1)`); not the `telegramdesktop` owner of a GitHub URL, which
+# the client's own sources and their ports cite.
 _SESSION_STORE = re.compile(
-    r"(?<![\w.-])tdata(?![\w-])|(?<![\w])(?<!github\.com/)Telegram\s?Desktop(?![\w])",
-    re.IGNORECASE,
+    r"(?<![\w.-])tdata(?![\w-])|(?<!github\.com/)Telegram\s?Desktop", re.IGNORECASE
 )
-# The session folder as a path segment inside a string literal: `'tdata'`, `'Telegram
-# Desktop/tdata'`, `"...\\tdata\\key_datas"`. A sentence that names the folder does not count.
-_SESSION_SEGMENT = re.compile(r"(?<=[\"'`/\\])tdata(?=[\"'`/\\])", re.IGNORECASE)
+_SESSION_WORDS = ("tdata", "desktop")  # one of them is in every match (case-folded)
+# The session folder as a path segment inside a string literal: the whole literal (`'tdata'`),
+# or between path separators and interpolations (`'Telegram Desktop/tdata'`,
+# `"...\\tdata\\key_datas"`, `` `${root}${path.sep}tdata` ``, `f"{home}{os.sep}tdata"`). A
+# quote counts only as the literal's own delimiter (see ``_session_segment``): a sentence that
+# names the folder, even in quotes, does not count.
+_SESSION_SEGMENT = re.compile(r"(?<=[\"'`/\\}])tdata(?=[\"'`/\\{$])", re.IGNORECASE)
+_SEGMENT_QUOTES = "\"'`"
+# A string prefix before an opening quote: Python's `r`, `b`, `f`, `rb`, ..., the end of a
+# JavaScript tag such as `String.raw`. Skipping letters never makes an inner quote an opening
+# one: the letters before an inner quote are inside the string as well.
+_STRING_PREFIX = frozenset(string.ascii_letters)
 # A file sent to a chat: the Bot API's upload methods (camelCase, and the snake_case of the
 # Python libraries), a multipart form, a read stream.
 _UPLOAD = re.compile(
@@ -128,7 +138,7 @@ _READ_CONTENTS = re.compile(
 
 def _telegram_evidence(f: IndexedFile) -> list[Evidence]:
     # The session folder first: the rarest of the three, so most files are read for it alone.
-    session = _first_span(f, _SESSION_STORE)
+    session = _first_span(f, _SESSION_STORE, _SESSION_WORDS)
     if session is None:
         return []
     api = _first_span(f, _TELEGRAM_API)
@@ -156,20 +166,35 @@ def _session_segment(f: IndexedFile) -> tuple[int, int] | None:
     in_string = f.in_string if f.suffix in (".py", ".pyw") else f.in_c_string
     sources: list[tuple[str, Sequence[int] | None]] = [(f.text, None)]
     sources += [*_views(f), *_views(f, both=True)]
+    # Every match is checked (no cap a file could fill with decoys first): each check is a few
+    # lookups in the file's sorted string spans.
     for text, origin in sources:
-        for k, m in enumerate(_SESSION_SEGMENT.finditer(text)):
-            if k >= _MAX_SEGMENT_TRIES:
-                break
-            start, end = (
-                (m.start(), m.end()) if origin is None
-                else original_span(origin, m.start(), m.end())
-            )
-            if start < end and in_string(start):
-                return start, end
+        for m in _SESSION_SEGMENT.finditer(text):
+            before, after = m.start() - 1, m.end()
+            if origin is None:
+                start, end = m.start(), m.end()
+            else:
+                start, end = original_span(origin, m.start(), m.end())
+                before, after = origin[before], origin[after]
+            if not (start < end and in_string(start)):
+                continue
+            if text[m.start() - 1] in _SEGMENT_QUOTES and not _quote_opens(f, before, in_string):
+                continue
+            if text[m.end()] in _SEGMENT_QUOTES and not (
+                in_string(after) and not in_string(after + 1)
+            ):
+                continue
+            return start, end
     return None
 
 
-_MAX_SEGMENT_TRIES = 200
+def _quote_opens(f: IndexedFile, quote: int, in_string: Callable[[int], bool]) -> bool:
+    """Whether the quote at ``quote`` opens its string literal: what comes before it, past a
+    string prefix of up to three letters (`rb'`, `f"`, String.raw), is not inside a string."""
+    k = quote - 1
+    while k >= 0 and quote - k <= 3 and f.text[k] in _STRING_PREFIX:
+        k -= 1
+    return k < 0 or not in_string(k)
 
 
 # Files up to this size are also read with joined literals and escapes written out together (an
@@ -206,15 +231,26 @@ def _views(f: IndexedFile, *, both: bool = False) -> list[tuple[str, Sequence[in
     return views
 
 
-def _first_span(f: IndexedFile, pattern: re.Pattern[str]) -> tuple[int, int] | None:
+def _first_span(
+    f: IndexedFile, pattern: re.Pattern[str], needles: tuple[str, ...] = ()
+) -> tuple[int, int] | None:
     """Where ``pattern`` first matches ``f``: as written, else in one of its other views (see
-    ``_views``). The program reads the same name or host either way."""
-    found = pattern.search(f.text)
+    ``_views``). The program reads the same name or host either way. ``needles``: words (in
+    case-folded form) every match contains one of, looked for first in each text read, which
+    is many times cheaper than the pattern."""
+
+    def may_match(text: str) -> bool:
+        if not needles:
+            return True
+        folded = text.casefold()  # what IGNORECASE equates folds the same (`ſ`, the Kelvin K)
+        return any(n in folded for n in needles)
+
+    found = pattern.search(f.text) if may_match(f.text) else None
     if found is not None:
         return found.start(), found.end()
     for both in (False, True):  # the joint view only when the others do not match
         for text, origin in _views(f, both=both):
-            found = pattern.search(text)
+            found = pattern.search(text) if may_match(text) else None
             if found is not None:
                 start, end = original_span(origin, found.start(), found.end())
                 if start < end:
