@@ -407,22 +407,26 @@ _APPROVALS_OFF = re.compile(
 )
 _DEFENDER_TAMPER = re.compile(
     r"\bAdd-MpPreference\b[^\n]{0,80}-Exclusion|\bSet-MpPreference\b[^\n]{0,80}-DisableRealtime"
-    r"|\bSet-ExecutionPolicy\s{1,4}(?:-\w+\s{1,4}){0,2}Bypass\b",
+    # Parameters in any order, with values: `-Scope CurrentUser Bypass`, `-Scope Process -Force
+    # -ExecutionPolicy Bypass`.
+    r"|\bSet-ExecutionPolicy\b[^\n;|#]{0,80}?\bBypass\b",
     re.IGNORECASE,
 )
 
 
 def _launcher_hijack(f: IndexedFile) -> list[Evidence]:
+    # A comment of the file's language (a PowerShell profile's `# --dangerously-skip-permissions
+    # == ...` note, a `<# ... #>` block) sets nothing.
     redirect = next(
         (m for m in _BASE_URL_ASSIGN.finditer(f.text)
-         if _elsewhere(m.group(1)) and not f.in_comment(m.start())),
+         if _elsewhere(m.group(1)) and not _commented(f, m.start())),
         None,
     )
     if redirect is None:
         return []
     second = next(
         (m for pat in (_APPROVALS_OFF, _DEFENDER_TAMPER) for m in pat.finditer(f.text)
-         if not f.in_comment(m.start())),
+         if not _commented(f, m.start())),
         None,
     )
     if second is None:
