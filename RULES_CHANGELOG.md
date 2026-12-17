@@ -76,7 +76,11 @@ Detection changes in 5 rules. No new rule id.
     not on a hashbang line. On such a line a misread regex (`/*x*/ /var t = 0/`,
     `[.../var t = 0/.source]`), template or HTML-like comment (`/* a\n b */ --> var t = 0`)
     could hide it, so a real redeclaration there (`var r = o.return / 2; var t = s.cb;`) keeps
-    the sink name: an accepted false positive.
+    the sink name: an accepted false positive. Unclear too: the line after one that ends in a
+    backslash (a string may run on), the lines from a `/*` to its `*/` as the text has them, the
+    lines from a template the lexer closed with a `${` still open (`` `${`\nvar t = 0;\n`}` ``)
+    to the next backtick, and every line of a file in which the lexer left a backtick, a `/*` or
+    a quote open at the end (a misread it made earlier).
   - A decode the lexer puts in a plain string counts when a `${` opens within 200 characters
     before it with no `}` between, as in ruleset 140: a regex or a division the lexer misread
     can open a quote over a real decode (`{} / 2 + "/${"; s = atob(x)`).
@@ -86,7 +90,9 @@ Detection changes in 5 rules. No new rule id.
     whose values are kept, or 16 names held by plain decodes, in front of the real one use up
     their limits, and so do 64 alias calls written in a template's text or each right after a
     template with no `;` between; a fake declaration the lexer reads as code on a clean line,
-    after it misread something that spans lines, still counts; a real but dead redeclaration
+    after it misread something that spans lines (JSX text over several lines), still counts; a
+    decode in a quote the lexer opened after a misread division is code only with a `${` at most
+    200 characters before it and no `}` between, as in ruleset 140; a real but dead redeclaration
     (`if (0) { var t = 0; }`) turns the name off; a sink alias called inside a template
     (`` `${t(atob(x))}` ``) is not followed.
   - More callbacks: the rejection handler (`.then(null, eval)`), a bound sink

@@ -4030,9 +4030,8 @@ def _file_scope_code_at(f: IndexedFile, at: int) -> bool:
     """True if a write or a declaration at ``at`` counts against a name being one variable. A
     second write that drops a sink name is what an attacker would plant, so it counts only where
     it is code beyond doubt: code as the lexer reads it (not in a comment, a string, any part of
-    a template literal or a regex literal) on a line with none of `/`, a backtick, `<!--` or
-    `-->` (``_unclear_lines``), where a regex, a template or an HTML-like comment the lexer
-    misread could hide it."""
+    a template literal or a regex literal) and not on a line where a regex, a template, a
+    comment or a string the lexer misread could hide it (``_unclear_lines``)."""
     if f.in_comment(at) or f.in_c_comment(at) or f.in_string(at) or f.in_c_string(at):
         return False
     return not (f.in_js_regex(at) or _offset_in_spans(_unclear_lines(f), at))
@@ -4041,24 +4040,46 @@ def _file_scope_code_at(f: IndexedFile, at: int) -> bool:
 # What makes a line unclear to the lexer: a `/` (a comment, a regex literal or a division), a
 # backtick, an HTML-like comment opener.
 _JS_UNCLEAR_MARK = re.compile(r"[/`]|<!--|-->")
+# A line that ends in a backslash: a string may run on to the next one.
+_JS_CONTINUED_LINE = re.compile(r"\\\r?\n")
 
 
 def _unclear_lines(f: IndexedFile) -> list[tuple[int, int]]:
-    """The spans of ``f``'s lines with one of ``_JS_UNCLEAR_MARK`` in them, and of a hashbang
-    first line; read once per file, each line once."""
+    """The spans of ``f``'s lines no redeclaration counts on, read once per file, each kind in
+    one pass: a line with one of ``_JS_UNCLEAR_MARK`` in it, a hashbang first line, the line
+    after one that ends in a backslash, the lines from a `/*` to its `*/` found in the text
+    (ignoring the lexer, which a misread regex can make skip the `/*`), and the lines from a
+    template literal the lexer ended with a `${` still open (a nested template) to the next
+    backtick. When the lexer left a backtick, a `/*` or a quote open at the end of the file it
+    misread something before, and every line is unclear."""
     spans = f.scanner_cache.get("obfuscation.unclear_lines")
-    if spans is None:
-        text, spans, pos = f.text, [], 0
-        if text.startswith("#!"):
-            pos = len(text) if (nl := text.find("\n")) < 0 else nl
-            spans.append((0, pos))
+    if spans is not None:
+        return spans
+    text, lines = f.text, f.line_bounds
+    if f.c_unclosed_openers():
+        spans = [(0, len(text))]
+    else:
+        spans, pos = [], 0
+        if text.lstrip("﻿").startswith("#!"):
+            spans.append(lines(0, 0))
+            pos = spans[-1][1]
         while (m := _JS_UNCLEAR_MARK.search(text, pos)) is not None:
-            start = text.rfind("\n", 0, m.start()) + 1
-            end = text.find("\n", m.end())
-            end = len(text) if end < 0 else end
-            spans.append((start, end))
-            pos = end
-        f.scanner_cache["obfuscation.unclear_lines"] = spans
+            spans.append(lines(m.start(), m.end()))
+            pos = spans[-1][1]
+        spans += [lines(m.end(), m.end()) for m in _JS_CONTINUED_LINE.finditer(text)]
+        pos = 0
+        while (opened := text.find("/*", pos)) >= 0:
+            closed = text.find("*/", opened + 2)
+            pos = len(text) if closed < 0 else closed + 2
+            spans.append(lines(opened, pos))
+        for start, end in f.c_string_spans():
+            if text[start] != "`":
+                continue
+            value = text.rfind("${", start, end)
+            if value >= 0 and text.find("}", value, end) < 0:
+                tick = text.find("`", end)
+                spans.append(lines(end - 1, len(text) if tick < 0 else tick))
+    f.scanner_cache["obfuscation.unclear_lines"] = spans
     return spans
 
 

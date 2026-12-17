@@ -90,6 +90,12 @@ All notable changes to the SkillTotal engine. Format loosely follows
   opens within 200 characters before it, as in ruleset 140 (a misread regex or division can
   open a quote over a real `atob`). An alias call inside what the lexer read as a regex is
   kept without a walk back, and a 128 KB line of such calls scans in about a second (was 36 s).
+- An eleventh review: the C-family lexer continues a string past a backslash before a CR LF
+  line end, as it already did before a LF. More lines are unclear for a second declaration: the
+  line after one that ends in a backslash, the lines from a `/*` to its `*/` found in the text,
+  the lines from a template the lexer closed with a `${` still open (a nested template) to the
+  next backtick, and every line of a file in which the lexer left a backtick, a `/*` or a quote
+  open at the end.
 
 ### Tests
 - 91 must-flag tests and 35 benign twins from a bypass review (template-literal destructuring
@@ -111,6 +117,7 @@ All notable changes to the SkillTotal engine. Format loosely follows
 - Tenth review: 11 must-flag tests and 2 bounded-time checks of one long line. The two benign
   twins with a redeclaration next to `"<!--"` or `el!.width / 2` now keep it on a line of its
   own: on the same line it is flagged on purpose.
+- Eleventh review: 7 must-flag tests, each with a twin that declares another name.
 
 ## [1.46.0]
 

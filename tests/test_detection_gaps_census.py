@@ -2514,6 +2514,35 @@ def test_review_round14_decode_attacks_fire(tmp_path, name, body):
     _fires(tmp_path, {name: _R6_PAYLOAD + body}, DECODE_EXEC)
 
 
+# --- Eleventh review: a fake `var t = 0` the lexer reads as code after a string continued past
+# a CR LF, inside a template nested in a `${...}` value, after a misread division that eats a
+# string, a `/*` or a template opener, or once a stray backtick flips the file's templates.
+# Each with its twin (`var q`), which flags the same way.
+
+_R15_FAKES = [
+    "const note = \"a\\\r\nvar t = 0; \";\r\n",
+    "const s = `${`\nvar t = 0;\n`}`;\n",
+    "const n = {} / 2 + \"/ \\\nvar t = 0;\";\n",
+    "const n = {} / 2 /*\nvar t = 0;\n*/;\n",
+    "const n = {} / 2 + `/\nvar t = 0;\n`;\n",
+    "const z = payload instanceof /`/;\nconst doc = `\nvar t = 0;\n`;\n",
+    "const s = `${ [`\nvar t = 0;\n`].join() }`;\n",
+]
+_R15_IDS = ["crlf-string-continuation", "nested-template", "division-string-continuation",
+            "division-block-comment", "division-template", "stray-backtick",
+            "nested-template-in-brackets"]
+
+
+@pytest.mark.parametrize("twin", [False, True], ids=["fake", "twin"])
+@pytest.mark.parametrize("fake", _R15_FAKES, ids=_R15_IDS)
+def test_review_round15_decode_attacks_fire(tmp_path, fake, twin):
+    if twin:
+        fake = fake.replace("var t", "var q")
+    newline = "\r\n" if "\r\n" in fake else "\n"
+    body = (_R6_PAYLOAD + "const t = setTimeout;\n").replace("\n", newline) + fake
+    _fires(tmp_path, {"s.js": body + "t(atob(payload), 0);" + newline}, DECODE_EXEC)
+
+
 @pytest.mark.parametrize(
     "line",
     [

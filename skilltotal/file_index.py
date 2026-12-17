@@ -1030,9 +1030,10 @@ def _js_regex_end(
 
 
 def _c_code_spans(
-    text: str, suffix: str
+    text: str, suffix: str, unclosed: set[str] | None = None
 ) -> tuple[list[tuple[int, int]], list[tuple[int, int]], list[tuple[int, int]]]:
     """Char-spans of comments, string literals and JS regex literals, from one lexing pass.
+    ``unclosed``, when given, gets the openers found never closed (see below).
 
     Comments are ``//`` lines and ``/* */`` blocks; strings are ``'…'``/``"…"``/`` `…` `` with
     backslash escapes. Best-effort and stdlib-only. Three details keep one odd token from
@@ -1095,7 +1096,8 @@ def _c_code_spans(
                 ch = text[i]
                 # A Go raw string (`...`) has no escapes: `C:\` ends at its backtick.
                 if ch == "\\" and not (go and c == "`"):
-                    i += 2
+                    # A backslash before a CR LF line end continues the string past both.
+                    i += 3 if text.startswith("\r\n", i + 1) else 2
                     continue
                 if ch == c:
                     i += 1
@@ -1146,6 +1148,8 @@ def _c_code_spans(
         elif js and c == ")" and parens and parens.pop():
             header_closes.add(i)
         i += 1
+    if unclosed is not None:
+        unclosed.update(never_closed)
     return comments, strings, regexes
 
 
@@ -1971,6 +1975,8 @@ class IndexedFile:
     _c_regex_spans_cache: list[tuple[int, int]] | None = field(
         default=None, repr=False, compare=False
     )
+    # The C-family openers (a backtick, `/*`, ...) the lexing pass found never closed.
+    _c_unclosed_cache: frozenset[str] = field(default=frozenset(), repr=False, compare=False)
     # Lazily-computed char-spans of Python strings a model reads (tool docstrings, sampling
     # prompts); see ``in_agent_facing_string``.
     _agent_facing_cache: list[tuple[int, int]] | None = field(
@@ -2261,11 +2267,13 @@ class IndexedFile:
         if self._c_comment_spans_cache is not None:
             return
         if self.suffix in _C_FAMILY_SUFFIXES:
+            unclosed: set[str] = set()
             (
                 self._c_comment_spans_cache,
                 self._c_string_spans_cache,
                 self._c_regex_spans_cache,
-            ) = _c_code_spans(self.text, self.suffix)
+            ) = _c_code_spans(self.text, self.suffix, unclosed)
+            self._c_unclosed_cache = frozenset(unclosed)
         elif self.suffix in _HTML_SUFFIXES:
             (
                 self._c_comment_spans_cache,
@@ -2438,6 +2446,13 @@ class IndexedFile:
         inside a comment or a regex literal never starts one. Empty for other files."""
         self._ensure_c_code_spans()
         return self._c_string_spans_cache or []
+
+    def c_unclosed_openers(self) -> frozenset[str]:
+        """The C-family openers (a backtick, ``/*``, a quote or a triple quote) the lexing pass
+        found open at the end of the file, after which it read every later one as code: a sign
+        it misread something before. Empty for other files."""
+        self._ensure_c_code_spans()
+        return self._c_unclosed_cache
 
     def c_regex_spans(self) -> list[tuple[int, int]]:
         """Char-spans of the JavaScript-family regex literals (``/…/flags``) the lexing pass
