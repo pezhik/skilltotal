@@ -102,11 +102,10 @@ _TELEGRAM_LIBRARY = re.compile(
     re.MULTILINE,
 )
 # The session folder, or the client by name, also inside a longer name (`TelegramDesktop_data`,
-# `'Telegram Desktopx'.slice(0, -1)`); not the `telegramdesktop` owner of a GitHub URL, which
-# the client's own sources and their ports cite.
-_SESSION_STORE = re.compile(
-    r"(?<![\w.-])tdata(?![\w-])|(?<!github\.com/)Telegram\s?Desktop", re.IGNORECASE
-)
+# `'Telegram Desktopx'.slice(0, -1)`) or a URL (`'github.com/TelegramDesktop'.slice(11)`). A
+# client library citing the desktop app's GitHub sources has no bot API host, and with a library
+# alone the folder must be a path segment the code builds (`_session_segment`).
+_SESSION_STORE = re.compile(r"(?<![\w.-])tdata(?![\w-])|Telegram\s?Desktop", re.IGNORECASE)
 _SESSION_WORDS = ("tdata", "desktop")  # one of them is in every match (case-folded)
 # The session folder as a path segment inside a string literal: the whole literal (`'tdata'`),
 # or between path separators and interpolations (`'Telegram Desktop/tdata'`,

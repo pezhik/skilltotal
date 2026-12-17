@@ -43,6 +43,16 @@ All notable changes to the SkillTotal engine. Format loosely follows
   assignments, unused atob aliases, short callbacks, 200 decodes). These paths stay linear:
   doubling a synthetic file doubles the scan time. The Telegram rule checks for `tdata` /
   `desktop` before it runs its pattern.
+- A fourth review: `ST-TELEGRAM-SESSION-EXFIL` reads the client's name next to the bot API host
+  behind a GitHub-looking prefix again (`'github.com/TelegramDesktop'.slice(11)`).
+  `ST-OBF-DECODE-EXEC` reads more of what JavaScript scopes (an arrow's expression body, a
+  method's parameter, a destructured, defaulted or typed parameter, a `for (const t of ...)`
+  name), so a benign file with another `t` stays quiet, and no longer takes a key a pattern only
+  reads or a declaration with no value for another binding. Atob aliases in front of the real
+  one and promise chains longer than a walk no longer use up a limit. Shadow reads are kept per
+  block and a file's names are read in three passes for all of them: a 250 KB file of deep
+  blocks scans in 1.8 s instead of 67 s, a 1 MB file of written-twice copies in 3.3 s instead of
+  43 s.
 
 ### Tests
 - 91 must-flag tests and 35 benign twins from a bypass review (template-literal destructuring
@@ -50,6 +60,7 @@ All notable changes to the SkillTotal engine. Format loosely follows
 - Second review: 32 must-flag tests, 9 benign twins, a bounded-time check with a 120,000
   character word, and 6 rule samples.
 - Third review: 26 must-flag tests, 10 benign twins and 5 bounded-time checks.
+- Fourth review: 22 must-flag tests, 14 benign twins and 6 bounded-time checks.
 
 ## [1.46.0]
 
