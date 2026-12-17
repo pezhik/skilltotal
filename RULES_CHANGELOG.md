@@ -51,10 +51,9 @@ Detection changes in 5 rules. No new rule id.
     read once), up to 1,000 copies of a sink's name, and any number of atob aliases (each `var`
     twice, or called) in front of a destructured one. Sink calls, decodes, calls of an atob
     alias, sink bindings, destructured or array bindings, renamed sink keys and copies written in
-    comments or strings do not count toward a limit, and a `var t = 0` written there, inside a
-    template literal's `${...}` value, in a regex literal, on the hashbang line or after `<!--`
-    does not make `t` a second variable. A call of an atob alias whose value nothing reads
-    (`d("QQ==");` as a statement of its own) takes up no place among its 64. Names the file
+    comments or strings do not count toward a limit. A call of an atob alias whose value nothing
+    reads (`d("QQ==");` as a statement of its own, comments around it read past) takes up no
+    place among its 64. Names the file
     declares (`const o = { setTimeout: f }; o.setTimeout(f)`) do not use up the 16 places for
     objects that may be a wrapper's global parameter. A decode written in a callback's receiver
     or a sink's arguments is read there in every form (`atob(x)`, `globalThis['atob'](x)`,
@@ -63,25 +62,28 @@ Detection changes in 5 rules. No new rule id.
     with `atob(x)`, however many decodes come before it. A sink of a wrapper's global parameter
     handed over as a callback (`.then(root.eval)`) or renamed out of it (`const { setTimeout: t }
     = root`) counts.
-  - A template literal's `${...}` value is code: a sink handed over as a callback there
-    (`` `${Promise.resolve(atob(x)).then(eval)}` ``) counts, and a decode and a sink both written
-    there are no longer sent to needs-review as text in a string. Only a backtick literal in a
-    JS / TS file counts, with the `${` unescaped and the place not in a string or a comment
-    written inside the value: `"${ eval(atob(x)) }"` is text (Java and Go read `${` as text,
-    Kotlin and Dart strings are not read this way). A regex literal in the value
-    (`` `${ /^'/.test(x) ? '' : atob(x) }` ``) is stepped over, a `/` that may be either a regex
-    or a division keeps the place as code, and the `${` may open up to 1,000 characters back.
-  - A comment, string or regex is never what makes an alias call a statement of its own: a
-    `// run it;` in front of `d(x)` keeps the call. A `<!--` inside a string opens no comment,
-    and a declaration after a `/` that may be a division (`o.return / 2`, `el!.width / 2` in
-    TypeScript) counts as a second one.
+  - A JS / TS backtick template literal counts as code for this rule, its text as well as its
+    `${...}` values: a sink handed over as a callback there
+    (`` `${Promise.resolve(atob(x)).then(eval)}` ``) counts, and a decode and a sink written there
+    are not sent to needs-review as text in a string. Where a value ends is not read by hand
+    (a `'${'` string, a regex literal or a nested template in it fooled every such reading), so a
+    code generator whose template text holds a decode and a timer or `eval` is flagged: an
+    accepted false positive. A plain string (`"${ eval(atob(x)) }"`) is text, and so are
+    Kotlin, Dart, Java and Go strings.
+  - A second declaration or write (`var t = 0`) turns a sink name or an atob alias off only where
+    it is code beyond doubt: not in a comment, a string, any part of a template literal, a regex
+    literal (whatever stands before it), the regex a `/` after `instanceof`, `extends` or
+    `default` could open, the hashbang line, or the rest of a line after an HTML-like comment
+    opener (`<!--`, or `-->` that starts a line) written as code (one in a string opens
+    nothing). A real redeclaration on a line the lexer reads as a regex
+    (`var r = o.return / 2; var t = s.cb; var q = o.in / 3`) keeps the sink name: an accepted
+    false positive.
   - Known limits: about 1 MB of short promise-chain decoys in front of the real call use up the
     callback budget; a name bound to a sink is the sink everywhere in the file, so a minified
     bundle that reuses it as a callback parameter may be flagged; 64 different atob-alias calls
     whose values are kept, or 16 names held by plain decodes, in front of the real one use up
-    their limits; a second declaration written as JSX text still counts; a decode after a closed
-    template nested in the value (`` `${ `${a}` + atob(x) }` ``) and a sink alias called in a
-    value (`` `${t(atob(x))}` ``) are not read as code.
+    their limits; a second declaration written as JSX text still counts; a sink alias called
+    inside a template (`` `${t(atob(x))}` ``) is not followed.
   - More callbacks: the rejection handler (`.then(null, eval)`), a bound sink
     (`.then(eval.bind(null))`), the first item a parameter destructures
     (`Promise.all([atob(x)]).then(([s]) => eval(s))`) and the element a `reduce` callback gets.

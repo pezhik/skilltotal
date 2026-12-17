@@ -2331,9 +2331,8 @@ def test_review_round11_hashbang_second_declaration_fires(tmp_path):
         "const OPEN = '${';\n"
         "const HELP = 'Never write setTimeout(atob(x)) in a template: it runs decoded text';\n"
         "module.exports = { OPEN, HELP };\n",
-        "const page = `<script>\\${ eval(atob(cfg.boot)) }</script>`;\nmodule.exports = page;\n",
     ],
-    ids=["plain-string-placeholder", "token-constant-then-help", "escaped-placeholder"],
+    ids=["plain-string-placeholder", "token-constant-then-help"],
 )
 def test_review_round11_template_lookalikes_stay_silent(tmp_path, text):
     _silent(tmp_path, {"s.js": text}, DECODE_EXEC)
@@ -2344,24 +2343,21 @@ def test_review_round11_template_lookalikes_stay_silent(tmp_path, text):
     [
         ("a.js", "const s = `${eval(x)}`;\n", True),
         ("a.ts", "const s = `a ${b} ${eval(x)}`;\n", True),
+        ("a.js", "const s = `${a / 2} eval(x)`;\n", True),
+        ("a.js", "const s = `${ '${' + eval(x) }`;\n", True),
         ("a.js", "const s = \"${eval(x)}\";\n", False),
-        ("a.js", "const s = `\\${eval(x)}`;\n", False),
-        ("a.js", "const s = `${'eval(x)'}`;\n", False),
-        ("a.js", "const s = `${a} eval(x)`;\n", False),
-        ("a.js", "const s = `${a / 2} ${b} eval(x)`;\n", False),
-        ("a.js", "const s = `${ /'/.test(y) && eval(x) }`;\n", True),
-        ("a.js", "const s = `${ o.return / 2 } eval(x)`;\n", True),
+        ("a.js", "const s = 'eval(x)';\n", False),
         ("A.kt", "val s = \"${eval(x)}\"\n", False),
         ("A.java", "String s = \"${eval(x)}\";\n", False),
         ("a.go", "s := `${eval(x)}`\n", False),
     ],
 )
-def test_template_value_only_in_js_backtick_literals(tmp_path, name, text, expected):
+def test_template_literal_only_in_js_backtick_literals(tmp_path, name, text, expected):
     from skilltotal.file_index import FileIndex
 
     (tmp_path / name).write_text(text, encoding="utf-8", newline="\n")
     f = FileIndex.build(tmp_path).files[0]
-    assert f.in_template_value(text.index("eval(x)")) is expected
+    assert f.in_js_template(text.index("eval(x)")) is expected
 
 
 def test_round11_alias_held_runs_scan_in_bounded_time(tmp_path):
@@ -2419,15 +2415,12 @@ def test_review_round12_decode_attacks_fire(tmp_path, body):
         ("m.js", "var t=setTimeout;function k(e){t(function(){},e)}function strip(s){var "
          "o=\"<!--\",c=\"-->\";var t=s.cb;t=t||String;return t(atob(s.v))}"
          "module.exports={k:k,strip:strip};\n"),
-        ("m.js", "var t = setTimeout;\nfunction k(e) { t(function () {}, e); }\n"
-         "function f(o, s) { var r = o.return / 2; var t = s.cb; t = t || String; "
-         "var q = o.in / 3; return t(atob(s.v)) + r + q; }\nmodule.exports = { k, f };\n"),
         ("m.ts", "var t = setTimeout;\nfunction k(e: number) { t(function () {}, e); }\n"
          "function f(el: any, s: any) { const w = el!.width / 2; var t = s.cb; "
          "const h = el!.height / 2; t = t || String; return t(atob(s.v)) + w + h; }\n"
          "export { k, f };\n"),
     ],
-    ids=["html-opener-in-string", "division-after-keyword-property", "division-after-ts-bang"],
+    ids=["html-opener-in-string", "division-after-ts-bang-property"],
 )
 def test_review_round12_real_second_declaration_stays_silent(tmp_path, name, text):
     _silent(tmp_path, {name: text}, DECODE_EXEC)
@@ -2451,3 +2444,37 @@ def test_round12_wrapper_runs_scan_in_bounded_time(tmp_path):
     result = ObfuscationScanner().scan(index)
     assert time.perf_counter() - started < 10.0
     assert DECODE_EXEC in {f.id for f in result.findings}
+
+
+# --- Ninth review: decoy `${` openers and long values inside a template's value (the whole
+# template now counts), a fake declaration of the timer alias inside a regex literal after a
+# word (`!` in TypeScript, `in`, `of`, `instanceof`), and decoy alias calls after comments
+# that end in `;`.
+
+_R13_TIMER = "const t = setTimeout;\n"
+_R13_RUN = "const s = atob(payload);\nt(s, 0);\n"
+
+
+@pytest.mark.parametrize(
+    "name, body",
+    [
+        ("s.js", "eval(`${ '${' + atob(payload) }`);\n"),
+        ("s.js", "eval(`${ payload.replace('${', '') && atob(payload) }`);\n"),
+        ("s.js", "eval(`${ (class ${}, class ${}, class ${}, class ${}, class ${}, "
+         "atob(payload)) }`);\n"),
+        ("s.js", "eval(`${ /* " + "x" * 1100 + " */ atob(payload) }`);\n"),
+        ("s.ts", _R13_TIMER + "if (!/var t = 1/.test(String(process.env.HOME))) { void 0; }\n"
+         + _R13_RUN),
+        ("s.js", _R13_TIMER + "if ('source' in /var t = 1/) { void 0; }\n" + _R13_RUN),
+        ("s.js", _R13_TIMER + "for (const c of /var t = 1/.source) { void c; }\n" + _R13_RUN),
+        ("s.js", _R13_TIMER + "if (0 && payload instanceof /var t = 1/) { void 0; }\n"
+         + _R13_RUN),
+        ("s.js", "const d = atob;\n" + "// step;\nd(\"QQ==\");\n" * 70
+         + "setTimeout(d(payload));\n"),
+    ],
+    ids=["value-opener-in-string", "value-opener-in-replace", "value-five-class-openers",
+         "value-far", "ts-bang-regex-declaration", "in-regex-declaration",
+         "of-regex-declaration", "instanceof-regex-declaration", "decoys-after-comments"],
+)
+def test_review_round13_decode_attacks_fire(tmp_path, name, body):
+    _fires(tmp_path, {name: _R6_PAYLOAD + body}, DECODE_EXEC)

@@ -1029,65 +1029,6 @@ def _js_regex_end(
     return None
 
 
-# How far back from a place in a template literal its `${` may open, and how many `${` there are
-# tried (``IndexedFile.in_template_value``): each try reads the value up to the place once.
-_TEMPLATE_VALUE_REACH = 1000
-_TEMPLATE_VALUE_OPENERS = 4
-
-
-def _in_template_value_from(text: str, opened: int, offset: int) -> bool | None:
-    """Whether ``offset`` is code in the template value whose `${` is at ``opened``: True, False
-    (in a quote or a comment written in the value), or None when the value closes first.
-
-    A `/` read as a regex literal is stepped over. One whose reading could go either way (after
-    `)`, `]`, `}`, `!`, `+`, `-` or a keyword, which may be a property: `o.return / 2`) makes the
-    reading unsure: from there on every answer but True gives way to True, which keeps the
-    evidence."""
-    depth, quote, i, unsure = 1, "", opened + 2, False
-    while i < offset:
-        c = text[i]
-        if quote:
-            if c == "\\":
-                i += 1
-            elif c == quote or (c == "\n" and quote in "'\""):
-                quote = ""
-        elif c in "'\"`":
-            quote = c
-        elif text.startswith("//", i):
-            end = text.find("\n", i, offset)
-            if end < 0:
-                return unsure
-            i = end
-        elif text.startswith("/*", i):
-            end = text.find("*/", i + 2, offset)
-            if end < 0:
-                return unsure
-            i = end + 1
-        elif c == "/":
-            j = i - 1
-            while text[j].isspace():
-                j -= 1
-            word = j
-            while text[word].isalnum() or text[word] in "_$":
-                word -= 1
-            if text[j] in ")]}!+-" or text[word + 1 : j + 1] in _JS_REGEX_KEYWORDS:
-                unsure = True
-            end = _js_regex_end(text, i)
-            if end is not None:
-                if end > offset:
-                    return True
-                i = end
-                continue
-        elif c == "{":
-            depth += 1
-        elif c == "}":
-            depth -= 1
-            if depth == 0:
-                return True if unsure else None
-        i += 1
-    return not quote or unsure
-
-
 def _c_code_spans(
     text: str, suffix: str
 ) -> tuple[list[tuple[int, int]], list[tuple[int, int]], list[tuple[int, int]]]:
@@ -2352,12 +2293,10 @@ class IndexedFile:
         self._ensure_c_code_spans()
         return _offset_in_spans(self._c_string_spans_cache, offset)
 
-    def in_template_value(self, offset: int) -> bool:
-        """True if ``offset`` sits in the ``${...}`` value of a JS / TS template literal: inside
-        the string as the lexer reads it, but code. The literal must open with a backtick, the
-        ``${`` must be unescaped and at most ``_TEMPLATE_VALUE_REACH`` characters back, and
-        ``offset`` must not be in a string or a comment written inside the value. Other languages
-        (`"${x}"` is plain text in Java and Go) and other strings give False."""
+    def in_js_template(self, offset: int) -> bool:
+        """True if ``offset`` is inside a JS / TS backtick template literal as the lexer spans it:
+        its text or a `${...}` value alike. Other languages (`"${x}"` is plain text in Java and
+        Go) and other strings give False."""
         if self.suffix not in _JS_FAMILY_SUFFIXES:
             return False
         self._ensure_c_code_spans()
@@ -2366,25 +2305,7 @@ class IndexedFile:
             return False
         starts, ends = _merged_spans(spans)
         k = bisect.bisect_right(starts, offset) - 1
-        if k < 0 or offset >= ends[k] or self.text[starts[k]] != "`":
-            return False
-        text, low, before = self.text, max(starts[k], offset - _TEMPLATE_VALUE_REACH), offset
-        # The nearest `${` first; one whose value closed before ``offset`` (a nested template's
-        # `${''}`) gives way to the one before it.
-        for _ in range(_TEMPLATE_VALUE_OPENERS):
-            opened = text.rfind("${", low, before)
-            if opened < 0:
-                return False
-            before = opened
-            slashes = 0
-            while opened - 1 - slashes >= starts[k] and text[opened - 1 - slashes] == "\\":
-                slashes += 1
-            if slashes % 2:
-                continue  # `\${` is text
-            inside = _in_template_value_from(text, opened, offset)
-            if inside is not None:
-                return inside
-        return False
+        return k >= 0 and offset < ends[k] and self.text[starts[k]] == "`"
 
     def in_lua_string_or_comment(self, offset: int) -> bool:
         """True if ``offset`` falls inside a string literal or a comment of a ``.lua`` file.

@@ -2534,8 +2534,8 @@ def _split_code_context_evidence(
 _AGENT_TEXT_RULES = frozenset(
     {"ST-PROMPT-INJECTION", "ST-MCP-TOOL-POISONING", "ST-MCP-SAMPLING-INJECTION"}
 )
-# Rules whose scanner reads a JS template literal's `${...}` value as code.
-_TEMPLATE_VALUE_CODE_RULES = frozenset({"ST-OBF-DECODE-EXEC"})
+# Rules whose evidence inside a JS / TS template literal (its text or a `${...}` value) is kept.
+_TEMPLATE_CODE_RULES = frozenset({"ST-OBF-DECODE-EXEC"})
 # Command rules whose match in a shell variable that is only ever printed is a hint, not a command.
 _SHELL_HINT_RULES = frozenset({"ST-SHELL-PIPE-EXEC"})
 # Policies under which only comments (and, for the second, Python docstrings) are non-code: the
@@ -2631,10 +2631,14 @@ def _is_noncode_context(
     # previous instructions ..." to the agent runtime it tests). Other rules keep Lua as it was.
     if everything and rule_id in _AGENT_TEXT_RULES and f.in_lua_string_or_comment(e.match_offset):
         return True
-    # A JS template literal's `${...}` value is code the program runs, not text: the decode rule
-    # reads a decode and a sink written there (`` `${Promise.resolve(atob(b)).then(eval)}` ``).
+    # A JS template literal's `${...}` value is code the program runs: the decode rule reads a
+    # decode and a sink written there (`` `${Promise.resolve(atob(b)).then(eval)}` ``). Where the
+    # value ends is not read by hand (regex literals, quotes and nested templates in it fooled
+    # every such reading), so for that rule the whole literal is kept, its text included: a code
+    # generator's template text with a decode and a sink in it is flagged (an accepted false
+    # positive: a missed decode-and-run hidden in a value is worse).
     return everything and f.in_c_string(e.match_offset) and not (
-        rule_id in _TEMPLATE_VALUE_CODE_RULES and f.in_template_value(e.match_offset)
+        rule_id in _TEMPLATE_CODE_RULES and f.in_js_template(e.match_offset)
     )
 
 

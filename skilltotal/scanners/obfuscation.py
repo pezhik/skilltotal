@@ -634,8 +634,8 @@ def _function_decoded_then_executed(index: FileIndex) -> list[Evidence]:
             if not _js_code_at(f, at):
                 continue
             if f.in_c_string(at):
-                # In a template literal's `${...}` value, which the parse view blanks with the
-                # rest of the literal: the chain is read on the text, and ends at the `${`.
+                # In a template literal (a `${...}` value or its text), which the parse view
+                # blanks whole: the chain is read on the text.
                 start, walked = _chain_walk(text, at)
             else:
                 start, walked = _chain_walk(flow.parsed()[0], at, walks, pairs)
@@ -4018,25 +4018,26 @@ def _written_once(text: str, name: str) -> bool:
 
 def _js_code_at(f: IndexedFile, at: int) -> bool:
     """True if ``at`` in ``f`` (or a view that keeps its offsets) is code: not in a comment,
-    not in a string other than a JS template literal's `${...}` value."""
+    not in a string other than a JS template literal. A template's `${...}` values are code;
+    where one ends is not read by hand, so its text counts too (``IndexedFile.in_js_template``)."""
     return not (
         f.in_comment(at) or f.in_c_comment(at) or f.in_string(at)
-        or (f.in_c_string(at) and not f.in_template_value(at))
+        or (f.in_c_string(at) and not f.in_js_template(at))
     )
 
 
 def _file_scope_code_at(f: IndexedFile, at: int) -> bool:
-    """True if a write or a declaration at ``at`` counts against a name being one variable: code
-    outside every string. One inside a template literal's `${...}` value is left out too, as a
-    misread string (`"${ var t = 0 }"`) would be: a value there that declares a name declares
-    another one, and a second write that drops a sink name is what an attacker would plant. So
-    are a regex literal, a hashbang line and the rest of a line after an HTML-like comment
-    opener (`<!--`, or `-->` that starts a line), which JavaScript reads as comments, where the
-    reading is certain: a regex literal only where a `/` cannot be a division
-    (``_certain_regex``), an opener only in code (`"<!--"` in a string opens nothing)."""
+    """True if a write or a declaration at ``at`` counts against a name being one variable. A
+    second write that drops a sink name is what an attacker would plant, so it counts only where
+    it is code beyond doubt: not in a comment, a string or any part of a template literal, not
+    in a regex literal however sure the lexer is of it, not where a `/` the lexer read as a
+    division could open a regex literal around it (``_maybe_in_regex``), and not on a hashbang
+    line or after an HTML-like comment opener (`<!--`, or `-->` that starts a line), which
+    JavaScript reads as comments. An opener counts unless it is surely not code: in a comment, a
+    plain string, or a regex literal that cannot be a division (``_certain_regex``)."""
     if f.in_comment(at) or f.in_c_comment(at) or f.in_string(at) or f.in_c_string(at):
         return False
-    if f.in_js_regex(at) and _certain_regex(f, at):
+    if f.in_js_regex(at) or _maybe_in_regex(f, at):
         return False
     spans = f.scanner_cache.get("obfuscation.line_comments")
     if spans is None:  # read once per file
@@ -4044,7 +4045,8 @@ def _file_scope_code_at(f: IndexedFile, at: int) -> bool:
         spans = [
             m.span() for m in _JS_HTML_COMMENT.finditer(text)
             if not (
-                f.in_c_comment(opener := max(m.start(1), m.start(2))) or f.in_c_string(opener)
+                f.in_c_comment(opener := max(m.start(1), m.start(2)))
+                or (f.in_c_string(opener) and not f.in_js_template(opener))
                 or (f.in_js_regex(opener) and _certain_regex(f, opener))
             )
         ] if ("<!--" in text or "-->" in text) else []
@@ -4052,6 +4054,39 @@ def _file_scope_code_at(f: IndexedFile, at: int) -> bool:
             spans.append((0, len(text) if (nl := text.find("\n")) < 0 else nl))
         f.scanner_cache["obfuscation.line_comments"] = spans
     return not _offset_in_spans(spans, at)
+
+
+# A `/` after a word the lexer does not take for one that opens an expression, though a regex
+# literal may follow it (`x instanceof /re/`, `class A extends /re/`, `export default /re/`).
+_JS_MISSED_REGEX_SLASH = re.compile(r"(?<![\w$])(?:instanceof|extends|default)\s*/(?![/*])")
+
+
+def _maybe_in_regex(f: IndexedFile, at: int) -> bool:
+    """True if ``at`` lies where a regex literal would run if a `/` the lexer read as a division
+    (one of ``_JS_MISSED_REGEX_SLASH``) opened one: such a reading is in doubt, so what it covers
+    is not code beyond doubt."""
+    spans = f.scanner_cache.get("obfuscation.maybe_regex")
+    if spans is None:  # read once per file
+        text, spans = f.text, []
+        for m in _JS_MISSED_REGEX_SLASH.finditer(text):
+            slash = m.end() - 1
+            if f.in_c_comment(slash) or f.in_c_string(slash) or f.in_js_regex(slash):
+                continue
+            k, in_class = slash + 1, False
+            while k < len(text) and text[k] != "\n":
+                c = text[k]
+                if c == "\\":
+                    k += 1
+                elif c == "[":
+                    in_class = True
+                elif c == "]":
+                    in_class = False
+                elif c == "/" and not in_class:
+                    spans.append((slash, k + 1))
+                    break
+                k += 1
+        f.scanner_cache["obfuscation.maybe_regex"] = spans
+    return _offset_in_spans(spans, at)
 
 
 # Before a `/`, the marks after which it can only open a regex literal: also the `)` of a
@@ -4180,29 +4215,27 @@ def _alias_calls(
 def _discarded_call(f: IndexedFile, text: str, start: int, opened: int) -> bool:
     """True if the call at ``start`` (its `(` just before ``opened``) is a statement of its own
     whose value nothing reads: `d("QQ==");` after a `;`, a `{` or a `}`, with plain arguments
-    (no bracket inside, 200 characters at most) and a `;` or a `}` after it. Each of those marks
-    must be code: one in a comment or a string (`// run it;` above the call) proves nothing, and
-    when unsure the call is kept."""
-
-    def code(at: int) -> bool:
-        return not (f.in_c_comment(at) or f.in_c_string(at) or f.in_js_regex(at))
-
-    before = start - 1
-    while before >= 0 and text[before] in " \t\r\n":
-        before -= 1
-    if before >= 0 and (
-        text[before] not in ";{}"
-        or (before > 0 and text.startswith("${", before - 1))  # a template literal's value
-        or not code(before)
-    ):
+    (no bracket inside, 200 characters at most) and a `;` or a `}` after it. The marks are read
+    on the code view, where comments, strings, templates and regex literals are blank: a comment
+    between them is stepped over (`d("QQ=="); // step;` then the next call), one that ends in a
+    `;` (`// run it;` above the call) proves nothing, and a call in a template is kept."""
+    view = _code_view(f)
+    if len(view) != len(text) or f.in_c_string(start):
         return False
-    close = text.find(")", opened, opened + 200)
-    if close < 0 or any(c in text[opened:close] for c in "([{") or not code(close):
+    before, floor = start - 1, start - _FLOW_REACH
+    while before >= 0 and view[before] in " \t\r\n":
+        before -= 1
+        if before < floor:
+            return False  # a long blank stretch (a regex the lexer may have misread): keep it
+    if before >= 0 and view[before] not in ";{}":
+        return False
+    close = view.find(")", opened, opened + 200)
+    if close < 0 or any(c in view[opened:close] for c in "([{"):
         return False
     after = close + 1
-    while after < len(text) and text[after] in " \t\r\n":
+    while after < len(view) and view[after] in " \t\r\n":
         after += 1
-    return after == len(text) or (text[after] in ";}" and code(after))
+    return after == len(view) or view[after] in ";}"
 
 
 # atob written as a value, and a name bound to it: `const d = atob`, `const d =

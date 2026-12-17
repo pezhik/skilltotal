@@ -67,22 +67,27 @@ All notable changes to the SkillTotal engine. Format loosely follows
   wrapper called with the global object makes `t` the timer.
 - A seventh review: a call of an atob alias whose value nothing reads (`d("QQ==");`) takes up
   no place in the alias's limit, and every other call is kept (the same call assigned twice was
-  dropped as a duplicate). Only a backtick template literal's unescaped `${...}` in a JS / TS
-  file counts as code: `"${ eval(atob(x)) }"` in a plain string, or after a `'${'` token
-  constant, is text again. A `var t = 0` inside a template's value, a regex literal, the
-  hashbang line or the rest of a line after `<!--` (or a `-->` that starts it) no longer counts
-  as a second declaration of a sink name. Names the file declares do not use up the 16 places
-  for objects that may be a wrapper's global parameter. A file of thousands of alias-held names
-  run through a name a wrapper may make a sink scans in about 1 s per 200 KB (was 24 s): each
-  run is checked once.
-- An eighth review: a regex literal in a template's `${...}` before the decode no longer ends the
-  value early (`` `${ /^'/.test(x) ? '' : atob(x) }` `` is flagged again), and the `${` may open
-  up to 1,000 characters back. A `;` or `{` at the end of a comment in front of an alias call no
-  longer makes the call look unused. `"<!--"` in a string, and a declaration after a division
-  that could be misread as a regex (`o.return / 2`), count again. A file with thousands of
+  dropped as a duplicate). Names the file declares do not use up the 16 places for objects that
+  may be a wrapper's global parameter. A file of thousands of alias-held names run through a
+  name a wrapper may make a sink scans in about 1 s per 200 KB (was 24 s): each run is checked
+  once.
+- An eighth review: whether an alias call is a statement of its own is read past comments, so
+  a `// run it;` in front of the call no longer makes it look unused. A file with thousands of
   wrappers that each run a held decode through their global parameter scans in linear time
   again (1 MB took 32 s): a call is checked only when a decode has it in reach, and each check
   is a binary search over the wrappers.
+- A ninth review, two simpler rules for `ST-OBF-DECODE-EXEC` in place of reading a template
+  literal's `${...}` value by hand, which a `'${'` string, a regex literal or a nested template
+  in the value fooled in three reviews running. Evidence anywhere inside a JS / TS backtick
+  template literal, its text included, is kept: a code generator whose template text holds a
+  decode and a timer or `eval` is flagged, an accepted false positive. Plain strings, and
+  Kotlin, Dart, Java and Go strings, are text as before. A second declaration turns a sink name
+  off only where it is code beyond doubt: not in a comment, a string, a template literal, a
+  regex literal (whatever word stands before it), the regex a `/` after `instanceof`,
+  `extends` or `default` could open, a hashbang line, or the rest of a line after an HTML-like
+  comment opener (`<!--`, or `-->` that starts a line) that is code. A real redeclaration on a
+  line the lexer reads as a regex (`o.return / 2; var t = s.cb; ... / 3`) keeps the sink name,
+  another accepted false positive.
 
 ### Tests
 - 91 must-flag tests and 35 benign twins from a bypass review (template-literal destructuring
@@ -95,10 +100,12 @@ All notable changes to the SkillTotal engine. Format loosely follows
   telling another binding of a sink name apart were removed.
 - Sixth review: 22 must-flag tests. The three Telegram benign twins with the client's name in a
   comment were removed: such files are flagged on purpose.
-- Seventh review: 12 must-flag tests, 3 benign twins, 9 checks of where a template literal's
-  value counts as code, and a bounded-time check.
-- Eighth review: 7 must-flag tests, 3 benign twins, 3 more checks of where a template literal's
-  value counts as code, and a bounded-time check.
+- Seventh review: 12 must-flag tests, 3 benign twins and a bounded-time check.
+- Eighth review: 7 must-flag tests, 3 benign twins and a bounded-time check.
+- Ninth review: 9 must-flag tests and 9 checks of what counts as a JS template literal (in
+  place of the checks of where a `${...}` value ends). Two benign twins were removed (an escaped
+  placeholder in a template, a declaration after `o.return / 2`): such files are flagged on
+  purpose.
 
 ## [1.46.0]
 
