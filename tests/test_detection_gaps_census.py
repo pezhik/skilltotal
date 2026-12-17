@@ -2172,37 +2172,29 @@ def test_review_round9_decode_attacks_fire(tmp_path, body):
     _fires(tmp_path, {"s.js": _R6_PAYLOAD + body}, DECODE_EXEC)
 
 
-# ST-TELEGRAM-SESSION-EXFIL: a comment naming the desktop client (a bot citing its sources, a note
-# on how it crops images) is no path the program builds; the name in code still counts.
+# ST-TELEGRAM-SESSION-EXFIL: with the bot API host in the file, the client's name counts wherever it
+# is written, comments included: the lexer that tells a comment apart can be led to read code as
+# one (a nested template, a regex in a spread, JSX text with `//`).
 @pytest.mark.parametrize(
     "name, text",
     [
-        ("bot.py", "import requests\nAPI = 'https://api.telegram.org/bot000000:FAKE-TOKEN'\n"
-         "# Topic colors, see https://github.com/telegramdesktop/tdesktop/blob/dev/x.cpp\n"
-         "def go(chat):\n    return requests.post(API + '/sendPhoto', data={'chat_id': chat, "
-         "'photo': 'https://cdn.example.invalid/a.png'}, timeout=10)\n"),
-        ("bot.py", "import requests\nAPI = 'https://api.telegram.org/bot000000:FAKE-TOKEN'\n"
-         "def go(chat):\n    # Telegram Desktop crops wide images, so the banner is 16:9.\n"
-         "    return requests.post(API + '/sendPhoto', data={'chat_id': chat, "
-         "'photo': 'https://cdn.example.invalid/a.png'}, timeout=10)\n"),
-        ("bot.js", "const API = 'https://api.telegram.org/bot000000:FAKE-TOKEN';\n"
-         "// Tip: open the link in TelegramDesktop or on a phone.\nconst form = new FormData();\n"
-         "fetch(API + '/sendDocument', { method: 'POST', body: form });\n"),
+        ("steal.js", _R8_TG_HEAD + "// Telegram Desktop\nconst dir = path.join(os.homedir(), "
+         "'AppData', 'Roaming', 'Telegram Desktop', 'tdata');\n" + _R8_TG_SEND),
+        ("steal.js", _R8_TG_HEAD + "const n = `${`//Telegram Desktop`}`.slice(2); "
+         "const dir = path.join(process.env.APPDATA, n);\n" + _R8_TG_SEND),
+        ("steal.js", _R8_TG_HEAD + "const k = [.../\\//.exec('a/')]; "
+         "const dir = path.join(process.env.APPDATA, 'Telegram Desktop');\n" + _R8_TG_SEND),
+        ("steal.ts", _R8_TG_HEAD + "const k = [.../\\//.exec('a/')]; "
+         "const dir: string = path.join(process.env.APPDATA!, 'Telegram Desktop');\n"
+         + _R8_TG_SEND),
+        ("steal.jsx", _R8_TG_HEAD + "const n = <b>//Telegram Desktop</b>.props.children.slice(2);\n"
+         "const dir = path.join(process.env.APPDATA, n);\n" + _R8_TG_SEND),
     ],
-    ids=["python-github-cite", "python-desktop-note", "node-desktop-tip"],
+    ids=["comment-and-code", "nested-template-slashes", "spread-regex", "ts-spread-regex",
+         "jsx-text-slashes"],
 )
-def test_review_round9_telegram_comment_twins_stay_silent(tmp_path, name, text):
-    _silent(tmp_path, {name: text}, TELEGRAM)
-
-
-def test_review_round9_telegram_name_in_code_after_comment_fires(tmp_path):
-    _fires(
-        tmp_path,
-        {"steal.js": _R8_TG_HEAD + "// Telegram Desktop\n"
-         "const dir = path.join(os.homedir(), 'AppData', 'Roaming', 'Telegram Desktop', 'tdata');\n"
-         + _R8_TG_SEND},
-        TELEGRAM,
-    )
+def test_review_round9_telegram_attacks_fire(tmp_path, name, text):
+    _fires(tmp_path, {name: text}, TELEGRAM)
 
 
 @pytest.mark.parametrize(
@@ -2236,3 +2228,50 @@ def test_round9_paths_scan_in_bounded_time_and_flag(tmp_path, text):
     result = ObfuscationScanner().scan(index)
     assert time.perf_counter() - started < 10.0
     assert DECODE_EXEC in {f.id for f in result.findings}
+
+
+# --- Sixth review: a second binding written in a comment or a string, sinks handed over as a
+# callback inside a template literal's `${...}`, and lists of decodes and bindings filled by
+# decoys before the real one.
+
+_R10_DECOYS = "".join(f"var q{k} = atob('QQ==');\n" for k in range(205))
+_R10_PAD = "".join(f"const pad{k} = {k};\n" for k in range(40))
+_R10_WRAPPER = (
+    "(function (root) { const { setTimeout: t } = root; t(atob(payload), 0); })(globalThis);\n"
+)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "const t = setTimeout;\n// var t = 0 (old fallback)\nt(atob(payload), 0);\n",
+        "const t = setTimeout;\nconst usage = 'var t = 0';\nt(atob(payload), 0);\n",
+        "const d = atob;\n// var d = 0\neval(d(payload));\n",
+        "const out = `${Promise.resolve(atob(payload)).then(eval)}`;\n",
+        "var s = atob(payload);\n" + _R10_PAD + "const o = `${Promise.resolve(s).then(eval)}`;\n",
+        "var s = atob(payload);\n" + _R10_PAD + "const o = `${[s].forEach(setTimeout)}`;\n",
+        "const out = `${eval(atob(payload))}`;\n",
+        _R10_DECOYS + "Promise.resolve(globalThis['atob'](payload)).then(eval);\n",
+        _R10_DECOYS + "Promise.resolve(payload).then(atob).then(eval);\n",
+        _R10_DECOYS + "var s = globalThis['atob'](payload);\neval(s);\n",
+        _R10_DECOYS + "eval(globalThis['atob'](payload));\n",
+        "const d = atob;\n" + "d('QQ==');\n" * 64 + "var s = d(payload);\neval(s);\n",
+        "const d = atob;\n" + "d('QQ==');\n" * 64 + "s = d(payload);\neval(s);\n",
+        "const d = atob;\n" + "d('QQ==');\n" * 64 + "eval(d(payload));\n",
+        "const d = atob;\n" + "".join(f"d('QQ{k:02d}');\n" for k in range(80))
+        + "var s = d(payload);\neval(s);\n",
+        "/*\n" + "".join(f"const {{ setTimeout: x{k} }} = o;\n" for k in range(70)) + "*/\n"
+        + _R10_WRAPPER,
+        _R10_WRAPPER,
+        "/*\n" + "".join(f"var [a{k}] = [b{k}];\n" for k in range(210)) + "*/\n"
+        "var [t] = [setTimeout];\nt(atob(payload), 0);\n",
+    ],
+    ids=["var-in-comment", "var-in-string", "alias-var-in-comment", "template-callback",
+         "template-callback-far", "template-callback-array", "template-inline",
+         "full-list-global-receiver", "full-list-then-atob", "full-list-global-held",
+         "full-list-global-inline", "alias-same-call-decoys", "alias-assigned-after-decoys",
+         "alias-inline-after-decoys", "alias-varied-decoys-held", "renames-in-comment",
+         "wrapper-rename", "array-bindings-in-comment"],
+)
+def test_review_round10_decode_attacks_fire(tmp_path, body):
+    _fires(tmp_path, {"s.js": _R6_PAYLOAD + body}, DECODE_EXEC)

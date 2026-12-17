@@ -40,6 +40,7 @@ from skilltotal.file_index import (
     _is_minified,
     _matches_any,
     agent_prompt_dirs,
+    in_template_value,
     is_binary_content,
     is_build_output_path,
     is_ci_path,
@@ -2534,6 +2535,8 @@ def _split_code_context_evidence(
 _AGENT_TEXT_RULES = frozenset(
     {"ST-PROMPT-INJECTION", "ST-MCP-TOOL-POISONING", "ST-MCP-SAMPLING-INJECTION"}
 )
+# Rules whose scanner reads a JS template literal's `${...}` value as code.
+_TEMPLATE_VALUE_CODE_RULES = frozenset({"ST-OBF-DECODE-EXEC"})
 # Command rules whose match in a shell variable that is only ever printed is a hint, not a command.
 _SHELL_HINT_RULES = frozenset({"ST-SHELL-PIPE-EXEC"})
 # Policies under which only comments (and, for the second, Python docstrings) are non-code: the
@@ -2629,7 +2632,11 @@ def _is_noncode_context(
     # previous instructions ..." to the agent runtime it tests). Other rules keep Lua as it was.
     if everything and rule_id in _AGENT_TEXT_RULES and f.in_lua_string_or_comment(e.match_offset):
         return True
-    return everything and f.in_c_string(e.match_offset)
+    # A JS template literal's `${...}` value is code the program runs, not text: the decode rule
+    # reads a decode and a sink written there (`` `${Promise.resolve(atob(b)).then(eval)}` ``).
+    return everything and f.in_c_string(e.match_offset) and not (
+        rule_id in _TEMPLATE_VALUE_CODE_RULES and in_template_value(f.text, e.match_offset)
+    )
 
 
 _OCCURRENCES_SHOWN = re.compile(r" \(\d+ occurrence\(s\) shown as evidence\)\.$")

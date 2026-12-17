@@ -53,9 +53,19 @@ All notable changes to the SkillTotal engine. Format loosely follows
   so a file that binds `t` to a sink and calls another `t` with a decoded value is flagged. Its
   limits count only calls and bindings in code, not ones written in comments or strings, and
   nested callbacks (`f(f(x).then(eval)).then(eval)`) read each bracket pair once: 400 of them in
-  front of the real call no longer use up the budget. `ST-TELEGRAM-SESSION-EXFIL` no longer counts
-  the client's name in a comment (a bot citing the desktop app's source, a note on how it crops
-  images).
+  front of the real call no longer use up the budget.
+- A sixth review: `ST-TELEGRAM-SESSION-EXFIL` counts the client's name next to the bot API host
+  wherever the file writes it, comments included, as in ruleset 140. Telling a comment apart was
+  fooled into reading code as one (a nested template literal, a regex in a spread, JSX text with
+  `//`), so a bot that names the desktop app only in a comment is flagged again.
+  `ST-OBF-DECODE-EXEC`: a `var t = 0` in a comment or a string no longer turns a sink name or an
+  atob alias off; a sink handed over as a callback inside a template literal's `${...}` counts
+  (`` `${Promise.resolve(atob(x)).then(eval)}` ``); a decode in a callback's receiver or a sink's
+  arguments is read in every form (`globalThis['atob'](x)`, `.then(atob)`, an atob alias) when
+  decoys fill the file's list; the same call of an atob alias written again takes up no place
+  in its limit; a name given a call of an atob alias is followed as one given atob; the binding
+  limits count only code; and `const { setTimeout: t } = root` inside a wrapper called with the
+  global object makes `t` the timer.
 
 ### Tests
 - 91 must-flag tests and 35 benign twins from a bypass review (template-literal destructuring
@@ -64,8 +74,10 @@ All notable changes to the SkillTotal engine. Format loosely follows
   character word, and 6 rule samples.
 - Third review: 26 must-flag tests, 3 benign twins and 5 bounded-time checks.
 - Fourth review: 22 must-flag tests, 1 benign twin and 6 bounded-time checks.
-- Fifth review: 21 must-flag tests, 3 benign twins and 5 bounded-time checks. The benign twins
-  that relied on telling another binding of a sink name apart were removed.
+- Fifth review: 21 must-flag tests and 5 bounded-time checks. The benign twins that relied on
+  telling another binding of a sink name apart were removed.
+- Sixth review: 22 must-flag tests. The three Telegram benign twins with the client's name in a
+  comment were removed: such files are flagged on purpose.
 
 ## [1.46.0]
 

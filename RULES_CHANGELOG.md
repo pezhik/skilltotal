@@ -50,10 +50,21 @@ Detection changes in 5 rules. No new rule id.
     not) and on nested ones (`f(f(x).then(eval)).then(eval)`: each bracket pair and receiver is
     read once), up to 1,000 copies of a sink's name, and any number of atob aliases (each `var`
     twice, or called) in front of a destructured one. Sink calls, decodes, calls of an atob
-    alias, sink bindings and copies written in comments or strings do not count toward a limit.
-    A decode written in a callback's receiver or a sink's arguments is read there when 200
-    decodes in front of it fill the file's list. A sink of a wrapper's global parameter handed
-    over as a callback (`.then(root.eval)`) counts.
+    alias, sink bindings, destructured or array bindings, renamed sink keys and copies written in
+    comments or strings do not count toward a limit, and a `var t = 0` written there does not
+    make `t` a second variable. The same call of an atob alias written again (`d("QQ==")`) takes
+    up no place among its 64. A decode written in a callback's receiver or a sink's arguments is
+    read there in every form (`atob(x)`, `globalThis['atob'](x)`, `.then(atob)`, an alias call)
+    when decoys fill the file's lists. A name declared with a call of an atob alias (`var s =
+    d(x)`) or of `globalThis['atob']` is followed like one declared with `atob(x)`, however many
+    decodes come before it. A sink of a wrapper's global parameter handed over as a callback
+    (`.then(root.eval)`) or renamed out of it (`const { setTimeout: t } = root`) counts.
+  - A template literal's `${...}` value is code: a sink handed over as a callback there
+    (`` `${Promise.resolve(atob(x)).then(eval)}` ``) counts, and a decode and a sink both written
+    there are no longer sent to needs-review as text in a string.
+  - Known limits: about 1 MB of short promise-chain decoys in front of the real call use up the
+    callback budget; a name bound to a sink is the sink everywhere in the file, so a minified
+    bundle that reuses it as a callback parameter may be flagged.
   - More callbacks: the rejection handler (`.then(null, eval)`), a bound sink
     (`.then(eval.bind(null))`), the first item a parameter destructures
     (`Promise.all([atob(x)]).then(([s]) => eval(s))`) and the element a `reduce` callback gets.
@@ -76,10 +87,11 @@ Detection changes in 5 rules. No new rule id.
   between path separators and interpolations (`'Telegram Desktop/tdata'`,
   `` `${root}${path.sep}tdata` ``, `f"{home}{os.sep}tdata"`). A comment, a help text or the
   folder quoted inside a sentence (`'your "tdata" folder'`) does not count. With the API host, the
-  client's name counts wherever the code writes it, as in ruleset 140: inside a longer name
-  (`TelegramDesktop_data`) and behind a GitHub-looking prefix cut off at run time
-  (`'github.com/TelegramDesktop'.slice(11)`). The name in a comment no longer counts (a bot that
-  cites the desktop app's source or notes how it crops images).
+  client's name counts wherever the file writes it, comments included, as in ruleset 140: inside
+  a longer name (`TelegramDesktop_data`) and behind a GitHub-looking prefix cut off at run time
+  (`'github.com/TelegramDesktop'.slice(11)`). Reading only code was fooled into taking code for a
+  comment (a nested template literal, a regex in a spread, JSX text with `//`), so a bot that
+  names the desktop app only in a comment next to an upload is flagged.
 - `ST-PROMPT-INJECTION` reads an instruction to read a credential file and send it when the
   path is written with a dot inside it: a shell default (`${APP_HOME:-$HOME/.app}/x.env`) or
   `~/.app/x.env`. A dot ends the sentence only before a space or a line end, and not after

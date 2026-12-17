@@ -961,6 +961,13 @@ _JS_REGEX_KEYWORDS = frozenset(
 )
 
 
+def in_template_value(text: str, at: int) -> bool:
+    """True if ``at`` sits in the ``${...}`` of a JS template literal: inside the string, but
+    code."""
+    opened = text.rfind("${", max(0, at - 200), at)
+    return opened >= 0 and "}" not in text[opened:at]
+
+
 # The statements whose `(...)` header a statement follows: after its `)`, `/` opens a regex
 # literal (`if (ok) /`/.test(s);`), where after any other `)` it divides.
 _JS_HEADER_KEYWORDS = frozenset({"if", "while", "for", "with"})
