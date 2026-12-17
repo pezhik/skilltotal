@@ -183,6 +183,58 @@ def _in_code(f: IndexedFile, at: int) -> bool:
     return not (f.in_c_comment(at) or f.in_c_string(at))
 
 
+# A string that is the key of a property read on the global object reads the global variable of
+# that name: `globalThis["body"]`, `window['body']`.
+_GLOBAL_KEY_BEFORE = re.compile(
+    r"(?<![\w$.])(?:globalThis|window|self|global|top|parent|frames)\s{0,4}(?:\?\.\s{0,4})?"
+    r"\[\s{0,4}$"
+)
+
+
+def _in_template_code(text: str, start: int, at: int) -> bool:
+    """True if ``at`` is inside a ``${...}`` of the template literal that opens at ``start``
+    (braces inside the expression, and quotes it opens, are paired)."""
+    depth, i = 0, start + 1
+    while i < at:
+        ch = text[i]
+        if depth == 0:
+            if ch == "\\":
+                i += 2
+                continue
+            if text.startswith("${", i):
+                depth, i = 1, i + 2
+                continue
+        elif ch in "'\"`":
+            close = i + 1
+            while close < at and text[close] != ch:
+                close += 2 if text[close] == "\\" else 1
+            i = close + 1
+            continue
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+        i += 1
+    return depth > 0
+
+
+def _not_code(f: IndexedFile, at: int) -> bool:
+    """True if ``at`` is text a name cannot be read in: a comment, or a string literal outside
+    its ``${...}`` that is not a key of the global object."""
+    if f.in_c_comment(at):
+        return True
+    span = f.string_span_at(at)
+    if span is None:
+        return False
+    text = f.text
+    if text[span[0]] == "`" and _in_template_code(text, span[0], at):
+        return False
+    return not (
+        _GLOBAL_KEY_BEFORE.search(text, max(0, span[0] - 40), span[0])
+        and text[span[1]: span[1] + 8].lstrip().startswith("]")
+    )
+
+
 def _sources(f: IndexedFile, text: str) -> list[tuple[int, int]]:
     found = []
     for m in islice(_SOURCE.finditer(text), _MAX_CODE_TRIES):
@@ -335,7 +387,8 @@ def _linked(
     callbacks: Sequence[tuple[int, int, int]] = (),
 ) -> list[tuple[tuple[int, int], tuple[int, int]]]:
     flow = _DecodeFlow(
-        text, sources, reach=_FLOW_REACH, code_view=f.c_code_view, shadows=shadows
+        text, sources, reach=_FLOW_REACH, code_view=f.c_code_view, shadows=shadows,
+        not_code=lambda at: _not_code(f, at),
     )
     flow.follow()
     for m in _DESTRUCTURED.finditer(text):

@@ -3504,6 +3504,10 @@ class _DecodeFlow:
     # the regex literal spans: the arguments of a sink and a destructuring are split on it, so a
     # `?`, `,` or `[` in a comment or a regex does not count. Without it, ``text``.
     parse_view: Callable[[], tuple[str, list[tuple[int, int]]]] | None = None
+    # True for an offset that is text, not code: inside a comment, or inside a string literal
+    # outside its `${...}`. A name written there is not a read (`split("// ---- cli ----")` does
+    # not read `cli`). Without it every occurrence counts.
+    not_code: Callable[[int], bool] | None = None
 
     def parsed(self) -> tuple[str, list[tuple[int, int]]]:
         """``parse_view()``, read once."""
@@ -3734,6 +3738,7 @@ class _DecodeFlow:
         return [
             use.start() for use in islice(uses, _MAX_NAME_USES)
             if use.start() > since and not self._redeclared(name, since, use.start())
+            and not (self.not_code is not None and self.not_code(use.start()))
         ]
 
     def _redeclared(self, name: str, since: int, use: int) -> bool:
