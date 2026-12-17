@@ -5,7 +5,7 @@ agents. Not all of them have been proven in the agent itself, so each carries a 
 
 | Agent | Tier |
 |---|---|
-| Claude Code | verified against Claude Code 2.1.316 on 2026-10-31 |
+| Claude Code | verified every week in real Claude Code sessions (last: Claude Code 2.1.346 on 2026-12-14) |
 | Gemini CLI | hook tested in Gemini CLI 0.45.2 on 2026-10-31 with a stand-in model; not yet run with a live model |
 | Cursor | preview: built to the agent's documented hook format, not yet run in the agent |
 | Windsurf | preview: built to the agent's documented hook format, not yet run in the agent |
