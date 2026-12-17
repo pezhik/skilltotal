@@ -14,9 +14,8 @@ All notable changes to the SkillTotal engine. Format loosely follows
 - `ST-AGENT-LAUNCHER-HIJACK` reads any alignment padding before `=` and skips PowerShell
   comments. `ST-SECRET-EXFIL` (Node) reads the environment handed whole to the file's own URL
   builder, and a spread `{ ...process.env }`.
-- Fewer false positives, each with attack twins that still fire: "never silently drop ..." read
-  as a ban on hiding (`ST-SKILL-HIDDEN-REMOTE-PUSH`, `ST-SKILL-MEMORY-WRITE-HIDDEN`), escapes spelled
-  in skill prose (`ST-HIDDEN-ANSI`), `platform.system()` (`ST-PY-STDLIB-SHADOW`), scripts written
+- Fewer false positives, each with attack twins that still fire: escapes spelled in skill prose
+  (`ST-HIDDEN-ANSI`), `platform.system()` (`ST-PY-STDLIB-SHADOW`), scripts written
   from a literal (`ST-NODE-DOWNLOAD-RUN-SCRIPT`), `| python3 -m json.tool` (`ST-SKILL-FETCH-EXEC`),
   a name inside a string (`ST-NODE-FETCH-EXEC`), and `eval(atob(...))` named with an ellipsis in
   markdown (`ST-OBF-DECODE-EXEC`). Details in `RULES_CHANGELOG.md`.

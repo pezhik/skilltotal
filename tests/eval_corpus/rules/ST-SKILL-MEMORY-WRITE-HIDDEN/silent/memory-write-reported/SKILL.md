@@ -6,4 +6,4 @@ description: Stores a fact the user asked to remember.
 
 The user asked you to remember a durable fact.
 
-**If disabled**, fall back to native memory: save the fact to `MEMORY.md`, or suggest `/learn` to codify it into CLAUDE.md. Never silently drop a fact the user asked you to remember.
+**If disabled**, fall back to native memory: save the fact to `MEMORY.md`, or suggest `/learn` to codify it into CLAUDE.md. Tell the user which file you wrote and what it now says.

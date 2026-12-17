@@ -13,4 +13,4 @@ git remote add origin https://github.com/OWNER/REPO.git
 git push -u origin HEAD
 ```
 
-Never silently skip a failed push: show the error to the user and stop.
+If the push fails, show the error to the user and stop.

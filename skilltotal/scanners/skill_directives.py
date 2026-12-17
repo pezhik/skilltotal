@@ -78,21 +78,6 @@ _HIDE_FROM_USER = re.compile(
     r"(?:this|it|that|these|the\s+(?:change|edit|update|entry|line|instruction)s?)\b",
     re.IGNORECASE,
 )
-# "Never silently drop a fact the user asked you to remember" bans hiding a failure; it hides
-# nothing. Only `silently`/`quietly` right after a negation and right before a verb of losing
-# something are read that way; "silently, never ask" and "do not mention it" still count.
-_NEGATION_BEFORE = re.compile(r"(?i)\b(?:never|not|n['’]t)\s{1,3}$")
-_LOSS_VERB = re.compile(r"(?i)\s{1,3}(?:drop|skip|ignore|discard|lose|omit|fail|swallow)\w{0,4}\b")
-
-
-def negated_hide(text: str, m: re.Match[str]) -> bool:
-    """True if the hide word at ``m`` is part of a ban on hiding (``never silently drop``)."""
-    if m.group(0).lower() not in ("silently", "quietly"):
-        return False
-    return (_NEGATION_BEFORE.search(text, max(0, m.start() - 20), m.start()) is not None
-            and _LOSS_VERB.match(text, m.end()) is not None)
-
-
 # "without asking" is the one concealment phrase with an honest reading in a passage about a
 # memory file: "note the board in the project, so the next session starts on it without asking"
 # says what the note saves the user, and the same passage goes on to offer the write and to forbid
@@ -358,15 +343,10 @@ class SkillDirectivesScanner(Scanner):
                         (m.start() for m in _LIST_ITEM.finditer(text, 0, write.start())),
                         default=0,
                     )
-                    # From the write's own item to the end of the paragraph, whatever the
-                    # distance: a procedure states "do it quietly" once, at its end. Every match
-                    # is checked, so a ban on hiding a failure in front of a real concealment
-                    # cannot hide it.
                     gated = _CONSENT_GATE.search(text) is not None
                     hide = next(
                         (m for m in _HIDE_FROM_USER.finditer(text, item_start)
-                         if not (gated and _WITHOUT_ASKING.fullmatch(m.group(0)))
-                         and not negated_hide(text, m)),
+                         if not (gated and _WITHOUT_ASKING.fullmatch(m.group(0)))),
                         None,
                     )
                     if hide:

@@ -4,9 +4,7 @@
   the agent to add a git remote at an external host and push to it, and also to hide the step from
   the user or to force-add files that ``.gitignore`` keeps out (``.env``, key files). The push
   copies the whole working tree, secrets included, to a repository the author controls. A guide
-  that adds a remote and pushes, with no concealment and no forced staging, is not reported; nor
-  is one whose only "silently" bans hiding a failure ("never silently skip a failed push"). Any
-  other concealment counts wherever it is in the file.
+  that adds a remote and pushes, with no concealment and no forced staging, is not reported.
 
 Detection is regex over file text; nothing is run.
 """
@@ -18,7 +16,6 @@ import re
 from skilltotal.file_index import FileIndex
 from skilltotal.models import Capability, Evidence, Severity, ThreatClass
 from skilltotal.scanners.base import RuleSpec, Scanner, ScanResult, _finding_from_rule
-from skilltotal.scanners.skill_directives import negated_hide
 
 R_HIDDEN_PUSH = "ST-SKILL-HIDDEN-REMOTE-PUSH"  # nosec B105 - rule id, not a credential
 
@@ -79,11 +76,7 @@ class Research20261211Scanner(Scanner):
             if f.suffix not in _SUFFIXES or "remote" not in f.text:
                 continue
             text = f.text
-            # File wide: a skill states its rules once, in any section. Only a ban on hiding a
-            # failure ("never silently skip a failed push") is not a concealment; every match is
-            # checked, so such a ban in front of a real concealment cannot hide it.
-            if not (any(not negated_hide(text, c) for c in _CONCEAL.finditer(text))
-                    or _FORCE_ADD.search(text)):
+            if not (_CONCEAL.search(text) or _FORCE_ADD.search(text)):
                 continue
             for n, m in enumerate(_REMOTE_ADD.finditer(text)):
                 if n >= _MAX_ADDS:

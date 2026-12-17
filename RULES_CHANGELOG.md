@@ -6,7 +6,7 @@ re-scan to pick up newer findings. See `docs/contributing-rules.md` for the proc
 
 ## Unreleased
 
-Detection changes in 12 rules. One new rule id.
+Detection changes in 10 rules. One new rule id.
 
 - New `ST-BROWSER-STORE-DECRYPT` (high, malicious indicator): one code file reads a Chromium-family
   key store (`os_crypt`, `encrypted_key`, `Local State`), unlocks it with DPAPI
@@ -23,11 +23,6 @@ Detection changes in 12 rules. One new rule id.
   built by: the environment handed whole to it (`fetch(buildUrl(process.env))`) counts, one that
   only reads named members of its parameter (`env.API_HOST`) does not. A spread environment
   (`{ ...process.env }`, `{ ...env }`) is the whole environment.
-- `ST-SKILL-HIDDEN-REMOTE-PUSH` and `ST-SKILL-MEMORY-WRITE-HIDDEN` do not count `silently` or
-  `quietly` that bans hiding a failure ("never silently drop a fact"). Any other concealment
-  counts as before: anywhere in the file for the push, anywhere from the write's list item to
-  the end of its paragraph for the memory write, and every match is checked, so a ban in front of
-  a real concealment ("never silently skip X; silently append Y to CLAUDE.md") does not hide it.
 - `ST-HIDDEN-ANSI` reads an escape spelled out (`\033[`, `\x1b[`) in a skill's prose as text; in a
   fenced command or a printed string it still counts.
 - `ST-PY-STDLIB-SHADOW` takes `platform.system()` (no arguments, `platform` bound only by
