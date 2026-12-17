@@ -31,36 +31,41 @@ All notable changes to the SkillTotal engine. Format loosely follows
 - A 120,000-character word no longer stalls the obfuscation scanner (the decode-call pattern
   retried the word's tail at each letter: 128 s, now under 0.1 s). Name and parameter tables are
   built only when a call needs them, and patterns that started with a lookbehind now start with
-  their literal. The obfuscation scanner takes about 15-20% longer than in 1.43.0 on 1-2 MB
+  their literal. The obfuscation scanner takes about 15-35% longer than in 1.43.0 on 1-2 MB
   minified bundles and about a third longer on a synthetic file built to exercise every new path.
 - A third review: `ST-TELEGRAM-SESSION-EXFIL` again reads the client's name inside a longer name
   next to the bot API host (`TelegramDesktop_data`, `'Telegram Desktopx'.slice(0, -1)`), which the
   second round had narrowed; with a bot library alone it reads the session folder after an
   interpolation (`${root}${path.sep}tdata`) and not when quoted inside a sentence.
-  `ST-OBF-DECODE-EXEC` turns a sink name with a second write off only where another binding of
-  the name holds the call (a call argument or another function's parameter did it file-wide),
-  and its limits no longer fill up with decoys placed in front of the real code (member
+  `ST-OBF-DECODE-EXEC` keeps a sink name with a second write as the sink (a call argument or
+  another function's parameter had turned it off for the whole file), and its limits no longer fill up with decoys placed in front of the real code (member
   assignments, unused atob aliases, short callbacks, 200 decodes). These paths stay linear:
   doubling a synthetic file doubles the scan time. The Telegram rule checks for `tdata` /
   `desktop` before it runs its pattern.
 - A fourth review: `ST-TELEGRAM-SESSION-EXFIL` reads the client's name next to the bot API host
   behind a GitHub-looking prefix again (`'github.com/TelegramDesktop'.slice(11)`).
-  `ST-OBF-DECODE-EXEC` reads more of what JavaScript scopes (an arrow's expression body, a
-  method's parameter, a destructured, defaulted or typed parameter, a `for (const t of ...)`
-  name), so a benign file with another `t` stays quiet, and no longer takes a key a pattern only
-  reads or a declaration with no value for another binding. Atob aliases in front of the real
-  one and promise chains longer than a walk no longer use up a limit. Shadow reads are kept per
-  block and a file's names are read in three passes for all of them: a 250 KB file of deep
-  blocks scans in 1.8 s instead of 67 s, a 1 MB file of written-twice copies in 3.3 s instead of
-  43 s.
+  Atob aliases in front of the real one and promise chains longer than a walk no longer use up a
+  limit for `ST-OBF-DECODE-EXEC`. A file's names are read in three passes for all of them: a
+  1 MB file of written-twice copies scans in 3.9 s instead of 43 s.
+- A fifth review: `ST-OBF-DECODE-EXEC` no longer tells another binding of a sink name (a
+  parameter, an inner `let`) apart from the sink. Reading scopes for that took up to 48 s on a
+  90 KB file and each way of reading them missed a shape (an arrow before a `:`, a computed key),
+  so a file that binds `t` to a sink and calls another `t` with a decoded value is flagged. Its
+  limits count only calls and bindings in code, not ones written in comments or strings, and
+  nested callbacks (`f(f(x).then(eval)).then(eval)`) read each bracket pair once: 400 of them in
+  front of the real call no longer use up the budget. `ST-TELEGRAM-SESSION-EXFIL` no longer counts
+  the client's name in a comment (a bot citing the desktop app's source, a note on how it crops
+  images).
 
 ### Tests
 - 91 must-flag tests and 35 benign twins from a bypass review (template-literal destructuring
   included), 6 bounded-time checks for the new paths, and 14 rule samples.
 - Second review: 32 must-flag tests, 9 benign twins, a bounded-time check with a 120,000
   character word, and 6 rule samples.
-- Third review: 26 must-flag tests, 10 benign twins and 5 bounded-time checks.
-- Fourth review: 22 must-flag tests, 14 benign twins and 6 bounded-time checks.
+- Third review: 26 must-flag tests, 3 benign twins and 5 bounded-time checks.
+- Fourth review: 22 must-flag tests, 1 benign twin and 6 bounded-time checks.
+- Fifth review: 21 must-flag tests, 3 benign twins and 5 bounded-time checks. The benign twins
+  that relied on telling another binding of a sink name apart were removed.
 
 ## [1.46.0]
 

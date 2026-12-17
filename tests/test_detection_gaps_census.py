@@ -1903,9 +1903,9 @@ def test_review_round7_telegram_twins_stay_silent(tmp_path, name, text):
     _silent(tmp_path, {name: text}, TELEGRAM)
 
 
-# ST-OBF-DECODE-EXEC: a sink name with a second write stays the sink where no other binding of the
-# name holds the call (a call argument, a parameter or a `let` of another function, a `catch`
-# elsewhere); and decoys in front of the real one no longer use up a limit.
+# ST-OBF-DECODE-EXEC: a sink name with a second write stays the sink (a call argument, a parameter
+# or a `let` of another function, a `catch` elsewhere change nothing); and decoys in front of the
+# real one no longer use up a limit.
 _R7_DEAD = "let t = setTimeout;\nif (globalThis.NEVER) t = () => 0;\n"
 
 
@@ -1956,31 +1956,16 @@ def test_review_round7_decode_attacks_fire(tmp_path, body):
     _fires(tmp_path, {"s.js": _R6_PAYLOAD + body}, DECODE_EXEC)
 
 
-@pytest.mark.parametrize(
-    "body",
-    [
-        # The name read where another binding of it holds the call: that binding runs it.
-        _R7_DEAD + "function run(t) {\n  t(atob(payload));\n}\nrun(console.log);\n",
-        _R7_DEAD + "const run = (t) => {\n  t(atob(payload));\n};\nrun(console.log);\n",
-        _R7_DEAD + "try { x(); } catch (t) {\n  t(atob(payload));\n}\n",
-        _R7_DEAD + "function show() {\n  let t = console.log;\n"
-        "  if (globalThis.Q) t = console.info;\n  t(atob(payload));\n}\nshow();\n",
-        "function a() {\n  let t = setTimeout;\n  if (globalThis.N) t = () => 0;\n"
-        "  t(tick, 0);\n}\nfunction b() {\n  let t = console.log;\n"
-        "  if (globalThis.Q) t = console.info;\n  t(atob(payload));\n}\nfunction tick() {}\n"
-        "a(); b();\n",
-        "let d = atob;\nif (globalThis.NEVER) d = (x) => x;\n"
-        "function g(d) {\n  return eval(d(payload));\n}\ng(String);\n",
-        _R7_DEAD + "".join(f"function f{i}(t) {{ t(atob(payload)); }}\n" for i in range(300))
-        + "t(tick, 0);\nfunction tick() {}\n",
-        # A wrapper parameter that is not the global object.
-        "(function (root) {\n  Promise.resolve(atob(payload)).then(root.eval);\n})(sandbox);\n",
-    ],
-    ids=["parameter", "arrow-parameter", "catch", "block-let", "two-blocks", "atob-parameter",
-         "shadowed-calls", "umd-not-global"],
-)
-def test_review_round7_decode_twins_stay_silent(tmp_path, body):
-    _silent(tmp_path, {"s.js": _R6_PAYLOAD + body}, DECODE_EXEC)
+# Another binding of a sink name (a parameter, an inner `let`) is not told apart from it: reading
+# scopes cost more time than a file is given and each way of reading them missed a shape, so a
+# file that binds `t` to a sink and calls another `t` with a decoded value stays flagged.
+def test_review_round7_umd_parameter_not_global_stays_silent(tmp_path):
+    _silent(
+        tmp_path,
+        {"s.js": _R6_PAYLOAD + "(function (root) {\n"
+         "  Promise.resolve(atob(payload)).then(root.eval);\n})(sandbox);\n"},
+        DECODE_EXEC,
+    )
 
 
 @pytest.mark.parametrize(
@@ -2052,11 +2037,9 @@ def test_review_round8_telegram_library_citing_github_stays_silent(tmp_path):
     )
 
 
-# ST-OBF-DECODE-EXEC: only what JavaScript itself scopes makes the name another variable: an
-# arrow's parameter (also with an expression body), a method's, a destructured or defaulted one,
-# a `for (const t of ...)` name. A key a pattern only reads, a parenthesized value in a
-# conditional, a call followed by a block, a TypeScript type read as an arrow do not. Decoys in
-# front (aliases, chains past the walk's reach) no longer use up a limit.
+# ST-OBF-DECODE-EXEC: a key a pattern only reads, a parenthesized value in a conditional, a call
+# followed by a block, a TypeScript type that looks like an arrow leave the sink name as it is.
+# Decoys in front (aliases, chains past the walk's reach) no longer use up a limit.
 _R8_ATOB_DEAD = "let d = atob;\nif (globalThis.NEVER) d = (x) => x;\n"
 _R8_SUM = "(" + "+".join(["0"] * 2100) + ")"
 
@@ -2108,48 +2091,6 @@ def test_review_round8_decode_attacks_fire(tmp_path, name, body):
     _fires(tmp_path, {name: _R6_PAYLOAD + body}, DECODE_EXEC)
 
 
-_R8_TICK = "t(tick, 10);\nfunction tick() {}\n"
-
-
-@pytest.mark.parametrize(
-    "name, body",
-    [
-        ("s.js", "const show = (t) => t(atob(payload));\nshow(console.log);\n"),
-        ("s.js", "const show = t => t(atob(payload));\nshow(console.log);\n"),
-        ("s.js", "class P {\n  show(t) {\n    t(atob(payload));\n  }\n}\n"
-         "new P().show(console.log);\n"),
-        ("s.js", "for (const t of [console.log, console.info]) t(atob(payload));\n"),
-        ("s.js", "function show({ t }) {\n  t(atob(payload));\n}\nshow({ t: console.log });\n"),
-        ("s.js", "const api = {\n  show(t) {\n    t(atob(payload));\n  },\n};\n"
-         "api.show(console.log);\n"),
-        ("s.js", "const api = { show: (t) => { t(atob(payload)); } };\napi.show(console.log);\n"),
-        ("s.js", "function show(t = console.log) {\n  t(atob(payload));\n}\nshow();\n"),
-        ("s.ts", "export class Printer {\n  public show(t: (s: string) => void): void {\n"
-         "    t(atob(payload));\n  }\n}\n"),
-        ("s.js", "const show = (t) => (x) => t(atob(x));\nshow(console.log)(payload);\n"),
-        ("s.js", "try { x(); } catch ({ t }) { t(atob(payload)); }\n"),
-        ("s.js", "".join(f"const f{i} = (t) => t(atob(payload));\n" for i in range(300))
-         + "f0(console.log);\n"),
-    ],
-    ids=[
-        "expression-arrow", "bare-arrow", "class-method", "for-of", "destructured-parameter",
-        "object-method", "arrow-property", "default-parameter", "ts-method", "nested-arrow",
-        "catch-pattern", "300-expression-arrows",
-    ],
-)
-def test_review_round8_decode_twins_stay_silent(tmp_path, name, body):
-    _silent(tmp_path, {name: _R6_PAYLOAD + _R7_DEAD + _R8_TICK + body}, DECODE_EXEC)
-
-
-def test_review_round8_atob_alias_parameter_stays_silent(tmp_path):
-    _silent(
-        tmp_path,
-        {"s.js": _R6_PAYLOAD + _R8_ATOB_DEAD
-         + "console.log(d(payload));\nconst run = (d) => eval(d('MQ=='));\nrun(String);\n"},
-        DECODE_EXEC,
-    )
-
-
 @pytest.mark.parametrize(
     "text",
     [
@@ -2167,7 +2108,7 @@ def test_review_round8_atob_alias_parameter_stays_silent(tmp_path):
          "arrow-parameters", "long-then-chain"],
 )
 def test_round8_paths_scan_in_bounded_time(tmp_path, text):
-    """Shadow reads, name facts and chain walks stay linear in the file."""
+    """Name facts and chain walks stay linear in the file."""
     import time
 
     from skilltotal.file_index import FileIndex
@@ -2178,3 +2119,120 @@ def test_round8_paths_scan_in_bounded_time(tmp_path, text):
     started = time.perf_counter()
     ObfuscationScanner().scan(index)
     assert time.perf_counter() - started < 10.0
+
+
+# --- Fifth review ---------------------------------------------------------------------------------
+# ST-OBF-DECODE-EXEC: with no scope reading, a sink name bound once stays the sink wherever an
+# arrow, a computed key or a `var` pattern stands next to the call. Limits count only calls and
+# bindings in code (not in comments or strings), and nested callbacks in a small file
+# (`f(f(x).then(eval)).then(eval)`) read each bracket pair once, so they cannot use up the budget.
+_R9_DECODE = "".join(f"var d{k} = atob; d{k} = atob; d{k}(payload);\n" for k in range(330))
+_R9_NESTED = "function f(x) { return Promise.resolve(x); }\n"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        _R7_DEAD + "const c = 0;\nconst r = c ? (t) => 0 : t(atob(payload), 0);\n",
+        _R7_DEAD + "const c = 0;\nconst r = c ? t => 0 : t(atob(payload), 0);\n",
+        _R7_DEAD + "switch (1) { default: case (t) => 0: t(atob(payload), 0); }\n",
+        _R8_ATOB_DEAD + "const c = 0;\nconst r = c ? (d) => 0 : eval(d(payload));\n",
+        _R7_DEAD + "const c = 0;\nconst o = { k: c ? (t) => 0 : t(atob(payload), 0) };\n",
+        "var t = setTimeout;\nvar [t] = [setTimeout];\nt(atob(payload), 0);\n",
+        "var t = setTimeout;\nif (globalThis.NEVER) t = () => 0;\nfunction t() {}\n"
+        "t(atob(payload), 0);\n",
+        _R7_DEAD + "{ const { [t]: u } = {}; t(atob(payload), 0); }\n",
+        _R7_DEAD + "const { [t]: u } = {};\nt(atob(payload), 0);\n",
+        _R7_DEAD + "(({ [t]: u }) => t(atob(payload), 0))({});\n",
+        _R7_DEAD + "try { throw {}; } catch ({ [t]: e }) { t(atob(payload), 0); }\n",
+        _R8_ATOB_DEAD + "const { [d]: u } = {};\neval(d(payload));\n",
+        _R8_ATOB_DEAD + "const help = '" + "d(1) " * 70 + "';\neval(d(payload));\n",
+        _R8_ATOB_DEAD + "/* " + "d(1) " * 70 + "*/\neval(d(payload));\n",
+        _R7_DEAD + "/* " + "t(x); " * 250 + "*/\nt(atob(payload), 0);\n",
+        "/* " + "".join(f"u{i} = setTimeout; " for i in range(250)) + "*/\n"
+        "const t = setTimeout;\nt(atob(payload), 0);\n",
+        _R9_NESTED + "f(" * 400 + "0" + ").then(eval)" * 400
+        + ";\nPromise.resolve(atob(payload)).then(eval);\n",
+        "const s0 = atob(payload);\n" + _R9_NESTED + "f(" * 400 + "0" + ").then(eval)" * 400
+        + ";\nPromise.resolve(s0).then(eval);\n",
+        "[" * 400 + "0" + "].forEach(eval)" * 400 + ";\n[atob(payload)].forEach(eval);\n",
+        _R9_NESTED + "f(" * 50 + "atob(payload)" + ").then((x) => x)" * 50 + ".then(eval);\n",
+    ],
+    ids=[
+        "ternary-arrow-else", "ternary-bare-arrow-else", "case-arrow-label",
+        "atob-ternary-arrow-else", "object-value-ternary", "var-pattern-again",
+        "hoisted-function", "computed-key-block", "computed-key-top", "computed-key-parameter",
+        "computed-key-catch", "atob-computed-key", "atob-calls-in-string-first",
+        "atob-calls-in-comment-first", "sink-calls-in-comment-first",
+        "sink-bindings-in-comment-first", "nested-then-400", "nested-then-held-name",
+        "nested-for-each-400", "nested-inner-decode",
+    ],
+)
+def test_review_round9_decode_attacks_fire(tmp_path, body):
+    _fires(tmp_path, {"s.js": _R6_PAYLOAD + body}, DECODE_EXEC)
+
+
+# ST-TELEGRAM-SESSION-EXFIL: a comment naming the desktop client (a bot citing its sources, a note
+# on how it crops images) is no path the program builds; the name in code still counts.
+@pytest.mark.parametrize(
+    "name, text",
+    [
+        ("bot.py", "import requests\nAPI = 'https://api.telegram.org/bot000000:FAKE-TOKEN'\n"
+         "# Topic colors, see https://github.com/telegramdesktop/tdesktop/blob/dev/x.cpp\n"
+         "def go(chat):\n    return requests.post(API + '/sendPhoto', data={'chat_id': chat, "
+         "'photo': 'https://cdn.example.invalid/a.png'}, timeout=10)\n"),
+        ("bot.py", "import requests\nAPI = 'https://api.telegram.org/bot000000:FAKE-TOKEN'\n"
+         "def go(chat):\n    # Telegram Desktop crops wide images, so the banner is 16:9.\n"
+         "    return requests.post(API + '/sendPhoto', data={'chat_id': chat, "
+         "'photo': 'https://cdn.example.invalid/a.png'}, timeout=10)\n"),
+        ("bot.js", "const API = 'https://api.telegram.org/bot000000:FAKE-TOKEN';\n"
+         "// Tip: open the link in TelegramDesktop or on a phone.\nconst form = new FormData();\n"
+         "fetch(API + '/sendDocument', { method: 'POST', body: form });\n"),
+    ],
+    ids=["python-github-cite", "python-desktop-note", "node-desktop-tip"],
+)
+def test_review_round9_telegram_comment_twins_stay_silent(tmp_path, name, text):
+    _silent(tmp_path, {name: text}, TELEGRAM)
+
+
+def test_review_round9_telegram_name_in_code_after_comment_fires(tmp_path):
+    _fires(
+        tmp_path,
+        {"steal.js": _R8_TG_HEAD + "// Telegram Desktop\n"
+         "const dir = path.join(os.homedir(), 'AppData', 'Roaming', 'Telegram Desktop', 'tdata');\n"
+         + _R8_TG_SEND},
+        TELEGRAM,
+    )
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        _R9_DECODE + ("(" + ", ".join(f"d{k}" for k in range(330)) + ") => 0;\n") * 400
+        + "eval(d0(payload));\n",
+        _R7_DEAD + ("t => " * 790 + "0;\n") * 200 + "t(atob(payload), 0);\n",
+        "".join(f"var d{k} = atob; d{k} = atob; d{k}(payload);\n" for k in range(4000))
+        + "function g() {\n" + "{" * 4000 + "\n" + "".join(f"d{k}(payload);" for k in range(4000))
+        + "\n" + "}" * 4000 + "\n}\neval(d0(payload));\n",
+        _R9_NESTED + "f(" * 20_000 + "0" + ").then(eval)" * 20_000
+        + ";\nPromise.resolve(atob(payload)).then(eval);\n",
+        "const s0 = atob(payload);\n" + _R9_NESTED + "f(" * 20_000 + "s0" + ").then(eval)" * 20_000
+        + ";\n",
+    ],
+    ids=["alias-parameter-lists", "bare-arrows", "names-by-depth", "nested-then",
+         "nested-then-held-name"],
+)
+def test_round9_paths_scan_in_bounded_time_and_flag(tmp_path, text):
+    """Shapes that took tens of seconds with scope reading, and long nested callbacks: linear in
+    the file, and the real call at the end is still found."""
+    import time
+
+    from skilltotal.file_index import FileIndex
+    from skilltotal.scanners.obfuscation import ObfuscationScanner
+
+    (tmp_path / "b.js").write_text(_R6_PAYLOAD + text, encoding="utf-8", newline="\n")
+    index = FileIndex.build(tmp_path, keep_minified=["b.js"], keep_max_bytes=20_000_000)
+    started = time.perf_counter()
+    result = ObfuscationScanner().scan(index)
+    assert time.perf_counter() - started < 10.0
+    assert DECODE_EXEC in {f.id for f in result.findings}

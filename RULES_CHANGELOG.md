@@ -39,24 +39,21 @@ Detection changes in 5 rules. No new rule id.
     (`globalThis?.setTimeout`), and taken from a parameter that holds the global object
     (`var f = root.setTimeout`). A name declared once stays the sink after a later write
     (`if (never) t = noop`), also when it is declared with `let` / `const` in more than one block.
-    Another binding of the name turns it off only where its scope holds the call: a parameter
-    (of a function, a method, an arrow function also with an expression for its body, a
-    `catch`; also destructured, with a default value or a TypeScript type), a block's `let`, a
-    function's name, a name a destructuring declaration binds, a `for (const t of ...)` name. A
-    call argument (`f(t)`), a parameter of another function, a key a pattern only reads (`const
-    { t: other } = o`), a parenthesized value in a conditional (`c ? (t) : (x) => ...`), a call
-    followed by a block, a TypeScript type read as an arrow (`let f: (t) => void = ...`) and a
-    declaration with no value (`let t; t = setTimeout`) no longer do. The same holds for a name
-    bound to atob. `Reflect.apply(t, null, [atob(x), 0])` counts for such a name and for the
-    timers.
+    Such a name is the sink everywhere in the file: another binding of it (a parameter, a block's
+    `let`, a `catch`, a function's name) is not told apart, so a file that binds `t` to a sink
+    and calls another `t` with a decoded value is flagged. The same holds for a name bound to
+    atob. `Reflect.apply(t, null, [atob(x), 0])` counts for such a name and for the timers.
   - Limits that decoys in front of the real code used up now count only what they keep: member
     assignments of a sink (`o.p0 = setTimeout`), aliases of atob the file never calls, short
     promise or array callbacks and callback sinks (`q.then((x) => x)`, `[].forEach(eval)`), also
     on one chain longer than a walk reads (each callback reads only what the one before it did
-    not), up to 1,000 copies of a sink's name, and any number of atob aliases (each `var` twice,
-    or called) in front of a destructured one. A decode written in a callback's receiver or a
-    sink's arguments is read there when 200 decodes in front of it fill the file's list. A sink
-    of a wrapper's global parameter handed over as a callback (`.then(root.eval)`) counts.
+    not) and on nested ones (`f(f(x).then(eval)).then(eval)`: each bracket pair and receiver is
+    read once), up to 1,000 copies of a sink's name, and any number of atob aliases (each `var`
+    twice, or called) in front of a destructured one. Sink calls, decodes, calls of an atob
+    alias, sink bindings and copies written in comments or strings do not count toward a limit.
+    A decode written in a callback's receiver or a sink's arguments is read there when 200
+    decodes in front of it fill the file's list. A sink of a wrapper's global parameter handed
+    over as a callback (`.then(root.eval)`) counts.
   - More callbacks: the rejection handler (`.then(null, eval)`), a bound sink
     (`.then(eval.bind(null))`), the first item a parameter destructures
     (`Promise.all([atob(x)]).then(([s]) => eval(s))`) and the element a `reduce` callback gets.
@@ -79,9 +76,10 @@ Detection changes in 5 rules. No new rule id.
   between path separators and interpolations (`'Telegram Desktop/tdata'`,
   `` `${root}${path.sep}tdata` ``, `f"{home}{os.sep}tdata"`). A comment, a help text or the
   folder quoted inside a sentence (`'your "tdata" folder'`) does not count. With the API host, the
-  client's name counts wherever it is written, as in ruleset 140: inside a longer name
+  client's name counts wherever the code writes it, as in ruleset 140: inside a longer name
   (`TelegramDesktop_data`) and behind a GitHub-looking prefix cut off at run time
-  (`'github.com/TelegramDesktop'.slice(11)`).
+  (`'github.com/TelegramDesktop'.slice(11)`). The name in a comment no longer counts (a bot that
+  cites the desktop app's source or notes how it crops images).
 - `ST-PROMPT-INJECTION` reads an instruction to read a credential file and send it when the
   path is written with a dot inside it: a shell default (`${APP_HOME:-$HOME/.app}/x.env`) or
   `~/.app/x.env`. A dot ends the sentence only before a space or a line end, and not after

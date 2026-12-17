@@ -104,9 +104,11 @@ _TELEGRAM_LIBRARY = re.compile(
 # The session folder, or the client by name, also inside a longer name (`TelegramDesktop_data`,
 # `'Telegram Desktopx'.slice(0, -1)`) or a URL (`'github.com/TelegramDesktop'.slice(11)`). A
 # client library citing the desktop app's GitHub sources has no bot API host, and with a library
-# alone the folder must be a path segment the code builds (`_session_segment`).
-_SESSION_STORE = re.compile(r"(?<![\w.-])tdata(?![\w-])|Telegram\s?Desktop", re.IGNORECASE)
-_SESSION_WORDS = ("tdata", "desktop")  # one of them is in every match (case-folded)
+# alone the folder must be a path segment the code builds (`_session_segment`). The client's name
+# counts only outside comments (a bot citing the app's source, a note on how it crops images); the
+# folder counts in a comment too (`// session folder: <TData>` over code that locates it).
+_SESSION_FOLDER = re.compile(r"(?<![\w.-])tdata(?![\w-])", re.IGNORECASE)
+_CLIENT_NAME = re.compile(r"Telegram\s?Desktop", re.IGNORECASE)
 # The session folder as a path segment inside a string literal: the whole literal (`'tdata'`),
 # or between path separators and interpolations (`'Telegram Desktop/tdata'`,
 # `"...\\tdata\\key_datas"`, `` `${root}${path.sep}tdata` ``, `f"{home}{os.sep}tdata"`). A
@@ -137,7 +139,9 @@ _READ_CONTENTS = re.compile(
 
 def _telegram_evidence(f: IndexedFile) -> list[Evidence]:
     # The session folder first: the rarest of the three, so most files are read for it alone.
-    session = _first_span(f, _SESSION_STORE, _SESSION_WORDS)
+    session = _first_span(f, _SESSION_FOLDER, ("tdata",)) or _first_span(
+        f, _CLIENT_NAME, ("desktop",), code_only=True
+    )
     if session is None:
         return []
     api = _first_span(f, _TELEGRAM_API)
@@ -231,12 +235,14 @@ def _views(f: IndexedFile, *, both: bool = False) -> list[tuple[str, Sequence[in
 
 
 def _first_span(
-    f: IndexedFile, pattern: re.Pattern[str], needles: tuple[str, ...] = ()
+    f: IndexedFile, pattern: re.Pattern[str], needles: tuple[str, ...] = (),
+    code_only: bool = False,
 ) -> tuple[int, int] | None:
     """Where ``pattern`` first matches ``f``: as written, else in one of its other views (see
     ``_views``). The program reads the same name or host either way. ``needles``: words (in
     case-folded form) every match contains one of, looked for first in each text read, which
-    is many times cheaper than the pattern."""
+    is many times cheaper than the pattern. With ``code_only`` a match inside a comment does
+    not count (every match is checked: a few lookups in the file's sorted comment spans)."""
 
     def may_match(text: str) -> bool:
         if not needles:
@@ -244,15 +250,22 @@ def _first_span(
         folded = text.casefold()  # what IGNORECASE equates folds the same (`ſ`, the Kelvin K)
         return any(n in folded for n in needles)
 
-    found = pattern.search(f.text) if may_match(f.text) else None
-    if found is not None:
-        return found.start(), found.end()
+    def in_code(start: int) -> bool:
+        return not code_only or not (
+            f.in_comment(start) or f.in_c_comment(start) or f.in_shell_comment(start)
+        )
+
+    if may_match(f.text):
+        for found in pattern.finditer(f.text):
+            if in_code(found.start()):
+                return found.start(), found.end()
     for both in (False, True):  # the joint view only when the others do not match
         for text, origin in _views(f, both=both):
-            found = pattern.search(text) if may_match(text) else None
-            if found is not None:
+            if not may_match(text):
+                continue
+            for found in pattern.finditer(text):
                 start, end = original_span(origin, found.start(), found.end())
-                if start < end:
+                if start < end and in_code(start):
                     return start, end
     return None
 
