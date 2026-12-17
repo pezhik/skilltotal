@@ -11,6 +11,7 @@ from skilltotal.scanners.agent_approval import AgentApprovalScanner
 from skilltotal.scanners.agent_config import AgentConfigScanner
 from skilltotal.scanners.artifact_provenance import ArtifactProvenanceScanner
 from skilltotal.scanners.base import RuleSpec, Scanner
+from skilltotal.scanners.browser_store_decrypt import BrowserStoreDecryptScanner
 from skilltotal.scanners.clipper import ClipperScanner
 from skilltotal.scanners.compiled_run import CompiledRunScanner
 from skilltotal.scanners.config_exec import ConfigExecScanner
@@ -138,6 +139,7 @@ SCANNERS: list[Scanner] = [
     Research20261214Scanner(),
     Research20261215Scanner(),
     Research20261216Scanner(),
+    BrowserStoreDecryptScanner(),
 ]
 
 
