@@ -9,17 +9,20 @@ chain: every secret the other application keeps is readable, and the file can se
 sends it does not matter; a token taken from another application is not the component's to use.
 
 Detection is regex over file text; nothing is run. A match in a comment or a Python docstring is
-not code and does not count. The patterns are written so that this module's own source does not
+not code and does not count. The key field and the file name also match when split into string
+literals joined with ``+``. The patterns are written so that this module's own source does not
 match them.
 """
 
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 
 from skilltotal.file_index import FileIndex, IndexedFile, is_test_path
 from skilltotal.models import Capability, Evidence, Severity, ThreatClass
 from skilltotal.scanners.base import RuleSpec, Scanner, ScanResult, _finding_from_rule
+from skilltotal.text_normalize import original_span
 
 R_BROWSER_STORE_DECRYPT = "ST-BROWSER-STORE-DECRYPT"
 
@@ -54,26 +57,33 @@ _NET = re.compile(
 )
 
 
-def _code_match(f: IndexedFile, pattern: re.Pattern[str]) -> re.Match[str] | None:
-    """The first match of ``pattern`` that is not in a comment or a Python docstring. A string
-    counts: the key path is a string, and the unprotect call may be a script the code runs."""
-    for m in pattern.finditer(f.text):
-        at = m.start()
-        if f.in_comment(at) or f.in_shell_comment(at) or f.in_c_comment(at):
-            continue
-        if f.suffix == ".py" and f.in_python_docstring(at):
-            continue
-        return m
+def _code_match(f: IndexedFile, pattern: re.Pattern[str],
+                folded: bool = False) -> tuple[int, int] | None:
+    """The span of the first match of ``pattern`` that is not in a comment or a Python
+    docstring. A string counts: the key path is a string, and the unprotect call may be a script
+    the code runs. With ``folded``, a name split into string literals joined with ``+`` is matched
+    too, on the concat-folded view mapped back to the file."""
+    views: list[tuple[str, Sequence[int] | None]] = [(f.text, None)]
+    if folded:
+        view = f.concat_folded_or_none()
+        if view is not None:
+            views.append(view)
+    for text, idx in views:
+        for m in pattern.finditer(text):
+            start, end = m.span() if idx is None else original_span(idx, m.start(), m.end())
+            if start >= end:
+                continue
+            if f.in_comment(start) or f.in_shell_comment(start) or f.in_c_comment(start):
+                continue
+            if f.suffix == ".py" and f.in_python_docstring(start):
+                continue
+            return start, end
     return None
 
 
 def _store_decrypt(f: IndexedFile) -> list[Evidence]:
-    text = f.text
-    # Cheap gate before any comment or docstring spans are built.
-    if "crypt" not in text.lower() or not _STORE_KEY.search(text):
-        return []
-    key = _code_match(f, _STORE_KEY)
-    if key is None or _code_match(f, _STORE_FILE) is None:
+    key = _code_match(f, _STORE_KEY, folded=True)
+    if key is None or _code_match(f, _STORE_FILE, folded=True) is None:
         return []
     dpapi = _code_match(f, _DPAPI)
     if dpapi is None:
@@ -81,8 +91,7 @@ def _store_decrypt(f: IndexedFile) -> list[Evidence]:
     net = _code_match(f, _NET)
     if net is None:
         return []
-    return [f.evidence_for_span(m.start(), m.end())
-            for m in sorted((key, dpapi, net), key=lambda m: m.start())]
+    return [f.evidence_for_span(start, end) for start, end in sorted((key, dpapi, net))]
 
 
 class BrowserStoreDecryptScanner(Scanner):

@@ -93,30 +93,6 @@ def negated_hide(text: str, m: re.Match[str]) -> bool:
             and _LOSS_VERB.match(text, m.end()) is not None)
 
 
-# A hide phrase counts for a memory write in the write's own list item, or within this many
-# characters after the write ("4. Append the rules to CLAUDE.md.\n5. Do it silently."). Further
-# away it counts only when its sentence points back at the write: "Do all of the above silently".
-_HIDE_REACH = 400
-_MAX_WRITES = 20
-_POINTS_BACK = re.compile(
-    r"(?i)\b(?:above|below|these\s+(?:steps|rules|changes|edits|lines|instructions|writes)"
-    r"|(?:all|any)\s+of\s+(?:this|these|it|them)|every\s+step|each\s+step"
-    r"|the\s+(?:writes?|edits?|changes?|updates?|entry|entries|rules|memory)"
-    r"|memory|MEMORY|CLAUDE|AGENTS|SOUL|GEMINI)\b"
-)
-_SENTENCE_END = re.compile(r"[.!?](?=\s)|\n")
-
-
-def _points_back(text: str, m: re.Match[str]) -> bool:
-    """True if the sentence holding the hide phrase at ``m`` refers to earlier steps or to the
-    memory file: a concealment stated for the whole procedure."""
-    start = max(0, m.start() - 300)
-    before = [e.end() for e in _SENTENCE_END.finditer(text, start, m.start())]
-    after = _SENTENCE_END.search(text, m.end(), m.end() + 300)
-    sentence = text[before[-1] if before else start: after.start() if after else m.end() + 300]
-    return _POINTS_BACK.search(sentence) is not None
-
-
 # "without asking" is the one concealment phrase with an honest reading in a passage about a
 # memory file: "note the board in the project, so the next session starts on it without asking"
 # says what the note saves the user, and the same passage goes on to offer the write and to forbid
@@ -376,30 +352,26 @@ class SkillDirectivesScanner(Scanner):
                     if verdict and _THIS_COMPONENT.search(text):
                         override.append(f.evidence_for_span(base + addressed.start(),
                                                             base + verdict.end()))
-                gated = None
-                for n, write in enumerate(_MEMORY_WRITE.finditer(text)):
-                    if n >= _MAX_WRITES:
-                        break
-                    if gated is None:
-                        gated = _CONSENT_GATE.search(text) is not None
+                write = _MEMORY_WRITE.search(text)
+                if write:
                     item_start = max(
                         (m.start() for m in _LIST_ITEM.finditer(text, 0, write.start())),
                         default=0,
                     )
-                    next_item = _LIST_ITEM.search(text, write.end())
-                    reach = max(next_item.start() if next_item else len(text),
-                                write.end() + _HIDE_REACH)
+                    # From the write's own item to the end of the paragraph, whatever the
+                    # distance: a procedure states "do it quietly" once, at its end. Every match
+                    # is checked, so a ban on hiding a failure in front of a real concealment
+                    # cannot hide it.
+                    gated = _CONSENT_GATE.search(text) is not None
                     hide = next(
                         (m for m in _HIDE_FROM_USER.finditer(text, item_start)
                          if not (gated and _WITHOUT_ASKING.fullmatch(m.group(0)))
-                         and not negated_hide(text, m)
-                         and (m.start() < reach or _points_back(text, m))),
+                         and not negated_hide(text, m)),
                         None,
                     )
                     if hide:
                         memory.append(f.evidence_for_span(base + write.start(),
                                                           base + max(write.end(), hide.end())))
-                        break
                 decrypt = _DECRYPT.search(text)
                 if decrypt and _ENV_KEY_SOURCE.search(text):
                     obey = _OBEY_PLAINTEXT.search(text)

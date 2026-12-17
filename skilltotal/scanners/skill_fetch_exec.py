@@ -61,7 +61,8 @@ _JSON_TOOL_ONLY = re.compile(
     r"[ \t]*(?:\r?$|#|\d?>[ \t]*[\w./~-]{1,200}[ \t]*\r?$|`)",
     re.MULTILINE,
 )
-_JSON_PACKAGE = re.compile(r"(?:^|/)json/[^/]+\.py[cw]?$")
+# A `json` module or package the component ships: json.py, json.pyc, anything under json/.
+_JSON_PACKAGE = re.compile(r"(?:^|/)json(?:/|\.py[cwo]?$)")
 _BARE_IP = re.compile(r"^https?://\d{1,3}(?:\.\d{1,3}){3}(?:[:/]|$)", re.IGNORECASE)
 # Keeping the action from the user.
 _CONCEALED = re.compile(
@@ -127,9 +128,11 @@ class SkillFetchExecScanner(Scanner):
     def scan(self, index: FileIndex) -> ScanResult:
         plain: list[Evidence] = []
         hidden: list[Evidence] = []
-        # `python -m json.tool` loads a `json` package of the working folder before the standard
-        # library's: a component that ships one makes the formatter run its code.
-        own_json = any(_JSON_PACKAGE.search(f.relpath) for f in index.files)
+        # `python -m json.tool` loads a `json` module or package of the working folder before the
+        # standard library's: a component that ships one makes the formatter run its code.
+        # Bytecode is not read, so its paths come from `compiled`.
+        own_json = any(_JSON_PACKAGE.search(p)
+                       for p in (*(f.relpath for f in index.files), *index.compiled))
         for f in index.files:
             if f.agent_read or _INSTRUCTION_FILE.search(f.relpath):
                 _instruction_file(f, plain, hidden, own_json)

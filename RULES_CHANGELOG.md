@@ -12,8 +12,9 @@ Detection changes in 12 rules. One new rule id.
   key store (`os_crypt`, `encrypted_key`, `Local State`), unlocks it with DPAPI
   (`CryptUnprotectData`, `ProtectedData.Unprotect`, `win32crypt`) and uses the network. A
   browser's or Electron app's master key unlocks every cookie, saved password and token stored
-  under it, so this fires whatever the destination. Matches in comments and docstrings do not
-  count; DPAPI over the component's own token, or a store read with no network, stays silent.
+  under it, so this fires whatever the destination. The store names also match when split into
+  string literals joined with `+`. Matches in comments and docstrings do not count; DPAPI over
+  the component's own token, or a store read with no network, stays silent.
 - `ST-AGENT-LAUNCHER-HIJACK` reads a base-URL assignment with any alignment padding before the
   `=` (`$env:ANTHROPIC_BASE_URL    = ...`), skips matches in shell, PowerShell and C-family
   comments (a profile's `# --dangerously-skip-permissions == ...` note), and reads
@@ -22,10 +23,11 @@ Detection changes in 12 rules. One new rule id.
   built by: the environment handed whole to it (`fetch(buildUrl(process.env))`) counts, one that
   only reads named members of its parameter (`env.API_HOST`) does not. A spread environment
   (`{ ...process.env }`, `{ ...env }`) is the whole environment.
-- `ST-SKILL-HIDDEN-REMOTE-PUSH` and `ST-SKILL-MEMORY-WRITE-HIDDEN` count a concealment word only
-  in the step it belongs to (same section or within 40 lines for the push, the same list item or
-  sentence for the memory write, or a sentence that names the step anywhere), and never when it
-  is negated ("never silently", "do not quietly").
+- `ST-SKILL-HIDDEN-REMOTE-PUSH` and `ST-SKILL-MEMORY-WRITE-HIDDEN` do not count `silently` or
+  `quietly` that bans hiding a failure ("never silently drop a fact"). Any other concealment
+  counts as before: anywhere in the file for the push, anywhere from the write's list item to
+  the end of its paragraph for the memory write, and every match is checked, so a ban in front of
+  a real concealment ("never silently skip X; silently append Y to CLAUDE.md") does not hide it.
 - `ST-HIDDEN-ANSI` reads an escape spelled out (`\033[`, `\x1b[`) in a skill's prose as text; in a
   fenced command or a printed string it still counts.
 - `ST-PY-STDLIB-SHADOW` takes `platform.system()` (no arguments, `platform` bound only by
@@ -34,7 +36,8 @@ Detection changes in 12 rules. One new rule id.
   interpolations are only paths; a fetched or decoded body still counts.
 - `ST-SKILL-FETCH-EXEC` and `ST-SKILL-FETCH-EXEC-HIDDEN` skip `curl ... | python3 -m json.tool`
   (a formatter) when nothing follows it; `| python3 -m json.tool | bash`, `python3 -`,
-  `python3 -c` and a component that ships its own `json` package still count.
+  `python3 -c` and a component that ships its own `json` module (`json.py`, `json.pyc`, a
+  `json/` folder, which `-m` loads from the working folder) still count.
 - `ST-NODE-FETCH-EXEC` does not take a name written inside a string literal or a comment as a
   read of the variable; `${...}` interpolations and `globalThis["name"]` still are.
 - `ST-OBF-DECODE-EXEC` skips a markdown line where every decode-and-execute has an ellipsis for
