@@ -136,17 +136,24 @@ jobs:
           git ls-files 'skilltotal/*.py' 'skilltotal/**/*.py' | sort -u > tracked.txt
           diff -u tracked.txt wheel.txt || { echo "::error::wheel files differ from git (+ = only in the wheel)"; exit 1; }
 
-  # The exact files publish uploads, installed into a fresh virtual environment on each OS, on the
-  # oldest and the newest supported Python, from the wheel and from the sdist, and driven by the
-  # customer journeys through the installed console script (tests/journeys/conftest.py).
+  # The exact files publish uploads, installed into a fresh virtual environment on Linux and
+  # Windows, on the oldest and the newest supported Python, from the wheel and from the sdist, and
+  # driven by the customer journeys through the installed console script
+  # (tests/journeys/conftest.py). macOS gets one job (newest Python, wheel): its runners were short
+  # often enough to hold releases for hours, and the release gate has already run the CI journeys
+  # on macOS for the same commit.
   smoke:
     needs: [build, check]
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
         python-version: ["3.10", "3.14"]
         dist: [wheel, sdist]
+        include:
+          - os: macos-latest
+            python-version: "3.14"
+            dist: wheel
     runs-on: ${{ matrix.os }}
     defaults:
       run:
