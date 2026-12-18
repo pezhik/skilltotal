@@ -38,6 +38,7 @@ on a media, document or data name. Reading only: nothing is run.
 from __future__ import annotations
 
 import ast
+import bisect
 import fnmatch
 import posixpath
 import re
@@ -153,6 +154,7 @@ _MAX_PARSE_CHARS = 400_000
 _MAX_DEPTH = 4
 # Glob words matched against the component's files, per scan.
 _MAX_GLOBS = 200
+_MAX_GLOB_CHECKS = 200_000  # files compared with a glob, in all
 # Different words resolved to the component's files, per scan.
 _MAX_RESOLVED = 50_000
 _MAX_EXPANSIONS = 16
@@ -220,6 +222,18 @@ def _python_defines(text: str) -> bool:
     return False
 
 
+def _may_be_python(f: IndexedFile) -> bool:
+    """False only when all of ``f`` was read and does not parse as Python (prose, a data file);
+    a first line naming an interpreter, or a file longer than the sniffed head, may be."""
+    if f.text.startswith("#!") or len(f.text) > _SNIFF_HEAD:
+        return True
+    try:
+        ast.parse(f.text)
+    except (SyntaxError, ValueError, RecursionError, MemoryError, OverflowError):
+        return False
+    return True
+
+
 def _text_like(relpath: str) -> bool:
     name = relpath.rsplit("/", 1)[-1].lower()
     return _real_suffix(name) in _TEXT_SUFFIXES or name.split(".")[0] in _PROJECT_FILE_NAMES
@@ -268,6 +282,40 @@ _PY_VALUED = frozenset({"-X", "-W", "--with", "--with-editable", "--with-require
                         "--python", "-p", "--project", "--directory", "--env-file", "--extra",
                         "--group", "--only-group", "--index", "--index-url",
                         "--extra-index-url", "--package", "-w", "--from"})
+# Modules whose command line reads standard input as data, never as code (kept short: any
+# other module, `code` and `asyncio` among them, may run what it reads).
+_DATA_MODULES = frozenset({
+    "json", "json.tool", "base64", "gzip", "zipfile", "tarfile", "quopri", "uu", "http.server",
+    "markdown", "rich.markdown", "tokenize", "ast", "dis", "mimetypes",
+})
+# Modules that run what reaches their standard input as Python.
+_STDIN_CODE_MODULES = frozenset({"code", "asyncio"})
+# Modules that run the script named after their options (`python3 -m pdb F`), and the options
+# of theirs that take a value.
+_SCRIPT_RUNNERS = {
+    "pdb": frozenset({"-c", "--command"}),
+    "cProfile": frozenset({"-o", "-s", "--outfile", "--sort"}),
+    "profile": frozenset({"-o", "-s", "--outfile", "--sort"}),
+    "trace": frozenset({"-f", "--file", "-C", "--coverdir", "--ignore-module",
+                       "--ignore-dir"}),
+}
+
+
+def _runner_script(words: list[tuple[str, int, int]], k: int,
+                   valued: frozenset[str]) -> tuple[str, int, int] | None:
+    """The script a runner module (`pdb`, `cProfile`, `trace`) starts: its first word that is
+    not an option; None when it runs a module (`-m`) or names none."""
+    while k < len(words):
+        value = words[k][0]
+        if value == "-m":
+            return None
+        if value.startswith("-"):
+            k += 2 if value in valued else 1
+            continue
+        return words[k]
+    return None
+
+
 _JS_VALUED = frozenset({"-r", "--require", "--import", "--loader", "--experimental-loader", "-C",
                         "--conditions", "--input-type", "--env-file", "--title", "--config"})
 _JS_CODE_OPTIONS = frozenset({"-e", "--eval", "-p", "--print", "-pe"})
@@ -288,6 +336,9 @@ _CODE_LOADS = {
 # `--require ./x.js`, `-r=./x.js`, `--import ./x.mjs` inside NODE_OPTIONS.
 _NODE_PRELOAD = re.compile(r"(?:--require|--import|-r)(?:[ \t]+|=)([^\s\"']{1,300})")
 _STRING_LITERAL = re.compile(r"""'([^'\\\n]{0,300})'|"([^"\\\n]{0,300})\"""")
+# A prose line a hard wrap opens with `source` / `.` (no code span before it), and a fence line.
+_PROSE_SOURCE = re.compile(r"[ \t]*(?:source|\.)[ \t]")
+_FENCE = re.compile(r"^[ \t]*(?:```|~~~)", re.MULTILINE)
 # `/*`, `/**` (also a comment opener in JavaScript) expand to the system's root folders, never
 # to the component's files.
 _ROOT_GLOB = re.compile(r"/[/*?\[\]]*")
@@ -302,6 +353,9 @@ class _Fed:
     start: int
     end: int
     language: str
+    source: bool = False  # named by `. F` / `source F`
+    # Fed to a module that may or may not run what it reads (`python3 -m acme.wc`).
+    unsure: bool = False
 
 
 def _close(text: str, i: int, opening: str, closing: str) -> int:
@@ -452,7 +506,8 @@ def _code_loads(code: str, language: str) -> list[str]:
     for m in pattern.finditer(code):
         joined = "".join(a or b for a, b in _STRING_LITERAL.findall(m.group(1)))
         # `require('./package.json')` parses JSON: the file is data, not code.
-        if joined and not (language == ".js" and joined.lower().endswith(".json")):
+        # Node's lookup is case-sensitive: `./x.JSON` is loaded as JavaScript.
+        if joined and not (language == ".js" and joined.endswith(".json")):
             out.append(joined)
     return out
 
@@ -508,11 +563,12 @@ def _fed_files(text: str, *, direct: bool, limits: list[str] | None = None,
         return []
     variables = {} if variables is None else variables
     out: list[_Fed] = []
+    unsure = [False]  # the command runs a module of unknown behaviour on its standard input
 
-    def fed(name: str, start: int, end: int, language: str) -> None:
+    def fed(name: str, start: int, end: int, language: str, source: bool = False) -> None:
         s, e = span if span is not None else (start, end)
         for value in _expand(name, variables):
-            out.append(_Fed(value, s, e, language))
+            out.append(_Fed(value, s, e, language, source and span is None, unsure[0]))
 
     def inner(code: str, s: int, e: int) -> None:
         out.extend(_fed_files(code, direct=direct, limits=limits, where=where, depth=depth + 1,
@@ -538,6 +594,7 @@ def _fed_files(text: str, *, direct: bool, limits: list[str] | None = None,
     previous: _Command | None = None
     for command in _commands(_lex(text)):
         words = list(command.words)
+        unsure[0] = False
         # Commands inside substitutions run too (`x=$(python3 F)`).
         if depth < _MAX_DEPTH:
             for value, start, end in words:
@@ -593,7 +650,7 @@ def _fed_files(text: str, *, direct: bool, limits: list[str] | None = None,
             continue
         if words and words[0][0] in (".", "source"):
             if len(words) > 1:
-                fed(words[1][0], words[1][1], words[1][2], ".sh")
+                fed(words[1][0], words[1][1], words[1][2], ".sh", True)
             continue
         if words and words[0][0] == "eval":
             for value, start, end in words[1:]:
@@ -630,10 +687,22 @@ def _fed_files(text: str, *, direct: bool, limits: list[str] | None = None,
                     if re.fullmatch(r"-[A-Za-z]*c", value):
                         code = words[k + 1] if k + 1 < len(words) else None
                         break
-                    if value == "--module" or re.fullmatch(r"-[A-Za-z]*m\S*", value):
-                        # A module runs (`python3 -m json.tool`, `-mjson.tool`, `uv run -m x`):
-                        # what reaches its standard input is its data, not its program.
-                        module = True
+                    glued = re.fullmatch(r"-[A-Za-z]*m(\S*)", value)
+                    if value == "--module" or glued:
+                        # A module runs (`python3 -m json.tool`, `-mjson.tool`, `uv run -m x`).
+                        # One that only reads data (`json.tool`, `markdown`) takes standard input
+                        # as data; any other may run it (`code`, `asyncio`), so it stays fed.
+                        # `-m pdb F` (cProfile, profile, trace) runs the script F.
+                        name = glued.group(1) if glued and glued.group(1) else (
+                            words[k + 1][0] if k + 1 < len(words) else "")
+                        after = k + 1 if glued and glued.group(1) else k + 2
+                        if name in _DATA_MODULES:
+                            module = True
+                        elif name in _SCRIPT_RUNNERS:
+                            operand = _runner_script(words, after, _SCRIPT_RUNNERS[name])
+                            module = operand is None
+                        elif name not in _STDIN_CODE_MODULES:
+                            unsure[0] = True
                         break
                 elif language == ".js":
                     if value in _JS_CODE_OPTIONS:
@@ -760,11 +829,13 @@ def disguised_runs(
     by_path = {f.relpath: f for f in index.files}
     by_name: dict[str, list[str]] = {}
     by_folder: dict[str, list[str]] = {}
+    by_depth: dict[int, list[str]] = {}
     for rel in by_path:
         by_name.setdefault(rel.rsplit("/", 1)[-1], []).append(rel)
         by_folder.setdefault(rel.rsplit("/", 1)[0] if "/" in rel else "", []).append(rel)
+        by_depth.setdefault(rel.count("/"), []).append(rel)
     resolved: dict[tuple[str, str, tuple[str, ...], str | None], list[str]] = {}
-    globs = [0]
+    globs, checks = [0], [0]
     if on_disk is None and not by_path:
         return []
     runs: list[DisguisedRun] = []
@@ -828,6 +899,8 @@ def disguised_runs(
         its path; a name with `*`, `?` or `[` by the files it matches there. A file named with a
         suffix the rules read as code is left out, unless it is fed to an interpreter of
         another language (``node hooks/helper.py``)."""
+        if "**" in token:
+            token = re.sub(r"\*{2,}", "*", token)  # `**` matches what `*` does (no globstar)
         key = (token, near, tuple(cd_dirs), fed)
         if key not in resolved:
             if len(resolved) >= _MAX_RESOLVED:
@@ -845,16 +918,23 @@ def disguised_runs(
             patterns = (_candidates(token, near) + [
                 posixpath.normpath(f"{folder}/{token}") for folder in cd_dirs
             ])[:20]
-            found = []
+            matched: dict[str, None] = {}  # ordered, constant-time membership
             for p in patterns:
-                # Only files under the pattern's literal folder can match it.
+                # Only files under the pattern's literal folder, as deep as the pattern, can
+                # match it.
                 fixed = re.split(r"[*?\[]", p, maxsplit=1)[0]
                 folder = fixed[: fixed.rfind("/") + 1]
-                for rel in (by_folder.get(folder.rstrip("/"), ()) if "/" not in p[len(folder):]
-                            else (r for r in by_path if r.startswith(folder))):
-                    if rel not in found and _glob_match(p, rel):
-                        found.append(rel)
-            found = found[:_MAX_RUNS]
+                pool = (by_folder.get(folder.rstrip("/"), ()) if "/" not in p[len(folder):]
+                        else [r for r in by_depth.get(p.count("/"), ()) if r.startswith(folder)])
+                checks[0] += len(pool)
+                if checks[0] > _MAX_GLOB_CHECKS:
+                    note("glob-checks", f"more than {_MAX_GLOB_CHECKS} files matched against "
+                                        "globs")
+                    break
+                for rel in pool:
+                    if _glob_match(p, rel):
+                        matched[rel] = None
+            found = list(matched)[:_MAX_RUNS]
         else:
             files = by_name.get(token.rsplit("/", 1)[-1])
             if not files:
@@ -892,6 +972,11 @@ def disguised_runs(
         ]
         fed_here: set[str] = set()
         budget = [max(_MAX_PARSE_CHARS, 4 * len(text))]
+        fences = [m.start() for m in _FENCE.finditer(text)] if source == SOURCE_INSTRUCTION else []
+
+        def in_fence(at_offset: int) -> bool:
+            # Inside a fenced code block: an odd number of fence lines above it.
+            return bisect.bisect_left(fences, at_offset) % 2 == 1
         for offset, piece in pieces:
             for item in _fed_files(piece, direct=source != SOURCE_INSTRUCTION, limits=limits,
                                    where=where, variables=variables, budget=budget):
@@ -907,11 +992,17 @@ def disguised_runs(
                     if full():
                         return
                     started_as = ".sh" if item.language == _EXEC else item.language
-                    if source == SOURCE_INSTRUCTION and _text_like(rel):
+                    if (source == SOURCE_INSTRUCTION and item.source and _text_like(rel)
+                            and _PROSE_SOURCE.match(piece) and not in_fence(offset)
+                            and named_language(rel) is None):
                         # Prose wraps: "quote the examples from the\nsource docs/x.md" is no
-                        # command. A text file an instruction feeds is code by its first line.
-                        if named_language(rel) is None:
-                            continue
+                        # command. Only a `source`/`.` word opening a prose line is read so;
+                        # a pipe, `<`, `-c` or one in a code span or block is a command.
+                        continue
+                    if item.unsure and not _may_be_python(by_path[rel]):
+                        # `cat docs/x.md | python3 -m acme.wc`: a module of the component's own
+                        # may run what it reads, but only Python runs; prose is its data.
+                        continue
                     language = content_language(by_path[rel], started_as) or started_as
                     fed_here.add(rel)
                     record(rel, language, source,
@@ -938,8 +1029,12 @@ def disguised_runs(
                 if language is not None:
                     record(rel, language, source, at(m.start(), m.end()), True, False)
 
-    def consider(text: str, near: str, source: str, where: Callable[[re.Match[str]], Evidence]):
-        if not any(name in text for name in ("sh", "node", "python", "uv")):
+    def consider(text: str, near: str, source: str, where: Callable[[re.Match[str]], Evidence],
+                 code: str | None = None):
+        """Interpreters started on a file in ``text``; files Python opens and runs in ``code``
+        (the same offsets; by default ``text`` itself)."""
+        code = text if code is None else code
+        if not any(name in code for name in ("sh", "node", "python", "uv")):
             return
         for k, m in enumerate(_RUNS_FILE.finditer(text)):
             if k >= _MAX_MATCHES_PER_TEXT:
@@ -951,9 +1046,9 @@ def disguised_runs(
             if _NOT_A_FILE_AFTER[family] & set(m.group(2).split()):
                 continue
             add(m.group(3).strip("\"'"), family, m, near, source, where)
-        if "exec" not in text and "runpy" not in text:
+        if "exec" not in code and "runpy" not in code:
             return
-        for k, m in enumerate(_PY_RUNS_OPENED.finditer(text)):
+        for k, m in enumerate(_PY_RUNS_OPENED.finditer(code)):
             if k >= _MAX_MATCHES_PER_TEXT:
                 note(f"matches:{near}", f"more than {_MAX_MATCHES_PER_TEXT} commands in {near}")
                 return
@@ -961,7 +1056,7 @@ def disguised_runs(
                 return
             # `open(os.environ['ROOT'] + '/hooks/x')`: the first literal that names a file of the
             # component (one joined to a root variable is a path under the component's root).
-            for path in _PATH_LITERAL.finditer(text, m.end(), m.end() + _OPENED_WINDOW):
+            for path in _PATH_LITERAL.finditer(code, m.end(), m.end() + _OPENED_WINDOW):
                 if add(path.group(1).lstrip("/"), "python", path, near, source, where):
                     break
 
@@ -991,11 +1086,12 @@ def disguised_runs(
         if f.relpath in index.install_scripts and _real_suffix(f.relpath) not in (
             DISGUISE_SUFFIXES
         ) and f.relpath.rsplit("/", 1)[-1] != "package.json":
-            consider(f.text, f.relpath, SOURCE_INSTALL, _in_file(f))
             # A JavaScript or Python install script is not shell: only the commands in its
-            # strings are (`execSync("cat x | sh")`), not a `/** ... */` comment.
+            # strings are (`execSync("cat x | sh")`), not a `/** ... */` comment or a
+            # docstring line. What Python opens and runs is read in its code.
             own = _OWN_LANGUAGE.get(_real_suffix(f.relpath))
             text = _string_contents(f.text) if own in (".js", ".py") else f.text
+            consider(text, f.relpath, SOURCE_INSTALL, _in_file(f), f.text)
             name_files(text, f.relpath, SOURCE_INSTALL, f.evidence_for_span, False)
     for f in index.files:
         if _INSTRUCTION_FILE.search(f.relpath) and f.relpath not in index.install_scripts:

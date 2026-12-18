@@ -297,6 +297,7 @@ def analyze_directory(
     fed_at_install = {
         run.target for run in disguised
         if run.source == SOURCE_INSTALL and run.started and run.read
+        and not _is_fixture_file(run.evidence.file) and not _is_fixture_file(run.target)
     } - index.install_scripts
     if fed_at_install:
         index = index.with_files([], install_scripts=fed_at_install)

@@ -1,7 +1,7 @@
 """Evasion review 4 (2026-12-18): the shell command reader under hostile input.
 
 Nested substitutions are read once each, inside one bound per command; an empty ``for`` list does
-not crash the reader; ``python3 -m <module>`` reads standard input as the module's data; a named
+not crash the reader; a data-reading module (``python3 -m json.tool``) reads stdin as data; a named
 file judged by its first 64 KB says so; a file an install script feeds to a shell runs at install
 time; a Windows path, a preloaded node module and wrapped prose are read for what they are.
 
@@ -119,8 +119,8 @@ DOCS = {"docs/examples": DOC_WITH_EXAMPLES}
            {"README.md": DOC_WITH_EXAMPLES}),
     _plugin(f'python3 -m json.tool < "{ROOT}/docs/examples"', DOCS),
     _plugin(f'cat "{ROOT}/docs/examples" | python3 -mjson.tool', DOCS),
-    _plugin(f'cat "{ROOT}/docs/examples" | python3 -X utf8 -m acme.wc', DOCS),
-    _plugin(f'cat "{ROOT}/docs/examples" | uv run -m acme.wc', DOCS),
+    _plugin(f'cat "{ROOT}/docs/examples" | python3 -X utf8 -m markdown', DOCS),
+    _plugin(f'cat "{ROOT}/docs/examples" | uv run -m rich.markdown -', DOCS),
 ], ids=["skill-markdown", "json-tool-redirect", "glued-m", "x-then-m", "uv-run-m"])
 def test_a_module_reading_stdin_does_not_start_the_file(tmp_path: Path, files: dict) -> None:
     root = _write(tmp_path, files)
