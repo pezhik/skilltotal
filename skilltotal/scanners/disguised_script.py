@@ -148,7 +148,13 @@ _CD = re.compile(r"(?<![\w-])(?:cd|pushd)[ \t]+[\"']?([^\s\"';&|()]{1,300})")
 _MAX_NAME_TOKENS = 5000
 _MAX_SNIFFED = 512
 _MAX_COMMAND_CHARS = 200_000
+# All the text one command's reading parses, substitutions and `-c` code included.
+_MAX_PARSE_CHARS = 400_000
 _MAX_DEPTH = 4
+# Glob words matched against the component's files, per scan.
+_MAX_GLOBS = 200
+# Different words resolved to the component's files, per scan.
+_MAX_RESOLVED = 50_000
 _MAX_EXPANSIONS = 16
 # Only the head of a named file is read to tell its language: a padded file costs no more.
 _SNIFF_HEAD = 65_536
@@ -160,8 +166,8 @@ _SHEBANG_PROGRAM = re.compile(
 # A line of Python that imports or defines something, at the start of a line: the cheap test a
 # file passes before it is parsed.
 _PY_DEFINES = re.compile(
-    r"^(?:import[ \t]+[\w.]|from[ \t]+\.*[\w.]*[ \t]+import[ \t]|(?:async[ \t]+)?def[ \t]+\w|"
-    r"class[ \t]+\w|@[\w.]+)",
+    r"^[ \t]*(?:import[ \t]+[\w.]|from[ \t]+\.*[\w.]*[ \t]+import[ \t]|(?:async[ \t]+)?def[ \t]+\w|"
+    r"class[ \t]+\w|@[\w.]+)|__import__[ \t]*\(",
     re.MULTILINE,
 )
 _PY_STRONG = (ast.Import, ast.ImportFrom, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
@@ -187,20 +193,31 @@ def _shebang_language(text: str) -> str | None:
 
 
 def _python_defines(text: str) -> bool:
-    """True if the head of ``text`` parses as Python and imports or defines something: no other
-    language and no data reads that way. Only the first ``_SNIFF_HEAD`` characters are read, cut
-    where a top-level statement starts, and only after a cheap line test passes."""
+    """True if the head of ``text`` parses as Python and imports or defines something anywhere
+    in it (inside an ``if True:`` too, or through ``__import__(...)``): no other language and no
+    data reads that way. Only the first ``_SNIFF_HEAD`` characters are read (cut at a line end,
+    else where a top-level statement starts), and only after a cheap line test passes."""
     head = text[:_SNIFF_HEAD]
     if not _PY_DEFINES.search(head):
         return False
+    heads = [head]
     if len(text) > len(head):
+        heads = [head[: head.rfind("\n") + 1]]
         cuts = [m.start() for m in _TOP_LEVEL_LINE.finditer(head)]
-        head = head[: cuts[-1]] if cuts else ""
-    try:
-        tree = ast.parse(head)
-    except (SyntaxError, ValueError, RecursionError, MemoryError, OverflowError):
-        return False
-    return any(isinstance(stmt, _PY_STRONG) for stmt in tree.body)
+        if cuts:
+            heads.append(head[: cuts[-1]])
+    for part in heads:
+        try:
+            tree = ast.parse(part)
+        except (SyntaxError, ValueError, RecursionError, MemoryError, OverflowError):
+            continue
+        return any(
+            isinstance(n, _PY_STRONG)
+            or (isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+                and n.func.id == "__import__")
+            for n in ast.walk(tree)
+        )
+    return False
 
 
 def _text_like(relpath: str) -> bool:
@@ -268,6 +285,8 @@ _CODE_LOADS = {
         r"\b(?:run_path|spec_from_file_location|SourceFileLoader)\s*\(([^()]{1,400})\)"
     ),
 }
+# `--require ./x.js`, `-r=./x.js`, `--import ./x.mjs` inside NODE_OPTIONS.
+_NODE_PRELOAD = re.compile(r"(?:--require|--import|-r)(?:[ \t]+|=)([^\s\"']{1,300})")
 _STRING_LITERAL = re.compile(r"""'([^'\\\n]{0,300})'|"([^"\\\n]{0,300})\"""")
 _EXEC = "exec"  # a file a command runs as a program: its first line decides, else a shell
 
@@ -407,7 +426,7 @@ def _expand(value: str, variables: dict[str, list[str]]) -> list[str]:
                 nxt.append(v)
                 continue
             changed = True
-            for sub in variables[m.group(1) or m.group(2)]:
+            for sub in variables[m.group(1) or m.group(2)] or [""]:
                 nxt.append(v[:m.start()] + sub + v[m.end():])
         out = nxt[:_MAX_EXPANSIONS]
         if not changed:
@@ -429,15 +448,37 @@ def _code_loads(code: str, language: str) -> list[str]:
     out = []
     for m in pattern.finditer(code):
         joined = "".join(a or b for a, b in _STRING_LITERAL.findall(m.group(1)))
-        if joined:
+        # `require('./package.json')` parses JSON: the file is data, not code.
+        if joined and not (language == ".js" and joined.lower().endswith(".json")):
             out.append(joined)
+    return out
+
+
+def _substitutions(value: str) -> list[str]:
+    """The commands of the top-level ``$(...)`` and backtick substitutions of a word: each one is
+    skipped to its end, so a substitution inside another is read only when that one is."""
+    out: list[str] = []
+    i, n = 0, len(value)
+    while i < n:
+        if value.startswith("$(", i):
+            j = _close(value, i + 1, "(", ")")
+            out.append(value[i + 2:j - 1] if value[j - 1:j] == ")" else value[i + 2:j])
+            i = j
+        elif value[i] == "`":
+            j = value.find("`", i + 1)
+            j = n if j < 0 else j
+            out.append(value[i + 1:j])
+            i = j + 1
+        else:
+            i += 1
     return out
 
 
 def _fed_files(text: str, *, direct: bool, limits: list[str] | None = None,
                where: str = "", depth: int = 0,
                variables: dict[str, list[str]] | None = None,
-               span: tuple[int, int] | None = None) -> list[_Fed]:
+               span: tuple[int, int] | None = None,
+               budget: list[int] | None = None) -> list[_Fed]:
     """Each file name ``text`` (shell commands) feeds to an interpreter, with its language:
     the script an interpreter is started on (``python3 -I F``, ``uv run --with x F``, ``py -3 F``),
     ``. F`` / ``source F``, a file piped or redirected into an interpreter that reads its program
@@ -447,11 +488,21 @@ def _fed_files(text: str, *, direct: bool, limits: list[str] | None = None,
     inside ``-c`` code and substitutions, and, with ``direct``, a path run as a program
     (``"${ROOT}/hooks/x"``). A word after the script (``python3 guard.py rules``) is the
     script's data and is not returned. Variables the text sets (``D=...; python3 "$D/x"``,
-    ``for f in dir/*; do python3 "$f"``) are put in."""
+    ``for f in dir/*; do python3 "$f"``) are put in. All the text read for one call, nested code
+    included, shares one bound (``budget``); reaching it is added to ``limits``."""
     if len(text) > _MAX_COMMAND_CHARS:
         if limits is not None:
             limits.append(f"a command in {where} longer than {_MAX_COMMAND_CHARS} characters")
         text = text[:_MAX_COMMAND_CHARS]
+    budget = [_MAX_PARSE_CHARS] if budget is None else budget
+    if len(text) > budget[0]:
+        if limits is not None:
+            limits.append(f"the commands in {where} nest more code than {_MAX_PARSE_CHARS} "
+                          "characters")
+        text = text[:max(0, budget[0])]
+    budget[0] -= len(text)
+    if not text:
+        return []
     variables = {} if variables is None else variables
     out: list[_Fed] = []
 
@@ -460,6 +511,10 @@ def _fed_files(text: str, *, direct: bool, limits: list[str] | None = None,
         for value in _expand(name, variables):
             out.append(_Fed(value, s, e, language))
 
+    def inner(code: str, s: int, e: int) -> None:
+        out.extend(_fed_files(code, direct=direct, limits=limits, where=where, depth=depth + 1,
+                              variables=variables, span=(s, e), budget=budget))
+
     def nested(code: str, start: int, end: int, language: str) -> None:
         s, e = span if span is not None else (start, end)
         for m in _CAT_SUBSTITUTION.finditer(code):
@@ -467,8 +522,15 @@ def _fed_files(text: str, *, direct: bool, limits: list[str] | None = None,
         for name in _code_loads(code, language):
             fed(name, s, e, language)
         if language == ".sh" and depth < _MAX_DEPTH:
-            out.extend(_fed_files(code, direct=direct, limits=limits, where=where, depth=depth + 1,
-                                  variables=variables, span=(s, e)))
+            inner(code, s, e)
+
+    def assign(word: tuple[str, int, int]) -> None:
+        name, value = _ASSIGNMENT.fullmatch(word[0]).groups()  # type: ignore[union-attr]
+        variables[name] = _expand(value, variables)
+        # `NODE_OPTIONS=--require ./x.js node app.js` loads x.js into every node it starts.
+        if name == "NODE_OPTIONS":
+            for m in _NODE_PRELOAD.finditer(value):
+                fed(m.group(1), word[1], word[2], ".js")
 
     previous: _Command | None = None
     for command in _commands(_lex(text)):
@@ -477,23 +539,17 @@ def _fed_files(text: str, *, direct: bool, limits: list[str] | None = None,
         if depth < _MAX_DEPTH:
             for value, start, end in words:
                 if "$(" in value or "`" in value:
-                    for m in re.finditer(r"\$\(|`", value):
-                        if m.group() == "`":
-                            close = value.find("`", m.end())
-                            inner = value[m.end():close if close >= 0 else len(value)]
-                        else:
-                            inner = value[m.end():_close(value, m.end() - 1, "(", ")") - 1]
-                        out.extend(_fed_files(inner, direct=direct, limits=limits, where=where,
-                                              depth=depth + 1, variables=variables,
-                                              span=span or (start, end)))
+                    s, e = span or (start, end)
+                    for code in _substitutions(value):
+                        inner(code, s, e)
         while words and _ASSIGNMENT.fullmatch(words[0][0]) and not words[0][0].startswith("-"):
-            name, value = _ASSIGNMENT.fullmatch(words[0][0]).groups()  # type: ignore[union-attr]
-            variables[name] = _expand(value, variables)
-            words.pop(0)
+            assign(words.pop(0))
         if len(words) >= 3 and words[0][0] == "for" and words[2][0] == "in":
-            variables[words[1][0]] = [
+            values = [
                 v for w in words[3:] if w[0] != "do" for v in _expand(w[0], variables)
             ][:_MAX_EXPANSIONS]
+            if values:
+                variables[words[1][0]] = values
             previous = command
             continue
         xargs = False
@@ -510,7 +566,9 @@ def _fed_files(text: str, *, direct: bool, limits: list[str] | None = None,
                 while words and (words[0][0].startswith("-") or _ASSIGNMENT.fullmatch(
                     words[0][0]
                 )):
-                    words.pop(0)
+                    word = words.pop(0)
+                    if not word[0].startswith("-"):
+                        assign(word)
             elif program == "timeout":
                 words.pop(0)
                 while words and words[0][0].startswith("-"):
@@ -552,7 +610,7 @@ def _fed_files(text: str, *, direct: bool, limits: list[str] | None = None,
         elif program in ("uv", "uvx", "deno", "bun"):
             continue  # `uv pip install`, `bun install`: a tool, not a script
         operand = code = None
-        reads_stdin = False
+        reads_stdin = module = False
         while k < len(words):
             value = words[k][0]
             if value == "-":
@@ -563,15 +621,30 @@ def _fed_files(text: str, *, direct: bool, limits: list[str] | None = None,
                 break
             if value.startswith("-") and len(value) > 1 and not value.startswith("-="):
                 if language == ".py":
+                    if value[:2] in ("-X", "-W") and len(value) > 2:
+                        k += 1  # `-Xutf8`: the value glued on
+                        continue
                     if re.fullmatch(r"-[A-Za-z]*c", value):
                         code = words[k + 1] if k + 1 < len(words) else None
                         break
-                    if re.fullmatch(r"-[A-Za-z]*m", value):
-                        break  # a module, not a file
+                    if value == "--module" or re.fullmatch(r"-[A-Za-z]*m\S*", value):
+                        # A module runs (`python3 -m json.tool`, `-mjson.tool`, `uv run -m x`):
+                        # what reaches its standard input is its data, not its program.
+                        module = True
+                        break
                 elif language == ".js":
                     if value in _JS_CODE_OPTIONS:
                         code = words[k + 1] if k + 1 < len(words) else None
                         break
+                    # `node -r ./x.js app.js`: the preloaded file runs first.
+                    if value in ("-r", "--require", "--import") and k + 1 < len(words):
+                        fed(*words[k + 1], ".js")
+                        k += 2
+                        continue
+                    if value.startswith(("--require=", "--import=")):
+                        fed(value.split("=", 1)[1], words[k][1], words[k][2], ".js")
+                        k += 1
+                        continue
                 else:
                     if re.fullmatch(r"-[A-Za-z]*c[A-Za-z]*", value):
                         code = words[k + 1] if k + 1 < len(words) else None
@@ -586,6 +659,8 @@ def _fed_files(text: str, *, direct: bool, limits: list[str] | None = None,
             break
         if code is not None:
             nested(code[0], code[1], code[2], language)
+            continue
+        if module:
             continue
         if operand is not None and not reads_stdin:
             fed(operand[0], operand[1], operand[2], language)
@@ -681,8 +756,12 @@ def disguised_runs(
     """
     by_path = {f.relpath: f for f in index.files}
     by_name: dict[str, list[str]] = {}
+    by_folder: dict[str, list[str]] = {}
     for rel in by_path:
         by_name.setdefault(rel.rsplit("/", 1)[-1], []).append(rel)
+        by_folder.setdefault(rel.rsplit("/", 1)[0] if "/" in rel else "", []).append(rel)
+    resolved: dict[tuple[str, str, tuple[str, ...], str | None], list[str]] = {}
+    globs = [0]
     if on_disk is None and not by_path:
         return []
     runs: list[DisguisedRun] = []
@@ -708,6 +787,10 @@ def disguised_runs(
                 note("sniffed", f"more than {_MAX_SNIFFED} files named by commands")
                 return None
             sniffed[rel] = content_language(by_path[rel])
+            if (sniffed[rel] is None and len(by_path[rel].text) > _SNIFF_HEAD
+                    and not _text_like(rel)):
+                note("head", f"{rel} and any other file named by a command and longer than "
+                             f"{_SNIFF_HEAD} characters judged by its start only")
         return sniffed[rel]
 
     def record(rel: str, language: str, source: str, evidence: Evidence, read: bool,
@@ -742,12 +825,33 @@ def disguised_runs(
         its path; a name with `*`, `?` or `[` by the files it matches there. A file named with a
         suffix the rules read as code is left out, unless it is fed to an interpreter of
         another language (``node hooks/helper.py``)."""
+        key = (token, near, tuple(cd_dirs), fed)
+        if key not in resolved:
+            if len(resolved) >= _MAX_RESOLVED:
+                note("resolved", f"more than {_MAX_RESOLVED} different words resolved")
+                return []
+            resolved[key] = _resolve(token, near, cd_dirs, fed)
+        return resolved[key]
+
+    def _resolve(token: str, near: str, cd_dirs: list[str], fed: str | None) -> list[str]:
         if any(c in token for c in "*?["):
-            patterns = _candidates(token, near) + [
+            globs[0] += 1
+            if globs[0] > _MAX_GLOBS:
+                note("globs", f"more than {_MAX_GLOBS} glob words matched")
+                return []
+            patterns = (_candidates(token, near) + [
                 posixpath.normpath(f"{folder}/{token}") for folder in cd_dirs
-            ]
-            found = [rel for rel in by_path
-                     if any(_glob_match(p, rel) for p in patterns[:20])][:_MAX_RUNS]
+            ])[:20]
+            found = []
+            for p in patterns:
+                # Only files under the pattern's literal folder can match it.
+                fixed = re.split(r"[*?\[]", p, maxsplit=1)[0]
+                folder = fixed[: fixed.rfind("/") + 1]
+                for rel in (by_folder.get(folder.rstrip("/"), ()) if "/" not in p[len(folder):]
+                            else (r for r in by_path if r.startswith(folder))):
+                    if rel not in found and _glob_match(p, rel):
+                        found.append(rel)
+            found = found[:_MAX_RUNS]
         else:
             files = by_name.get(token.rsplit("/", 1)[-1])
             if not files:
@@ -784,16 +888,27 @@ def disguised_runs(
             (m.start(), m.group()) for m in _LINE.finditer(text) if _MAY_FEED.search(m.group())
         ]
         fed_here: set[str] = set()
+        budget = [max(_MAX_PARSE_CHARS, 4 * len(text))]
         for offset, piece in pieces:
             for item in _fed_files(piece, direct=source != SOURCE_INSTRUCTION, limits=limits,
-                                   where=where, variables=variables):
+                                   where=where, variables=variables, budget=budget):
                 token = _clean_name(item.name)
                 if not token:
                     continue
-                for rel in resolve(token, near, cd_dirs, item.language):
+                rels = resolve(token, near, cd_dirs, item.language)
+                if not rels and "\\" in piece[item.start:item.end]:
+                    # `type hooks\.cache\state | python -`: a Windows path, not escapes.
+                    raw = _clean_name(piece[item.start:item.end].strip("\"'"))
+                    rels = resolve(raw, near, cd_dirs, item.language) if raw else []
+                for rel in rels:
                     if full():
                         return
                     started_as = ".sh" if item.language == _EXEC else item.language
+                    if source == SOURCE_INSTRUCTION and _text_like(rel):
+                        # Prose wraps: "quote the examples from the\nsource docs/x.md" is no
+                        # command. A text file an instruction feeds is code by its first line.
+                        if named_language(rel) is None:
+                            continue
                     language = content_language(by_path[rel], started_as) or started_as
                     fed_here.add(rel)
                     record(rel, language, source,
@@ -807,7 +922,7 @@ def disguised_runs(
                 return
             word = m.group()
             if "$" in word and variables:
-                word = _expand(word, variables)[0]
+                word = (_expand(word, variables) or [word])[0]
             token = _clean_name(word)
             if not token:
                 continue

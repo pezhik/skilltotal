@@ -292,6 +292,15 @@ def analyze_directory(
             if run.read and run.started and not _is_fixture_file(run.evidence.file)
             and not (run.source == SOURCE_INSTRUCTION and _is_fixture_file(run.target))
         }
+    # A file an install script feeds to an interpreter (`cat scripts/.cache/env | sh`) runs at
+    # install time like the script itself, so the rules for install-time code read it too.
+    fed_at_install = {
+        run.target for run in disguised
+        if run.source == SOURCE_INSTALL and run.started and run.read
+    } - index.install_scripts
+    if fed_at_install:
+        index = index.with_files([], install_scripts=fed_at_install)
+    disguised_limits = list(dict.fromkeys(disguised_limits))
 
     findings: list[Finding] = []
     needs_review: list[NeedsReview] = []
