@@ -40,6 +40,7 @@ from __future__ import annotations
 import ast
 import bisect
 import fnmatch
+import functools
 import posixpath
 import re
 from collections.abc import Callable
@@ -208,10 +209,18 @@ def _python_defines(text: str) -> bool:
         cuts = [m.start() for m in _TOP_LEVEL_LINE.finditer(head)]
         if cuts:
             heads.append(head[: cuts[-1]])
-    for part in heads:
+    for k, part in enumerate(heads):
         try:
             tree = ast.parse(part)
-        except (SyntaxError, ValueError, RecursionError, MemoryError, OverflowError):
+        except SyntaxError as e:
+            # The shorter head ends before the last top-level statement. An error the parser
+            # meets on a line before that statement is in the shorter head as well: it would
+            # fail the same way, so it is not parsed again.
+            if (k + 1 < len(heads) and e.lineno is not None
+                    and e.lineno <= heads[k + 1].count("\n")):
+                return False
+            continue
+        except (ValueError, RecursionError, MemoryError, OverflowError):
             continue
         return any(
             isinstance(n, _PY_STRONG)
@@ -276,6 +285,8 @@ _PREFIX_WORDS = frozenset({
     "do", "then", "else", "elif", "if", "while", "until", "!", "{", "time", "exec", "command",
     "builtin", "nohup", "sudo", "nice", "stdbuf", "setsid", "doas", "caffeinate",
 })
+# Words that set (and export) the variables after them.
+_EXPORT_WORDS = frozenset({"export", "declare", "typeset", "local", "readonly", "set", "setx"})
 _CAT_LIKE = frozenset({"cat", "type", "more", "less", "head", "tail", "tac", "get-content"})
 _ECHO_LIKE = frozenset({"echo", "printf"})
 _PY_VALUED = frozenset({"-X", "-W", "--with", "--with-editable", "--with-requirements",
@@ -602,8 +613,26 @@ def _fed_files(text: str, *, direct: bool, limits: list[str] | None = None,
                     s, e = span or (start, end)
                     for code in _substitutions(value):
                         inner(code, s, e)
+        if words and words[0][0][:5].lower() == "$env:":
+            # PowerShell: `$env:NODE_OPTIONS="--require ./x.js"`, `$env:NODE_OPTIONS = "..."`.
+            name, start = words[0][0][5:], words[0][1]
+            if len(words) >= 3 and words[1][0] == "=":
+                words[:3] = [(f"{name}={words[2][0]}", start, words[2][2])]
+            else:
+                words[0] = (name, start, words[0][2])
         while words and _ASSIGNMENT.fullmatch(words[0][0]) and not words[0][0].startswith("-"):
             assign(words.pop(0))
+        if words and _program(words[0][0]) in _EXPORT_WORDS:
+            # `export NODE_OPTIONS=--require ./x.js; node app.js`, `set NODE_OPTIONS=...` (cmd),
+            # `setx NODE_OPTIONS "--require ./x.js"`: every later node loads the file.
+            joined = f"{words[1][0]}={words[2][0]}" if len(words) >= 3 else ""
+            if _program(words[0][0]) == "setx" and _ASSIGNMENT.fullmatch(joined):
+                assign((joined, words[1][1], words[2][2]))
+            for word in words[1:]:
+                if _ASSIGNMENT.fullmatch(word[0]) and not word[0].startswith("-"):
+                    assign(word)
+            previous = command
+            continue
         if len(words) >= 3 and words[0][0] == "for" and words[2][0] == "in":
             values = [
                 v for w in words[3:] if w[0] != "do" for v in _expand(w[0], variables)
@@ -970,6 +999,9 @@ def disguised_runs(
         pieces = [(0, text)] if bare else [
             (m.start(), m.group()) for m in _LINE.finditer(text) if _MAY_FEED.search(m.group())
         ]
+        if not bare and any(len(piece) >= _MAX_COMMAND_CHARS for _, piece in pieces):
+            note(f"line:{near}", f"a line in {near} longer than {_MAX_COMMAND_CHARS} characters "
+                                 "read in parts")
         fed_here: set[str] = set()
         budget = [max(_MAX_PARSE_CHARS, 4 * len(text))]
         fences = [m.start() for m in _FENCE.finditer(text)] if source == SOURCE_INSTRUCTION else []
@@ -1090,7 +1122,7 @@ def disguised_runs(
             # strings are (`execSync("cat x | sh")`), not a `/** ... */` comment or a
             # docstring line. What Python opens and runs is read in its code.
             own = _OWN_LANGUAGE.get(_real_suffix(f.relpath))
-            text = _string_contents(f.text) if own in (".js", ".py") else f.text
+            text = _string_contents(f.text, own == ".py") if own in (".js", ".py") else f.text
             consider(text, f.relpath, SOURCE_INSTALL, _in_file(f), f.text)
             name_files(text, f.relpath, SOURCE_INSTALL, f.evidence_for_span, False)
     for f in index.files:
@@ -1102,7 +1134,9 @@ def disguised_runs(
 
 # A line of a whole file, and the lines worth reading as commands that may feed a file to an
 # interpreter (an interpreter, `.`/`source`, `eval`, a pipe, a redirection, a substitution).
-_LINE = re.compile(r"[^\n]{1,20000}")
+# A line is read whole up to the bound on one command (a string literal of an install script may be
+# one long line), so no command is cut in two where the line would be split.
+_LINE = re.compile(rf"[^\n]{{1,{_MAX_COMMAND_CHARS}}}")
 _MAY_FEED = re.compile(
     r"python|pypy|\bpy\b|\buv\b|node|deno|\bbun\b|\btsx\b|\b(?:ba|z|da|k|a)?sh\b|\bsource\b|"
     r"\beval\b|xargs|^[ \t>*`-]*\.[ \t]|<|\$\(|`"
@@ -1131,21 +1165,140 @@ def _in_file(f: IndexedFile) -> Callable[[re.Match[str]], Evidence]:
     return lambda m: f.evidence_for_span(m.start(), m.end())
 
 
-# A one-line string literal of JavaScript or Python (escapes kept as written).
-_CODE_STRING = re.compile(
-    r"""'((?:[^'\\\n]|\\.){0,2000})'|"((?:[^"\\\n]|\\.){0,2000})"|`([^`]{0,4000})`"""
+# The string literals of JavaScript or Python, by the quote that opens them (escapes kept as
+# written; a quoted one ends at its line, a template or a triple-quoted one may span lines). None
+# is bounded in length, and each is tried from its opening quote only: a quote left unclosed on
+# its line leaves every later quote of its kind there unclosed too, so the reading stays linear.
+_STRING_OPENER = re.compile(r"""'''|\"\"\"|['"`]""")
+_STRING_BODY = {
+    "'": re.compile(r"'([^'\\\n]*(?:\\.[^'\\\n]*)*)'"),
+    '"': re.compile(r'"([^"\\\n]*(?:\\.[^"\\\n]*)*)"'),
+    "`": re.compile(r"`([^`]*)`"),
+}
+# Python code that may read its own text (`os.system(__doc__)`, `open(__file__).read()`): its
+# docstrings and other bare strings are then read as well.
+_PY_READS_ITSELF = re.compile(
+    r"__doc__|__file__|__spec__|__loader__|getsource|getdoc|linecache|argv\s*\[\s*0"
 )
+_LONE_CR = re.compile(r"\r(?!\n)")
 
 
-def _string_contents(text: str) -> str:
-    """``text`` (JavaScript or Python) with everything but the contents of its string literals
-    blanked, line breaks and offsets kept: the shell commands it hands to ``execSync`` /
-    ``subprocess`` are read, its comments and code are not."""
+def _scanned_strings(text: str, python: bool) -> list[tuple[int, int, str | None]]:
+    """The contents of each string literal of ``text`` as (start, end, None), found by their
+    quotes: what a reader without a parser takes as strings."""
+    out: list[tuple[int, int, str | None]] = []
+    unclosed: dict[str, int] = {}  # a quote and the offset up to which it stays unclosed
+    i = 0
+    while True:
+        m = _STRING_OPENER.search(text, i)
+        if m is None:
+            return out
+        quote = m.group()
+        if not python and len(quote) == 3:
+            quote = quote[0]
+        if unclosed.get(quote, -1) > m.start():
+            i = m.start() + 1
+            continue
+        if len(quote) == 3:  # Python's triple quotes: to the next three of them
+            close = text.find(quote, m.end())
+            if close < 0:
+                unclosed[quote] = len(text)
+                i = m.start() + 1
+                continue
+            out.append((m.end(), close, None))
+            i = close + 3
+            continue
+        body = _STRING_BODY[quote].match(text, m.start())
+        if body is None:
+            line_end = text.find("\n", m.start())
+            unclosed[quote] = len(text) if quote == "`" or line_end < 0 else line_end
+            i = m.start() + 1
+            continue
+        out.append((body.start(1), body.end(1), None))
+        i = body.end()
+
+
+def _parsed_strings(text: str) -> list[tuple[int, int, str | None]] | None:
+    """The string literals of Python ``text`` as (start, end, value) from its parse, or None when
+    it does not parse. A docstring or other string that stands alone as a statement is prose and
+    is left out, unless the code may read its own text. A plain string gives its value (escapes
+    undone); an f-string its source between the quotes."""
+    if _LONE_CR.search(text):
+        return None  # Python counts a lone carriage return as a line break; offsets would drift
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError, RecursionError, MemoryError, OverflowError):
+        return None
+    starts = [0] + [m.end() for m in re.finditer("\n", text)]
+    wide: dict[int, tuple[list[int], list[int]]] = {}  # a line's non-ASCII characters
+
+    def offset(line: int, col: int) -> int:
+        # `col` counts UTF-8 bytes from the start of the line.
+        start = starts[line - 1]
+        if line not in wide:
+            end = starts[line] if line < len(starts) else len(text)
+            at: list[int] = []
+            extra: list[int] = []
+            total = 0
+            if not text.isascii():
+                for k, ch in enumerate(text[start:end]):
+                    if ord(ch) > 0x7F:
+                        total += len(ch.encode("utf-8", "surrogatepass")) - 1
+                        at.append(k + 1 + total)  # the byte just after this character
+                        extra.append(total)
+            wide[line] = (at, extra)
+        at, extra = wide[line]
+        k = bisect.bisect_right(at, col)
+        return start + col - (extra[k - 1] if k else 0)
+
+    prose = set()
+    if not _PY_READS_ITSELF.search(text):
+        prose = {id(n.value) for n in ast.walk(tree)
+                 if isinstance(n, ast.Expr) and isinstance(n.value, (ast.Constant, ast.JoinedStr))}
+    out: list[tuple[int, int, str | None]] = []
+    stack: list[ast.AST] = [tree]
+    while stack:
+        node = stack.pop()
+        is_str = isinstance(node, ast.Constant) and isinstance(node.value, (str, bytes))
+        if not (is_str or isinstance(node, ast.JoinedStr)):
+            stack.extend(ast.iter_child_nodes(node))
+            continue
+        if id(node) in prose or node.end_lineno is None or node.end_col_offset is None:
+            continue
+        start = offset(node.lineno, node.col_offset)
+        end = offset(node.end_lineno, node.end_col_offset)
+        first = min((p for p in (text.find("'", start, end), text.find('"', start, end))
+                     if p >= 0), default=-1)
+        if first < 0:
+            continue
+        width = 3 if text.startswith(text[first] * 3, first) and end - first >= 6 else 1
+        inner_start, inner_end = first + width, end - width
+        if inner_end <= inner_start:
+            continue
+        value = node.value if is_str and isinstance(node.value, str) else None
+        if value is not None and len(value) > inner_end - inner_start:
+            value = None
+        out.append((inner_start, inner_end, value))
+    return out
+
+
+# A scan reads its install scripts twice (the engine's reading and the rule's); the parse is kept.
+@functools.lru_cache(maxsize=8)
+def _string_contents(text: str, python: bool = False) -> str:
+    """``text`` (JavaScript, or Python with ``python``) with everything but the contents of its
+    string literals blanked, line breaks and offsets kept: the shell commands it hands to
+    ``execSync`` / ``subprocess`` are read, its comments and code are not. Python is read by its
+    parse (a triple-quoted string, and a string's value with its escapes undone); a file that does
+    not parse, and JavaScript, by their quotes."""
+    strings = _parsed_strings(text) if python else None
+    if strings is None:
+        strings = _scanned_strings(text, python)
     out = [c if c == "\n" else " " for c in text]
-    for m in _CODE_STRING.finditer(text):
-        group = next(g for g in (1, 2, 3) if m.group(g) is not None)
-        start, end = m.start(group), m.end(group)
-        out[start:end] = text[start:end]
+    for start, end, value in strings:
+        if value is None:
+            out[start:end] = text[start:end]
+        else:
+            out[start:start + len(value)] = value
     return "".join(out)
 
 
