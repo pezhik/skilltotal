@@ -97,9 +97,11 @@ _JS_INDIRECT_SINKS = (
 # as `(?:eval|Function)` or with `\b` turns that off for the whole regex (it ran five to ten times
 # slower over a large package), and a dozen alternatives sharing `eval(` re-test it at every `e`.
 _DECODE_EXEC_ALTERNATIVES = (
-    rf"exec\s*\(\s*(?:{_PY_DECODE_CALL})",
+    # `exec(compile(zlib.decompress(b64decode(blob)), "<x>", "exec"))`: compiled first, the same.
+    rf"exec\s*\(\s*(?:compile\s*\(\s*)?(?:{_PY_DECODE_CALL})",
     # `eval?.(atob(blob))`: the optional-call operator between the name and the paren.
-    rf"eval\s*(?:\?\s*\.\s*)?\(\s*(?:{_PY_DECODE_CALL}|{_JS_TEMPLATE_WRAP}(?:{_JS_DECODE_CALL}))",
+    rf"eval\s*(?:\?\s*\.\s*)?\(\s*(?:compile\s*\(\s*)?(?:{_PY_DECODE_CALL}"
+    rf"|{_JS_TEMPLATE_WRAP}(?:{_JS_DECODE_CALL}))",
     # Indirect eval to dodge a literal ``eval(`` token: ``(0, eval)(atob(...))``.
     r"\(\s*0\s*,\s*eval\s*\)\s*\(\s*(?:atob|Buffer\.from)\s*\(",
     rf"Function\s*(?:\?\s*\.\s*)?\(\s*{_JS_TEMPLATE_WRAP}(?:{_JS_DECODE_CALL})",

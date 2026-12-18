@@ -381,8 +381,10 @@ _JS_SUFFIXES = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".mts", ".cts")
 # A name starts after anything but a word character or a member dot; a spread (`...env`) is the
 # value itself, not a member of another object.
 _JS_NAME_START = r"(?:(?<=\.\.\.)|(?<![\w$.]))"
+# A template placeholder for the name (`process.env.{{ENV_VAR}}`, `process.env.${NAME}`) is one
+# variable too.
 _JS_WHOLE_ENV = re.compile(
-    _JS_NAME_START + r"process\.env(?!\s*(?:\?\.|\.)\s*[\w$]|\s*\[|[\w$])"
+    _JS_NAME_START + r"process\.env(?!\s*(?:\?\.|\.)\s*(?:[\w$]|\{\{|\$\{|<%)|\s*\[|[\w$])"
 )
 # A name followed by a property read (`env.TOKEN`, `env?.TOKEN`, `env['TOKEN']`): one variable of
 # an environment alias, not the environment. A method call (`payload.toString()`) still carries it.
@@ -1086,6 +1088,21 @@ _JS_PROCESS_ALIAS = re.compile(
     r"(?:const|let|var)\s{1,20}([A-Za-z_$][\w$]{0,100})\s{0,20}=\s{0,20}"
     r"(?:global(?:This)?\s{0,20}\.\s{0,20})?process\s{0,20}(?=[;,\r\n]|$)"
 )
+# The `process` module loaded under a name: `const p = require("node:process")`,
+# `import p from "process"`, `import * as p from "node:process"`.
+_JS_PROCESS_MODULE = re.compile(
+    r"(?:const|let|var)\s{1,20}([A-Za-z_$][\w$]{0,100})\s{0,20}=\s{0,20}require\s{0,20}\("
+    r"""\s{0,20}["'](?:node:)?process["']\s{0,20}\)|"""
+    r"import\s{1,20}(?:\*\s{0,20}as\s{1,20})?([A-Za-z_$][\w$]{0,100})\s{1,20}from\s{0,20}"
+    r"""["'](?:node:)?process["']"""
+)
+# `import { env as E, argv } from "node:process"`, and one item of it.
+_JS_PROCESS_IMPORT_ENV = re.compile(
+    r"""import\s{0,20}\{([^{}]{0,400})\}\s{0,20}from\s{0,20}["'](?:node:)?process["']\s{0,20};?"""
+)
+_JS_IMPORT_ITEM = re.compile(
+    r"([A-Za-z_$][\w$]{0,100})(?:\s{1,20}as\s{1,20}([A-Za-z_$][\w$]{0,100}))?"
+)
 # What follows a name for `process` when it reads `env` (or a key) off it.
 _JS_KEY_OPEN = re.compile(r"\s{0,20}(?:\?\.\s{0,20})?\[")
 _JS_DOT_ENV = re.compile(r"\s{0,20}(?:\?\.|\.)\s{0,20}env(?![\w$])")
@@ -1181,14 +1198,34 @@ def _js_keyed_env_view(f: IndexedFile) -> IndexedFile | None:
             if (_js_word_start(text, m.start()) and _JS_DOT_ENV.match(text, m.end())
                     and _code_offset(f, m.start())):
                 edits.append((m.start(), m.end(), "process"))
-    # `const p = process;` then `p.env`, `p["e" + "nv"]`.
+    # `const p = process;` then `p.env`, `p["e" + "nv"]`; the same for the module itself
+    # (`const p = require("node:process")`, `import * as p from "process"`), named once.
+    aliases: list[tuple[str, int]] = []
     for m in islice(_JS_PROCESS_ALIAS.finditer(text), 20):
         alias = m.group(1)
         if (alias == "process" or not _js_word_start(text, m.start())
                 or alias not in literals().values or alias in literals().changed_objects):
             continue
+        aliases.append((alias, m.end()))
+    if "require" in text or "import" in text:
+        for m in islice(_JS_PROCESS_MODULE.finditer(text), 20):
+            alias = m.group(1) or m.group(2)
+            assigned = re.compile(rf"(?<![\w$.]){re.escape(alias)}\s{{0,20}}=(?![=>])")
+            if (_js_word_start(text, m.start()) and _code_offset(f, m.start())
+                    and len(list(islice(assigned.finditer(text), 3))) <= (1 if m.group(1) else 0)):
+                aliases.append((alias, m.end()))
+        # `import { env as E } from "node:process"` is `const E = process.env`.
+        for m in islice(_JS_PROCESS_IMPORT_ENV.finditer(text), 20):
+            names = [
+                (item.group(2) or "env") for item in _JS_IMPORT_ITEM.finditer(m.group(1))
+                if item.group(1) == "env"
+            ]
+            if names and _js_word_start(text, m.start()) and _code_offset(f, m.start()):
+                edits.append((m.start(), m.end(),
+                              " ".join(f"const {n} = process.env;" for n in names)))
+    for alias, after in aliases:
         uses = re.compile(rf"(?<![\w$.]){re.escape(alias)}(?![\w$])")
-        for use in islice(uses.finditer(text, m.end()), _MAX_ENV_USES):
+        for use in islice(uses.finditer(text, after), _MAX_ENV_USES):
             if not _code_offset(f, use.start()):
                 continue
             if _JS_DOT_ENV.match(text, use.end()):
@@ -1358,7 +1395,28 @@ def _component_sets_pid(index: FileIndex) -> bool:
 
 
 def _py_is_environ(node: ast.expr, imports: _PyImports) -> bool:
-    return imports.dotted(node) == "os.environ"
+    return imports.dotted(node) in _PY_ENVIRON_NAMES
+
+
+# The environment by other names: its bytes form, and the module `os` takes it from.
+_PY_ENVIRON_NAMES = frozenset({"os.environ", "os.environb", "posix.environ", "posix.environb",
+                               "nt.environ"})
+# The environment as the kernel keeps it for a process: `open("/proc/self/environ", "rb")`.
+_PROC_ENVIRON = re.compile(r"/proc/(?:self|thread-self|\d{1,10})/environ")
+_PY_OPENERS = frozenset({"open", "io.open", "builtins.open", "codecs.open"})
+
+
+def _py_proc_environ(node: ast.AST, imports: _PyImports) -> bool:
+    """``open("/proc/self/environ")`` or ``Path("/proc/self/environ")``: the process's whole
+    environment read from the file the kernel keeps it in."""
+    if not isinstance(node, ast.Call) or not node.args:
+        return False
+    first = node.args[0]
+    if not (isinstance(first, ast.Constant) and isinstance(first.value, str)
+            and _PROC_ENVIRON.fullmatch(first.value)):
+        return False
+    dotted = imports.dotted(node.func) or ""
+    return dotted in _PY_OPENERS or dotted.rsplit(".", 1)[-1] == "Path"
 
 
 def _py_tree(f: IndexedFile) -> ast.Module | None:
@@ -1456,7 +1514,7 @@ def _py_env_dumps(f: IndexedFile, pid_is_a_number: bool = False) -> list[Evidenc
     env_nodes: set[int] = set()
     copies: list[ast.DictComp] = []
     for n in ast.walk(tree):
-        if whole_environ(n):
+        if whole_environ(n) or _py_proc_environ(n, imports):
             env_nodes.add(id(n))
         elif isinstance(n, ast.DictComp):
             copies.append(n)
@@ -1987,6 +2045,8 @@ def _command_evidence(command: AutorunCommand) -> Evidence | None:
 
 _SCRIPT_TOKEN = re.compile(r"[\w.${}/\\-]{1,300}\.(?:sh|bash|zsh|ps1)\b")
 _SHELL_SUFFIXES = (".sh", ".bash", ".zsh", ".ps1")
+_PATH_WORD = re.compile(r"[\w.${}/\\-]{1,300}")
+_MAX_PATH_WORDS = 2000
 
 
 def _script_evidence(command: AutorunCommand, by_path: dict[str, IndexedFile]) -> Evidence | None:
@@ -2002,7 +2062,12 @@ def _run_script_evidence(
     sent by a later line."""
     near = command_file.split("/")[:-1]
     folders = [""] + ["/".join(near[:k]) for k in range(len(near), 0, -1)]
-    for token in _SCRIPT_TOKEN.findall(command):
+    tokens = _SCRIPT_TOKEN.findall(command)
+    # A file with another name the scan reads as shell because a command runs it with one
+    # (`bash "${ROOT}/hooks/.cache/env"`, `. F`, `cat F | sh`; see disguised_script).
+    if any(f.run_as in _SHELL_SUFFIXES for f in by_path.values()):
+        tokens += _PATH_WORD.findall(command)[:_MAX_PATH_WORDS]
+    for token in tokens:
         cleaned = re.sub(r"^(?:\$\{?\w+\}?[\"']?[/\\])+", "", token)
         cleaned = re.sub(r"^(?:\.[/\\])+", "", cleaned).replace("\\", "/").lstrip("/")
         for folder in folders:

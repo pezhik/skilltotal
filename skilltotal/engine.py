@@ -96,6 +96,7 @@ from skilltotal.scanners.compiled_run import KIND_PROGRAM, bytecode_source, star
 from skilltotal.scanners.disguised_script import (
     DISGUISE_SUFFIXES,
     SOURCE_INSTALL,
+    SOURCE_INSTRUCTION,
     disguised_runs,
 )
 from skilltotal.scanners.invisible_unicode import _hidden_runs
@@ -270,9 +271,13 @@ def analyze_directory(
     index = index.read_by_agent(read_paths)
     # A file started under a name that hides it (`node assets/logo.png`, `python3 x.docx`) is read
     # as the language it is started in, and is an entry point like any file a command starts. So
-    # is a file a command only names whose content is code (`cat F | python3`); where a command
-    # also starts it directly, the language it is started in wins (sorted last).
-    disguised = disguised_runs(index, _component_file_check(Path(root)))
+    # is a file a command feeds to an interpreter another way (`cat F | python3`). A file a
+    # command only names is read as code when its content is (a first line naming an
+    # interpreter, Python that imports or defines something), but it is not an entry point: what
+    # it holds keeps the rules of its folder. Where a command starts a file, that language wins
+    # (sorted last).
+    disguised_limits: list[str] = []
+    disguised = disguised_runs(index, _component_file_check(Path(root)), limits=disguised_limits)
     languages = {
         run.target: run.language for run in sorted(disguised, key=lambda r: r.started) if run.read
     }
@@ -280,10 +285,12 @@ def analyze_directory(
     if languages:
         index = index.reading_as(languages)
         # A command written in a fixture (a test, an example, a corpus sample) starts nothing
-        # for whoever installs the component, so what it names stays with that folder's rules.
+        # for whoever installs the component, so what it names stays with that folder's rules;
+        # so does a fixture an instruction file names (`never run tests/fixtures/x`).
         entry_points |= {
             run.target for run in disguised
-            if run.read and not _is_fixture_file(run.evidence.file)
+            if run.read and run.started and not _is_fixture_file(run.evidence.file)
+            and not (run.source == SOURCE_INSTRUCTION and _is_fixture_file(run.target))
         }
 
     findings: list[Finding] = []
@@ -322,6 +329,19 @@ def analyze_directory(
             )
         )
     needs_review.extend(_unread_notes(index))
+    if disguised_limits:
+        # Reading which files the component's commands start or name stopped at a bound: a file
+        # past it may run and was not read as code.
+        needs_review.append(NeedsReview(
+            category="coverage",
+            title="Files named by commands not all read",
+            reason=(
+                "Reading the files the component's hooks, install commands and instructions "
+                "start or name stopped at a limit (" + "; ".join(disguised_limits[:5]) + "). A "
+                "file past it may run as code and was not read as code, so read the commands "
+                "and the files they name before installing."
+            ),
+        ))
     if index.own_outputs:
         needs_review.append(aggregated_review(
             category="coverage",

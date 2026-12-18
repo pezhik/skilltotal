@@ -159,10 +159,13 @@ def test_inline_code_modules_and_missing_files_are_not_reported(tmp_path):
         "assets/logo.png": "console.log(1);\n",
         "notes.log": "x\n",
     })
-    runs = disguised_runs(FileIndex.build(tmp_path))
-    # Nothing here is started on a file; a named file whose content is code is still read as it.
-    assert [r for r in runs if r.started] == []
-    assert {(r.target, r.language) for r in runs} == {("assets/logo.png", ".js")}
+    index = FileIndex.build(tmp_path)
+    # None of these is the disguise the rule reports.
+    assert disguised_runs(index, named=False) == []
+    # `node -r <module> F` preloads the module and then runs F, so the file is read as JavaScript
+    # (an argument after `-e` code is not); the CSV, the log and the missing PDF are not code.
+    runs = disguised_runs(index)
+    assert {(r.target, r.language, r.started) for r in runs} == {("assets/logo.png", ".js", True)}
 
 
 def test_markdown_text_and_code_names_are_never_disguises(tmp_path):
@@ -170,9 +173,12 @@ def test_markdown_text_and_code_names_are_never_disguises(tmp_path):
         "SKILL.md": SKILL + "Run `bash install.txt`, `node tools/run.md`, `sh scripts/x.py`.\n",
         "install.txt": "echo hi\n", "tools/run.md": "# hi\n", "scripts/x.py": "print(1)\n",
     })
-    # `bash install.txt` runs it as shell, so it is read as shell; no name here hides a script.
+    # Each file is read as the interpreter it is fed to (`node tools/run.md` runs it as
+    # JavaScript, `sh scripts/x.py` as shell), but no name here is the disguise the rule reports.
     runs = disguised_runs(FileIndex.build(tmp_path))
-    assert {(r.target, r.language) for r in runs} == {("install.txt", ".sh")}
+    assert {(r.target, r.language) for r in runs} == {
+        ("install.txt", ".sh"), ("tools/run.md", ".js"), ("scripts/x.py", ".sh"),
+    }
     assert RULE not in {f.id for f in _report(tmp_path).findings}
 
 

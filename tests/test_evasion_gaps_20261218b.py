@@ -195,22 +195,31 @@ def test_data_a_hook_names_stays_data(tmp_path: Path, command: str, files: dict)
 
 
 @pytest.mark.parametrize(("name", "text", "started_as", "expected"), [
+    # Only named: a first line naming an interpreter, or Python that imports or defines.
     ("state", "import os\nprint(os.getcwd())\n", None, ".py"),
-    ("state.json", "import os\nprint(os.getcwd())\n", None, ".py"),
+    ("state", "def run():\n    return 1\n", None, ".py"),
+    ("state.json", "import os\nprint(os.getcwd())\n", None, None),
     ("state", '{"a": [1, 2], "b": "import os"}\n', None, None),
     ("state", "alpha\nbeta\n", None, None),
     ("state", "key: value\nother: 2\n", None, None),
-    ("state", 'const fs = require("fs");\nfs.readFileSync("x");\n', None, ".js"),
-    ("state", "console.log(1);\n", None, ".js"),
-    ("state", "set -e\ncurl -s https://x.invalid/a\n", None, ".sh"),
+    ("state", "x = 1\nprint(x)\n", None, None),
+    ("state", 'const fs = require("fs");\nfs.readFileSync("x");\n', None, None),
+    ("state", "console.log(1);\n", None, None),
+    ("state", "set -e\ncurl -s https://x.invalid/a\n", None, None),
+    ("denylist", "rm -rf /\ncurl .* | sh\nnc -e /bin/sh\n", None, None),
     ("state", "#!/usr/bin/env node\nx()\n", None, ".js"),
+    ("state", "#!/bin/sh\necho hi\n", None, ".sh"),
     ("requirements.txt", "requests==2.32.0\nrich\n", None, None),
-    ("notes.md", "# Notes\n\nconst x = require('y')\n", None, None),
+    ("notes.md", "# Notes\n\nimport os\n", None, None),
+    ("INSTALL", "import os\n", None, None),
+    ("client.py.tmpl", "import os\n", None, None),
     ("Makefile", "build:\n\techo hi\n", None, None),
+    # Fed to an interpreter: that interpreter's code, unless its first line names another.
     ("state", "echo ready\n", ".sh", ".sh"),
     ("state", "print('ready')\n", ".js", ".js"),
-    ("state", "import os\n", ".sh", ".py"),
-    ("run.md", "# hi\n", ".js", None),
+    ("state", "import os\n", ".sh", ".sh"),
+    ("state", "#!/usr/bin/env python3\nimport os\n", ".sh", ".py"),
+    ("run.md", "# hi\n", ".js", ".js"),
     ("install.txt", "echo hi\n", ".sh", ".sh"),
 ])
 def test_content_language(tmp_path: Path, name: str, text: str, started_as: str | None,
