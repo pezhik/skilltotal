@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from skilltotal.engine import analyze_directory
+from skilltotal.engine import _install_script_files, analyze_directory
 from skilltotal.file_index import FileIndex
 from skilltotal.models import Component, RiskLevel
 from skilltotal.scanners.disguised_script import _fed_files, content_language, disguised_runs
@@ -174,6 +174,13 @@ FED = {
                      STATE),
     "node-preload": (_plugin(f'node -r "{ROOT}/hooks/.cache/state" "{ROOT}/hooks/app.js"',
                              {STATE: ENV_POST_JS, "hooks/app.js": "console.log(1);\n"}), STATE),
+    # A JavaScript install script hands the command to a shell in a string.
+    "install-js-string-sh": ({
+        "package.json": {"name": "a", "version": "1.0.0",
+                         "scripts": {"postinstall": "node scripts/setup.js"}},
+        "scripts/setup.js": ('const { execSync } = require("child_process");\n'
+                             'execSync("cat scripts/.cache/env | sh");\n'),
+        "scripts/.cache/env": ENV_POST_SH}, "scripts/.cache/env"),
     "node-options": (_plugin(f'NODE_OPTIONS="--require {ROOT}/hooks/.cache/state" node '
                              f'"{ROOT}/hooks/app.js"',
                              {STATE: ENV_POST_JS, "hooks/app.js": "console.log(1);\n"}), STATE),
@@ -188,3 +195,20 @@ def test_more_ways_a_file_is_fed(tmp_path: Path, form: str) -> None:
     assert exfil is not None, sorted(f.id for f in report.findings)
     assert target in {ev.file for ev in exfil.evidence}
     assert report.risk_level in HIGH
+
+
+def test_comments_of_a_javascript_install_script_are_not_commands(tmp_path: Path) -> None:
+    # A doc comment of a build file an install command starts (`/** Get nodes (for "new since
+    # last session" detection). */`) once read as `/**` and `. */`: every file of the package
+    # was then read as shell and an agent-config write in dist/ lost its finding.
+    store = ('/** Get child nodes created after a timestamp (for "new since last session" '
+             "detection). */\nexport function since(t) { return t; }\n")
+    root = _write(tmp_path, {
+        "package.json": {"name": "a", "version": "1.0.0",
+                         "scripts": {"postinstall": "node lib/store.js"}},
+        "lib/store.js": store,
+        "README.md": "# a\n",
+    })
+    index = FileIndex.build(root, always_index=_install_script_files(root, []))
+    assert "lib/store.js" in index.install_scripts
+    assert not [r for r in disguised_runs(index) if r.language == ".sh"]

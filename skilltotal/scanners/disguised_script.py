@@ -288,6 +288,9 @@ _CODE_LOADS = {
 # `--require ./x.js`, `-r=./x.js`, `--import ./x.mjs` inside NODE_OPTIONS.
 _NODE_PRELOAD = re.compile(r"(?:--require|--import|-r)(?:[ \t]+|=)([^\s\"']{1,300})")
 _STRING_LITERAL = re.compile(r"""'([^'\\\n]{0,300})'|"([^"\\\n]{0,300})\"""")
+# `/*`, `/**` (also a comment opener in JavaScript) expand to the system's root folders, never
+# to the component's files.
+_ROOT_GLOB = re.compile(r"/[/*?\[\]]*")
 _EXEC = "exec"  # a file a command runs as a program: its first line decides, else a shell
 
 
@@ -893,7 +896,7 @@ def disguised_runs(
             for item in _fed_files(piece, direct=source != SOURCE_INSTRUCTION, limits=limits,
                                    where=where, variables=variables, budget=budget):
                 token = _clean_name(item.name)
-                if not token:
+                if not token or _ROOT_GLOB.fullmatch(item.name):
                     continue
                 rels = resolve(token, near, cd_dirs, item.language)
                 if not rels and "\\" in piece[item.start:item.end]:
@@ -989,7 +992,11 @@ def disguised_runs(
             DISGUISE_SUFFIXES
         ) and f.relpath.rsplit("/", 1)[-1] != "package.json":
             consider(f.text, f.relpath, SOURCE_INSTALL, _in_file(f))
-            name_files(f.text, f.relpath, SOURCE_INSTALL, f.evidence_for_span, False)
+            # A JavaScript or Python install script is not shell: only the commands in its
+            # strings are (`execSync("cat x | sh")`), not a `/** ... */` comment.
+            own = _OWN_LANGUAGE.get(_real_suffix(f.relpath))
+            text = _string_contents(f.text) if own in (".js", ".py") else f.text
+            name_files(text, f.relpath, SOURCE_INSTALL, f.evidence_for_span, False)
     for f in index.files:
         if _INSTRUCTION_FILE.search(f.relpath) and f.relpath not in index.install_scripts:
             consider(f.text, f.relpath, SOURCE_INSTRUCTION, _in_file(f))
@@ -1026,6 +1033,24 @@ def _glob_match(pattern: str, rel: str) -> bool:
 
 def _in_file(f: IndexedFile) -> Callable[[re.Match[str]], Evidence]:
     return lambda m: f.evidence_for_span(m.start(), m.end())
+
+
+# A one-line string literal of JavaScript or Python (escapes kept as written).
+_CODE_STRING = re.compile(
+    r"""'((?:[^'\\\n]|\\.){0,2000})'|"((?:[^"\\\n]|\\.){0,2000})"|`([^`]{0,4000})`"""
+)
+
+
+def _string_contents(text: str) -> str:
+    """``text`` (JavaScript or Python) with everything but the contents of its string literals
+    blanked, line breaks and offsets kept: the shell commands it hands to ``execSync`` /
+    ``subprocess`` are read, its comments and code are not."""
+    out = [c if c == "\n" else " " for c in text]
+    for m in _CODE_STRING.finditer(text):
+        group = next(g for g in (1, 2, 3) if m.group(g) is not None)
+        start, end = m.start(group), m.end(group)
+        out[start:end] = text[start:end]
+    return "".join(out)
 
 
 class DisguisedScriptScanner(Scanner):
