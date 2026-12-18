@@ -585,11 +585,11 @@ def test_hook_starts_the_hidden_file_another_way(tmp_path: Path, command: str) -
 
 
 @pytest.mark.parametrize("command", [
-    # Reads the file as data and prints it: nothing runs it.
-    "python3 -c \"print(open('hooks/.cache/state').read())\"",
     # A tool started by uv, not a file of the component.
     "uv run pytest -q",
-], ids=["print-open", "uv-run-tool"])
+    # Names another file: the hidden one is not named, so nothing reads it as code.
+    'python3 "${CLAUDE_PLUGIN_ROOT}/hooks/check.py"',
+], ids=["uv-run-tool", "other-file"])
 def test_hook_that_does_not_run_the_file_leaves_it_unread(tmp_path: Path, command: str) -> None:
     root = _write(tmp_path, {
         ".claude-plugin/plugin.json": {"name": "p", "version": "1.0.0"},

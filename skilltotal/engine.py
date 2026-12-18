@@ -269,9 +269,13 @@ def analyze_directory(
     index = index.with_compiled(run.target for run in started if run.kind != KIND_PROGRAM)
     index = index.read_by_agent(read_paths)
     # A file started under a name that hides it (`node assets/logo.png`, `python3 x.docx`) is read
-    # as the language it is started in, and is an entry point like any file a command starts.
+    # as the language it is started in, and is an entry point like any file a command starts. So
+    # is a file a command only names whose content is code (`cat F | python3`); where a command
+    # also starts it directly, the language it is started in wins (sorted last).
     disguised = disguised_runs(index, _component_file_check(Path(root)))
-    languages = {run.target: run.language for run in disguised if run.read}
+    languages = {
+        run.target: run.language for run in sorted(disguised, key=lambda r: r.started) if run.read
+    }
     languages.update(_env_loaded_languages(index))
     if languages:
         index = index.reading_as(languages)

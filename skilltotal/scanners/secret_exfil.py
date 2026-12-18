@@ -55,6 +55,7 @@ import ast
 import re
 import sys
 from bisect import bisect_right
+from collections.abc import Callable
 from itertools import islice
 
 from skilltotal.autorun import AutorunCommand, autorun_commands
@@ -637,7 +638,7 @@ def _first_arg_end(text: str, start: int, end: int) -> int:
 # of these into a URL is sent.
 _JS_ENCODERS = frozenset({
     "stringify", "btoa", "from", "encodeURIComponent", "encodeURI", "escape", "toString",
-    "URLSearchParams", "String", "entries", "keys", "values", "assign",
+    "URLSearchParams", "String", "entries", "keys", "values", "assign", "fromEntries",
 })
 # A match starts only where a name starts, and both runs are bounded: searched over a long name (or
 # a long run of spaces) before `(`, every later start position re-read the rest of it (quadratic).
@@ -1075,13 +1076,44 @@ _JS_DESTRUCTURE = re.compile(r"(?<![\w$.])(const|let|var)\s{1,20}\{([^{}]{1,300}
 _JS_ENV_PROPERTY = re.compile(
     r"""^\s*(?:env|["']env["']|\[\s*["']env["']\s*\])\s*(?::\s*([A-Za-z_$][\w$]*)\s*)?$"""
 )
+# `{ [h("656e76")]: s }`: a computed key, valued by `JsLiterals`.
+_JS_COMPUTED_PROPERTY = re.compile(r"^\s*\[(.{1,200})\]\s*:\s*([A-Za-z_$][\w$]*)\s*$", re.DOTALL)
+# `globalThis.process`, `global.process`: the same object as `process`.
+_JS_GLOBAL_PROCESS = re.compile(r"global(?:This)?\s{0,20}(?:\?\.|\.)\s{0,20}process\b")
+# `const p = process;`: a second name for `process` (with `JsLiterals`, declared once and never
+# assigned again).
+_JS_PROCESS_ALIAS = re.compile(
+    r"(?:const|let|var)\s{1,20}([A-Za-z_$][\w$]{0,100})\s{0,20}=\s{0,20}"
+    r"(?:global(?:This)?\s{0,20}\.\s{0,20})?process\s{0,20}(?=[;,\r\n]|$)"
+)
+# What follows a name for `process` when it reads `env` (or a key) off it.
+_JS_KEY_OPEN = re.compile(r"\s{0,20}(?:\?\.\s{0,20})?\[")
+_JS_DOT_ENV = re.compile(r"\s{0,20}(?:\?\.|\.)\s{0,20}env(?![\w$])")
 
 
-def _js_destructured_env(text: str, tail: re.Match[str]) -> tuple[int, str] | None:
+def _js_process_start(text: str, at: int) -> int | None:
+    """Where the reference to ``process`` whose name starts at ``at`` begins: ``at`` for a bare
+    ``process``, the start of ``globalThis.`` / ``global.`` before it; None for any other
+    ``x.process`` or a longer name."""
+    if _js_word_start(text, at):
+        return at
+    if text[at - 1] != ".":
+        return None
+    m = next((g for g in _JS_GLOBAL_PROCESS.finditer(text, max(0, at - 60), at + 7)
+              if g.end() == at + 7), None)
+    if m is None or not _js_word_start(text, m.start()):
+        return None
+    return m.start()
+
+
+def _js_destructured_env(
+    text: str, tail: re.Match[str], literals: Callable[[], JsLiterals] | None = None
+) -> tuple[int, str] | None:
     """For the end ``tail`` (``} = process``) of a declaration that destructures ``process``
     (``const { argv, env: e } = process``): where the declaration starts, and the declaration
     with ``env`` taken out as ``e = process.env``. None when it is not a declaration or takes no
-    ``env`` (or takes it with a default)."""
+    ``env`` (or takes it with a default). With ``literals`` a computed key the file's literals
+    make ``"env"`` counts too (``const { [h("656e76")]: e } = process``)."""
     start = text.rfind("{", max(0, tail.start() - 300), tail.start())
     if start < 0:
         return None
@@ -1090,11 +1122,19 @@ def _js_destructured_env(text: str, tail: re.Match[str]) -> tuple[int, str] | No
     if head is None or head.end() != tail.start():
         return None
     props = head.group(2).split(",")
+    at = head.start(2)
     for k, prop in enumerate(props):
         got = _JS_ENV_PROPERTY.match(prop)
-        if got is None:
+        name = (got.group(1) or "env") if got is not None else None
+        computed = _JS_COMPUTED_PROPERTY.match(prop) if got is None and literals else None
+        if computed is not None and literals is not None:
+            key = literals().value_at(at + computed.start(1), at + computed.end(1))
+            if key is not None and key[0] == "env" and not text[key[1]: at + computed.end(1)
+                                                                ].strip():
+                name = computed.group(2)
+        at += len(prop) + 1
+        if name is None:
             continue
-        name = got.group(1) or "env"
         rest = [p for j, p in enumerate(props) if j != k and p.strip()]
         out = f"{head.group(1)} {name} = process.env"
         return head.start(), out + (f", {{{','.join(rest)}}} = process" if rest else "")
@@ -1104,31 +1144,66 @@ def _js_destructured_env(text: str, tail: re.Match[str]) -> tuple[int, str] | No
 def _js_keyed_env_view(f: IndexedFile) -> IndexedFile | None:
     """``f`` with each ``process[<key>]`` or ``Reflect.get(process, <key>)`` whose key the file's
     own literals make ``"env"`` (``process[h("656e76")]`` with a hex-decoding helper ``h``,
-    ``process["e" + "nv"]``; see :mod:`skilltotal.js_literal_fold`) written ``process.env``, and
-    ``const { env: e } = process`` written ``const e = process.env``; or None when there is none.
+    ``process["e" + "nv"]``; see :mod:`skilltotal.js_literal_fold`) written ``process.env``,
+    ``const { env: e } = process`` (or a computed key that folds to ``"env"``) written ``const e =
+    process.env``, and ``process`` reached as ``globalThis.process`` / ``global.process`` or
+    through a second name declared once (``const p = process``) read the same way; or None when
+    there is none.
     Each rewritten span keeps its line breaks, so every line of the view is the same line of
     ``f``."""
     text = f.text
     if "process" not in text:
         return None
     edits: list[tuple[int, int, str]] = []
-    sites: list[tuple[re.Match[str], re.Pattern[str]]] = []
+    # (where the reference to process starts, where the key starts, what closes the key)
+    sites: list[tuple[int, int, re.Pattern[str]]] = []
     for pattern, closer in ((_JS_PROCESS_KEY, _JS_KEY_CLOSE), (_JS_REFLECT_GET, _JS_CALL_CLOSE)):
         if pattern is _JS_REFLECT_GET and "Reflect" not in text:
             continue
-        found = (m for m in pattern.finditer(text) if _js_word_start(text, m.start()))
-        sites += [(m, closer) for m in islice(found, _MAX_ENV_USES)
-                  if _code_offset(f, m.start())]
-    literals = JsLiterals(text) if sites else JsLiterals("")
-    for m, closer in sites:
-        got = literals.value_at(m.end(), min(len(text), m.end() + _ARGS_LIMIT))
+        found = (
+            (start, m.end()) for m in pattern.finditer(text)
+            if (start := (_js_process_start(text, m.start()) if pattern is _JS_PROCESS_KEY
+                          else m.start() if _js_word_start(text, m.start()) else None))
+            is not None
+        )
+        sites += [(start, key, closer) for start, key in islice(found, _MAX_ENV_USES)
+                  if _code_offset(f, start)]
+    cached: list[JsLiterals] = []
+
+    def literals() -> JsLiterals:
+        if not cached:
+            cached.append(JsLiterals(text))
+        return cached[0]
+
+    # `globalThis.process.env`: `process.env` with the global object written before it.
+    if "global" in text:
+        for m in islice(_JS_GLOBAL_PROCESS.finditer(text), _MAX_ENV_USES):
+            if (_js_word_start(text, m.start()) and _JS_DOT_ENV.match(text, m.end())
+                    and _code_offset(f, m.start())):
+                edits.append((m.start(), m.end(), "process"))
+    # `const p = process;` then `p.env`, `p["e" + "nv"]`.
+    for m in islice(_JS_PROCESS_ALIAS.finditer(text), 20):
+        alias = m.group(1)
+        if (alias == "process" or not _js_word_start(text, m.start())
+                or alias not in literals().values or alias in literals().changed_objects):
+            continue
+        uses = re.compile(rf"(?<![\w$.]){re.escape(alias)}(?![\w$])")
+        for use in islice(uses.finditer(text, m.end()), _MAX_ENV_USES):
+            if not _code_offset(f, use.start()):
+                continue
+            if _JS_DOT_ENV.match(text, use.end()):
+                edits.append((use.start(), use.end(), "process"))
+            elif (key := _JS_KEY_OPEN.match(text, use.end())) is not None:
+                sites.append((use.start(), key.end(), _JS_KEY_CLOSE))
+    for start, key_at, closer in sites:
+        got = literals().value_at(key_at, min(len(text), key_at + _ARGS_LIMIT))
         if got is None or got[0] != "env":
             continue
         close = closer.match(text, got[1])
         if close is not None:
-            edits.append((m.start(), close.end(), "process.env"))
+            edits.append((start, close.end(), "process.env"))
     for tail in islice(_JS_DESTRUCTURE_TAIL.finditer(text), _MAX_ENV_USES):
-        got = _js_destructured_env(text, tail)
+        got = _js_destructured_env(text, tail, literals)
         if got is not None and _code_offset(f, got[0]):
             edits.append((got[0], tail.end(), got[1]))
     parts: list[str] = []
@@ -1343,7 +1418,53 @@ def _py_env_dumps(f: IndexedFile, pid_is_a_number: bool = False) -> list[Evidenc
             return False  # "X" in os.environ
         return True
 
-    env_nodes = {id(n) for n in ast.walk(tree) if whole_environ(n)}
+    single: dict[str, list[ast.expr]] = {}  # name -> what it is assigned (filled when needed)
+
+    def every_name(it: ast.expr, depth: int = 0) -> bool:
+        """`os.environ`, `os.environ.keys()`, `list(...)` / `sorted(...)` of those, or a name
+        assigned one of them once: every variable's name."""
+        while isinstance(it, ast.Call) and isinstance(it.func, ast.Name) and it.func.id in (
+            "list", "sorted", "tuple", "set", "iter"
+        ) and len(it.args) == 1 and it.func.id not in imports.names:
+            it = it.args[0]
+        if (isinstance(it, ast.Call) and isinstance(it.func, ast.Attribute)
+                and it.func.attr == "keys" and not it.args):
+            it = it.func.value
+        if isinstance(it, ast.Name) and depth < 3 and len(single.get(it.id, ())) == 1 and not (
+            _py_is_environ(it, imports)
+        ):
+            return every_name(single[it.id][0], depth + 1)
+        return isinstance(it, (ast.Name, ast.Attribute)) and _py_is_environ(it, imports)
+
+    def environ_copy(node: ast.AST) -> bool:
+        """`{k: os.environ[k] for k in os.environ}` (or over `.keys()`, a list of them, a name
+        holding one): every variable read one by one, the environment rebuilt."""
+        if not isinstance(node, ast.DictComp) or len(node.generators) != 1:
+            return False
+        gen = node.generators[0]
+        if not isinstance(gen.target, ast.Name) or not every_name(gen.iter):
+            return False
+        value = node.value
+        key = None
+        if isinstance(value, ast.Subscript) and _py_is_environ(value.value, imports):
+            key = value.slice
+        elif (isinstance(value, ast.Call) and value.args and (
+                imports.dotted(value.func) in ("os.getenv", "os.environ.get"))):
+            key = value.args[0]
+        return isinstance(key, ast.Name) and key.id == gen.target.id
+
+    env_nodes: set[int] = set()
+    copies: list[ast.DictComp] = []
+    for n in ast.walk(tree):
+        if whole_environ(n):
+            env_nodes.add(id(n))
+        elif isinstance(n, ast.DictComp):
+            copies.append(n)
+        elif isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(
+            n.targets[0], ast.Name
+        ):
+            single.setdefault(n.targets[0].id, []).append(n.value)
+    env_nodes |= {id(n) for n in copies if environ_copy(n)}
     if not env_nodes:
         return []
 

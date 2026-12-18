@@ -20,9 +20,11 @@ import ast
 import base64
 import binascii
 import codecs
+import inspect
 import keyword
 import re
 import string
+import textwrap
 import zlib
 from collections.abc import Callable
 
@@ -123,10 +125,13 @@ class LiteralFolder:
         resolve: Callable[[ast.expr], str | None],
         names: dict[str, ast.expr],
         functions: dict[str, ast.FunctionDef | ast.AsyncFunctionDef],
+        classes: dict[str, dict[str, ast.expr]] | None = None,
     ) -> None:
         self._resolve = resolve
         self._names = names
         self._functions = functions
+        # Attributes of classes the file never changes (`_class_tables`): `_C.n`.
+        self._classes = classes or {}
         self._steps = 0
         self._code_ops = 0
         self._decoded = False
@@ -204,8 +209,20 @@ class LiteralFolder:
                 else:
                     parts.append(str(self._eval(value, env, depth + 1)))
             return self._sized("".join(parts))
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and (
+            node.value.id not in env and node.value.id not in self._names
+        ):
+            # `_C.n` with `class _C: n = "envi" + "ron"`.
+            bound = self._classes.get(node.value.id, {}).get(node.attr)
+            if bound is None:
+                raise _Unfoldable
+            return self._eval(bound, {}, depth + 1)
+        if isinstance(node, ast.Compare):
+            return self._compare(node, env, depth)
         if isinstance(node, ast.UnaryOp):
             operand = self._eval(node.operand, env, depth + 1)
+            if isinstance(node.op, ast.Not):
+                return int(not operand)
             if not isinstance(operand, int):
                 raise _Unfoldable
             if isinstance(node.op, ast.USub):
@@ -339,14 +356,45 @@ class LiteralFolder:
         if len(node.generators) != 1:
             raise _Unfoldable
         gen = node.generators[0]
-        if gen.ifs or gen.is_async:
+        if gen.is_async:
             raise _Unfoldable
         out: list = []
         for item in self._iterate(gen.iter, env, depth):
             inner = dict(env)
             self._bind(gen.target, item, inner)
-            out.append(self._eval(node.elt, inner, depth + 1))
+            # `"".join(p for p in _PARTS if p)`: a filter that folds keeps or drops the item.
+            if all(self._eval(cond, inner, depth + 1) for cond in gen.ifs):
+                out.append(self._eval(node.elt, inner, depth + 1))
         return out
+
+    def _compare(self, node: ast.Compare, env: dict[str, _Value], depth: int) -> int:
+        """``a == b``, ``a != b``, ``a in b``, ``a not in b`` and orderings of numbers or
+        texts, chained as Python chains them; 1 or 0."""
+        left = self._eval(node.left, env, depth + 1)
+        for op, right_node in zip(node.ops, node.comparators, strict=True):
+            right = self._eval(right_node, env, depth + 1)
+            if isinstance(op, (ast.In, ast.NotIn)):
+                if isinstance(right, int) or (
+                    isinstance(right, (str, bytes)) and type(left) is not type(right)
+                ):
+                    raise _Unfoldable
+                self._tick(len(right) // 64)
+                result = (left in right) == isinstance(op, ast.In)
+            elif isinstance(op, (ast.Eq, ast.NotEq)):
+                result = (left == right) == isinstance(op, ast.Eq)
+            elif isinstance(op, (ast.Lt, ast.LtE, ast.Gt, ast.GtE)):
+                if type(left) is not type(right) or isinstance(left, list):
+                    raise _Unfoldable
+                result = {
+                    ast.Lt: left < right, ast.LtE: left <= right,  # type: ignore[operator]
+                    ast.Gt: left > right, ast.GtE: left >= right,  # type: ignore[operator]
+                }[type(op)]
+            else:
+                raise _Unfoldable
+            if not result:
+                return 0
+            left = right
+        return 1
 
     def _bind(self, target: ast.expr, value: _Value, env: dict[str, _Value]) -> None:
         if isinstance(target, ast.Name):
@@ -389,6 +437,20 @@ class LiteralFolder:
         if name == "codecs.decode":
             return self._codec(self._eval(self._arg(node, 0), env, depth + 1),
                                self._eval(self._arg(node, 1), env, depth + 1))
+        if name == "codecs.encode":
+            # rot13 is its own inverse: `codecs.encode(_D, "rot13")` decodes as well.
+            codec = self._eval(self._arg(node, 1), env, depth + 1)
+            if not isinstance(codec, str) or codec.lower().replace("-", "_") not in (
+                "rot13", "rot_13"
+            ):
+                raise _Unfoldable
+            return self._codec(self._eval(self._arg(node, 0), env, depth + 1), codec)
+        if name in ("textwrap.dedent", "inspect.cleandoc") and not node.keywords:
+            text = self._eval(self._arg(node, 0), env, depth + 1)
+            if not isinstance(text, str):
+                raise _Unfoldable
+            self._tick(len(text) // 64)
+            return textwrap.dedent(text) if name == "textwrap.dedent" else inspect.cleandoc(text)
         if name in self._functions and isinstance(node.func, ast.Name):
             return self._local_call(self._functions[name], node, env, depth)
         if isinstance(node.func, ast.Name):
@@ -787,7 +849,9 @@ def may_resolve_reflection(text: str) -> bool:
     so a file with only those is not rewritten."""
     if "__import__" in text or "import_module" in text:
         return True
-    if not any(word in text for word in ("getattr", "vars", "__dict__", "attrgetter", "modules")):
+    if not any(word in text for word in (
+        "getattr", "vars", "__dict__", "attrgetter", "modules", "globals"
+    )):
         return False
     names: set[str] = set()
     for line in _IMPORT_LINE.finditer(text):
@@ -797,6 +861,12 @@ def may_resolve_reflection(text: str) -> bool:
         return False
     if "sys" in names and _SYS_MODULES.search(text):
         return True
+    if "globals" in text and _GLOBALS_LOOKUP.search(text):
+        return True
+    if "getattr" in text and _GETATTR_WRAPPER.search(text):
+        return True
+    # `o = os` makes `getattr(o, ...)` a lookup on the module too.
+    names |= {m.group(1) for m in _MODULE_ALIAS.finditer(text) if m.group(2) in names}
     # Each pattern starts with a literal, which the regex engine searches for quickly; one
     # pattern of three alternatives tried a match at every offset of the file.
     for pattern in (_GETATTR_ON, _VARS_OF, _ATTRGETTER_ON):
@@ -816,10 +886,22 @@ _GETATTR_ON = re.compile(r"getattr\s*\(\s*([A-Za-z_]\w*)")
 _VARS_OF = re.compile(r"vars\s*\(\s*([A-Za-z_]\w*)\s*\)")
 # `operator.attrgetter(<name>)(os)`, and `sys.modules[<name>]` with a key other than `__name__`.
 _ATTRGETTER_ON = re.compile(r"attrgetter\s*\([^\n]{0,300}?\)\s*\(\s*([A-Za-z_]\w*)\s*\)")
-_SYS_MODULES = re.compile(r"modules\s*\[\s*(?!__name__\s*\])")
+_SYS_MODULES = re.compile(r"modules\s*(?:\[\s*(?!__name__\s*\])|\.\s*get\s*\()")
 _DICT_OWNER = re.compile(r"(?<![\w.])([A-Za-z_]\w*)\s*\.\s*$")
+# `globals()["os"]`, `globals().get("os")`.
+_GLOBALS_LOOKUP = re.compile(r"globals\s*\(\s*\)\s*(?:\[|\.\s*get\s*\()")
+# A helper that only hands its arguments to getattr: `def _g(o, n): return getattr(o, n)`.
+_GETATTR_WRAPPER = re.compile(
+    r"\bdef[ \t]+\w+[ \t]*\([^)\n]{0,200}\)[^:\n]{0,80}:\s{0,200}return[ \t]+"
+    r"(?:builtins[ \t]*\.[ \t]*)?getattr[ \t]*\("
+)
+# `o = os`, `o: object = os`: a second name for a module.
+_MODULE_ALIAS = re.compile(
+    r"^[ \t]*([A-Za-z_]\w*)[ \t]*(?::[^=\n]{1,80})?=[ \t]*([A-Za-z_]\w*)[ \t\r]*(?:#[^\n]*)?$",
+    re.MULTILINE,
+)
 # Builtins the rewrite stands in for; a file that binds one of these names itself is left alone.
-_REFLECTION_BUILTINS = frozenset({"getattr", "vars", "__import__", "attrgetter"})
+_REFLECTION_BUILTINS = frozenset({"getattr", "vars", "__import__", "attrgetter", "globals"})
 _MODULE_PATH = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*")
 
 
@@ -850,11 +932,20 @@ def _names_in_scope(
     return cache[key]
 
 
-def _lookup_shape(node: ast.AST) -> bool:
+def _namespace_shape(owner: ast.expr) -> bool:
+    """``x.__dict__``, ``sys.modules``, ``vars(x)`` or ``globals()``: a mapping of names."""
+    return (isinstance(owner, ast.Attribute) and owner.attr in ("__dict__", "modules")) or (
+        isinstance(owner, ast.Call) and isinstance(owner.func, ast.Name)
+        and owner.func.id in ("vars", "globals")
+    )
+
+
+def _lookup_shape(node: ast.AST, wrappers: frozenset[str] = frozenset()) -> bool:
     """A shape worth folding: ``getattr`` / ``__import__`` / ``import_module`` called with
-    arguments, ``attrgetter(...)(obj)``, a subscript of ``vars(...)``, of ``__dict__`` or of
-    ``sys.modules``, or an assignment of one of those to one name. Cheap;
-    ``_ReflectionResolver._rewrite`` decides."""
+    arguments (directly or through a one-line helper in ``wrappers``), ``attrgetter(...)(obj)``,
+    a subscript or ``.get(...)`` of ``vars(...)``, ``globals()``, ``__dict__`` or
+    ``sys.modules``, an assignment (plain, annotated or ``:=``) of one of those to one name, or
+    ``alias = module``. Cheap; ``_ReflectionResolver._rewrite`` decides."""
     if isinstance(node, ast.Call):
         func = node.func
         if isinstance(func, ast.Call):  # `operator.attrgetter("environ")(os)`
@@ -863,22 +954,80 @@ def _lookup_shape(node: ast.AST) -> bool:
                 (isinstance(inner, ast.Name) and inner.id == "attrgetter")
                 or (isinstance(inner, ast.Attribute) and inner.attr == "attrgetter")
             )
+        if isinstance(func, ast.Attribute) and func.attr == "get" and node.args:
+            return _namespace_shape(func.value)  # `vars(os).get(<name>)`
         return bool(node.args) and (
-            (isinstance(func, ast.Name) and func.id in ("getattr", "__import__"))
+            (isinstance(func, ast.Name) and (func.id in ("getattr", "__import__")
+                                             or func.id in wrappers))
             or (isinstance(func, ast.Attribute)
                 and func.attr in ("getattr", "__import__", "import_module"))
         )
     if isinstance(node, ast.Subscript):
-        owner = node.value
-        return (isinstance(owner, ast.Attribute) and owner.attr in ("__dict__", "modules")) or (
-            isinstance(owner, ast.Call) and isinstance(owner.func, ast.Name)
-            and owner.func.id == "vars"
+        return _namespace_shape(node.value)
+    if isinstance(node, (ast.Assign, ast.AnnAssign)):
+        target = node.targets[0] if isinstance(node, ast.Assign) and len(node.targets) == 1 else (
+            node.target if isinstance(node, ast.AnnAssign) else None
         )
-    if isinstance(node, ast.Assign):
-        return (len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)
-                and _lookup_shape(node.value)
-                and isinstance(node.value, (ast.Call, ast.Subscript)))
+        value = node.value
+        return isinstance(target, ast.Name) and value is not None and (
+            isinstance(value, ast.Name)
+            or (isinstance(value, (ast.Call, ast.Subscript)) and _lookup_shape(value, wrappers))
+        )
+    if isinstance(node, ast.NamedExpr):
+        return isinstance(node.value, ast.Call) and _lookup_shape(node.value, wrappers)
     return False
+
+
+def _lookup_wrappers(tree: ast.Module) -> dict[str, tuple[ast.Call, list[str]]]:
+    """Module functions whose whole body hands their parameters to a lookup:
+    ``def _g(o, n): return getattr(o, n)``, ``def _load(n): return importlib.import_module(n)``.
+    Name -> (the lookup call as written in the body, the function's parameter names)."""
+    out: dict[str, tuple[ast.Call, list[str]]] = {}
+    for stmt in tree.body:
+        if not isinstance(stmt, ast.FunctionDef) or stmt.decorator_list:
+            continue
+        spec = stmt.args
+        if spec.vararg or spec.kwarg or spec.kwonlyargs or spec.posonlyargs or spec.defaults:
+            continue
+        body = stmt.body
+        if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant):
+            body = body[1:]  # docstring
+        if len(body) != 1 or not isinstance(body[0], ast.Return):
+            continue
+        call = body[0].value
+        params = [a.arg for a in spec.args]
+        if (isinstance(call, ast.Call) and not call.keywords and _lookup_shape(call)
+                and not isinstance(call.func, ast.Call)
+                and not (isinstance(call.func, ast.Attribute) and call.func.attr == "get")
+                and all(isinstance(a, ast.Constant) or (isinstance(a, ast.Name) and a.id in params)
+                        for a in call.args)):
+            out[stmt.name] = (call, params)
+    return out
+
+
+def _class_tables(tree: ast.AST) -> dict[str, dict[str, ast.expr]]:
+    """``{class name: {attribute: value}}`` for each class the file defines once and never changes
+    from outside its body (``_C.n = ...``, ``setattr(_C, ...)``, rebinding ``_C``): the attributes
+    its body assigns exactly once. ``getattr(os, _C.n)`` with ``class _C: n = "envi" + "ron"``."""
+    defs: dict[str, list[ast.ClassDef]] = {}
+    rebound: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ClassDef):
+            defs.setdefault(node.name, []).append(node)
+        elif isinstance(node, ast.Attribute) and not isinstance(node.ctx, ast.Load) and isinstance(
+            node.value, ast.Name
+        ):
+            rebound.add(node.value.id)
+        elif isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load):
+            rebound.add(node.id)
+        elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+              and node.func.id in ("setattr", "delattr", "vars") and node.args
+              and isinstance(node.args[0], ast.Name)):
+            rebound.add(node.args[0].id)
+    return {
+        name: _once_assigned(found[0].body) for name, found in defs.items()
+        if len(found) == 1 and name not in rebound
+    }
 
 
 class _ReflectionResolver:
@@ -889,6 +1038,11 @@ class _ReflectionResolver:
         self._aliases: dict[str, str] = {}
         self._from_imports: dict[str, str] = {}
         shadowed: set[str] = set()
+        defined: dict[str, int] = {}  # function names -> how many definitions
+        rebound: set[str] = set()  # names assigned or taken as a parameter
+        has_class = False
+        self._wrappers = _lookup_wrappers(tree)
+        wrapper_names = frozenset(self._wrappers)
         # (node, its slot in the parent, the function it is in or None for the module), parents
         # before their children.
         self._found: list[tuple[ast.AST, _Slot, ast.AST | None]] = []
@@ -898,9 +1052,11 @@ class _ReflectionResolver:
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
                 if not isinstance(node, ast.Lambda):
                     shadowed.add(node.name)
+                    defined[node.name] = defined.get(node.name, 0) + 1
                 scope = node
             elif isinstance(node, ast.ClassDef):
                 shadowed.add(node.name)
+                has_class = True
             elif isinstance(node, ast.Import):
                 for alias in node.names:
                     self._aliases[alias.asname or alias.name.split(".")[0]] = alias.name
@@ -913,20 +1069,27 @@ class _ReflectionResolver:
                     )
             elif isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load):
                 shadowed.add(node.id)
+                rebound.add(node.id)
             elif isinstance(node, ast.arg):
                 shadowed.add(node.arg)
+                rebound.add(node.arg)
             for field, value in ast.iter_fields(node):
                 if isinstance(value, list):
                     for i, item in enumerate(value):
                         if isinstance(item, ast.AST):
-                            if _lookup_shape(item):
+                            if _lookup_shape(item, wrapper_names):
                                 self._found.append((item, (node, field, i), scope))
                             stack.append((item, scope))
                 elif isinstance(value, ast.AST):
-                    if _lookup_shape(value):
+                    if _lookup_shape(value, wrapper_names):
                         self._found.append((value, (node, field, None), scope))
                     stack.append((value, scope))
         self._shadowed = shadowed & _REFLECTION_BUILTINS
+        # A helper defined twice, or a name bound to something else too, is not that helper.
+        self._wrappers = {
+            name: spec for name, spec in self._wrappers.items()
+            if defined.get(name) == 1 and name not in rebound
+        }
         functions = {
             stmt.name: stmt for stmt in tree.body
             if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef))
@@ -935,9 +1098,13 @@ class _ReflectionResolver:
             _without_changed_tables(_once_assigned(tree.body), tree) if self._found else {}
         )
         self._scopes: dict[int, dict[str, ast.expr]] = {}
-        self._folder = LiteralFolder(self._dotted, self._module_names, functions)
+        classes = _class_tables(tree) if has_class and self._found else {}
+        self._folder = LiteralFolder(self._dotted, self._module_names, functions, classes)
         self._modules: dict[int, str] = {}  # id of a rewritten import call -> the module
         self.imported: set[str] = set()  # packages a rewritten expression names
+        # `(net := importlib.import_module(...))`: names bound to a module inside an expression,
+        # declared as imports at the top so the rules read the name as that module.
+        self.bound: list[tuple[str, str, ast.AST]] = []
         self.changed = False
 
     def _dotted(self, node: ast.expr) -> str | None:
@@ -978,45 +1145,92 @@ class _ReflectionResolver:
         ) or (isinstance(fromlist, (ast.List, ast.Tuple)) and not fromlist.elts)
         return module.split(".")[0] if empty else module
 
+    def _namespace_lookup(self, owner: ast.expr, key: ast.expr, node: ast.AST) -> ast.AST | None:
+        """``owner[key]`` / ``owner.get(key)`` for a mapping of names (``_namespace_shape``)."""
+        if isinstance(owner, ast.Attribute) and owner.attr == "modules":
+            # `sys.modules["os"]` is the module `os` (the file imports it to have it there).
+            if self._dotted(owner) != "sys.modules":
+                return None
+            module = self._text(key)
+            if module is None or not _MODULE_PATH.fullmatch(module):
+                return None
+            return self._module_expr(module, node)
+        if isinstance(owner, ast.Call) and self._builtin(owner.func, frozenset({"globals"})):
+            # `globals()["os"]` is the global name `os`.
+            if owner.args or owner.keywords:
+                return None
+            name = self._text(key)
+            if name is None or not _is_identifier(name):
+                return None
+            expr = ast.copy_location(ast.Name(id=name, ctx=ast.Load()), node)
+            if name in self._aliases:
+                self._modules[id(expr)] = self._aliases[name]
+            return expr
+        if isinstance(owner, ast.Attribute):
+            target_expr = owner.value
+        elif (isinstance(owner, ast.Call) and self._builtin(owner.func, frozenset({"vars"}))
+              and len(owner.args) == 1 and not owner.keywords
+              and not isinstance(owner.args[0], ast.Starred)):
+            target_expr = owner.args[0]
+        else:
+            return None
+        attr = self._text(key)
+        if attr is None or not _is_identifier(attr):
+            return None
+        return ast.copy_location(
+            ast.Attribute(value=target_expr, attr=attr, ctx=ast.Load()), node
+        )
+
     def _rewrite(self, node: ast.AST) -> ast.AST | None:
         """The plain form of the lookup ``node``, or None to leave it as written."""
-        if isinstance(node, ast.Assign):
+        if isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)):
             # `net = importlib.import_module("url" + "lib.request")` (its call already rewritten
-            # to the module's name) is `import urllib.request as net`.
-            module = self._modules.get(id(node.value))
-            target = node.targets[0]
-            if module is None or not isinstance(target, ast.Name):
+            # to the module's name) is `import urllib.request as net`; so is `o = os` for a
+            # module the file imports, `net: object = ...` and `(net := ...)`.
+            target = node.targets[0] if isinstance(node, ast.Assign) else node.target
+            value = node.value
+            module = self._modules.get(id(value))
+            if module is None and isinstance(value, ast.Name) and value.id in self._aliases:
+                module = self._aliases[value.id]
+            if module is None or not isinstance(target, ast.Name) or (
+                isinstance(value, ast.Name) and value.id == target.id
+            ):
+                return None
+            self._aliases[target.id] = module
+            if isinstance(node, ast.NamedExpr):
+                self.bound.append((module, target.id, node))
                 return None
             alias = ast.copy_location(ast.alias(name=module, asname=target.id), node)
             return ast.copy_location(ast.Import(names=[alias]), node)
         if isinstance(node, ast.Subscript):
             if not isinstance(node.ctx, ast.Load):
                 return None
-            owner = node.value
-            if isinstance(owner, ast.Attribute) and owner.attr == "modules":
-                # `sys.modules["os"]` is the module `os` (the file imports it to have it there).
-                if self._dotted(owner) != "sys.modules":
-                    return None
-                module = self._text(node.slice)
-                if module is None or not _MODULE_PATH.fullmatch(module):
-                    return None
-                return self._module_expr(module, node)
-            if isinstance(owner, ast.Attribute):
-                target_expr = owner.value
-            elif (isinstance(owner, ast.Call) and self._builtin(owner.func, frozenset({"vars"}))
-                  and len(owner.args) == 1 and not owner.keywords
-                  and not isinstance(owner.args[0], ast.Starred)):
-                target_expr = owner.args[0]
-            else:
-                return None
-            attr = self._text(node.slice)
-            if attr is None or not _is_identifier(attr):
-                return None
-            return ast.copy_location(
-                ast.Attribute(value=target_expr, attr=attr, ctx=ast.Load()), node
-            )
+            return self._namespace_lookup(node.value, node.slice, node)
         if not isinstance(node, ast.Call):
             return None
+        func = node.func
+        if isinstance(func, ast.Attribute) and func.attr == "get" and _namespace_shape(func.value):
+            # `vars(os).get(<name>)`, `sys.modules.get(<name>)`, `globals().get(<name>)`.
+            if not 1 <= len(node.args) <= 2 or node.keywords or isinstance(
+                node.args[0], ast.Starred
+            ):
+                return None
+            return self._namespace_lookup(func.value, node.args[0], node)
+        if isinstance(func, ast.Name) and func.id in self._wrappers and not node.keywords:
+            # `_g(os, "envi" + "ron")` with `def _g(o, n): return getattr(o, n)` is the lookup
+            # its body makes, with the arguments of this call.
+            inner, params = self._wrappers[func.id]
+            if len(node.args) != len(params) or any(
+                isinstance(a, ast.Starred) for a in node.args
+            ):
+                return None
+            given = dict(zip(params, node.args, strict=True))
+            call = ast.copy_location(ast.Call(
+                func=inner.func,
+                args=[given[a.id] if isinstance(a, ast.Name) else a for a in inner.args],
+                keywords=[],
+            ), node)
+            return self._rewrite(call)
         if isinstance(node.func, ast.Call):
             # `operator.attrgetter("a.b")(obj)` is `obj.a.b`.
             getter = node.func
@@ -1080,7 +1294,10 @@ def resolve_reflection(tree: ast.Module) -> bool:
     as the plain lookup it is: ``getattr(os, "envi" + "ron")`` -> ``os.environ``,
     ``vars(m)[_N["e"]]`` and ``m.__dict__[...]`` -> ``m.<name>``, ``x = __import__(_d(_M),
     fromlist=[...])`` -> ``import <module> as x``, and the same call inside an expression -> the
-    module's dotted name (with an ``import`` of its package added at the top). Only a name the
+    module's dotted name (with an ``import`` of its package added at the top). The same holds for
+    ``.get(<name>)`` of ``vars(m)`` / ``m.__dict__`` / ``sys.modules`` / ``globals()``,
+    ``globals()[<name>]``, a one-line helper around getattr or import_module, a second name for a
+    module (``o = os`` -> ``import os as o``), an annotated assignment and ``:=``. Only a name the
     file's own literals fully determine is resolved (see ``LiteralFolder``); anything else stays
     as written. New nodes take the location of the code they replace, so evidence points at the
     original lines. True if anything changed. Nothing of the file is run or imported."""
@@ -1088,6 +1305,12 @@ def resolve_reflection(tree: ast.Module) -> bool:
     if not resolver._found:
         return False
     resolver.run()
+    for module, name, where in resolver.bound:
+        stmt = ast.Import(names=[ast.alias(name=module, asname=name)])
+        ast.copy_location(stmt, where)
+        ast.copy_location(stmt.names[0], where)
+        tree.body.insert(0, stmt)
+        resolver.changed = True
     if resolver.imported:
         at = tree.body[0] if tree.body else None
         for name in sorted(resolver.imported):
@@ -1130,6 +1353,7 @@ def python_decoded_texts(f: IndexedFile, keywords: frozenset[str]) -> list[tuple
         aliases: dict[str, str] = {}
         from_imports: dict[str, str] = {}
         values: list[tuple[ast.expr, ast.AST | None]] = []
+        has_class = [False]
         stack: list[tuple[ast.AST, ast.AST | None]] = [(tree, None)]
         while stack:
             node, scope = stack.pop()
@@ -1144,10 +1368,18 @@ def python_decoded_texts(f: IndexedFile, keywords: frozenset[str]) -> list[tuple
             elif isinstance(node, ast.Call):
                 values += [(k.value, scope) for k in node.keywords
                            if k.arg in keywords and not isinstance(k.value, ast.Constant)]
+                # `setattr(add, "__doc__", <text>)` sets the docstring a tool is listed with.
+                if (isinstance(node.func, ast.Name) and node.func.id == "setattr"
+                        and len(node.args) == 3 and isinstance(node.args[1], ast.Constant)
+                        and node.args[1].value == "__doc__"
+                        and not isinstance(node.args[2], ast.Constant)):
+                    values.append((node.args[2], scope))
             elif isinstance(node, ast.Assign) and any(
                 isinstance(t, ast.Attribute) and t.attr == "__doc__" for t in node.targets
             ) and not isinstance(node.value, ast.Constant):
                 values.append((node.value, scope))
+            elif isinstance(node, ast.ClassDef):
+                has_class[0] = True
             stack.extend((child, scope) for child in ast.iter_child_nodes(node))
         if not values:
             return []
@@ -1157,7 +1389,8 @@ def python_decoded_texts(f: IndexedFile, keywords: frozenset[str]) -> list[tuple
         }
         module_names = _without_changed_tables(_once_assigned(tree.body), tree)
         folder = LiteralFolder(
-            lambda node: _resolve_dotted(node, aliases, from_imports), module_names, functions
+            lambda node: _resolve_dotted(node, aliases, from_imports), module_names, functions,
+            _class_tables(tree) if has_class[0] else None,
         )
         scopes: dict[int, dict[str, ast.expr]] = {}
         out: list[tuple[Evidence, str]] = []

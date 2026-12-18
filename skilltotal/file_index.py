@@ -1277,10 +1277,12 @@ _JS_EXEC_SINK = re.compile(
 _PY_EXEC_SINK = re.compile(r"(?<![\w.])(?:exec|eval|compile)\s*\(\s*$")
 _SHELL_SHEBANG = re.compile(r"#!\S*(?:/|\s)(?:env\s+)?(?:ba|z|da|k)?sh\b")
 # The first line of a Python script: `#!/usr/bin/env python3`, `#!/usr/bin/python3 -u`,
-# `#!/usr/bin/env -S uv run --script`. Only the program the line starts, not a word after it.
+# `#!/usr/bin/env -S uv run --script`, `#!/usr/bin/env PYTHONIOENCODING=utf-8 python3` (env sets
+# a variable first). Only the program the line starts, not a word after it.
 _PYTHON_SHEBANG = re.compile(
-    r"#![ \t]*(?:\S*/)?(?:env[ \t]+(?:-S[ \t]+)?)?(?:python[0-9.]*w?|pypy[0-9.]*|uv[ \t]+run)"
-    r"(?![\w.-])"
+    r"#![ \t]*(?:\S*/)?(?:env[ \t]+(?:-[\w-]{1,20}[ \t]+){0,4}"
+    r"(?:[A-Za-z_]\w{0,60}=[^\s=]{0,200}[ \t]+){0,8})?"
+    r"(?:python[0-9.]*w?|pypy[0-9.]*|uv[ \t]+run)(?![\w.-])"
 )
 # Commands whose argument is text for a person to read, not something the line executes.
 _PRINT_COMMAND = re.compile(

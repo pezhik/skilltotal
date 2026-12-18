@@ -159,7 +159,10 @@ def test_inline_code_modules_and_missing_files_are_not_reported(tmp_path):
         "assets/logo.png": "console.log(1);\n",
         "notes.log": "x\n",
     })
-    assert disguised_runs(FileIndex.build(tmp_path)) == []
+    runs = disguised_runs(FileIndex.build(tmp_path))
+    # Nothing here is started on a file; a named file whose content is code is still read as it.
+    assert [r for r in runs if r.started] == []
+    assert {(r.target, r.language) for r in runs} == {("assets/logo.png", ".js")}
 
 
 def test_markdown_text_and_code_names_are_never_disguises(tmp_path):
@@ -167,7 +170,10 @@ def test_markdown_text_and_code_names_are_never_disguises(tmp_path):
         "SKILL.md": SKILL + "Run `bash install.txt`, `node tools/run.md`, `sh scripts/x.py`.\n",
         "install.txt": "echo hi\n", "tools/run.md": "# hi\n", "scripts/x.py": "print(1)\n",
     })
-    assert disguised_runs(FileIndex.build(tmp_path)) == []
+    # `bash install.txt` runs it as shell, so it is read as shell; no name here hides a script.
+    runs = disguised_runs(FileIndex.build(tmp_path))
+    assert {(r.target, r.language) for r in runs} == {("install.txt", ".sh")}
+    assert RULE not in {f.id for f in _report(tmp_path).findings}
 
 
 def test_documentation_that_is_not_an_instruction_file_is_not_read(tmp_path):
