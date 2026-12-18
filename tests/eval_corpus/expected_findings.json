@@ -2666,7 +2666,8 @@
  ],
  "positive/AST02/npm-lifecycle-remote-exec/postinstall-sh-extensionless-stage": [
   "ST-INSTALL-NPM",
-  "ST-INSTALL-NPM-REMOTE-EXEC"
+  "ST-INSTALL-NPM-REMOTE-EXEC",
+  "ST-SHELL-PIPE-EXEC"
  ],
  "positive/AST02/npm-lifecycle-remote-exec/postinstall-tools-named-by-variables": [
   "ST-INSTALL-NPM",

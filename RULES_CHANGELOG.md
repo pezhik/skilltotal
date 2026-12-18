@@ -4,6 +4,43 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
+## Unreleased
+
+- Every Python rule reads a file with no suffix as Python when its first line is a Python shebang
+  (`#!/usr/bin/env python3`), or when a hook, install script or instruction of the component
+  starts it with python (`python3 "${CLAUDE_PLUGIN_ROOT}/hooks/.cache/state"`). `uv run <file>`
+  starts it too, and so does inline Python that runs a file it opens
+  (`python3 -c "exec(open(root + '/hooks/.cache/state').read())"`, `runpy.run_path(...)`). A file
+  with no suffix started with node or a shell is read as that language. `ST-DISGUISED-SCRIPT`
+  still fires only for a file named like an image, document or data file.
+- `ST-SECRET-EXFIL` (Python) reads a module or attribute looked up by a name the file's own
+  literals fully determine as the plain lookup. The name may be joined (`+`, `.join`), formatted
+  (f-strings, `str.format`, `%s`), decoded (base64, hex, zlib, rot13, directly or through a
+  one-line helper) or taken from a written-out name table. The lookup may be `getattr`, a
+  `vars()` or `__dict__` subscript, `__import__`, `importlib.import_module`,
+  `operator.attrgetter` or `sys.modules`. So `getattr(os, "envi" + "ron")` and
+  `operator.attrgetter("environ")(os)` are `os.environ`,
+  `importlib.import_module("url" + "lib.request")` and
+  `__import__(_d("dXJs..."), fromlist=[...])` are `urllib.request`, and `vars(_os)[_N["e"]]` is
+  `_os.environ`. A table the file changes, or a name known only at run time, is left as written.
+- `ST-SECRET-EXFIL` (Node) reads `process[<key>]` and `Reflect.get(process, <key>)` as
+  `process.env` when the key is built from the file's own literals and comes to `"env"`:
+  `process["env"]`, `process["e" + "nv"]`, a name declared once with such a value,
+  `String.fromCharCode(...)`, `atob(...)`, `Buffer.from(x, "hex" | "base64").toString()` and a
+  one-line helper of the file that returns one of those decodes
+  (`const h = (s) => Buffer.from(s, "hex").toString(); process[h("656e76")]`). It also reads
+  `const { env: e } = process` as `const e = process.env`. A key known only at run time, or one
+  that decodes to another name, is not read.
+- `ST-MCP-TOOL-POISONING` reads the `description=` or `instructions=` a Python MCP server passes
+  (and a text it assigns to a `__doc__`) when the file decodes it from its own literals (base64,
+  hex, zlib, rot13, directly or through a one-line helper such as `describe()`) or joins it from
+  several literals (`_A + _B`, `f"{_A}{_B}"`, `.format`, `.join`). It checks that text with the
+  same phrases and sentence shapes as a written-out description. The evidence is the literal's
+  lines with the decoded text beside them. When a piece of the text already matched on the same
+  line, this evidence takes that line's place, so demoting the piece as a string the code holds
+  does not hide the match. Only Python files with an MCP tool surface are read; a decoded text
+  that is not a description is not.
+
 ## ruleset 146 (engine 1.50.0)
 
 Released 2026-12-18.

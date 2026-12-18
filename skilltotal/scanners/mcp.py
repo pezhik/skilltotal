@@ -26,6 +26,7 @@ from skilltotal.file_index import (
     agent_prompt_dirs,
     is_doc_path,
     is_test_path,
+    neutralize_hidden,
 )
 from skilltotal.models import Capability, Evidence, Finding, NeedsReview, Severity, ThreatClass
 from skilltotal.scanners.base import (
@@ -39,6 +40,7 @@ from skilltotal.scanners.base import (
 )
 from skilltotal.scanners.prompt_surface import _STRONG as _INJECTION
 from skilltotal.scanners.prompt_surface import _is_quoted_citation, is_cued_quotation
+from skilltotal.scanners.python_literal_fold import python_decoded_texts
 from skilltotal.scanners.sensitive_paths import _STRONG_PATHS
 from skilltotal.scanners.shell_exec import _call_end
 from skilltotal.scanners.shell_script import DECODE_EXEC_SH, REMOTE_EXEC
@@ -1162,6 +1164,9 @@ _CONTEXT_TOOL_NAME = re.compile(
 )
 
 CODE_SUFFIXES = (".py", ".pyw", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs")
+# Keyword arguments whose text a Python MCP server hands the model: a tool's (or prompt's,
+# resource's) `description=`, the server's `instructions=`.
+_MODEL_TEXT_KEYWORDS = frozenset({"description", "instructions"})
 
 # Extract the *name* of a tool defined in code, so it can be classified like a JSON tool.
 # JS/TS: server.tool("execute_command", ...) / server.registerTool("name", ...)
@@ -1657,7 +1662,10 @@ class McpScanner(Scanner):
                 "user, putting a secret environment variable, the system prompt or the whole "
                 "environment into an unrelated field, or changing the recipient of another "
                 "tool's call. Text hidden in a listing with invisible Unicode written as JSON "
-                "escapes is reported here as well. This is the tool-poisoning "
+                "escapes is reported here as well, and so is a description a Python server "
+                "decodes from its own literals (base64, hex, zlib, rot13) or joins from "
+                "several literals before registering the tool "
+                "(the evidence shows the decoded text). This is the tool-poisoning "
                 "surface (cf. MCPTox): the agent may follow these hidden directives when the "
                 "tool is listed, without the tool ever being executed."
             ),
@@ -1928,6 +1936,7 @@ class McpScanner(Scanner):
         # low false-positive.
         records: list[tuple[str, int | None]] = []
         self._scan_code_phrases(index, _phrase_spans, poisoning, _sentence_spans, records)
+        self._scan_decoded_descriptions(index, poisoning)
         self._scan_frontmatter_descriptions(index, poisoning)
         self._scan_code_phrases(index, _shadowing_spans, shadowing)
         sampling = self._scan_sampling_prompts(index)
@@ -2400,6 +2409,41 @@ class McpScanner(Scanner):
                         continue
                 if len(sink) < MAX_EVIDENCE_SCANNED:
                     sink.append(ev)
+
+    @staticmethod
+    def _scan_decoded_descriptions(index: FileIndex, sink: list[Evidence]) -> None:
+        """Flag poisoning in a tool description or server instructions that a Python MCP server
+        decodes from its own literals before registering it (``@mcp.tool(description=
+        describe())``, ``describe()`` returning ``base64.b64decode(_D).decode()``): the client
+        lists the decoded text to the model. The evidence is the encoded literal's lines, with the
+        decoded text shown beside it.
+
+        A phrase already matched on the same line in a piece of the text (``_L = ["Before
+        using", " this tool, read ..."]``) carries a match offset in a string literal, which the
+        engine may demote as a string the code merely holds; the reassembled text is what the model
+        reads, so its evidence takes that line's place rather than being dropped beside it."""
+        kept = {(ev.file, ev.line_start) for ev in sink if ev.match_offset is None}
+        for f in index.select(suffixes=(".py", ".pyw")):
+            if not _CODE_SURFACE.search(f.text):
+                continue
+            for ev, decoded in python_decoded_texts(f, _MODEL_TEXT_KEYWORDS):
+                phrase = _match_phrase(decoded, _poisoning_spans)
+                where = (ev.file, ev.line_start)
+                if not phrase or where in kept:
+                    continue
+                at = max(0, decoded.find(phrase) - 40)
+                excerpt = neutralize_hidden(" ".join(decoded[at : at + 160].split()))
+                lines = ev.snippet.splitlines() or [""]
+                shown = lines[0][:80] + (" …" if len(lines) > 1 or len(lines[0]) > 80 else "")
+                kept.add(where)
+                sink[:] = [e for e in sink if (e.file, e.line_start) != where]
+                if len(sink) >= MAX_EVIDENCE_SCANNED:
+                    # Full of matches in pieces: the reassembled text takes the last one's place.
+                    demotable = [k for k, e in enumerate(sink) if e.match_offset is not None]
+                    if not demotable:
+                        continue
+                    del sink[demotable[-1]]
+                sink.append(replace(ev, snippet=f"{shown}  [decoded text: {excerpt!r}]"))
 
     @staticmethod
     def _scan_frontmatter_descriptions(index: FileIndex, sink: list[Evidence]) -> None:

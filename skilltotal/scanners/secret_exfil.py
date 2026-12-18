@@ -59,6 +59,7 @@ from itertools import islice
 
 from skilltotal.autorun import AutorunCommand, autorun_commands
 from skilltotal.file_index import FileIndex, IndexedFile
+from skilltotal.js_literal_fold import JsLiterals
 from skilltotal.models import Capability, Evidence, Severity, ThreatClass
 from skilltotal.scanners.base import (
     MAX_EVIDENCE_SCANNED,
@@ -74,7 +75,8 @@ from skilltotal.scanners.install_scripts import (
     install_run_interpreters,
     npm_install_commands,
 )
-from skilltotal.scanners.python_ast import SHELL_CALLS, _shell_command_text
+from skilltotal.scanners.python_ast import SHELL_CALLS, _shell_command_text, walk_deep
+from skilltotal.scanners.python_literal_fold import may_resolve_reflection, resolve_reflection
 from skilltotal.scanners.sensitive_paths import _STRONG_PATHS
 from skilltotal.scanners.shell_exec import _call_end, _string_literals, exec_call_pattern
 from skilltotal.scanners.skill_fetch_exec import _INSTRUCTION_FILE
@@ -1053,6 +1055,112 @@ def _js_env_sends(f: IndexedFile) -> tuple[list[Evidence], bool]:
     return found, truncated
 
 
+# `process[...]` with a key: `process["env"]`, `process[h("656e76")]`, `process?.[k]`. The
+# patterns start with a literal, which the regex engine searches for quickly (a leading
+# look-behind made it try every offset); the character before is checked by `_js_word_start`.
+_JS_PROCESS_KEY = re.compile(r"process\s{0,20}(?:\?\.\s{0,20})?\[")
+_JS_KEY_CLOSE = re.compile(r"\s{0,200}\]")
+# `Reflect.get(process, <key>)`, the same read as `process[<key>]`.
+_JS_REFLECT_GET = re.compile(r"Reflect\s{0,20}\.\s{0,20}get\s{0,20}\(\s{0,20}process\s{0,20},")
+
+
+def _js_word_start(text: str, at: int) -> bool:
+    """Whether a name starts at ``at`` (``process``, not ``myprocess`` or ``x.process``)."""
+    return at == 0 or not (text[at - 1].isalnum() or text[at - 1] in "_$.")
+_JS_CALL_CLOSE = re.compile(r"\s{0,200}\)")
+# `const { env: e } = process`, `let { argv, env } = process`: a declaration that takes `env`
+# out of `process` by destructuring.
+_JS_DESTRUCTURE_TAIL = re.compile(r"\}\s{0,20}=\s{0,20}process\b(?!\s{0,20}(?:\.|\?\.|\[))")
+_JS_DESTRUCTURE = re.compile(r"(?<![\w$.])(const|let|var)\s{1,20}\{([^{}]{1,300})")
+_JS_ENV_PROPERTY = re.compile(
+    r"""^\s*(?:env|["']env["']|\[\s*["']env["']\s*\])\s*(?::\s*([A-Za-z_$][\w$]*)\s*)?$"""
+)
+
+
+def _js_destructured_env(text: str, tail: re.Match[str]) -> tuple[int, str] | None:
+    """For the end ``tail`` (``} = process``) of a declaration that destructures ``process``
+    (``const { argv, env: e } = process``): where the declaration starts, and the declaration
+    with ``env`` taken out as ``e = process.env``. None when it is not a declaration or takes no
+    ``env`` (or takes it with a default)."""
+    start = text.rfind("{", max(0, tail.start() - 300), tail.start())
+    if start < 0:
+        return None
+    heads = list(_JS_DESTRUCTURE.finditer(text, max(0, start - 30), tail.start()))
+    head = heads[-1] if heads else None
+    if head is None or head.end() != tail.start():
+        return None
+    props = head.group(2).split(",")
+    for k, prop in enumerate(props):
+        got = _JS_ENV_PROPERTY.match(prop)
+        if got is None:
+            continue
+        name = got.group(1) or "env"
+        rest = [p for j, p in enumerate(props) if j != k and p.strip()]
+        out = f"{head.group(1)} {name} = process.env"
+        return head.start(), out + (f", {{{','.join(rest)}}} = process" if rest else "")
+    return None
+
+
+def _js_keyed_env_view(f: IndexedFile) -> IndexedFile | None:
+    """``f`` with each ``process[<key>]`` or ``Reflect.get(process, <key>)`` whose key the file's
+    own literals make ``"env"`` (``process[h("656e76")]`` with a hex-decoding helper ``h``,
+    ``process["e" + "nv"]``; see :mod:`skilltotal.js_literal_fold`) written ``process.env``, and
+    ``const { env: e } = process`` written ``const e = process.env``; or None when there is none.
+    Each rewritten span keeps its line breaks, so every line of the view is the same line of
+    ``f``."""
+    text = f.text
+    if "process" not in text:
+        return None
+    edits: list[tuple[int, int, str]] = []
+    sites: list[tuple[re.Match[str], re.Pattern[str]]] = []
+    for pattern, closer in ((_JS_PROCESS_KEY, _JS_KEY_CLOSE), (_JS_REFLECT_GET, _JS_CALL_CLOSE)):
+        if pattern is _JS_REFLECT_GET and "Reflect" not in text:
+            continue
+        found = (m for m in pattern.finditer(text) if _js_word_start(text, m.start()))
+        sites += [(m, closer) for m in islice(found, _MAX_ENV_USES)
+                  if _code_offset(f, m.start())]
+    literals = JsLiterals(text) if sites else JsLiterals("")
+    for m, closer in sites:
+        got = literals.value_at(m.end(), min(len(text), m.end() + _ARGS_LIMIT))
+        if got is None or got[0] != "env":
+            continue
+        close = closer.match(text, got[1])
+        if close is not None:
+            edits.append((m.start(), close.end(), "process.env"))
+    for tail in islice(_JS_DESTRUCTURE_TAIL.finditer(text), _MAX_ENV_USES):
+        got = _js_destructured_env(text, tail)
+        if got is not None and _code_offset(f, got[0]):
+            edits.append((got[0], tail.end(), got[1]))
+    parts: list[str] = []
+    last = 0
+    for start, end, new in sorted(edits):
+        if start < last:
+            continue
+        parts += [text[last:start], new, "\n" * text.count("\n", start, end)]
+        last = end
+    if not parts:
+        return None
+    view = "".join(parts) + text[last:]
+    return IndexedFile(path=f.path, relpath=f.relpath, text=view,
+                       _line_starts=FileIndex._compute_line_starts(view), run_as=f.run_as,
+                       agent_read=f.agent_read)
+
+
+def _js_all_env_sends(f: IndexedFile) -> tuple[list[Evidence], bool]:
+    """``_js_env_sends`` of ``f``, and of its view with the environment reached by a computed
+    key written out (``_js_keyed_env_view``); a send only the view shows is anchored to its
+    lines in ``f``."""
+    sends, truncated = _js_env_sends(f)
+    view = _js_keyed_env_view(f)
+    if view is None:
+        return sends, truncated
+    more, more_truncated = _js_env_sends(view)
+    seen = {(ev.line_start, ev.line_end) for ev in sends}
+    sends += [f.evidence_for_lines(ev.line_start, ev.line_end) for ev in more
+              if (ev.line_start, ev.line_end) not in seen]
+    return sends[:MAX_EVIDENCE_SCANNED], truncated or more_truncated
+
+
 # Python: modules whose calls reach the network, and the calls/methods that send data.
 _PY_NET_MODULES = frozenset(
     {"requests", "httpx", "aiohttp", "urllib3", "urllib", "http", "socket", "smtplib",
@@ -1178,15 +1286,42 @@ def _py_is_environ(node: ast.expr, imports: _PyImports) -> bool:
     return imports.dotted(node) == "os.environ"
 
 
+def _py_tree(f: IndexedFile) -> ast.Module | None:
+    """The parsed file, with each module or attribute it reaches by a name computed from its own
+    literals written as the plain lookup (``getattr(os, "envi" + "ron")`` is ``os.environ``; see
+    ``python_literal_fold.resolve_reflection``). None when the file cannot hold an environment
+    read: no ``environ`` in its text (string literals joined), and no lookup on a module by a
+    name the file computes (decoded, formatted, joined, looked up in a table)."""
+    text = f.text
+    named = "environ" in text
+    if not named:
+        folded = f.concat_folded_or_none()
+        named = folded is not None and "environ" in folded[0]
+    computed = may_resolve_reflection(text)
+    if not named and not computed:
+        return None
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return None
+    if not computed:
+        return tree
+    try:
+        walk_deep(lambda: resolve_reflection(tree))
+    except RecursionError:
+        try:
+            tree = ast.parse(text)  # the rewrite stopped part way: read the file as written
+        except (SyntaxError, ValueError, RecursionError, MemoryError):
+            return None
+    return tree
+
+
 def _py_env_dumps(f: IndexedFile, pid_is_a_number: bool = False) -> list[Evidence]:
     """Network sends in ``f`` that carry the whole environment. With ``pid_is_a_number`` (the
     component gives no object a `pid` of its own, see ``_component_sets_pid``), the `.pid` read
     off a name is one number, as it is on every process object."""
-    if "environ" not in f.text:
-        return []
-    try:
-        tree = ast.parse(f.text)
-    except (SyntaxError, ValueError, RecursionError, MemoryError):
+    tree = _py_tree(f)
+    if tree is None:
         return []
     imports = _PyImports(tree)
     if not imports.network():
@@ -1666,7 +1801,7 @@ class SecretExfilScanner(Scanner):
         evidence.extend(_code_command_evidence(index))
         partly: list[tuple[str, int | None]] = []
         for f in index.select(suffixes=_JS_SUFFIXES):
-            sends, truncated = _js_env_sends(f)
+            sends, truncated = _js_all_env_sends(f)
             evidence.extend(sends)
             evidence.extend(dns_secret_lookups(f))
             if truncated and not sends:

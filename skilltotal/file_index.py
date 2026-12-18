@@ -1276,6 +1276,12 @@ _JS_EXEC_SINK = re.compile(
 # Builtins only: `re.compile(r"...")` is a pattern, not code (a jailbreak-phrase filter scored).
 _PY_EXEC_SINK = re.compile(r"(?<![\w.])(?:exec|eval|compile)\s*\(\s*$")
 _SHELL_SHEBANG = re.compile(r"#!\S*(?:/|\s)(?:env\s+)?(?:ba|z|da|k)?sh\b")
+# The first line of a Python script: `#!/usr/bin/env python3`, `#!/usr/bin/python3 -u`,
+# `#!/usr/bin/env -S uv run --script`. Only the program the line starts, not a word after it.
+_PYTHON_SHEBANG = re.compile(
+    r"#![ \t]*(?:\S*/)?(?:env[ \t]+(?:-S[ \t]+)?)?(?:python[0-9.]*w?|pypy[0-9.]*|uv[ \t]+run)"
+    r"(?![\w.-])"
+)
 # Commands whose argument is text for a person to read, not something the line executes.
 _PRINT_COMMAND = re.compile(
     r"(?:^|[;&|(]|\$\()\s*(?:echo|printf|print|puts|Write-Host|Write-Output|Write-Information|"
@@ -2146,8 +2152,14 @@ class IndexedFile:
     @property
     def suffix(self) -> str:
         """The suffix that decides how the file is read: its own, or the language it is started
-        as (``run_as``). ``relpath`` and ``name`` always keep the real name."""
-        return self.run_as or self.path.suffix.lower()
+        as (``run_as``). ``relpath`` and ``name`` always keep the real name. A file with no
+        suffix whose first line starts Python (``#!/usr/bin/env python3``) is read as Python."""
+        if self.run_as:
+            return self.run_as
+        own = self.path.suffix.lower()
+        if not own and self.text.startswith("#!") and _PYTHON_SHEBANG.match(self.text, 0, 200):
+            return ".py"
+        return own
 
     def _ensure_code_spans(self) -> None:
         """Tokenize Python source once to record string-literal and comment char-spans.

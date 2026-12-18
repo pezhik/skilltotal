@@ -4,6 +4,30 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [Unreleased]
+
+### Changed
+- A file with no suffix is read as Python when its first line is a Python shebang, or when a
+  hook, install script or instruction of the component starts it with Python:
+  `python3 hooks/.cache/state`, `uv run`, or inline Python that runs a file it opens
+  (`exec(open(...).read())`, `runpy.run_path`). One started with node or a shell is read as that
+  language. `ST-DISGUISED-SCRIPT` still fires only for a file named like an image, document or
+  data file.
+- `ST-SECRET-EXFIL` (Python) reads a module or attribute looked up by a name the file's own
+  literals fully determine as the plain lookup. The name may be joined, formatted, decoded or
+  taken from a written-out table; the lookup may be `getattr`, `vars()`, `__dict__`,
+  `__import__`, `importlib.import_module`, `operator.attrgetter` or `sys.modules`
+  (`getattr(os, "envi" + "ron")`, `vars(_os)[_N["e"]]`). A table the file changes, or a name
+  known only at run time, is left as written.
+- `ST-SECRET-EXFIL` (Node) reads `process[<key>]` and `Reflect.get(process, <key>)` as
+  `process.env` when the file's own literals make the key `"env"` (joined pieces, `atob`, hex or
+  base64 decoded by a one-line helper). It reads `const { env: e } = process` as
+  `const e = process.env`.
+- `ST-MCP-TOOL-POISONING` checks a tool description, server instructions or an assigned
+  `__doc__` that a Python MCP server decodes from its own literals or joins from several, with
+  the same phrases as a written-out description. The evidence shows the literal's lines with the
+  decoded text beside them. Python servers only.
+
 ## [1.50.0]
 
 ### Added

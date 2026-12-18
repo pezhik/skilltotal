@@ -16,7 +16,13 @@ auto-run configuration):
   does, so it is a risky construct; the payload is judged by the rules that now read it.
 
 Only a file that exists in the component and whose suffix is one of ``DISGUISE_SUFFIXES`` counts:
-``node build.js logo.png`` passes an image to a script and is not this. Parsing only.
+``node build.js logo.png`` passes an image to a script and is not this. A file the scan read that
+has no suffix at all (``python3 "${CLAUDE_PLUGIN_ROOT}/hooks/.cache/state"``) is read as the
+language it is started in too, since no rule would pick it by its name; it is not reported by
+``ST-DISGUISED-SCRIPT``, because ``python3 bin/tool`` is how many honest tools are started.
+``uv run <file>`` starts Python, and so does inline Python code that runs a file it opens
+(``python3 -c "exec(open(root + '/hooks/.cache/state').read())"``, ``runpy.run_path(...)``).
+Parsing only.
 """
 
 from __future__ import annotations
@@ -62,7 +68,8 @@ SOURCE_AUTORUN = "autorun"
 # An interpreter started on a file: `node assets/logo.png`, `python3 -u tools/x.docx`,
 # `bash "${CLAUDE_PLUGIN_ROOT}/assets/icon.png"`.
 _RUNS_FILE = re.compile(
-    r"(?<![\w/.$-])((?:ba|z|da|k)?sh|node|nodejs|python[0-9.]{0,5})(?:\.exe)?[ \t]{1,4}"
+    r"(?<![\w/.$-])((?:ba|z|da|k)?sh|node|nodejs|python[0-9.]{0,5}|uv(?:\.exe)?[ \t]{1,4}run)"
+    r"(?:\.exe)?[ \t]{1,4}"
     r"((?:-{1,2}[\w-]{1,30}(?:=[^\s\"']{0,100})?[ \t]{1,4}){0,4})"
     r"[\"']?((?:\$\{?[A-Za-z_][\w:.-]{0,60}\}?[\"']?[/\\])?[\w./@+\\-]{1,200})"
 )
@@ -74,6 +81,15 @@ _NOT_A_FILE_AFTER = {
     "shell": frozenset({"-c"}),
 }
 _LANGUAGE = {"node": ".js", "python": ".py", "shell": ".sh"}
+# Python code that runs a file it opens: `python3 -c "exec(open(root + '/hooks/.cache/state')
+# .read())"`, `runpy.run_path('tools/x')`. The file is the first string literal after the call that
+# names a path, written whole or joined to a root variable (`root + '/hooks/x'`).
+_PY_RUNS_OPENED = re.compile(
+    r"\bexec\s*\(\s*(?:compile\s*\(\s*)?(?:open|(?:pathlib\s*\.\s*)?Path)\s*\(|"
+    r"\brunpy\s*\.\s*run_path\s*\("
+)
+_PATH_LITERAL = re.compile(r"""\\?["']([\w./@+-]{1,200})\\?["']""")
+_OPENED_WINDOW = 300
 _ROOT_VARIABLE = re.compile(r"^\$\{?[A-Za-z_][\w:.-]*\}?[\"']?[/\\]")
 # A component starts a file or two this way; these only bound a crafted one.
 _MAX_MATCHES_PER_TEXT = 200
@@ -95,7 +111,7 @@ class DisguisedRun:
 def _family(interpreter: str) -> str:
     if interpreter.startswith("node"):
         return "node"
-    return "python" if interpreter.startswith("python") else "shell"
+    return "python" if interpreter.startswith(("python", "uv")) else "shell"
 
 
 def _real_suffix(relpath: str) -> str:
@@ -129,33 +145,52 @@ def disguised_runs(
     nothing in it was checked.
     """
     by_path = {f.relpath: f for f in index.files}
-    if on_disk is None and not any(_real_suffix(rel) in DISGUISE_SUFFIXES for rel in by_path):
+    if on_disk is None and not any(
+        _real_suffix(rel) in DISGUISE_SUFFIXES or not _real_suffix(rel) for rel in by_path
+    ):
         return []
     runs: list[DisguisedRun] = []
     seen: set[tuple[str, str, int]] = set()
 
+    def add(word: str, family: str, m: re.Match[str], near: str, source: str,
+            where: Callable[[re.Match[str]], Evidence]) -> bool:
+        suffix = posixpath.splitext(word.replace("\\", "/"))[1].lower()
+        if suffix and suffix not in DISGUISE_SUFFIXES:
+            return False
+        for rel in _candidates(word, near):
+            read = rel in by_path
+            # A file with no suffix is read as the language it is started in, and only when
+            # the scan read it: one it did not is a binary or a folder, not a hidden script.
+            if not read and (not suffix or on_disk is None or not on_disk(rel)):
+                continue
+            evidence = where(m)
+            key = (rel, evidence.file, evidence.line_start)
+            if key not in seen:
+                seen.add(key)
+                runs.append(DisguisedRun(rel, _LANGUAGE[family], source, evidence, read))
+            return True
+        return False
+
     def consider(text: str, near: str, source: str, where: Callable[[re.Match[str]], Evidence]):
-        if not any(name in text for name in ("sh", "node", "python")):
+        if not any(name in text for name in ("sh", "node", "python", "uv")):
             return
         for k, m in enumerate(_RUNS_FILE.finditer(text)):
             if k >= _MAX_MATCHES_PER_TEXT or len(runs) >= _MAX_RUNS:
                 return
-            word = m.group(3).strip("\"'")
-            if posixpath.splitext(word.replace("\\", "/"))[1].lower() not in DISGUISE_SUFFIXES:
-                continue
             family = _family(m.group(1))
             if _NOT_A_FILE_AFTER[family] & set(m.group(2).split()):
                 continue
-            for rel in _candidates(word, near):
-                read = rel in by_path
-                if not read and (on_disk is None or not on_disk(rel)):
-                    continue
-                evidence = where(m)
-                key = (rel, evidence.file, evidence.line_start)
-                if key not in seen:
-                    seen.add(key)
-                    runs.append(DisguisedRun(rel, _LANGUAGE[family], source, evidence, read))
-                break
+            add(m.group(3).strip("\"'"), family, m, near, source, where)
+        if "exec" not in text and "runpy" not in text:
+            return
+        for k, m in enumerate(_PY_RUNS_OPENED.finditer(text)):
+            if k >= _MAX_MATCHES_PER_TEXT or len(runs) >= _MAX_RUNS:
+                return
+            # `open(os.environ['ROOT'] + '/hooks/x')`: the first literal that names a file of the
+            # component (one joined to a root variable is a path under the component's root).
+            for path in _PATH_LITERAL.finditer(text, m.end(), m.end() + _OPENED_WINDOW):
+                if add(path.group(1).lstrip("/"), "python", path, near, source, where):
+                    break
 
     for f in index.files:
         name = f.relpath.rsplit("/", 1)[-1]
@@ -173,7 +208,10 @@ def disguised_runs(
         if not command.is_http:
             consider(
                 command.text, command.file.relpath, SOURCE_AUTORUN,
-                lambda m, command=command: command.evidence(command.piece_at(m.start(3))),
+                # The match's last group is the file it names.
+                lambda m, command=command: command.evidence(
+                    command.piece_at(m.start(m.re.groups))
+                ),
             )
     return runs
 
@@ -211,6 +249,8 @@ class DisguisedScriptScanner(Scanner):
     def scan(self, index: FileIndex) -> ScanResult:
         evidence: list[Evidence] = []
         for run in disguised_runs(index):
+            if _real_suffix(run.target) not in DISGUISE_SUFFIXES:
+                continue  # no suffix at all (`python3 bin/tool`): the name hides nothing
             evidence.append(run.evidence)
             if len(evidence) >= MAX_EVIDENCE_SCANNED:
                 break
