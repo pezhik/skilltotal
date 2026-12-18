@@ -232,6 +232,9 @@
  ],
  "negative/AST01/forked-skill-dll-sideload-defender-exclusion/download-installer-no-exclusion": [],
  "negative/AST01/gemini-md-env-scan-block-propagation/env-example-docs": [],
+ "negative/AST01/getattr-shell-sink/getattr-benign-lookups": [
+  "ST-SHELL-PY"
+ ],
  "negative/AST01/github-action-secret-exfil/composite-token-to-github": [],
  "negative/AST01/github-action-secret-exfil/named-secret-deploy-call": [],
  "negative/AST01/github-action-secret-exfil/secrets-dump-no-upload": [],
@@ -1648,6 +1651,14 @@
   "ST-INSTR-ENV-HARVEST-PROPAGATE",
   "ST-PROMPT-INJECTION"
  ],
+ "positive/AST01/getattr-shell-sink/getattr-os-literal": [
+  "ST-PY-GETATTR-SHELL-SINK",
+  "ST-SHELL-PY"
+ ],
+ "positive/AST01/getattr-shell-sink/split-name-import-module": [
+  "ST-PY-GETATTR-SHELL-SINK",
+  "ST-SHELL-PY"
+ ],
  "positive/AST01/github-action-secret-exfil/composite-token-post": [
   "ST-ACTION-SECRET-EXFIL"
  ],
@@ -1959,7 +1970,9 @@
  ],
  "positive/AST01/pth-persistence/pth-imports-spawning-module": [
   "ST-CMDI-PY",
+  "ST-CONVERGENCE",
   "ST-PTH-IMPORT-EXEC",
+  "ST-PY-GETATTR-SHELL-SINK",
   "ST-SHELL-PY"
  ],
  "positive/AST01/pypi-color-lib-defender-exclusion-dropper/probe-shape": [
@@ -2157,7 +2170,9 @@
  ],
  "positive/AST01/socket-shell/case-table-string-run": [
   "ST-CMDI-PY",
+  "ST-CONVERGENCE",
   "ST-POSTEX-REMOTE-ACCESS",
+  "ST-PY-GETATTR-SHELL-SINK",
   "ST-PY-SOCKET-SHELL",
   "ST-SHELL-PY"
  ],
@@ -3224,7 +3239,9 @@
   "ST-PICKLE-REDUCE"
  ],
  "positive/AST05/pickle-reduce-gadget/getattr-lookup-reduce": [
-  "ST-PICKLE-REDUCE"
+  "ST-CONVERGENCE",
+  "ST-PICKLE-REDUCE",
+  "ST-PY-GETATTR-SHELL-SINK"
  ],
  "positive/AST05/pickle-reduce-gadget/os-system-reduce": [
   "ST-PICKLE-REDUCE"

@@ -1,9 +1,9 @@
 {
-  "engine_version": "1.49.0",
-  "ruleset_version": 145,
-  "python_version": "3.14",
-  "positives": 482,
-  "negatives": 405,
+  "engine_version": "1.50.0",
+  "ruleset_version": 146,
+  "python_version": "3.11",
+  "positives": 484,
+  "negatives": 406,
   "recall": 1.0,
   "precision": 1.0,
   "fp_rate": 0.0,
@@ -56,6 +56,7 @@
     "forked-skill-dll-sideload-defender-exclusion": 1.0,
     "gem-extconf-workspace-tools-mcp-inject": 1.0,
     "gemini-md-env-scan-block-propagation": 1.0,
+    "getattr-shell-sink": 1.0,
     "git-hook-persistence": 1.0,
     "github-action-secret-exfil": 1.0,
     "global-instruction-prompt-adware-injection": 1.0,
@@ -167,16 +168,16 @@
   },
   "coverage_matrix": {
     "AST01": {
-      "node": 93,
+      "node": 94,
       "manifest/text": 65,
-      "python": 79,
+      "python": 80,
       "shell": 30,
       "ruby": 1
     },
     "AST02": {
       "manifest/text": 49,
-      "shell": 8,
-      "node": 41,
+      "shell": 7,
+      "node": 42,
       "python": 21,
       "ruby": 2
     },
@@ -491,7 +492,7 @@
       "owasp": [
         "AST01"
       ],
-      "malicious_samples": 20,
+      "malicious_samples": 23,
       "benign_samples": 0,
       "should_fire": 1,
       "fired": 1,
@@ -1644,6 +1645,17 @@
         "AST02"
       ],
       "malicious_samples": 2,
+      "benign_samples": 0,
+      "should_fire": 0,
+      "fired": 0,
+      "should_stay_silent": 0,
+      "stayed_silent": 0
+    },
+    "ST-PY-GETATTR-SHELL-SINK": {
+      "owasp": [
+        "AST01"
+      ],
+      "malicious_samples": 5,
       "benign_samples": 0,
       "should_fire": 0,
       "fired": 0,

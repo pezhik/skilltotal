@@ -1,9 +1,9 @@
 # SkillTotal detection-efficacy report
 
-Engine 1.49.0 · ruleset 145 · Python 3.14 · offline corpus.
+Engine 1.50.0 · ruleset 146 · Python 3.11 · offline corpus.
 
-- **recall: 100.0%** (482/482 malicious samples flagged)
-- **precision: 100.0%** · false-positive rate 0.0% (0/405 benign samples wrongly flagged)
+- **recall: 100.0%** (484/484 malicious samples flagged)
+- **precision: 100.0%** · false-positive rate 0.0% (0/406 benign samples wrongly flagged)
 
 ## Recall by OWASP class
 
@@ -60,6 +60,7 @@ Engine 1.49.0 · ruleset 145 · Python 3.14 · offline corpus.
 | forked-skill-dll-sideload-defender-exclusion | 100% |
 | gem-extconf-workspace-tools-mcp-inject | 100% |
 | gemini-md-env-scan-block-propagation | 100% |
+| getattr-shell-sink | 100% |
 | git-hook-persistence | 100% |
 | github-action-secret-exfil | 100% |
 | global-instruction-prompt-adware-injection | 100% |
@@ -173,8 +174,8 @@ Engine 1.49.0 · ruleset 145 · Python 3.14 · offline corpus.
 
 | class | manifest/text | node | python | ruby | shell |
 |---|---|---|---|---|---|
-| AST01 | 65 | 93 | 79 | 1 | 30 |
-| AST02 | 49 | 41 | 21 | 2 | 8 |
+| AST01 | 65 | 94 | 80 | 1 | 30 |
+| AST02 | 49 | 42 | 21 | 2 | 7 |
 | AST03 | 1 | 2 | 0 | 0 | 0 |
 | AST04 | 63 | 7 | 14 | 0 | 0 |
 | AST05 | 0 | 0 | 6 | 0 | 0 |
@@ -194,7 +195,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-BYTECODE-NO-SOURCE` | AST01 | 0 | 0 | 2/2 | 2/2 |
 | `ST-CLIPPER` | AST01 | 4 | 0 | - | - |
 | `ST-COMBO-EXFIL` | AST01 | 61 | 0 | 1/1 | 1/1 |
-| `ST-CONVERGENCE` | AST01 | 20 | 0 | 1/1 | 1/1 |
+| `ST-CONVERGENCE` | AST01 | 23 | 0 | 1/1 | 1/1 |
 | `ST-EMAIL-BCC-EXFIL` | AST01 | 1 | 0 | 1/1 | 1/1 |
 | `ST-ENCRYPTED-ARCHIVE` | AST01 | 0 | 0 | - | - |
 | `ST-FLOW-TRIFECTA` | AST01 | 1 | 0 | 1/1 | 1/1 |
@@ -222,6 +223,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-PTH-IMPORT-EXEC` | AST01 | 1 | 0 | - | - |
 | `ST-PY-BUILTIN-NAME-LOOKUP` | AST01 | 3 | 0 | - | - |
 | `ST-PY-ENV-URL-OVERRIDDEN-BY-IP` | AST01 | 1 | 0 | - | - |
+| `ST-PY-GETATTR-SHELL-SINK` | AST01 | 5 | 0 | - | - |
 | `ST-PY-IMPORT-LISTDIR-SOCKET` | AST01 | 1 | 0 | - | - |
 | `ST-PY-MAIN-BUNDLED-EXE-HIDDEN` | AST01 | 1 | 0 | - | - |
 | `ST-PY-MAIN-FILE-HARVEST` | AST01 | 1 | 0 | - | - |
@@ -367,6 +369,6 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-DESERIALIZE-PY` | AST05 | 1 | 0 | 1/1 | 1/1 |
 | `ST-TAINT-DESERIAL-PY` | AST05 | 1 | 0 | 1/1 | 1/1 |
 
-173 of 179 rules fire on at least one sample.
+174 of 180 rules fire on at least one sample.
 Fired on no sample: `ST-ENCRYPTED-ARCHIVE`, `ST-AGENT-GITCONFIG-EXEC-REMOTE`, `ST-AGENT-API-REDIRECT`, `ST-HIDDEN-UNICODE-AMBIG`, `ST-MCP-TOOL-SHADOWING`, `ST-PROMPT-WEAK`.
 

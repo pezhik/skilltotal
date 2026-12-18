@@ -4,6 +4,12 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.50.0]
+
+### Added
+- `ST-PY-GETATTR-SHELL-SINK`: a Python file looks up a shell or process-start function on `os`,
+  `subprocess` or `posix` by a name held in a string (`getattr(os, "sys" + "tem")`).
+
 ## [1.49.0]
 
 ### Added

@@ -4,6 +4,20 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
+## ruleset 146 (engine 1.50.0)
+
+Released 2026-12-18.
+
+Detection changes in 1 rule. One new rule id.
+
+- New `ST-PY-GETATTR-SHELL-SINK` (high, malicious indicator): a Python file calls `getattr()` on
+  the `os`, `subprocess` or `posix` module (named directly or imported by `importlib.import_module`
+  / `__import__`) with a name that spells a shell or process-start function (`system`, `popen`,
+  `Popen`, `run`, ...), including a name assembled from string pieces. Looking the function up by
+  name keeps it out of plain-text search and the call rules. A lookup of another attribute
+  (`getattr(os, "getcwd")`), of a module that is not os/subprocess, or an ordinary `os.system(...)`
+  call does not fire this rule.
+
 ## ruleset 145 (engine 1.49.0)
 
 Released 2026-12-18.

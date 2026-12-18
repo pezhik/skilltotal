@@ -226,6 +226,7 @@ OWASP_BY_RULE: dict[str, tuple[str, ...]] = {
     "ST-WORKFLOW-RUNNER-SCANNER-LOOP": ("AST01",),
     "ST-NPM-HIGH-VERSION-URL-DEP": ("AST02",),
     "ST-PY-IMPORT-LISTDIR-SOCKET": ("AST01",),
+    "ST-PY-GETATTR-SHELL-SINK": ("AST01",),
     "ST-BROWSER-STORE-DECRYPT": ("AST01",),
     "ST-PROMPT-WEAK": ("AST04",),
     # Spans both: code does more than the skill declares (falsified declaration + over-privilege).
