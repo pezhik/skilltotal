@@ -719,7 +719,10 @@
   "ST-INSTALL-NPM"
  ],
  "negative/AST02/npm-lifecycle-remote-exec/postinstall-fetches-json-manifest": [
-  "ST-INSTALL-NPM"
+  "ST-FS-NODE-WRITE",
+  "ST-INSTALL-NPM",
+  "ST-NET-NODE",
+  "ST-SHELL-NODE"
  ],
  "negative/AST02/npm-lifecycle-remote-exec/postinstall-js-prints-config-block-hint": [
   "ST-INSTALL-NPM"
