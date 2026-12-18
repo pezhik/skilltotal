@@ -1,6 +1,6 @@
 # SkillTotal detection-efficacy report
 
-Engine 1.50.0 · ruleset 146 · Python 3.11 · offline corpus.
+Engine 1.51.0 · ruleset 147 · Python 3.14 · offline corpus.
 
 - **recall: 100.0%** (484/484 malicious samples flagged)
 - **precision: 100.0%** · false-positive rate 0.0% (0/406 benign samples wrongly flagged)
@@ -174,8 +174,8 @@ Engine 1.50.0 · ruleset 146 · Python 3.11 · offline corpus.
 
 | class | manifest/text | node | python | ruby | shell |
 |---|---|---|---|---|---|
-| AST01 | 65 | 94 | 80 | 1 | 30 |
-| AST02 | 49 | 42 | 21 | 2 | 7 |
+| AST01 | 65 | 93 | 81 | 1 | 30 |
+| AST02 | 49 | 41 | 21 | 2 | 8 |
 | AST03 | 1 | 2 | 0 | 0 | 0 |
 | AST04 | 63 | 7 | 14 | 0 | 0 |
 | AST05 | 0 | 0 | 6 | 0 | 0 |
@@ -334,7 +334,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-NPM-INSTALL-RECON-BEACON` | AST02 | 1 | 0 | - | - |
 | `ST-NPM-URL-DEP` | AST02 | 3 | 2 | 1/1 | 1/1 |
 | `ST-PY-DEP-PLAIN-HTTP-URL` | AST02 | 1 | 0 | - | - |
-| `ST-SHELL-PIPE-EXEC` | AST02 | 7 | 4 | 9/9 | 5/5 |
+| `ST-SHELL-PIPE-EXEC` | AST02 | 8 | 4 | 9/9 | 5/5 |
 | `ST-SHELL-PIPE-EXEC-NODE` | AST02 | 12 | 0 | 3/3 | 2/2 |
 | `ST-SHELL-PIPE-EXEC-PY` | AST02 | 6 | 1 | 5/5 | 2/2 |
 | `ST-SKILL-FETCH-EXEC` | AST02 | 6 | 5 | 1/1 | 2/2 |

@@ -4,7 +4,9 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
-## Unreleased
+## ruleset 147 (engine 1.51.0)
+
+Released 2026-12-18.
 
 - Every Python rule reads a file with no suffix as Python when its first line is a Python shebang
   (`#!/usr/bin/env python3`), or when a hook, install script or instruction of the component
