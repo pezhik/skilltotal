@@ -1606,6 +1606,10 @@ def _skip_space(text: str, at: int) -> int:
     return at
 
 
+# A file's bracket view, its regex literals and its string literals (``_local_scope_read``).
+_BracketRead = tuple[str, Sequence[tuple[int, int]], Sequence[tuple[int, int]]]
+
+
 class _SinkNames:
     """The names one JavaScript file gives a code sink (a timer, eval, the Function constructor, a
     vm runner) or the global object that holds them, so that a call through such a name is read as
@@ -1621,21 +1625,34 @@ class _SinkNames:
       such a parameter destructures (`(({ setTimeout: t }) => ...)(globalThis)`): within that
       function's body only.
 
-    A file-wide name must be one variable in the file (``_one_variable``). ``text`` keeps the
-    file's offsets; ``folded`` (the text with spliced literals joined) adds the names it alone
-    shows. ``in_code`` tells a place in ``text`` that is code from a comment or a string: only
-    bindings and copies there count toward the caps. ``in_file_scope`` tells a place whose
-    writes and declarations count for ``_one_variable`` (by default ``in_code``). The parameters
-    are read only when a call through one of their candidate names needs it (``kind_at``):
-    telling them takes a pass that pairs the file's brackets."""
+    A name bound to a sink (or a copy of one) by a declaration inside a function body (`let $ =
+    Function`, a later entry `let n = 1, $ = Function`, `var r = eval`) is that function's own
+    variable: it counts within that body only (``_declared_body``), inner functions included. A
+    bundle reuses one-letter names in every function. Any other file-wide name must be one
+    variable in the file (``_one_variable``). ``text`` keeps the file's offsets; ``folded`` (the
+    text with spliced literals joined) adds the names it alone shows. ``in_code`` tells a place
+    in ``text`` that is code from a comment or a string: only bindings and copies there count
+    toward the caps. ``in_file_scope`` tells a place whose writes and declarations count for
+    ``_one_variable`` (by default ``in_code``). ``brackets`` gives the file's bracket view and
+    its regex literals (``_bracket_view``), or None where brackets are not paired on it. The
+    parameters are read only when a call through one of their candidate names needs it
+    (``kind_at``): telling them takes a pass that pairs the file's brackets."""
 
     def __init__(
         self, text: str, view: Callable[[], str] | None, folded: str | None = None,
         in_code: Callable[[int], bool] | None = None,
         in_file_scope: Callable[[int], bool] | None = None,
+        brackets: Callable[[], _BracketRead | None] | None = None,
     ) -> None:
         self.text = text
         self._in_file_scope = in_file_scope
+        self._brackets = brackets
+        self._bracket_read: (
+            tuple[str, Sequence[tuple[int, int]], list[int], Sequence[tuple[int, int]], list[int]]
+            | None
+        ) = None
+        self._scope_budget = _MAX_LOCAL_SCOPE_READ
+        self._bodies: dict[int, tuple[int, int] | None] = {}  # function body opener -> span
         self.callees: dict[str, str] = {}
         self.owners: set[str] = set()
         self.vm: set[str] = set()
@@ -1657,7 +1674,7 @@ class _SinkNames:
         }
         self.owners = {n for n in self.owners if self._one(n)}
         self.vm = {n for n in self.vm if self._one(n)}
-        if self.callees:
+        if self.callees or self.scoped:
             self._copies(text)
         # Names that may turn out to be parameters given the global object, or sinks taken out
         # of one: in the patterns from the start, told apart in ``_resolve``.
@@ -1668,6 +1685,8 @@ class _SinkNames:
             self._candidates(text, folded)
             if self.maybe_owners or self.maybe_callees:
                 self._unresolved = (text, view, folded)
+        # The names functions bind to a sink for their own bodies (``_declared_body``).
+        self.local = frozenset(self.scoped)
         self.pattern, self.callback = self._patterns()
 
     def _one(self, name: str, binding: re.Pattern[str] | None = None) -> bool:
@@ -1689,6 +1708,11 @@ class _SinkNames:
             added = False
             for m in _JS_NAME_COPY.finditer(text):
                 kind = self.callees.get(m.group(1))
+                if kind is None and m.group(1) in self.scoped:
+                    # A function's own sink name, copied within that function.
+                    kind = next(
+                        (k for k in self._scoped_at(m.group(1), m.start(1)) if k != "owner"), None
+                    )
                 if kind is None:
                     continue
                 name = _assigned_name(text, m.start())
@@ -1698,7 +1722,10 @@ class _SinkNames:
                     copies += 1
                     if copies > _MAX_COPIES:
                         return
-                if self._one(name):
+                body = self._declared_body(text, name, m.start())
+                if body is not None:
+                    added = self._scope(name, kind, body) or added
+                elif self._one(name):
                     self.callees[name] = kind
                     added = True
             if not added:
@@ -1718,6 +1745,146 @@ class _SinkNames:
                 if count >= cap:
                     return
 
+    def _declared_body(self, text: str, name: str, eq: int) -> tuple[int, int] | None:
+        """The span of the function body whose own variable ``name`` is, when the `=` at ``eq``
+        gives it its value in its declaration inside that body: the first or a later entry of a
+        `let` / `const` / `var` list (``_declaration_start``). The whole body of the innermost
+        function around it counts, for `let` and `const` too: a `var` hoisted out of a block and
+        a call in an inner function stay in it.
+
+        None (the name counts file-wide, as today) for a declaration at file scope, an assignment
+        with no declaration (an outer or a global variable), a binding the folded text alone
+        shows, and wherever the two readers of the brackets may disagree: the body is paired on
+        the code view and by ``_balanced_end`` on the text, and both must close it at the same
+        place; no `/` stands in the view of the body (a regex literal the lexer took for a
+        division would show brackets that are not code), and no regex literal the lexer found
+        there holds a bracket (a division it took for one would hide brackets that are). The
+        reading stops at ``_MAX_LOCAL_SCOPE_READ`` characters per file."""
+        if text is not self.text or self._brackets is None or self._scope_budget <= 0:
+            return None
+        read = self._bracket_read
+        if read is None:
+            found = self._brackets()
+            if found is None or len(found[0]) != len(text):
+                self._brackets = None
+                return None
+            read = self._bracket_read = (
+                found[0], found[1], [s for s, _ in found[1]], found[2], [s for s, _ in found[2]]
+            )
+        view, regexes, regex_starts, strings, string_starts = read
+        at = text.rfind(name, max(0, eq - 64 - len(name)), eq)
+        if at < 0 or view[at : at + len(name)] != name:
+            return None
+
+        def in_literal(i: int) -> bool:
+            k = bisect.bisect_right(string_starts, i) - 1
+            return k >= 0 and i < strings[k][1]
+
+        keyword = self._declaration_start(view, at, in_literal)
+        if keyword is None:
+            return None
+        # The text's reader must also run the declaration on past the name.
+        if _balanced_end(text, keyword[1], statement=True, reach=at - keyword[1] + 1) < at:
+            return None
+        opener = keyword[0]
+        for _ in range(_MAX_SCOPE_LEVELS):
+            reach = min(_SCOPE_REACH, self._scope_budget)
+            enclosing = _enclosing_opener(view, opener, reach)
+            self._scope_budget -= reach if enclosing < 0 else opener - enclosing
+            if enclosing < 0:
+                return None  # at file scope, or too far to tell
+            opener = enclosing
+            if view[opener] == "{" and _opens_function_body(view, opener):
+                break
+        else:
+            return None
+        if opener not in self._bodies:
+            self._bodies[opener] = self._paired_body(text, view, regexes, regex_starts, opener)
+        body = self._bodies[opener]
+        return body if body is not None and body[0] < at < body[1] else None
+
+    def _scope(self, name: str, kind: str, body: tuple[int, int]) -> bool:
+        """Make ``name`` a sink of ``kind`` within ``body``; False if it already was."""
+        bodies = self.scoped.setdefault(name, [])
+        if (kind, *body) in bodies:
+            return False
+        bodies.append((kind, *body))
+        return True
+
+    def _paired_body(
+        self, text: str, view: str, regexes: Sequence[tuple[int, int]], regex_starts: list[int],
+        opener: int,
+    ) -> tuple[int, int] | None:
+        """``(opener, close)`` of the function body opened at ``opener`` when both readers pair
+        its brackets alike (see ``_declared_body``), else None."""
+        reach = min(_SCOPE_REACH, self._scope_budget)
+        close = _balanced_end(text, opener + 1, reach=reach)
+        self._scope_budget -= 2 * (close - opener)
+        if close >= len(text) or text[close] != "}" or view[close] != "}":
+            return None
+        if _matching_opener(view, close, close - opener + 1) != opener:
+            return None
+        if "/" in view[opener:close]:
+            return None
+        k = bisect.bisect_left(regex_starts, opener)
+        if k > 0 and regexes[k - 1][1] > opener:
+            k -= 1
+        while k < len(regexes) and regexes[k][0] < close:
+            start, end = regexes[k]
+            if _BRACKET_CHARS & set(text[start:end]):
+                return None
+            k += 1
+        return opener, close
+
+    @staticmethod
+    def _declaration_start(
+        view: str, at: int, in_literal: Callable[[int], bool]
+    ) -> tuple[int, int] | None:
+        """The span of the `let` / `const` / `var` whose declaration list the name at ``at`` is
+        an entry of, read on the code view: right before the name, or before an earlier entry
+        the name follows after a top-level comma (`let n = f(a, b), $ = ...`). None when a `;`,
+        an unmatched bracket (an argument, an element, a pattern's default), a `/` or a line
+        break that may end the statement (no comma on either side of it, not in a string or a
+        template, ``in_literal``) comes first: an assignment there gives an outer or a global
+        variable its value."""
+        first = _JS_DECLARED_JUST_BEFORE.search(view, max(0, at - 24), at)
+        if first is not None:
+            word = first.group().rstrip()
+            return first.start(), first.start() + len(word)
+        i = at - 1
+        while i >= 0 and view[i].isspace():
+            i -= 1
+        if i < 0 or view[i] != ",":
+            return None
+        depth = 0
+        for j in range(i - 1, max(-1, at - _MAX_DECLARATION_CHARS), -1):
+            ch = view[j]
+            if ch in ")]}":
+                depth += 1
+            elif ch in "([{":
+                if depth == 0:
+                    return None
+                depth -= 1
+            elif ch == "/":
+                return None
+            elif depth:
+                continue
+            elif ch == ";":
+                return None
+            elif ch == "\n" and not in_literal(j):
+                before = view[max(0, j - 200) : j].rstrip()
+                after = view[j + 1 : j + 201].lstrip()
+                if before[-1:] != "," and after[:1] != ",":
+                    return None
+            elif ch in "tr" and _JS_DECLARED_ENTRY.match(view, j + 1):
+                for word in _JS_DECLARING_WORDS:
+                    start = j + 1 - len(word)
+                    if view.startswith(word, start) and (
+                        start == 0 or not (view[start - 1].isalnum() or view[start - 1] in "_$.")
+                    ):
+                        return start, j + 1
+        return None
+
     def _bindings(self, text: str, view: str) -> None:
         if not any(w in text for w in ("setTimeout", "setInterval", "eval", "Function", "vm")):
             return
@@ -1728,7 +1895,12 @@ class _SinkNames:
         for m in _JS_SINK_REF_BINDING.finditer(text):
             name = _assigned_name(text, m.start())
             if name is not None:
-                self.callees.setdefault(name, _sink_kind(m.group(2)))
+                kind = _sink_kind(m.group(2))
+                body = self._declared_body(text, name, m.start())
+                if body is not None:
+                    self._scope(name, kind, body)
+                else:
+                    self.callees.setdefault(name, kind)
                 if text is not self.text or self._in_code(m.start()):
                     bound += 1
                     if bound >= _MAX_CODE_TRIES:
@@ -1742,7 +1914,12 @@ class _SinkNames:
                         self.callees.setdefault(target.strip(), _sink_kind(value))
         for m in _JS_SINK_BINDING.finditer(text):
             if _starts_a_word(text, m.start(), "_$"):
-                self.callees.setdefault(m.group(1), _sink_kind(m.group()[m.end(1) - m.start():]))
+                kind = _sink_kind(m.group()[m.end(1) - m.start():])
+                body = self._declared_body(text, m.group(1), text.index("=", m.end(1)))
+                if body is not None:
+                    self._scope(m.group(1), kind, body)
+                else:
+                    self.callees.setdefault(m.group(1), kind)
         self.owners |= _ObjectKeys(text, view).aliases() - _JS_GLOBAL_WORDS
         if _JS_SINK_KEY.search(text):
             for m in _JS_DESTRUCTURE_BINDING.finditer(text):
@@ -1975,7 +2152,7 @@ class _SinkNames:
         )
 
     def _patterns(self) -> tuple[re.Pattern[str] | None, re.Pattern[str]]:
-        callees = set(self.callees) | set(self.maybe_callees)
+        callees = set(self.callees) | set(self.maybe_callees) | self.local
         owners = set(self.owners) | self.maybe_owners
         heads, refs = [], []
         if callees:
@@ -1999,7 +2176,7 @@ class _SinkNames:
     def heads(self) -> list[str]:
         """The sink heads these names add, without the call's bracket (for the folded view)."""
         owners = self.owners | self.maybe_owners
-        callees = set(self.callees) | set(self.maybe_callees)
+        callees = set(self.callees) | set(self.maybe_callees) | self.local
         heads = [_names(sorted(callees))] if callees else []
         if owners:
             heads.append(
@@ -2088,6 +2265,17 @@ _FOLDED_SINK_WORDS = (
 )
 
 
+def _local_scope_read(f: IndexedFile) -> _BracketRead | None:
+    """What ``_SinkNames`` scopes a function's own sink names on: the bracket view of ``f``, its
+    regex literals and its string literals (none when the view was lexed again for unusual line
+    ends, whose literals may differ: every line break in a declaration then counts)."""
+    view = _bracket_view(f)
+    if view is None:
+        return None
+    strings = [] if _JS_OTHER_LINE_ENDS.search(f.text) else f.c_string_spans()
+    return view[0], view[1], strings
+
+
 def _sink_names(f: IndexedFile) -> _SinkNames:
     """The names ``f`` gives its code sinks (see ``_SinkNames``), read once per file: its
     escaped identifiers written out, its spliced literals joined."""
@@ -2101,6 +2289,7 @@ def _sink_names(f: IndexedFile) -> _SinkNames:
             folded[0] if folded is not None else None,
             lambda at: _js_code_at(f, at),
             lambda at: _file_scope_code_at(f, at),
+            lambda: _local_scope_read(f),
         )
     return cached
 
@@ -3073,10 +3262,13 @@ def _first_in_code(f: IndexedFile, pattern: re.Pattern[str]) -> re.Match[str] | 
     return next(_matches_in_code(f, pattern), None)
 
 
-def _balanced_end(text: str, start: int, *, statement: bool = False) -> int:
+def _balanced_end(
+    text: str, start: int, *, statement: bool = False, reach: int = _FLOW_REACH
+) -> int:
     """Where the bracket opened just before ``start`` closes, or with ``statement`` where the
     statement starting at ``start`` ends. Skips quoted strings and the text of a template literal,
-    whose ``${...}`` values are read as code. Gives up ``_FLOW_REACH`` characters on.
+    whose ``${...}`` values are read as code. Gives up ``reach`` characters on (by default
+    ``_FLOW_REACH``).
 
     A quote in a template's text opens no string: read as one, the apostrophe of
     `` `karagoz's runner did not answer` `` hid the call's closing brackets, and the arguments of a
@@ -3084,7 +3276,7 @@ def _balanced_end(text: str, start: int, *, statement: bool = False) -> int:
     2026-12-14). Comments and regex literals are skipped too, so a backtick in one
     (`.replace(/`/g, '')`, `// drop the ` mark`) opens no template that would hide the brackets
     after it (boundary review, 2026-12-14)."""
-    stop = min(len(text), start + _FLOW_REACH)
+    stop = min(len(text), start + reach)
     floor = 0 if statement else 1
     depth = floor
     quote = ""
@@ -3176,9 +3368,19 @@ def _expression_names(code: str) -> set[str]:
 # `var s =` / `let s =` / `const s =` right before the name: the name's own declaration. A later
 # name of a declaration list (`var a = 1, s = ...`) is not read as one and keeps its reach.
 _JS_DECLARED_AS = re.compile(r"\b(var|let|const)\s+$")
-_JS_CONTROL_WORD = re.compile(r"\b(?:if|for|while|switch|catch|with)\s*$")
+# `for await (...) {` is a loop too: its block is no function body.
+_JS_CONTROL_WORD = re.compile(r"\b(?:if|for(?:\s+await)?|while|switch|catch|with)\s*$")
 _MAX_SCOPE_LEVELS = 12
 _SCOPE_REACH = 60_000
+# The characters ``_SinkNames._declared_body`` reads per file to scope a function's own sink
+# names; past it, names count file-wide.
+_MAX_LOCAL_SCOPE_READ = 2_000_000
+# `let` / `const` / `var` right before a name (spaces or tabs between, not a line break).
+_JS_DECLARED_JUST_BEFORE = re.compile(r"(?<![\w$.])(?:let|const|var)[ \t]+$")
+_JS_DECLARING_WORDS = ("let", "const", "var")
+# What follows such a word that declares: a name or a pattern. Not an operator (`let = 5, $ =
+# Function` and `let in o, ...` read `let` as a plain name in sloppy code).
+_JS_DECLARED_ENTRY = re.compile(r"[ \t]*[\[{]|[ \t]+(?!(?:in|instanceof)(?![\w$]))[A-Za-z_$]")
 
 
 def _enclosing_opener(code: str, at: int, reach: int = _SCOPE_REACH) -> int:
@@ -3213,7 +3415,7 @@ def _opens_function_body(code: str, brace: int) -> bool:
         elif ch == "(":
             depth -= 1
             if depth == 0:
-                return _JS_CONTROL_WORD.search(code, max(0, j - 12), j) is None
+                return _JS_CONTROL_WORD.search(code, max(0, j - 20), j) is None
     return False
 
 
@@ -4381,7 +4583,9 @@ def _one_variable(facts: _NameFacts, name: str, binding: re.Pattern[str] | None 
 
     Such a name stays a sink name everywhere in the file: another binding of it (a parameter, an
     inner `let`) is not told apart. Telling scopes apart cost more time than a file is given,
-    and each way of reading them missed a shape an attacker could write."""
+    and each way of reading them missed a shape an attacker could write. (A sink name a function
+    declares for itself is not asked about here: ``_SinkNames._declared_body`` keeps it to that
+    function's body where two readers of the brackets agree.)"""
     if facts.writes(name) <= 1:
         return True
     kinds = facts.kinds(name)
