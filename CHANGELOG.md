@@ -4,6 +4,15 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.52.0]
+
+### Fixed
+- A JavaScript file whose nested arrow callbacks reuse the same parameter names
+  (`reduce((a, b) => ...)` with `b.flatMap((a) => ...)` inside) no longer stops the whole scan
+  with an internal `KeyError` in the decode-to-run flow: a name that flow had already resolved
+  while reading another one was looked up a second time. Such a component now gets its report.
+  No rule changes what it reports.
+
 ## [1.51.0]
 
 ### Changed

@@ -4,6 +4,16 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
+## ruleset 148 (engine 1.52.0)
+
+Released 2026-12-19.
+
+- The decode-to-run flow of the obfuscation rules no longer stops the scan when nested arrow
+  callbacks reuse the same parameter names (`reduce((a, b) => ...)` with `b.flatMap((a) => ...)`
+  inside): a name it had already resolved while reading another one was looked up again and
+  raised `KeyError`. What the rules report is unchanged; a file that crashed the scan before is
+  now read to the end.
+
 ## ruleset 147 (engine 1.51.0)
 
 Released 2026-12-18.

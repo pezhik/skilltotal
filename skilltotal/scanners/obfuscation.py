@@ -1211,7 +1211,9 @@ class _DirectRuns:
         """The decode one of the names ``read`` by code at ``before`` holds there, if any."""
         read = read | {g.group(1) for name in read if (g := _JS_GLOBAL_PROPERTY.fullmatch(name))}
         for name in sorted(read & self._pending.keys()):
-            for since, start, end in self._pending.pop(name):
+            # The receiver resolved below can read a later name of this set and resolve it
+            # first (nested arrow callbacks that reuse `a` and `b`); then nothing is left here.
+            for since, start, end in self._pending.pop(name, ()):
                 origin = self.receiver(start, end)
                 if origin is not None:
                     self.held.setdefault(name, []).append((since, origin, None))
