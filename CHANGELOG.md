@@ -4,6 +4,32 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.53.0]
+
+### Changed
+- Findings carry the OWASP Agentic Skills Top 10 ids as the project renumbered them. Upstream
+  folded unsafe deserialization into AST04 (Insecure Metadata) and reused AST05 for Untrusted
+  External Instructions. `ST-DESERIALIZE-PY` and `ST-TAINT-DESERIAL-PY` now carry AST04, and
+  `ST-PICKLE-REDUCE` carries AST01 and AST04, in the JSON findings and in SARIF. No rule carries
+  AST05: a skill that tells the agent to fetch a URL and follow it is still reported, as
+  `ST-PROMPT-INJECTION` or a review note, but neither is specific to AST05. The taxonomy now
+  titles AST05 "Untrusted External Instructions". The report shape is unchanged, and the ids are
+  still AST01 to AST10. The eval corpus moves its deserialization samples from the AST05 class to
+  AST04 with the same counts (484 malicious, 406 benign), and the per-class table of the efficacy
+  report changes to match.
+
+### Tests
+- Added 9 must-stay-flagged samples from a third review of four false-positive exemptions that
+  were proposed again: a seeded mailbox `.sql` file that a database container runs from a mounted
+  folder, or that a mail tool of the component serves to the agent; a "would let a malicious repo"
+  threat sentence followed by an order to reproduce it, or by casting the reader as the repo;
+  `curl | sh` in a hook script's docstring that the hook renders into the agent's context
+  (`pydoc.render_doc` in a session-start hook, its own source on stderr of a blocking hook) or
+  hands to a shell through `__loader__.get_source`; and a send in a quoted check-table row of an
+  always-loaded rule file, or of a curly-quoted checklist the skill tells the agent to complete.
+  None of the exemptions shipped: each sample met an exemption's condition and still reached the
+  agent or a shell.
+
 ## [1.52.0]
 
 ### Changed

@@ -4,6 +4,15 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
+## ruleset 149 (engine 1.53.0)
+
+Released 2026-12-19.
+
+- No detection changed. The OWASP AST tags of the three deserialization rules
+  (`ST-DESERIALIZE-PY`, `ST-TAINT-DESERIAL-PY`, `ST-PICKLE-REDUCE`) move from AST05 to AST04 after
+  the upstream renumbering (`ST-PICKLE-REDUCE` keeps AST01 too), so a consumer that groups findings
+  by AST id sees them under AST04.
+
 ## ruleset 148 (engine 1.52.0)
 
 Released 2026-12-19.
