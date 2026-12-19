@@ -45,6 +45,11 @@ Released 2026-12-19.
   an instruction file starts. In an instruction file, a `source docs/x.md` that a hard wrap puts
   at the start of a prose line (outside a code span or block) is not a command unless the named
   file holds code; a pipe, a redirection, `-c` and `$(cat ...)` still feed a text-named file.
+- In an instruction file, a folder placeholder written before a path (`<SKILL_DIR>/scripts/x.py`,
+  also with `\`) is part of that path, as the agent reads it: `python3 <SKILL_DIR>/scripts/x.py
+  README.md` starts `scripts/x.py` and hands it `README.md` as data, so the README keeps the
+  rules for documentation. A shell would read the placeholder as two redirections and start
+  `README.md`. Install scripts and hooks, which a shell runs as written, keep that reading.
 - A JavaScript or Python install script is read for commands only inside its string literals
   (`execSync("cat x | sh")`), so a `/** ... */` comment, a `#` comment or a docstring line is not
   a command; what Python opens and runs is still read in its code. A file an install script feeds

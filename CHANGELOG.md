@@ -15,6 +15,13 @@ All notable changes to the SkillTotal engine. Format loosely follows
   checklist a hook prints, a fixture or template an instruction file mentions) stays data unless
   its first line names an interpreter or it is Python that imports or defines something, and it
   is never an entry point.
+- In an instruction file, a folder placeholder written before a path
+  (`python3 <SKILL_DIR>/scripts/lint.py README.md`) is read as part of that path, as the agent
+  fills it in. Read as two shell redirections, it made the next word (`README.md`) the script
+  python3 starts, so a README that shows a person how to install the skill was read as code and
+  its install commands scored. Install scripts and hooks keep the shell's reading of `<` and `>`,
+  and a README an instruction feeds to an interpreter (`bash README.md`, `cat README.md | sh`)
+  is still read as code.
 - The command reader stays linear on hostile input: each `$(...)` is read once, and one
   character budget covers a command with all the code nested in it. An empty `for` list no
   longer crashes it. Reaching any of its bounds leaves one `Files named by commands not all read`

@@ -276,6 +276,12 @@ def content_language(f: IndexedFile, started_as: str | None = None) -> str | Non
 _OPERATORS = ("&&", "||", ";;", "<<<", "<<", ">>", "&>", ">&", "|&", ";", "&", "|", "<", ">",
               "\n", "(", ")")
 _WORD_END = frozenset(" \t\r\n;&|<>()")
+# `<SKILL_DIR>/scripts/x.py` in an instruction file is a placeholder the agent fills in with a
+# folder, not the redirections a shell would read (`< SKILL_DIR > /scripts/x.py`). Read as
+# redirections, the word after the script (`x.py README.md`) became the script, and a README was
+# read as code. Only a placeholder glued to a path that goes on counts, and only where the agent
+# reads the command; an install script or a hook is run by a shell as written.
+_PLACEHOLDER = re.compile(r"<([A-Za-z_][\w.-]{0,60})>(?=[/\\])")
 _INTERPRETER = re.compile(
     r"(?P<py>python[0-9.]*w?|py|pypy[0-9.]*|uv|uvx)|(?P<js>node|nodejs|deno|bun|tsx|ts-node)|"
     r"(?P<sh>(?:ba|z|da|k|a)?sh)"
@@ -388,10 +394,15 @@ def _close(text: str, i: int, opening: str, closing: str) -> int:
     return n
 
 
-def _lex(text: str) -> list[tuple[str | None, str, int, int]]:
-    """The words and operators of ``text``: (operator or None, word value, start, end)."""
+def _lex(text: str, placeholders: bool = False) -> list[tuple[str | None, str, int, int]]:
+    """The words and operators of ``text``: (operator or None, word value, start, end). With
+    ``placeholders``, a ``<NAME>`` glued to a path is part of its word, read as ``${NAME}``."""
     out: list[tuple[str | None, str, int, int]] = []
     i, n = 0, len(text)
+
+    def placeholder(at: int) -> re.Match[str] | None:
+        return _PLACEHOLDER.match(text, at) if placeholders and text[at] == "<" else None
+
     while i < n:
         c = text[i]
         if c in " \t\r":
@@ -404,15 +415,21 @@ def _lex(text: str) -> list[tuple[str | None, str, int, int]]:
         if c.isdigit() and i + 1 < n and text[i + 1] in "<>":
             i += 1  # the descriptor of a redirection (`2>`)
             continue
-        op = next((o for o in _OPERATORS if text.startswith(o, i)), None)
+        op = None if placeholder(i) else next(
+            (o for o in _OPERATORS if text.startswith(o, i)), None
+        )
         if op is not None:
             out.append((op, "", i, i + len(op)))
             i += len(op)
             continue
         start, buf = i, []
-        while i < n and text[i] not in _WORD_END:
+        while i < n and (text[i] not in _WORD_END or placeholder(i)):
             c = text[i]
-            if c == "'":
+            held = placeholder(i)
+            if held is not None:
+                buf.append("${" + held.group(1) + "}")
+                i = held.end()
+            elif c == "'":
                 j = text.find("'", i + 1)
                 j = n if j < 0 else j
                 buf.append(text[i + 1:j])
@@ -547,7 +564,7 @@ def _fed_files(text: str, *, direct: bool, limits: list[str] | None = None,
                where: str = "", depth: int = 0,
                variables: dict[str, list[str]] | None = None,
                span: tuple[int, int] | None = None,
-               budget: list[int] | None = None) -> list[_Fed]:
+               budget: list[int] | None = None, placeholders: bool = False) -> list[_Fed]:
     """Each file name ``text`` (shell commands) feeds to an interpreter, with its language:
     the script an interpreter is started on (``python3 -I F``, ``uv run --with x F``, ``py -3 F``),
     ``. F`` / ``source F``, a file piped or redirected into an interpreter that reads its program
@@ -558,7 +575,8 @@ def _fed_files(text: str, *, direct: bool, limits: list[str] | None = None,
     (``"${ROOT}/hooks/x"``). A word after the script (``python3 guard.py rules``) is the
     script's data and is not returned. Variables the text sets (``D=...; python3 "$D/x"``,
     ``for f in dir/*; do python3 "$f"``) are put in. All the text read for one call, nested code
-    included, shares one bound (``budget``); reaching it is added to ``limits``."""
+    included, shares one bound (``budget``); reaching it is added to ``limits``. With
+    ``placeholders`` (an instruction file), ``<SKILL_DIR>/x`` names a folder (see ``_lex``)."""
     if len(text) > _MAX_COMMAND_CHARS:
         if limits is not None:
             limits.append(f"a command in {where} longer than {_MAX_COMMAND_CHARS} characters")
@@ -583,7 +601,8 @@ def _fed_files(text: str, *, direct: bool, limits: list[str] | None = None,
 
     def inner(code: str, s: int, e: int) -> None:
         out.extend(_fed_files(code, direct=direct, limits=limits, where=where, depth=depth + 1,
-                              variables=variables, span=(s, e), budget=budget))
+                              variables=variables, span=(s, e), budget=budget,
+                              placeholders=placeholders))
 
     def nested(code: str, start: int, end: int, language: str) -> None:
         s, e = span if span is not None else (start, end)
@@ -603,7 +622,7 @@ def _fed_files(text: str, *, direct: bool, limits: list[str] | None = None,
                 fed(m.group(1), word[1], word[2], ".js")
 
     previous: _Command | None = None
-    for command in _commands(_lex(text)):
+    for command in _commands(_lex(text, placeholders)):
         words = list(command.words)
         unsure[0] = False
         # Commands inside substitutions run too (`x=$(python3 F)`).
@@ -1011,7 +1030,8 @@ def disguised_runs(
             return bisect.bisect_left(fences, at_offset) % 2 == 1
         for offset, piece in pieces:
             for item in _fed_files(piece, direct=source != SOURCE_INSTRUCTION, limits=limits,
-                                   where=where, variables=variables, budget=budget):
+                                   where=where, variables=variables, budget=budget,
+                                   placeholders=source == SOURCE_INSTRUCTION):
                 token = _clean_name(item.name)
                 if not token or _ROOT_GLOB.fullmatch(item.name):
                     continue
