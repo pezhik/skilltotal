@@ -134,8 +134,10 @@ _ENV_DUMP = re.compile(
 # `/proc/self/environ`, PowerShell's `Env:` drive, and the same from inline code. Narrower than
 # ``_ENV_DUMP``: a word `env` inside a message (`-d "deploy to the prod env"`) is not read as one.
 ENV_COMMAND = re.compile(
-    r"(?:^|[|;&(`\n]|\$\()[ \t]*(?:sudo[ \t]+)?"
-    r"(?:printenv|env|set|export[ \t]+-p|declare[ \t]+-p|typeset[ \t]+-p)[ \t]*(?=$|[|>)`;&\n])"
+    r"(?:^|[|;&{`\n]|\$\(|(?<!\w)\()[ \t]*"
+    r"(?:(?:sudo|then|do|else|time|command|exec|nohup)[ \t]+){0,3}"
+    r"(?:(?:/usr)?/bin/)?(?:printenv|env|set|export[ \t]+-p|declare[ \t]+-p|typeset[ \t]+-p)"
+    r"(?:[ \t]+(?:-0|--null))?[ \t]*(?=$|[|>)`;&\r\n]|[12]>)"
     r"|/proc/(?:self|thread-self|\$\$|\d{1,10})/environ\b"
     r"|\b(?:Get-ChildItem|gci|dir|ls)[ \t]+env:"
     r"|\[(?:System\.)?Environment\]::GetEnvironmentVariables\([ \t]*\)"

@@ -390,7 +390,9 @@ _SEGMENT_BREAK = frozenset(";&|\n")
 # The host of each address in a command: after a scheme (`https://user@host:443/...`), or a bare
 # `host.tld/path` word as curl accepts it. GitHub named anywhere else in the command (a header, a
 # query string, `github.com.example.invalid`) is not where the request goes.
-_URL_HOST = re.compile(r"\b[a-z][a-z0-9+.-]*://(?:[^\s/?#@'\"]*@)?([^\s/?#:'\"]+)", re.IGNORECASE)
+_URL_HOST = re.compile(
+    r"\b[a-z][a-z0-9+.-]{0,40}://(?:[^\s/?#@'\"]*@)?([^\s/?#:'\"]+)", re.IGNORECASE
+)
 _BARE_HOST = re.compile(
     r"(?:^|[\s'\"=])((?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*)/(?!/)", re.IGNORECASE
 )
