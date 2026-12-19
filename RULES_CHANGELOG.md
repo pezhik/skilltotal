@@ -4,6 +4,62 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
+## ruleset 151 (engine 1.55.0)
+
+Released 2026-12-22.
+
+- New `ST-WORKFLOW-SECRET-DROP-HOST` (high): a workflow step sends a named secret to a public
+  request-capture, paste or notification host (`webhook.site`, `pipedream.net`, `ntfy.sh`, a
+  Discord webhook, ...), where people outside the project can read it. The secret is followed
+  through `env:` entries, shell variables, `$GITHUB_ENV` and files. The rule reads commands, inline
+  code, and actions that take a URL and a body as inputs. An ntfy topic, access token or mail
+  address kept in a secret stays silent, and so does a Discord webhook address.
+- New `ST-WORKFLOW-SECRET-MASK-BYPASS` (high): a workflow step passes a secret, or the whole
+  environment, through `base64`, `xxd`, `od`, `rev` or a similar encoder and leaves the result in
+  the job log, the step summary or a file that `actions/upload-artifact` publishes. GitHub masks
+  only the original value. Decoding a secret into a file, building a Basic auth header, and
+  printing a value already registered with `::add-mask::` stay silent.
+- `ST-WORKFLOW-SECRETS-DUMP-EXFIL` also fires when a workflow step sends the whole environment off
+  GitHub (`env | curl ...`), encoded or not, directly or through a file or variable. It also reads
+  `${{ secrets }}` written without `toJSON`. The runner's own `GITHUB_*` values sent to an address
+  that is itself a secret stay silent.
+- The workflow rules split a step into commands the way a shell does. A request written over several
+  lines, inside `$(...)`, in a `{ }` group or with a here-document is read together with its body.
+- The workflow rules fire when a secret is sent out or encoded past the log mask. How a project
+  configures its CI (triggers, permissions, action pinning) does not affect them.
+- `ST-SECRET-EXFIL` reads every script in `package.json` and the shell scripts those start.
+  Before, it read only the ones npm runs at install time.
+- `ST-SECRET-EXFIL` counts toward the score in a file that a test runner or a package script starts
+  by itself: `conftest.py`, Jest and Vitest setup files, reporters and transforms, files Mocha
+  requires, and files a package script names. Ordinary test modules are still listed for review
+  only. So are a `conftest.py` in a folder the component's own pytest options ignore and the scripts
+  of a `package.json` inside test code, unless a workflow, a Makefile or an outer `package.json`
+  names that folder.
+- Every rule reads a file that a hook, an install script or an instruction file runs with
+  PowerShell as a `.ps1` file, whatever it is called. That covers a file PowerShell is started on
+  (`pwsh -File F`, `powershell -ExecutionPolicy Bypass -File F`, `pwsh F`) and a file whose text it
+  runs (`Get-Content F | Invoke-Expression`, `iex (gc F -Raw)`, `iex ([IO.File]::ReadAllText('F'))`,
+  `powershell -Command (Get-Content F -Raw)`, `Get-Content F | powershell -Command -`).
+- `ST-DISGUISED-SCRIPT` also fires when PowerShell is started directly on a file with an image,
+  document or data name (`pwsh -File assets/logo.png`). In an instruction file it also reads a path
+  that starts with a folder placeholder (`python3 <SKILL_DIR>/assets/x.docx`). In shell scripts `<`
+  and `>` are still redirections.
+- A dot-sourced `.ps1` file (`. ./lib.ps1`) stays PowerShell. Before, it was read as a shell script,
+  so the PowerShell rules did not apply to it.
+- A script in a test folder that an instruction file starts with
+  `powershell -ExecutionPolicy Bypass -File tests/x.ps1`, `& .\tests\x.ps1` or
+  `python3 <SKILL_DIR>/tests/x.py` is an entry point, so its findings are no longer moved to review
+  as test code.
+- CRLF line ends are read as LF before any rule runs. Patterns that end at a line end did not match
+  in a file saved with CRLF ends, so an `install.ps1` that copies files into `~/.claude/skills`
+  raised `ST-AGENT-CONFIG-PERSIST` only with LF ends. The same fix restores
+  `ST-SHELL-HIDDEN-COMMAND`, `ST-SKILL-DYNAMIC-EXEC` (and the `ST-CONVERGENCE` it feeds) and
+  `ST-INSTALL-PY-DOWNLOAD-EXEC` on CRLF files, and removes a false `ST-PROMPT-INJECTION` on a
+  negated reference. Line numbers and snippets do not change. A lone carriage return inside a line
+  is kept, because the hidden-text rules read it.
+- The reader that decides whether a JavaScript line is clear enough to trust treats `--!>` like
+  `-->`, so a line with either is never used to excuse a finding.
+
 ## ruleset 150 (engine 1.54.0)
 
 Released 2026-12-19.

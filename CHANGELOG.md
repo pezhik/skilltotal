@@ -4,6 +4,31 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.55.0]
+
+### Changed
+- Secret theft from CI and preview builds is reported in more places (ruleset 151). Two new rules
+  read GitHub Actions workflows. `ST-WORKFLOW-SECRET-DROP-HOST` reports a secret sent to a public
+  request-capture, paste or notification host. `ST-WORKFLOW-SECRET-MASK-BYPASS` reports a secret
+  encoded on its way to the job log, the step summary or an uploaded artifact, where GitHub no
+  longer masks it. `ST-SECRET-EXFIL` now also covers every `package.json` script and the files a
+  test runner loads by itself, such as `conftest.py` and Jest or Vitest setup files.
+- A file that a hook, an install script or an instruction file runs with PowerShell is read as
+  PowerShell, whatever the file is called.
+- A file saved with Windows (CRLF) line ends gets the same findings as the same file with LF ends.
+- The eval corpus gains six malicious and five benign samples and now has 493 malicious and 416
+  benign. The report shape is unchanged.
+
+### Security
+- Credentials in a source address (`https://user:token@host/x.git`) no longer appear in the
+  report's `source`, in error messages, or in the GitHub Action's log, job summary and pull request
+  comment. Git still gets the address as written.
+- CI checkouts keep no token, Dependabot waits seven days, pre-commit hooks are pinned by commit.
+
+### Tests
+- Every eval corpus sample is also scanned with CRLF line ends and must give the same findings,
+  lines and snippets as with LF ends.
+
 ## [1.54.0]
 
 ### Changed
