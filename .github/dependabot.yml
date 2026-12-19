@@ -6,6 +6,9 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    # A hijacked release is usually found and pulled within days: wait a week before proposing it.
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: "ci"
     # One PR for all action bumps: github/codeql-action's init, analyze and upload-sarif must
@@ -19,6 +22,8 @@ updates:
     directory: "/.github/requirements"
     schedule:
       interval: "monthly"
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: "build"
     groups:

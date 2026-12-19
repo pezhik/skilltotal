@@ -1,25 +1,26 @@
 # Local guardrails run on `git commit` (install once: `pre-commit install`). The revs follow the
-# versions CI pins (.github/requirements/ci.txt, the gitleaks step of ci.yml).
+# versions CI pins (.github/requirements/ci.txt, the gitleaks step of ci.yml), as commit hashes: a tag
+# can be moved (`pre-commit autoupdate --freeze` writes both).
 # Layer 1 of secret-leak defense (CI gitleaks + GitHub push protection are layers 2-3).
 repos:
   - repo: https://github.com/gitleaks/gitleaks
-    rev: v8.24.3
+    rev: 107a41827bb6698dbbff756b2300537774a1d84c  # frozen: v8.24.3
     hooks:
       - id: gitleaks
 
   - repo: https://github.com/Yelp/detect-secrets
-    rev: v1.5.0
+    rev: 01886c8a910c64595c47f186ca1ffc0b77fa5458  # frozen: v1.5.0
     hooks:
       - id: detect-secrets
         args: ["--baseline", ".secrets.baseline"]
 
   - repo: https://github.com/astral-sh/ruff-pre-commit
-    rev: v0.17.6
+    rev: 9026c9127e153371d7a78dfcb0c45ae2046a3d10  # frozen: v0.17.6
     hooks:
       - id: ruff
 
   - repo: https://github.com/PyCQA/bandit
-    rev: 1.9.4
+    rev: 92ae8b82fb422a639f0ed8d99e96cea769594e08  # frozen: 1.9.4
     hooks:
       - id: bandit
         args: ["-c", "pyproject.toml", "-r", "skilltotal"]
