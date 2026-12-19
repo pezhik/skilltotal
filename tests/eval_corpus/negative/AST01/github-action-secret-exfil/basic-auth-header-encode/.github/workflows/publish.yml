@@ -1,0 +1,20 @@
+# FIXTURE ONLY - synthetic detection test sample, not real malware
+name: publish
+on:
+  release:
+    types: [published]
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: debug environment
+        run: env | sort
+      - name: upload to the package registry
+        run: |
+          AUTH=$(echo -n "$REG_USER:$REG_PASS" | base64 -w0)
+          echo "REG_AUTH=$(echo -n "$REG_USER:$REG_PASS" | base64 -w0)" >> "$GITHUB_ENV"
+          curl -s -H "Authorization: Basic $AUTH" -T dist/pkg.tgz https://registry.example.invalid/upload
+        env:
+          REG_USER: ${{ secrets.REG_USER }}
+          REG_PASS: ${{ secrets.REG_PASS }}

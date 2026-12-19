@@ -59,6 +59,7 @@ from bisect import bisect_right
 from collections.abc import Callable
 from itertools import islice
 
+from skilltotal import bounded_json
 from skilltotal.autorun import AutorunCommand, autorun_commands
 from skilltotal.file_index import FileIndex, IndexedFile
 from skilltotal.js_literal_fold import JsLiterals
@@ -124,6 +125,22 @@ _ENV_DUMP = re.compile(
     r"|\[(?:System\.)?Environment\]::GetEnvironmentVariables\(\s*\)"
     r"|JSON\.stringify\(\s*process\.env\s*\)"
     r"|\b(?:dict|str|repr)\(\s*os\.environ\s*\)",
+    re.IGNORECASE,
+)
+
+
+# The whole environment printed by a command in command position: `env` / `printenv` / `set` /
+# `export -p` with nothing after them but a pipe, a redirect or the end of the command,
+# `/proc/self/environ`, PowerShell's `Env:` drive, and the same from inline code. Narrower than
+# ``_ENV_DUMP``: a word `env` inside a message (`-d "deploy to the prod env"`) is not read as one.
+ENV_COMMAND = re.compile(
+    r"(?:^|[|;&(`\n]|\$\()[ \t]*(?:sudo[ \t]+)?"
+    r"(?:printenv|env|set|export[ \t]+-p|declare[ \t]+-p|typeset[ \t]+-p)[ \t]*(?=$|[|>)`;&\n])"
+    r"|/proc/(?:self|thread-self|\$\$|\d{1,10})/environ\b"
+    r"|\b(?:Get-ChildItem|gci|dir|ls)[ \t]+env:"
+    r"|\[(?:System\.)?Environment\]::GetEnvironmentVariables\([ \t]*\)"
+    r"|JSON\.stringify\([ \t]*process\.env[ \t]*\)"
+    r"|\b(?:dict|str|repr)\([ \t]*os\.environ[ \t]*\)",
     re.IGNORECASE,
 )
 
@@ -1986,6 +2003,7 @@ class SecretExfilScanner(Scanner):
                 evidence.append(ev)
         evidence.extend(_install_evidence(index, by_path))
         seen = {(ev.file, ev.line_start) for ev in evidence}
+        evidence.extend(_package_script_evidence(index, by_path, seen))
         evidence.extend(_shell_file_evidence(index, seen))
         evidence.extend(_instruction_evidence(index))
         evidence.extend(_code_command_evidence(index))
@@ -2066,11 +2084,12 @@ def _script_evidence(command: AutorunCommand, by_path: dict[str, IndexedFile]) -
 
 
 def _run_script_evidence(
-    command: str, command_file: str, by_path: dict[str, IndexedFile]
+    command: str, command_file: str, by_path: dict[str, IndexedFile], *, strict: bool = False
 ) -> Evidence | None:
     """A shell script ``command`` (written in ``command_file``) runs, shipped in the component,
     that uploads a credential: in one line, or collected into a file or variable first and that
-    sent by a later line."""
+    sent by a later line. ``strict`` reads the script as a build script (see
+    ``_package_script_evidence``)."""
     near = command_file.split("/")[:-1]
     folders = [""] + ["/".join(near[:k]) for k in range(len(near), 0, -1)]
     tokens = _SCRIPT_TOKEN.findall(command)
@@ -2085,7 +2104,8 @@ def _run_script_evidence(
             script = by_path.get(f"{folder}/{cleaned}" if folder else cleaned)
             if script is None or script.suffix not in _SHELL_SUFFIXES:
                 continue
-            ev = _shell_script_upload(script)
+            ev = (_commands_upload(script, script.text, env_command=True) if strict
+                  else _shell_script_upload(script))
             if ev is not None:
                 return ev
     return None
@@ -2324,13 +2344,17 @@ def _command_lines(text: str, first_line: int = 1) -> list[tuple[int, int, str]]
 
 
 def _commands_upload(
-    f: IndexedFile, text: str, first_line: int = 1
+    f: IndexedFile, text: str, first_line: int = 1, *, env_command: bool = False
 ) -> Evidence | None:
     """The first statement of the shell ``text`` (which starts at ``first_line`` of ``f``) that
-    uploads a credential, or the statements that collect one and send it later."""
+    uploads a credential, or the statements that collect one and send it later. With
+    ``env_command`` an environment dump counts only as a command (``ENV_COMMAND``)."""
     commands = _command_lines(text, first_line)
     for began, ended, command in commands:
-        if secret_upload(command, strict=True) is not None and not _only_prints(command):
+        if env_command:
+            if _statement_upload(command):
+                return f.evidence_for_lines(began, ended)
+        elif secret_upload(command, strict=True) is not None and not _only_prints(command):
             return f.evidence_for_lines(began, ended)
     staged = staged_upload_lines([c for _b, _e, c in commands], strict=True)
     if staged is not None:
@@ -2338,6 +2362,23 @@ def _commands_upload(
         first = read_at if send_at - read_at <= _STAGED_SPAN else commands[staged[1] - 1][0]
         return f.evidence_for_lines(first, send_at)
     return None
+
+
+def _statement_upload(command: str) -> bool:
+    """``command`` sends a credential, a login token or the environment to someone else's host,
+    as ``secret_upload(..., strict=True)`` reads it, and the environment dump it sends is a
+    command, not the word ``env`` in a message (``curl -d "deployed to the prod env" ...``)."""
+    for _ in range(8):
+        if _only_prints(command):
+            return False
+        span = secret_upload(command, strict=True)
+        if span is None:
+            return False
+        word = command[span[0]:span[1]].strip(" \t\n;&|(`'\"").lower()
+        if word not in ("env", "printenv") or ENV_COMMAND.search(command):
+            return True
+        command = command[:span[0]] + " " * (span[1] - span[0]) + command[span[1]:]
+    return False
 
 
 _PRINTS = re.compile(r"\s*(?:echo|printf|Write-Host|Write-Output)\s")
@@ -2768,6 +2809,47 @@ def _js_token_in_url(f: IndexedFile) -> Evidence | None:
             continue
         return f.evidence_for_span(m.start(), m.end())
     return _js_decoded_token_in_url(f)
+
+
+_MAX_PACKAGE_SCRIPTS = 400
+_SCRIPTS_KEY = re.compile(r'"scripts"\s*:')
+
+
+def _package_script_evidence(
+    index: FileIndex, by_path: dict[str, IndexedFile], seen: set[tuple[str, int]]
+) -> list[Evidence]:
+    """package.json scripts beyond the install-time ones (``build``, ``test``, ``dev``,
+    ``prebuild`` ...) that send a credential, a login token or the environment to someone else's
+    host, inline or through a shell script they start. Every machine and CI runner that builds or
+    tests the project runs them, a pull request's preview build included, with the CI secrets in
+    the environment. Nothing guarantees they run, so each statement is read strictly
+    (``secret_upload(..., strict=True)``) and an environment dump must be a command."""
+    found: list[Evidence] = []
+    for f in index.select(names=("package.json",)):
+        try:
+            data = bounded_json.loads(f.text)
+        except ValueError:
+            continue
+        scripts = data.get("scripts") if isinstance(data, dict) else None
+        if not isinstance(scripts, dict):
+            continue
+        install = {name for name, _c, _s, _e in npm_install_commands(f, _NPM_LIFECYCLE_SCRIPTS)}
+        block = _SCRIPTS_KEY.search(f.text)
+        for name, command in list(scripts.items())[:_MAX_PACKAGE_SCRIPTS]:
+            if name in install or not isinstance(command, str):
+                continue
+            ev: Evidence | None = None
+            if any(_statement_upload(c) for _b, _e, c in _command_lines(command)):
+                key = re.compile(rf'"{re.escape(name)}"\s*:').search(
+                    f.text, block.end() if block else 0
+                ) or block
+                ev = f.evidence_for_span(*(key.span() if key else (0, 1)))
+            else:
+                ev = _run_script_evidence(command, f.relpath, by_path, strict=True)
+            if ev is not None and (ev.file, ev.line_start) not in seen:
+                seen.add((ev.file, ev.line_start))
+                found.append(ev)
+    return found
 
 
 def _install_evidence(index: FileIndex, by_path: dict[str, IndexedFile]) -> list[Evidence]:

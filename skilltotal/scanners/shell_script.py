@@ -735,7 +735,11 @@ def _action_commands(text: str) -> list[tuple[str, list[int]]]:
     commands: list[tuple[str, list[int]]] = []
     for m in _RUN_KEY.finditer(text):
         key_line = text.rfind("\n", 0, m.start()) + 1
-        chars, idx = _without_shell_comments(_yaml_value(text, m.end(), _indent(text, key_line)))
+        # `- run: cmd` opens a mapping at the column of `run`: a following line at that column
+        # (`  env:`) is the next key of the step, not more of the command.
+        flow = text[m.start():m.start() + 1] in "{,"
+        key_indent = _indent(text, key_line) if flow else m.start(1) - key_line
+        chars, idx = _without_shell_comments(_yaml_value(text, m.end(), key_indent))
         command = "".join(chars)
         if command.strip():
             commands.append((command, idx))

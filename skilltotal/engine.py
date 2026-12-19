@@ -59,6 +59,7 @@ from skilltotal.loaded_code import (
     _inside_by_name,
     follow_skipped_references,
     install_time_scripts,
+    runner_hook_files,
 )
 from skilltotal.loaded_code import MODULE_SUFFIXES as _MODULE_SUFFIXES
 from skilltotal.loaded_code import RELATIVE_MODULE as _RELATIVE_MODULE
@@ -509,7 +510,9 @@ def analyze_directory(
     # A package's own ``__init__.py`` runs when the package is imported, so what it imports by a
     # relative or package-name path runs on import too, even from an examples/ or tests/ folder.
     held_files |= _loaded_by(index, _package_init_files(index))
-    findings, test_review = _hold_out(held_files, _split_test_evidence, findings, index)
+    findings, test_review = _hold_out(
+        held_files, _split_test_evidence, findings, index, runner_hook_files(index)
+    )
     needs_review.extend(test_review)
     # Skills, subagents and commands: their markdown is read by the agent, not by a person.
     relpaths = [f.relpath for f in index.files]
@@ -1984,14 +1987,27 @@ def _is_test_evidence(evidence: Evidence, by_path: dict[str, IndexedFile]) -> bo
 def _split_test_evidence(
     findings: list[Finding],
     index: FileIndex,
+    runner_hooks: frozenset[str] = frozenset(),
 ) -> tuple[list[Finding], list[NeedsReview]]:
-    """Keep only non-test evidence on findings; summarize test-only matches as review."""
+    """Keep only non-test evidence on findings; summarize test-only matches as review.
+
+    A file the test runner or a package script starts on its own (``runner_hooks``: a
+    ``conftest.py``, a Jest / Vitest setup file, ``tests/run.sh`` named by ``"test"``) runs on
+    every machine and CI runner that tests the project. For the rules in
+    ``_RUNNER_HOOK_SCORED_RULES`` its evidence stays a finding; every other rule's evidence there
+    is demoted like any test code.
+    """
     by_path = {f.relpath: f for f in index.files}
     kept: list[Finding] = []
     review: list[NeedsReview] = []
     for finding in findings:
-        prod = [e for e in finding.evidence if not _is_test_evidence(e, by_path)]
-        test = [e for e in finding.evidence if _is_test_evidence(e, by_path)]
+        hooks = runner_hooks if finding.id in _RUNNER_HOOK_SCORED_RULES else frozenset()
+
+        def is_test(e: Evidence, hooks: frozenset[str] = hooks) -> bool:
+            return e.file not in hooks and _is_test_evidence(e, by_path)
+
+        prod = [e for e in finding.evidence if not is_test(e)]
+        test = [e for e in finding.evidence if is_test(e)]
         if prod:
             if len(prod) != len(finding.evidence):
                 finding = Finding(
@@ -2019,6 +2035,13 @@ def _split_test_evidence(
                 )
             )
     return kept, review
+
+
+# The environment or a credential sent off the machine from a file a test runner or a package
+# script starts on its own (see _split_test_evidence): the December 2026 fork pull requests put
+# the theft into exactly such files, which CI runs on the pull request with the repository's
+# secrets in its environment.
+_RUNNER_HOOK_SCORED_RULES = frozenset({"ST-SECRET-EXFIL"})
 
 
 def _hold_out(
@@ -2548,7 +2571,8 @@ def _split_ci_evidence(
 # payload, running on the scanned repo's own CI with its secrets, not the project's trusted build.
 _CI_SCORED_RULES = frozenset({
     "ST-WORKFLOW-HISTORY-EXFIL", "ST-WORKFLOW-SECRETS-DUMP-EXFIL", "ST-POSTEX-REVERSE-SHELL",
-    "ST-WORKFLOW-RUNNER-SCANNER-LOOP",
+    "ST-WORKFLOW-RUNNER-SCANNER-LOOP", "ST-WORKFLOW-SECRET-DROP-HOST",
+    "ST-WORKFLOW-SECRET-MASK-BYPASS",
 })
 
 

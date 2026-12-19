@@ -411,3 +411,86 @@ def _entry_points(base: Path, py_roots: list[str]) -> list[Path | str]:
             for root in py_roots:
                 found += _module_paths(root, parts)
     return [f for f in found if f is not None]
+
+
+# --- files a test runner or a package script starts on its own ---------------------------------
+# pytest imports every `conftest.py` on the way to the tests it collects; Jest and Vitest load
+# their setup and global-setup files (and Jest its environment, reporters and transformers)
+# before any test; Mocha its `require` / `file` entries; a package.json script (`"test": "bash
+# tests/run.sh"`) starts what it names. They run on every developer machine and CI runner that
+# builds or tests the project, wherever they are filed, so code in them is not idle test code.
+_RUNNER_SETUP_NAME = re.compile(
+    r"^(?:conftest\.py"
+    r"|(?:jest|vitest|test|tests|spec)[._-]?setup(?:[._-][\w-]{1,40})?\.[cm]?[jt]sx?"
+    r"|setup[-_]?tests?\.[cm]?[jt]sx?"
+    r"|global[-_]?(?:setup|teardown)\.[cm]?[jt]sx?)$",
+    re.IGNORECASE,
+)
+_RUNNER_CONFIG_NAME = re.compile(
+    r"^(?:(?:jest|vitest|vite|playwright)\.(?:config|workspace)(?:\.[\w-]{1,20})?\.[cm]?[jt]s"
+    r"|jest\.config\.json|\.mocharc(?:\.[cm]?js|\.json|\.ya?ml)?|package\.json)$",
+    re.IGNORECASE,
+)
+_SETUP_KEY = re.compile(
+    r"""["']?\b(setupFiles(?:AfterEnv)?|globalSetup|globalTeardown|testEnvironment|reporters"""
+    r"""|transform|snapshotResolver|snapshotSerializers|testSequencer|testRunner|watchPlugins"""
+    r"""|require|file)\b["']?"""
+    r"""[ \t]*[:=][ \t]*(\[[^\]]{0,4000}\]|\{[^}]{0,4000}\}|["'`][^"'`\n]{1,300}["'`])"""
+)
+_QUOTED_PATH = re.compile(r"""["'`]([^"'`\n]{1,300})["'`]""")
+_SCRIPT_PATH = re.compile(r"""(?<![\w$@-])(?:\./)?([\w.-]{1,100}(?:/[\w.-]{1,100}){0,10})""")
+_SETUP_SUFFIXES = (".js", ".ts", ".mjs", ".cjs", ".mts", ".cts", ".jsx", ".tsx")
+_MAX_PACKAGE_SCRIPTS = 400
+
+
+def _resolve_in(folder: str, spec: str, paths: set[str]) -> str | None:
+    """The relpath ``spec`` (written in a file of ``folder``) names, if the component has it."""
+    spec = re.sub(r"^<rootDir>/", "", spec.strip())
+    if not spec or spec.startswith(("/", "~")) or "://" in spec or "*" in spec:
+        return None
+    joined = posixpath.normpath(posixpath.join(folder, spec))
+    if joined.startswith("../") or joined in ("..", "."):
+        return None
+    for candidate in (joined, *(joined + s for s in _SETUP_SUFFIXES),
+                      *(f"{joined}/index{s}" for s in _SETUP_SUFFIXES)):
+        if candidate in paths:
+            return candidate
+    return None
+
+
+def runner_hook_files(index: FileIndex) -> frozenset[str]:
+    """Relpaths of the files a test runner loads or a package.json script starts on its own:
+    ``conftest.py``, Jest / Vitest setup and global-setup files (by their conventional names and
+    as their config names them), and the files a package script names by a relative path."""
+    paths = {f.relpath for f in index.files}
+    found = {f.relpath for f in index.files if _RUNNER_SETUP_NAME.match(f.name)}
+    for f in index.files:
+        if not _RUNNER_CONFIG_NAME.match(f.name):
+            continue
+        folder = posixpath.dirname(f.relpath)
+        mocha = f.name.lower().startswith(".mocharc")
+        for m in _SETUP_KEY.finditer(f.text):
+            if m.group(1) in ("require", "file") and not mocha:
+                continue  # Mocha's own keys; elsewhere `require` is an export condition
+            for spec in _QUOTED_PATH.findall(m.group(2)):
+                hit = _resolve_in(folder, spec, paths)
+                if hit:
+                    found.add(hit)
+        if f.name.lower() != "package.json":
+            continue
+        try:
+            data = bounded_json.loads(f.text)
+        except ValueError:
+            continue
+        scripts = data.get("scripts") if isinstance(data, dict) else None
+        if not isinstance(scripts, dict):
+            continue
+        for command in list(scripts.values())[:_MAX_PACKAGE_SCRIPTS]:
+            if not isinstance(command, str):
+                continue
+            for spec in _SCRIPT_PATH.findall(command):
+                if "/" in spec or "." in spec:
+                    hit = _resolve_in(folder, spec, paths)
+                    if hit and hit != f.relpath:
+                        found.add(hit)
+    return frozenset(found)

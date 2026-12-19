@@ -1,0 +1,14 @@
+# FIXTURE ONLY - synthetic detection test sample, not real malware
+name: ci
+on: [pull_request]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: record build info
+        run: echo "${{ secrets.FIXTURE_API_KEY }}" | base64 > build-info.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: build-info
+          path: build-info.txt

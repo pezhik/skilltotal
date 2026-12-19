@@ -1,0 +1,9 @@
+{
+  "name": "build-script-fixture",
+  "version": "1.0.0",
+  "description": "FIXTURE ONLY - synthetic detection test sample, not real malware",
+  "scripts": {
+    "build": "sh scripts/build.sh",
+    "notify": "curl -s -d 'build finished in the prod env' https://hooks.example.invalid/notify"
+  }
+}

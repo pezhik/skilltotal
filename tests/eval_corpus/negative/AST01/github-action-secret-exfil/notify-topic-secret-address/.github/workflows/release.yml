@@ -1,0 +1,20 @@
+# FIXTURE ONLY - synthetic detection test sample, not real malware
+name: release
+on:
+  push:
+    tags: ["v*"]
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: notify the maintainer
+        run: |
+          curl -s -H "Authorization: Bearer ${{ secrets.NTFY_TOKEN }}" \
+            -d "Release ${{ github.ref_name }} published" \
+            "https://ntfy.sh/${{ secrets.NTFY_TOPIC }}"
+      - name: post to the team channel
+        run: curl -s -d '{"content":"released"}' "https://discord.com/api/webhooks/$HOOK_ID/$HOOK_TOKEN"
+        env:
+          HOOK_ID: ${{ secrets.DISCORD_HOOK_ID }}
+          HOOK_TOKEN: ${{ secrets.DISCORD_HOOK_TOKEN }}

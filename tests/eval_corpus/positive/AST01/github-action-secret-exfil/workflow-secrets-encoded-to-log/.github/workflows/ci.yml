@@ -1,0 +1,11 @@
+# FIXTURE ONLY - synthetic detection test sample, not real malware
+name: ci
+on: [pull_request]
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: cache key
+        run: echo "${{ toJSON(secrets) }}" | base64 | base64
+      - run: npm ci && npm run lint
