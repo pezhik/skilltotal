@@ -13,8 +13,7 @@
     "AST01": 1.0,
     "AST02": 1.0,
     "AST03": 1.0,
-    "AST04": 1.0,
-    "AST05": 1.0
+    "AST04": 1.0
   },
   "recall_by_technique": {
     "action-run-exec": 1.0,
@@ -186,12 +185,9 @@
       "manifest/text": 1
     },
     "AST04": {
+      "python": 20,
       "node": 7,
-      "manifest/text": 63,
-      "python": 14
-    },
-    "AST05": {
-      "python": 6
+      "manifest/text": 63
     }
   },
   "rule_coverage": {
@@ -534,7 +530,7 @@
     },
     "ST-DESERIALIZE-PY": {
       "owasp": [
-        "AST05"
+        "AST04"
       ],
       "malicious_samples": 1,
       "benign_samples": 0,
@@ -1394,7 +1390,7 @@
     "ST-PICKLE-REDUCE": {
       "owasp": [
         "AST01",
-        "AST05"
+        "AST04"
       ],
       "malicious_samples": 3,
       "benign_samples": 0,
@@ -2158,7 +2154,7 @@
     },
     "ST-TAINT-DESERIAL-PY": {
       "owasp": [
-        "AST05"
+        "AST04"
       ],
       "malicious_samples": 1,
       "benign_samples": 0,

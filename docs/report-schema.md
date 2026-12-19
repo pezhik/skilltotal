@@ -38,7 +38,7 @@ MITRE ATLAS crosswalk), **findings**, **needs_review**, and **metadata**. The sh
 Every finding also carries its **OWASP Agentic Skills Top 10** category ids (`owasp`), emitted in
 both the JSON report and SARIF (native `taxonomies`/`relationships`);
 [docs/owasp-agentic-skills-mapping.md](https://github.com/pezhik/skilltotal/blob/main/docs/owasp-agentic-skills-mapping.md) explains the coverage
-(AST01–AST05) and the honest gaps. For MCP servers,
+(AST01–AST04) and the honest gaps, AST05 among them. For MCP servers,
 [docs/mcp-owasp-mapping.md](https://github.com/pezhik/skilltotal/blob/main/docs/mcp-owasp-mapping.md) maps SkillTotal's checks to the OWASP MCP
 Security Cheat Sheet (and names the runtime controls a static engine can't cover).
 

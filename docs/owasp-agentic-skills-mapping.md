@@ -15,7 +15,8 @@ AST category are left **unmapped** (empty `owasp`) rather than forced into a lab
 ## Covered (statically checkable)
 
 The table names representative rules for each class. The full mapping is `skilltotal/owasp.py`;
-`skilltotal rules list --json` prints each rule's `owasp` array.
+each finding in a JSON report carries its rule's `owasp` array, and SARIF output lists the same
+categories as rule `tags` and `relationships`.
 
 | OWASP category | SkillTotal rules | Notes |
 |---|---|---|
@@ -23,7 +24,11 @@ The table names representative rules for each class. The full mapping is `skillt
 | **AST02 Supply Chain Compromise** | `ST-INSTALL-NPM(-PREPARE)`, `ST-INSTALL-NPM-REMOTE-EXEC`, `ST-INSTALL-PY`, `ST-INSTALL-DROPPER`, `ST-SHELL-PIPE-EXEC(-PY/-NODE)` | install-time hooks and remote-fetch-and-run (`curl \| sh`) |
 | **AST03 Over-Privileged Skills** | `ST-MCP-OVERBROAD-SCOPE`, `ST-MCP-AUTO-APPROVE`, `ST-MCP-DANGEROUS-TOOL`, `ST-MCP-SERVER-EXEC`, `ST-SKILL-CAP-MISMATCH`, `ST-MCP-ANNOTATION-MISMATCH` | excessive scope/autonomy/dangerous host powers; undeclared capabilities |
 | **AST04 Insecure Metadata** | `ST-MCP-TOOL-POISONING`, `ST-MCP-SAMPLING-INJECTION`, `ST-MCP-TOOL-SHADOWING`, `ST-PROMPT-INJECTION`, `ST-PROMPT-WEAK`, `ST-HIDDEN-UNICODE(-AMBIG)`, `ST-SKILL-CAP-MISMATCH`, `ST-MCP-ANNOTATION-MISMATCH` | misleading/falsified descriptions, hidden/smuggled instructions, falsified capability declarations |
-| **AST05 Unsafe Deserialization** | `ST-DESERIALIZE-PY`, `ST-TAINT-DESERIAL-PY` | unsafe `pickle`/`yaml`/`marshal` loads, incl. taint into a deserialize sink |
+| **AST04 Insecure Metadata** (unsafe deserialization) | `ST-DESERIALIZE-PY`, `ST-TAINT-DESERIAL-PY`, `ST-PICKLE-REDUCE` | unsafe `pickle`/`yaml`/`marshal` loads, incl. taint into a deserialize sink; a `__reduce__` gadget is also AST01 |
+
+The upstream list was renumbered: unsafe deserialization, once AST05, is now part of AST04, and
+AST05 is now *Untrusted External Instructions*. Reports from engine versions before the change
+label the deserialization rules AST05.
 
 `ST-SKILL-CAP-MISMATCH` spans **AST03 + AST04** (the bundled code does more than the skill's
 `allowed-tools` list covers: over-privilege, and metadata that understates what the skill does).
@@ -34,6 +39,16 @@ without asking.
 
 ## Honest gaps (intentionally unmapped)
 
+- **AST05 Untrusted External Instructions** has no rule mapped to it. The risk is the content a
+  skill points the agent at (a URL to read and follow at run time), and that content is outside
+  the component, so a static scan cannot see what it says or whether it changed since review.
+  The engine does see the reference: an instruction file that tells the agent to fetch a URL and
+  follow it is reported as `ST-PROMPT-INJECTION` (AST04) when it also tells the agent to put that
+  text above the user or keep it from the user, and as a needs_review note ("Instructions loaded
+  from a URL at run time") otherwise. Neither is an AST05 rule, because `ST-PROMPT-INJECTION`
+  mostly fires on other shapes and a note carries no category. Instructions that download code
+  and run it (`ST-SKILL-FETCH-EXEC(-HIDDEN)`) are mapped to AST02 (the hidden form also AST01),
+  since what is fetched there is code, not text the agent follows.
 - **AST06 Weak Isolation, AST07 Update Drift, AST08 Poor Scanning, AST09 No Governance,
   AST10 Cross-Platform Reuse** — these require executing the skill, registry/advisory data, or
   organizational process, none of which a component-only static engine observes. Update-drift /

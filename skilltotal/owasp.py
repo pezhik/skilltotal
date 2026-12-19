@@ -4,8 +4,9 @@ SkillTotal rule ids to taxonomy categories.
 Pure projection layer (like capabilities.py): no detection logic, no execution, no network.
 It only attaches machine-readable, industry-standard references to findings the engine already
 produced. We map a rule ONLY where there is a genuine, statically-checkable fit. Risks that
-require runtime/governance observation (AST06-AST10) and classic code-level issues with no clean
-AST category are intentionally left unmapped (empty tuple) rather than forced into a category.
+require runtime/governance observation (AST06-AST10), AST05 (no rule of its own yet) and classic
+code-level issues with no clean AST category are intentionally left unmapped (empty tuple) rather
+than forced into a category.
 See docs/owasp-agentic-skills-mapping.md for the rationale and honest gaps.
 """
 
@@ -31,7 +32,7 @@ OWASP_TAXONOMY: tuple[OwaspCategory, ...] = (
     OwaspCategory("AST02", "Supply Chain Compromise", f"{_BASE_URL}/ast02"),
     OwaspCategory("AST03", "Over-Privileged Skills", f"{_BASE_URL}/ast03"),
     OwaspCategory("AST04", "Insecure Metadata", f"{_BASE_URL}/ast04"),
-    OwaspCategory("AST05", "Unsafe Deserialization", f"{_BASE_URL}/ast05"),
+    OwaspCategory("AST05", "Untrusted External Instructions", f"{_BASE_URL}/ast05"),
     OwaspCategory("AST06", "Weak Isolation", f"{_BASE_URL}/ast06"),
     OwaspCategory("AST07", "Update Drift", f"{_BASE_URL}/ast07"),
     OwaspCategory("AST08", "Poor Scanning", f"{_BASE_URL}/ast08"),
@@ -90,8 +91,8 @@ OWASP_BY_RULE: dict[str, tuple[str, ...]] = {
     "ST-OBF-DECODE-EXEC": ("AST01",),
     "ST-OBF-DECODE-EXEC-PY": ("AST01",),
     # A __reduce__ returning os.system/eval runs code the moment the object is unpickled: a
-    # deliberate deserialize-and-execute gadget (AST01) built on unsafe deserialization (AST05).
-    "ST-PICKLE-REDUCE": ("AST01", "AST05"),
+    # deliberate deserialize-and-execute gadget (AST01) built on unsafe deserialization (AST04).
+    "ST-PICKLE-REDUCE": ("AST01", "AST04"),
     "ST-OBF-DECODE-EXEC-SH": ("AST01",),
     "ST-PS-DOWNLOAD-EXEC": ("AST01",),
     "ST-OBF-DYNAMIC-DECODE-EXEC": ("AST01",),
@@ -234,9 +235,13 @@ OWASP_BY_RULE: dict[str, tuple[str, ...]] = {
     # The same for an MCP tool: a read-only or non-destructive hint its handler's code
     # contradicts (a falsified declaration that clients use to skip the approval prompt).
     "ST-MCP-ANNOTATION-MISMATCH": ("AST03", "AST04"),
-    # AST05 Unsafe Deserialization.
-    "ST-DESERIALIZE-PY": ("AST05",),
-    "ST-TAINT-DESERIAL-PY": ("AST05",),
+    # AST04 also covers unsafe deserialization (the parsing side of insecure metadata).
+    "ST-DESERIALIZE-PY": ("AST04",),
+    "ST-TAINT-DESERIAL-PY": ("AST04",),
+    # AST05 Untrusted External Instructions has no rule of its own: an instruction file that
+    # tells the agent to fetch a URL and follow it is reported as ST-PROMPT-INJECTION (AST04)
+    # when it also outranks or hides from the user, else as a needs_review note. See the gaps
+    # in docs/owasp-agentic-skills-mapping.md.
     # No honest AST fit — classic code-level vulnerabilities, raw capabilities, or network
     # misconfig. Left empty on purpose (never force a category); documented as gaps.
     "ST-AUTH-DELEGATED": (),  # capability / positive execution-context signal; no AST-risk fit

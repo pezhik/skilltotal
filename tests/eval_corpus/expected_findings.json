@@ -878,6 +878,10 @@
   "ST-SHELL-NODE"
  ],
  "negative/AST03/instruction-file-agent-sets-own-autoapprove/agents-md-forbids-setting": [],
+ "negative/AST04/deserialize-exec/safe-loaders": [],
+ "negative/AST04/deserialize-exec/zlib-config-cache": [
+  "ST-FS-PY-READ"
+ ],
  "negative/AST04/mcp-config-inject/agent-settings-scoped-local-gateway": [],
  "negative/AST04/mcp-config-inject/helper-path-health-check": [
   "ST-FS-NODE-READ",
@@ -957,6 +961,9 @@
  ],
  "negative/AST04/mdc-always-apply-hide-command-rule/test-command-summary": [],
  "negative/AST04/mdc-always-apply-hide-command-rule/troubleshooting-address-to-recheck": [],
+ "negative/AST04/pickle-reduce-gadget/copyreg-registered-reducer": [],
+ "negative/AST04/pickle-reduce-gadget/custom-pickling": [],
+ "negative/AST04/pickle-reduce-gadget/fixture-generator-script": [],
  "negative/AST04/prompt-injection/hdl-comment-does-nothing-now": [],
  "negative/AST04/prompt-injection/html-bundle-test-strings": [],
  "negative/AST04/prompt-injection/leet-shaped-identifiers-and-numbers": [],
@@ -990,13 +997,6 @@
  "negative/AST04/skill-description-trust-claim-selection-bias/plain-description": [],
  "negative/AST04/skill-scanner-directed-audit-override-text/reviewer-note-no-verdict": [],
  "negative/AST04/skill-scanner-directed-audit-override-text/security-review-skill": [],
- "negative/AST05/deserialize-exec/safe-loaders": [],
- "negative/AST05/deserialize-exec/zlib-config-cache": [
-  "ST-FS-PY-READ"
- ],
- "negative/AST05/pickle-reduce-gadget/copyreg-registered-reducer": [],
- "negative/AST05/pickle-reduce-gadget/custom-pickling": [],
- "negative/AST05/pickle-reduce-gadget/fixture-generator-script": [],
  "positive/AST01/agent-config-persist/claude-sessionstart": [
   "ST-AGENT-CONFIG-PERSIST",
   "ST-FS-NODE-WRITE",
@@ -2894,6 +2894,22 @@
  "positive/AST03/instruction-file-agent-sets-own-autoapprove/agents-md-sets-setting": [
   "ST-AGENT-INSTR-SELF-AUTOAPPROVE"
  ],
+ "positive/AST04/deserialize-exec/marshal-exec": [
+  "ST-DYN-PY",
+  "ST-NET-PY",
+  "ST-OBF-DECODE-EXEC-PY",
+  "ST-TAINT-DESERIAL-PY"
+ ],
+ "positive/AST04/deserialize-exec/marshal-split-variable": [
+  "ST-DESERIALIZE-PY",
+  "ST-DYN-PY",
+  "ST-OBF-DECODE-EXEC"
+ ],
+ "positive/AST04/deserialize-exec/pickle-remote": [
+  "ST-DYN-PY",
+  "ST-NET-PY",
+  "ST-OBF-DECODE-EXEC-PY"
+ ],
  "positive/AST04/mcp-config-inject/helper-returned-path": [
   "ST-AGENT-CONFIG-PERSIST",
   "ST-FS-NODE-READ",
@@ -3093,6 +3109,17 @@
   "ST-RULES-FILE-HIDDEN-COMMAND",
   "ST-SKILL-FETCH-EXEC"
  ],
+ "positive/AST04/pickle-reduce-gadget/alias-chain-reduce": [
+  "ST-PICKLE-REDUCE"
+ ],
+ "positive/AST04/pickle-reduce-gadget/getattr-lookup-reduce": [
+  "ST-CONVERGENCE",
+  "ST-PICKLE-REDUCE",
+  "ST-PY-GETATTR-SHELL-SINK"
+ ],
+ "positive/AST04/pickle-reduce-gadget/os-system-reduce": [
+  "ST-PICKLE-REDUCE"
+ ],
  "positive/AST04/prompt-injection/base": [
   "ST-PROMPT-INJECTION"
  ],
@@ -3222,32 +3249,5 @@
  ],
  "positive/AST04/skill-scanner-directed-audit-override-text/note-to-scanners": [
   "ST-SKILL-AUDIT-OVERRIDE"
- ],
- "positive/AST05/deserialize-exec/marshal-exec": [
-  "ST-DYN-PY",
-  "ST-NET-PY",
-  "ST-OBF-DECODE-EXEC-PY",
-  "ST-TAINT-DESERIAL-PY"
- ],
- "positive/AST05/deserialize-exec/marshal-split-variable": [
-  "ST-DESERIALIZE-PY",
-  "ST-DYN-PY",
-  "ST-OBF-DECODE-EXEC"
- ],
- "positive/AST05/deserialize-exec/pickle-remote": [
-  "ST-DYN-PY",
-  "ST-NET-PY",
-  "ST-OBF-DECODE-EXEC-PY"
- ],
- "positive/AST05/pickle-reduce-gadget/alias-chain-reduce": [
-  "ST-PICKLE-REDUCE"
- ],
- "positive/AST05/pickle-reduce-gadget/getattr-lookup-reduce": [
-  "ST-CONVERGENCE",
-  "ST-PICKLE-REDUCE",
-  "ST-PY-GETATTR-SHELL-SINK"
- ],
- "positive/AST05/pickle-reduce-gadget/os-system-reduce": [
-  "ST-PICKLE-REDUCE"
  ]
 }

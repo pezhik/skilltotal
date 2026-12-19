@@ -33,7 +33,10 @@ _OWASP_LABEL: dict[str, str] = {
     "AST02": "AST02 Supply Chain Compromise",
     "AST03": "AST03 Over-Privileged Skills",
     "AST04": "AST04 Insecure Metadata",
-    "AST05": "AST05 Unsafe Deserialization",
+    # Renumbered upstream: deserialization rules moved to AST04 and no rule maps here today. Rows
+    # scanned with an engine from before the change carry AST05 for deserialization; do not
+    # re-render such a dataset under this label without rescanning it.
+    "AST05": "AST05 Untrusted External Instructions",
 }
 _UNREACHABLE = "repository or package no longer reachable"
 # Rules are listed by how many components carry them. The markdown shows the head of the list; the

@@ -36,8 +36,8 @@ def _ids(report) -> set[str]:
 @pytest.mark.parametrize(("rel", "rule"), [
     ("positive/AST01/decode-exec/python-zlib-exec", "ST-OBF-DECODE-EXEC"),
     ("positive/AST01/decode-exec/python-alias-sink", "ST-OBF-DECODE-EXEC"),
-    ("positive/AST05/pickle-reduce-gadget/alias-chain-reduce", "ST-PICKLE-REDUCE"),
-    ("positive/AST05/deserialize-exec/marshal-split-variable", "ST-OBF-DECODE-EXEC"),
+    ("positive/AST04/pickle-reduce-gadget/alias-chain-reduce", "ST-PICKLE-REDUCE"),
+    ("positive/AST04/deserialize-exec/marshal-split-variable", "ST-OBF-DECODE-EXEC"),
     ("positive/AST01/decode-exec/node-global-eval-alias", "ST-OBF-DECODE-EXEC"),
     ("positive/AST01/decode-exec/node-fromcharcode", "ST-OBF-DECODE-EXEC"),
     ("positive/AST01/decode-exec/node-buffer-encoding-name", "ST-OBF-DECODE-EXEC"),
@@ -57,7 +57,7 @@ def test_evasion_sample_is_flagged(rel: str, rule: str) -> None:
 @pytest.mark.parametrize("rel", [
     "negative/AST01/decode-exec/python-repl-exec-alias",
     "negative/AST01/decode-exec/node-ctor-charcode-helpers",
-    "negative/AST05/deserialize-exec/zlib-config-cache",
+    "negative/AST04/deserialize-exec/zlib-config-cache",
     "negative/AST02/decode-spawn/execpath-name-runs-worker",
     "negative/AST03/cli-relay/split-files-local-config",
     "negative/AST01/clipboard-swap/node-shell-copy-own-address",

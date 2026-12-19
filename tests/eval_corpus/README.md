@@ -26,7 +26,7 @@ negative/<AST-class>/<technique>/<variant>/   # benign look-alike — MUST stay 
 ```
 
 - `<AST-class>` is the OWASP-Agentic-style class the technique maps to (e.g. `AST01`, `AST02`,
-  `AST04`, `AST05`).
+  `AST04`).
 - `<technique>` is one detection technique (e.g. `decode-exec`, `credential-exfil`).
 - The **leaf `<variant>/` directory is the component root** — the sample's 1–3 files live
   directly in it. Each variant is analyzed on its own (`analyze_directory(variant_dir, ...)`),
