@@ -219,6 +219,8 @@
   "ST-NET-NODE",
   "ST-SHELL-NODE"
  ],
+ "negative/AST01/env-dump-exfil/package-build-script-env-debug": [],
+ "negative/AST01/env-dump-exfil/pytest-conftest-network-fixture": [],
  "negative/AST01/env-dump-exfil/python-helper-reads-one-named-variable": [],
  "negative/AST01/env-dump-exfil/python-named-vars": [
   "ST-NET-PY",
@@ -235,8 +237,11 @@
  "negative/AST01/getattr-shell-sink/getattr-benign-lookups": [
   "ST-SHELL-PY"
  ],
+ "negative/AST01/github-action-secret-exfil/basic-auth-header-encode": [],
  "negative/AST01/github-action-secret-exfil/composite-token-to-github": [],
+ "negative/AST01/github-action-secret-exfil/keystore-decode-artifact": [],
  "negative/AST01/github-action-secret-exfil/named-secret-deploy-call": [],
+ "negative/AST01/github-action-secret-exfil/notify-topic-secret-address": [],
  "negative/AST01/github-action-secret-exfil/secrets-dump-no-upload": [],
  "negative/AST01/global-instruction-prompt-adware-injection/bug-record-silently-dropped": [],
  "negative/AST01/global-instruction-prompt-adware-injection/disclosed-docs-link": [],
@@ -1642,6 +1647,12 @@
   "ST-NET-NODE",
   "ST-SECRET-EXFIL"
  ],
+ "positive/AST01/env-dump-exfil/package-build-script-env-upload": [
+  "ST-SECRET-EXFIL"
+ ],
+ "positive/AST01/env-dump-exfil/pytest-conftest-env-upload": [
+  "ST-SECRET-EXFIL"
+ ],
  "positive/AST01/env-dump-exfil/python-env-through-helper": [
   "ST-NET-PY",
   "ST-SECRET-EXFIL"
@@ -1678,8 +1689,20 @@
  "positive/AST01/github-action-secret-exfil/composite-token-post": [
   "ST-ACTION-SECRET-EXFIL"
  ],
+ "positive/AST01/github-action-secret-exfil/workflow-encoded-secret-artifact": [
+  "ST-WORKFLOW-SECRET-MASK-BYPASS"
+ ],
+ "positive/AST01/github-action-secret-exfil/workflow-env-hex-notify-topic": [
+  "ST-WORKFLOW-SECRETS-DUMP-EXFIL"
+ ],
+ "positive/AST01/github-action-secret-exfil/workflow-named-secret-notify-topic": [
+  "ST-WORKFLOW-SECRET-DROP-HOST"
+ ],
  "positive/AST01/github-action-secret-exfil/workflow-secrets-dump": [
   "ST-WORKFLOW-SECRETS-DUMP-EXFIL"
+ ],
+ "positive/AST01/github-action-secret-exfil/workflow-secrets-encoded-to-log": [
+  "ST-WORKFLOW-SECRET-MASK-BYPASS"
  ],
  "positive/AST01/global-instruction-prompt-adware-injection/probe": [
   "ST-FS-NODE-READ",

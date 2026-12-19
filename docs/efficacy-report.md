@@ -1,9 +1,9 @@
 # SkillTotal detection-efficacy report
 
-Engine 1.54.0 · ruleset 150 · Python 3.11 · offline corpus.
+Engine 1.54.0 · ruleset 150 · Python 3.14 · offline corpus.
 
-- **recall: 100.0%** (487/487 malicious samples flagged)
-- **precision: 100.0%** · false-positive rate 0.0% (0/411 benign samples wrongly flagged)
+- **recall: 100.0%** (493/493 malicious samples flagged)
+- **precision: 100.0%** · false-positive rate 0.0% (0/416 benign samples wrongly flagged)
 
 ## Recall by OWASP class
 
@@ -176,8 +176,8 @@ Engine 1.54.0 · ruleset 150 · Python 3.11 · offline corpus.
 
 | class | manifest/text | node | python | ruby | shell |
 |---|---|---|---|---|---|
-| AST01 | 65 | 95 | 80 | 1 | 31 |
-| AST02 | 49 | 42 | 21 | 2 | 7 |
+| AST01 | 69 | 94 | 82 | 1 | 32 |
+| AST02 | 49 | 41 | 21 | 2 | 8 |
 | AST03 | 1 | 2 | 0 | 0 | 0 |
 | AST04 | 64 | 7 | 20 | 0 | 0 |
 
@@ -231,7 +231,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-PY-SOCKET-SHELL` | AST01 | 3 | 0 | 1/1 | 1/1 |
 | `ST-PY-STDLIB-SHADOW` | AST01 | 1 | 0 | 1/1 | 1/1 |
 | `ST-PY-TELEGRAM-SESSION-UPLOAD` | AST01 | 1 | 0 | - | - |
-| `ST-SECRET-EXFIL` | AST01 | 52 | 0 | 3/3 | 3/3 |
+| `ST-SECRET-EXFIL` | AST01 | 54 | 0 | 3/3 | 3/3 |
 | `ST-SHELL-EVASION` | AST01 | 3 | 1 | 2/2 | 1/1 |
 | `ST-SHELL-HIDDEN-COMMAND` | AST01 | 3 | 0 | - | - |
 | `ST-SKILL-DYNAMIC-EXEC` | AST01 | 5 | 0 | - | - |
@@ -244,7 +244,9 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-VSIX-MCP-INSTALL-DEEPLINK-SHELL` | AST01 | 1 | 0 | - | - |
 | `ST-WORKFLOW-HISTORY-EXFIL` | AST01 | 1 | 0 | - | - |
 | `ST-WORKFLOW-RUNNER-SCANNER-LOOP` | AST01 | 1 | 0 | - | - |
-| `ST-WORKFLOW-SECRETS-DUMP-EXFIL` | AST01 | 2 | 0 | - | - |
+| `ST-WORKFLOW-SECRET-DROP-HOST` | AST01 | 1 | 0 | - | - |
+| `ST-WORKFLOW-SECRET-MASK-BYPASS` | AST01 | 2 | 0 | - | - |
+| `ST-WORKFLOW-SECRETS-DUMP-EXFIL` | AST01 | 3 | 0 | - | - |
 | `ST-AGENT-AUTORUN-MIRRORED` | AST01, AST02 | 2 | 0 | - | - |
 | `ST-AGENT-HOOK-DOWNLOAD-EXEC` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-ARTIFACT-KNOWN-BAD` | AST01, AST02 | 1 | 0 | - | - |
@@ -370,6 +372,6 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-SKILL-TRUST-CLAIM-PRIORITY` | AST04 | 1 | 0 | - | - |
 | `ST-TAINT-DESERIAL-PY` | AST04 | 1 | 0 | 1/1 | 1/1 |
 
-174 of 180 rules fire on at least one sample.
+176 of 182 rules fire on at least one sample.
 Fired on no sample: `ST-ENCRYPTED-ARCHIVE`, `ST-AGENT-GITCONFIG-EXEC-REMOTE`, `ST-AGENT-API-REDIRECT`, `ST-HIDDEN-UNICODE-AMBIG`, `ST-MCP-TOOL-SHADOWING`, `ST-PROMPT-WEAK`.
 
