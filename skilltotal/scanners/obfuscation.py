@@ -1818,23 +1818,9 @@ class _SinkNames:
         """``(opener, close)`` of the function body opened at ``opener`` when both readers pair
         its brackets alike (see ``_declared_body``), else None."""
         reach = min(_SCOPE_REACH, self._scope_budget)
-        close = _balanced_end(text, opener + 1, reach=reach)
+        close, alike = _paired_close(text, view, regexes, regex_starts, opener, reach)
         self._scope_budget -= 2 * (close - opener)
-        if close >= len(text) or text[close] != "}" or view[close] != "}":
-            return None
-        if _matching_opener(view, close, close - opener + 1) != opener:
-            return None
-        if "/" in view[opener:close]:
-            return None
-        k = bisect.bisect_left(regex_starts, opener)
-        if k > 0 and regexes[k - 1][1] > opener:
-            k -= 1
-        while k < len(regexes) and regexes[k][0] < close:
-            start, end = regexes[k]
-            if _BRACKET_CHARS & set(text[start:end]):
-                return None
-            k += 1
-        return opener, close
+        return (opener, close) if alike else None
 
     @staticmethod
     def _declaration_start(
@@ -3160,6 +3146,33 @@ def _matching_opener(text: str, closer: int, reach: int | None = None) -> int:
     return -1
 
 
+def _paired_close(
+    text: str, view: str, regexes: Sequence[tuple[int, int]], regex_starts: Sequence[int],
+    opener: int, reach: int,
+) -> tuple[int, bool]:
+    """Where the `{` at ``opener`` closes by ``_balanced_end`` on the text, and whether both
+    readers pair that block alike: the code view closes it at the same place, no `/` stands in the
+    view of the block (a regex literal the lexer took for a division would show brackets that are
+    not code), and no regex literal the lexer found there holds a bracket (a division it took for
+    one would hide brackets that are). ``regex_starts`` are the starts of ``regexes``."""
+    close = _balanced_end(text, opener + 1, reach=reach)
+    if close >= len(text) or text[close] != "}" or view[close] != "}":
+        return close, False
+    if _matching_opener(view, close, close - opener + 1) != opener:
+        return close, False
+    if "/" in view[opener:close]:
+        return close, False
+    k = bisect.bisect_left(regex_starts, opener)
+    if k > 0 and regexes[k - 1][1] > opener:
+        k -= 1
+    while k < len(regexes) and regexes[k][0] < close:
+        start, end = regexes[k]
+        if _BRACKET_CHARS & set(text[start:end]):
+            return close, False
+        k += 1
+    return close, True
+
+
 def _target_names(
     text: str, closer: int, value_at: int, end: int, offset: int,
     view: str | None = None, regexes: Sequence[tuple[int, int]] = (),
@@ -3243,6 +3256,9 @@ _MAX_CODE_TRIES = 200
 # loader, and a bound on what a large bundle can cost.
 _MAX_FLOW_NAMES = 16
 _MAX_NAME_USES = 64
+# Reads one flow with strict scopes follows in all: it follows each declaration of a name, not
+# only the first.
+_MAX_STRICT_FLOW_STEPS = 8 * _MAX_FLOW_NAMES * _MAX_NAME_USES
 # Copies of a sink's name checked per file (each check reads the file once).
 _MAX_COPIES = 1000
 
@@ -3753,6 +3769,13 @@ class _DecodeFlow:
     # outside its `${...}`. A name written there is not a read (`split("// ---- cli ----")` does
     # not read `cli`). Without it every occurrence counts.
     not_code: Callable[[int], bool] | None = None
+    # Gives the regex literal spans of ``code_view``. With both, scopes are strict: the reads of a
+    # name past the scope of its own declaration are not followed either (a copy made there is
+    # another variable's), each later declaration of the name is followed within its own scope,
+    # and a scope counts as closed only where both readers pair its brackets alike
+    # (``_paired_close``). A bundle gives a hundred functions the same `t`; one decode in a
+    # schema validator otherwise reached a write and a launch in unrelated modules.
+    regex_spans: Callable[[], Sequence[tuple[int, int]]] | None = None
 
     def parsed(self) -> tuple[str, list[tuple[int, int]]]:
         """``parse_view()``, read once."""
@@ -3774,6 +3797,11 @@ class _DecodeFlow:
         self.statement_ends: dict[int, int] = {}
         self._patterns: list[re.Match[str]] | None = None
         self._pattern_ends: list[int] = []
+        # Strict scopes: declaration -> where its scope closes (None: it does not, or cannot be
+        # told to), the regex literals and their starts, and the reads left to follow.
+        self._scope_close: dict[tuple[str, int], int | None] = {}
+        self._regexes: tuple[Sequence[tuple[int, int]], list[int]] | None = None
+        self._steps = _MAX_STRICT_FLOW_STEPS
 
     def holders(self, offset: int) -> list[tuple[str, int]]:
         """Every name the value at ``offset`` lands in, each with the offset it holds it from:
@@ -3945,17 +3973,37 @@ class _DecodeFlow:
                 continue
             name, since = held
             declared = self._declaration(offset) if self.code_view is not None else None
+            strict = self.regex_spans is not None and self.code_view is not None
+            if strict:
+                self._steps -= 1
+                if self._steps < 0:
+                    return
             if name in self.names:
                 # The name is given the value again in a declaration of its own (another
                 # function's `var s`): kept, so a read in that scope still counts.
                 again = self.again.setdefault(name, [])
-                if declared is not None and len(again) < _MAX_NAME_USES:
-                    again.append((since, origin, declared))
+                entry = (since, origin, declared)
+                if not strict:
+                    if declared is not None and len(again) < _MAX_NAME_USES:
+                        again.append(entry)
+                elif len(again) < _MAX_NAME_USES and entry not in again and entry != (
+                    *self.names[name], self.declared.get(name)
+                ):
+                    # The first holder's reads stop at the end of its scope: this one's reads
+                    # (and an assignment's with no declaration, read from here on) are followed.
+                    again.append(entry)
+                    queue.extend(
+                        (use, origin) for use in self._uses(name, since)
+                        if not self._out_of_scope(declared, use)
+                    )
                 continue
             self.names[name] = (since, origin)
             if declared is not None:
                 self.declared[name] = declared
-            queue.extend((use, origin) for use in self._uses(name, since))
+            queue.extend(
+                (use, origin) for use in self._uses(name, since)
+                if not (strict and self._out_of_scope(declared, use))
+            )
 
     def _declaration(self, offset: int) -> tuple[str, int] | None:
         """``(var | let | const, offset)`` when the value at ``offset`` lands in a name by that
@@ -3977,8 +4025,11 @@ class _DecodeFlow:
         stop = len(text)
         if self.reach is not None and since >= 0:
             stop = min(stop, since + self.reach)
+        # Without a reach the reads were counted from the start of the file; strict scopes read
+        # the ones nearest after ``since``, which its scope holds.
+        nearest = self.reach is not None or self.regex_spans is not None
         uses = re.compile(rf"(?<![\w$.]){re.escape(name)}(?![\w$])").finditer(
-            text, max(since, 0) if self.reach is not None else 0, stop
+            text, max(since, 0) if nearest else 0, stop
         )
         return [
             use.start() for use in islice(uses, _MAX_NAME_USES)
@@ -4067,6 +4118,11 @@ class _DecodeFlow:
         if self._code is None:
             self._code = self.code_view()
         code = self._code
+        if self.regex_spans is not None:
+            if declared not in self._scope_close:
+                self._scope_close[declared] = self._strict_scope_close(code, declared)
+            close = self._scope_close[declared]
+            return close is not None and close < before
         kind, at = declared
         for _ in range(_MAX_SCOPE_LEVELS):
             opener = _enclosing_opener(code, at)
@@ -4077,6 +4133,28 @@ class _DecodeFlow:
                 continue
             return _closes_before(code, opener, before)
         return False
+
+    def _strict_scope_close(self, code: str, declared: tuple[str, int]) -> int | None:
+        """Where the scope of ``declared`` closes when both readers pair it alike, else None (the
+        name stays in scope to the end of the file)."""
+        if self.regex_spans is None or len(code) != len(self.text):
+            return None
+        kind, at = declared
+        for _ in range(_MAX_SCOPE_LEVELS):
+            opener = _enclosing_opener(code, at)
+            if opener < 0:
+                return None
+            at = opener
+            if code[opener] != "{" or (kind == "var" and not _opens_function_body(code, opener)):
+                continue
+            if self._regexes is None:
+                regexes = self.regex_spans()
+                self._regexes = (regexes, [start for start, _ in regexes])
+            close, alike = _paired_close(
+                self.text, code, self._regexes[0], self._regexes[1], opener, _SCOPE_REACH
+            )
+            return close if alike else None
+        return None
 
     def reaches_launch(
         self, launch: int, args: int, close: int | None = None, *, executed: bool = False,
@@ -4671,7 +4749,16 @@ def _decoded_reaches_spawn(f: IndexedFile) -> tuple[tuple[int, int], tuple[int, 
     stdin_sinks = _stdin_program_sinks(f)
     if not sinks and not stdin_sinks and "writeFile" not in f.text:
         return None
-    flow = _DecodeFlow(f.text, decodes)
+    # A name declared in a function is that function's own (strict scopes): a minified bundle
+    # gives its `t` to a hundred of them, and a schema validator's `let t = atob(e)` is not the
+    # `t` a file writer far on takes. Markup (no bracket view) reads names file-wide as before.
+    brackets = _bracket_view(f)
+    if brackets is None:
+        flow = _DecodeFlow(f.text, decodes)
+    else:
+        flow = _DecodeFlow(
+            f.text, decodes, code_view=lambda: brackets[0], regex_spans=lambda: brackets[1]
+        )
     flow.follow()
     for sink in sinks:
         origin = flow.reaches_launch(sink.start(), f.text.index("(", sink.start()) + 1)
