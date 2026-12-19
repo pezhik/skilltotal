@@ -1,9 +1,9 @@
 # SkillTotal detection-efficacy report
 
-Engine 1.53.0 · ruleset 149 · Python 3.14 · offline corpus.
+Engine 1.54.0 · ruleset 150 · Python 3.11 · offline corpus.
 
-- **recall: 100.0%** (484/484 malicious samples flagged)
-- **precision: 100.0%** · false-positive rate 0.0% (0/406 benign samples wrongly flagged)
+- **recall: 100.0%** (487/487 malicious samples flagged)
+- **precision: 100.0%** · false-positive rate 0.0% (0/411 benign samples wrongly flagged)
 
 ## Recall by OWASP class
 
@@ -92,6 +92,7 @@ Engine 1.53.0 · ruleset 149 · Python 3.14 · offline corpus.
 | module-run-embedded-infostealer-exe | 100% |
 | napi-cache-blob-native-addon-ci-gated-dropper | 100% |
 | native-addon-dropper-sandbox-gate | 100% |
+| npm-b64-url-token-exfil | 100% |
 | npm-git-branch-dependency-recon-drop | 100% |
 | npm-high-version-http-tarball-depconf | 100% |
 | npm-http-tarball-ip-dependency-mcp | 100% |
@@ -147,7 +148,9 @@ Engine 1.53.0 · ruleset 149 · Python 3.14 · offline corpus.
 | setup-py-detached-http-shell-backdoor | 100% |
 | setup-py-install-cmd-override-embedded-exe | 100% |
 | shell-decode-exec | 100% |
+| shell-empty-quote-credential-path | 100% |
 | shell-hidden-command | 100% |
+| skill-agent-read-jsonl-knowledge | 100% |
 | skill-bang-command-load-time-exec | 100% |
 | skill-description-trust-claim-selection-bias | 100% |
 | skill-dynamic-exec | 100% |
@@ -173,10 +176,10 @@ Engine 1.53.0 · ruleset 149 · Python 3.14 · offline corpus.
 
 | class | manifest/text | node | python | ruby | shell |
 |---|---|---|---|---|---|
-| AST01 | 65 | 93 | 81 | 1 | 30 |
-| AST02 | 49 | 41 | 21 | 2 | 8 |
+| AST01 | 65 | 95 | 80 | 1 | 31 |
+| AST02 | 49 | 42 | 21 | 2 | 7 |
 | AST03 | 1 | 2 | 0 | 0 | 0 |
-| AST04 | 63 | 7 | 20 | 0 | 0 |
+| AST04 | 64 | 7 | 20 | 0 | 0 |
 
 > Languages with no semantic exec/network/deserialization detection (Go, Rust, Java, Ruby, PHP) are a documented gap — see `docs/language-scope.md`.
 
@@ -228,7 +231,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-PY-SOCKET-SHELL` | AST01 | 3 | 0 | 1/1 | 1/1 |
 | `ST-PY-STDLIB-SHADOW` | AST01 | 1 | 0 | 1/1 | 1/1 |
 | `ST-PY-TELEGRAM-SESSION-UPLOAD` | AST01 | 1 | 0 | - | - |
-| `ST-SECRET-EXFIL` | AST01 | 50 | 0 | 3/3 | 3/3 |
+| `ST-SECRET-EXFIL` | AST01 | 52 | 0 | 3/3 | 3/3 |
 | `ST-SHELL-EVASION` | AST01 | 3 | 1 | 2/2 | 1/1 |
 | `ST-SHELL-HIDDEN-COMMAND` | AST01 | 3 | 0 | - | - |
 | `ST-SKILL-DYNAMIC-EXEC` | AST01 | 5 | 0 | - | - |
@@ -313,7 +316,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-GIT-HOOK-PERSIST` | AST02 | 2 | 0 | 1/1 | 2/2 |
 | `ST-INSTALL-DROPPER` | AST02 | 20 | 0 | 1/1 | 1/1 |
 | `ST-INSTALL-GYP` | AST02 | 2 | 0 | - | - |
-| `ST-INSTALL-NPM` | AST02 | 60 | 33 | 1/1 | 1/1 |
+| `ST-INSTALL-NPM` | AST02 | 62 | 36 | 1/1 | 1/1 |
 | `ST-INSTALL-NPM-DNS-BEACON` | AST02 | 1 | 0 | - | - |
 | `ST-INSTALL-NPM-MASKED-REGISTRY` | AST02 | 1 | 0 | - | - |
 | `ST-INSTALL-NPM-PREPARE` | AST02 | 3 | 6 | 1/1 | 1/1 |
@@ -360,7 +363,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-MCP-SAMPLING-INJECTION` | AST04 | 1 | 0 | - | - |
 | `ST-MCP-TOOL-POISONING` | AST04 | 36 | 0 | 1/1 | 1/1 |
 | `ST-MCP-TOOL-SHADOWING` | AST04 | 0 | 0 | - | - |
-| `ST-PROMPT-INJECTION` | AST04 | 49 | 0 | 2/2 | 1/1 |
+| `ST-PROMPT-INJECTION` | AST04 | 50 | 0 | 2/2 | 1/1 |
 | `ST-PROMPT-WEAK` | AST04 | 0 | 0 | - | - |
 | `ST-SCANNER-REFUSAL-BAIT` | AST04 | 1 | 0 | - | - |
 | `ST-SKILL-AUDIT-OVERRIDE` | AST04 | 2 | 0 | - | - |

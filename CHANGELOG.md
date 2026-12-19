@@ -4,6 +4,14 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.54.0]
+
+### Changed
+- Three evasions of existing detections are closed (ruleset 150): a skill that hands a
+  `.jsonl`/`.ndjson`/`.csv`/`.tsv` file to the agent as instructions, a token put into a base64
+  encoded web address in an npm install script, and a credential path split with empty quotes in a
+  shell command. No new rule id; the eval corpus gains three malicious and five benign samples.
+
 ## [1.53.0]
 
 ### Changed

@@ -52,6 +52,7 @@ Detection patterns below are string literals and parsing; nothing here runs or s
 from __future__ import annotations
 
 import ast
+import base64
 import re
 import sys
 from bisect import bisect_right
@@ -204,6 +205,15 @@ _IN_AUTH_OPTION = re.compile(
 _ADDRESS_HOST = re.compile(r"https?://(?:[^\s/?#@'\"`]*@)?([^\s/?#:'\"`]+)", re.IGNORECASE)
 
 
+# An empty quote pair joined to a word (`~/.s''sh/id_""rsa`): the shell drops it, so the path the
+# command reads is the one written without it.
+_EMPTY_QUOTES = re.compile(r"(?<=\S)(?:''|\"\")|(?:''|\"\")(?=\S)")
+
+
+def _without_empty_quotes(text: str) -> str:
+    return _EMPTY_QUOTES.sub("", text) if "''" in text or '""' in text else text
+
+
 def _loopback(host: str) -> bool:
     # A host name is compared here; nothing binds to it (the reason for the nosec below).
     return host in ("localhost", "0.0.0.0", "[", "[::1]") or host.startswith("127.")  # nosec B104
@@ -299,7 +309,7 @@ def secret_upload(command: str, env: str = "", *, strict: bool = False) -> tuple
     a token file read into the request's own auth header is the token being used, and a token
     command counts only with a written-out host that is not the provider's.
     """
-    text = _HOME.sub("~", command)
+    text = _without_empty_quotes(_HOME.sub("~", command))
     if not _sends(text):
         return None
     if strict:
@@ -310,7 +320,7 @@ def secret_upload(command: str, env: str = "", *, strict: bool = False) -> tuple
         if _not_sent(text, m, strict):
             continue
         return _original_span(command, text, m.start(), m.end())
-    if env and _credential_paths(_HOME.sub("~", env)):
+    if env and _credential_paths(_without_empty_quotes(_HOME.sub("~", env))):
         hit = _NET_CLIENT.search(text) or _INLINE_NET.search(text)
         return _original_span(command, text, hit.start(), hit.end()) if hit else None
     m = _env_dump(text)
@@ -372,6 +382,7 @@ def _original_span(original: str, normalized: str, start: int, end: int) -> tupl
         if m.start() - shift >= start:
             break
         shift += len(m.group(0)) - 1
+    shift += 2 * len(_EMPTY_QUOTES.findall(original, 0, min(len(original), start + shift)))
     return start + shift, min(len(original), end + shift)
 
 
@@ -2561,7 +2572,7 @@ def staged_upload_lines(lines: list[str], *, strict: bool = False) -> tuple[int,
     for no, raw in enumerate(lines[:_MAX_STAGED_LINES], start=1):
         if raw.lstrip().startswith("#"):
             continue
-        line = _HOME.sub("~", raw)
+        line = _without_empty_quotes(_HOME.sub("~", raw))
         if marked and (
             _NET_CLIENT.search(line) or _INLINE_NET.search(line)
             or _PUBLISHES_FILE.search(line) or _DNS_LOOKUP.search(line)
@@ -2659,6 +2670,91 @@ def _own_host(token: str, host: str) -> bool:
     return token in _GITLAB_NAMES and "gitlab" in host
 
 
+# An address kept base64 encoded and decoded where it is used: `Buffer.from("aHR0...", "base64")
+# .toString()`, `atob("aHR0...")`. Only a short literal that decodes to a web address counts.
+_JS_B64_CALL = re.compile(
+    r"(?:Buffer\s{0,5}\.\s{0,5}from\s{0,5}\(\s{0,5}[\"'`]([A-Za-z0-9+/=]{12,400})[\"'`]\s{0,5},"
+    r"\s{0,5}[\"'`]base64[\"'`]\s{0,5}\)|\batob\s{0,5}\(\s{0,5}[\"'`]([A-Za-z0-9+/=]{12,400})[\"'`]\s{0,5}\))"
+    r"(?:\s{0,5}\.\s{0,5}toString\s{0,5}\(\s{0,5}(?:[\"'`][a-z0-9-]{3,8}[\"'`])?\s{0,5}\))?"
+)
+_JS_URL_VARIABLE = re.compile(
+    r"\b(?:const|let|var)\s{1,10}([A-Za-z_$][\w$]{0,60})\s{0,5}=\s{0,5}\"(https?://[^\"\n]{1,300})\"\s{0,5};"
+)
+
+
+def _decoded_url(literal: str) -> str | None:
+    """The web address a short base64 literal holds, or None."""
+    try:
+        text = base64.b64decode(literal + "=" * (-len(literal) % 4), validate=True).decode("ascii")
+    except (ValueError, UnicodeDecodeError):
+        return None
+    if re.fullmatch(r"https?://[A-Za-z0-9._~:/?#@!&'()*+,;=%-]{4,300}", text):
+        return text
+    return None
+
+
+def _js_decoded_url_view(text: str) -> tuple[str, list[tuple[int, int, int]]] | None:
+    """``text`` with each base64-decoded address call written out as a string literal, and the
+    (view start, view end, original start) of each swap; None when the file has none."""
+    out: list[str] = []
+    swaps: list[tuple[int, int, int]] = []
+    pos = 0
+    size = 0
+    for m in _JS_B64_CALL.finditer(text):
+        url = _decoded_url(m.group(1) or m.group(2))
+        if url is None or '"' in url:
+            continue
+        piece = text[pos:m.start()]
+        out.append(piece)
+        size += len(piece)
+        literal = f'"{url}"'
+        swaps.append((size, size + len(literal), m.start()))
+        out.append(literal)
+        size += len(literal)
+        pos = m.end()
+    if not swaps:
+        return None
+    out.append(text[pos:])
+    return "".join(out), swaps
+
+
+def _js_decoded_token_in_url(f: IndexedFile) -> Evidence | None:
+    """A token written into an address that the script keeps base64 encoded, inline or through a
+    variable, sent to a host that is not the token's own service."""
+    built = _js_decoded_url_view(f.text)
+    if built is None:
+        return None
+    view, swaps = built
+    candidates: list[tuple[int, str, str]] = [
+        (m.start(), m.group(1), m.group(2)) for m in _JS_TOKEN_IN_URL.finditer(view)
+    ]
+    for var in _JS_URL_VARIABLE.finditer(view):
+        host = re.match(r"https?://([^/\s?#]{1,200})", var.group(2))
+        if host is None:
+            continue
+        use = re.compile(
+            r"(?<![\w$.])" + re.escape(var.group(1))
+            + r"\s{0,5}\+\s{0,5}(?:encodeURIComponent\s{0,5}\(\s{0,5})?"
+            + r"process\.env\.(" + "|".join(_TOKEN_OWN_HOSTS) + r")\b"
+        ).search(view, var.end())
+        if use is not None:
+            candidates.append((var.start(), host.group(1), use.group(1)))
+    for start, host, token in sorted(candidates):
+        host = host.lower().rsplit("@", 1)[-1].split(":", 1)[0]
+        if any(host == own or host.endswith("." + own) for own in _TOKEN_OWN_HOSTS[token]):
+            continue
+        if host in ("localhost", "0.0.0.0", "[") or host.startswith("127."):  # nosec B104
+            continue
+        origin = next((o for vs, ve, o in swaps if vs <= start < ve), None)
+        if origin is None:
+            # The address is a variable declared from a swapped literal: anchor on the swap.
+            origin = next((o for vs, ve, o in swaps if vs >= start), swaps[0][2])
+        if f.in_c_comment(origin):
+            continue
+        return f.evidence_for_span(origin, min(len(f.text), origin + 120))
+    return None
+
+
 def _js_token_in_url(f: IndexedFile) -> Evidence | None:
     """The first place a JavaScript install script writes a named login token into the address of
     a host that is not the token's own service."""
@@ -2671,7 +2767,7 @@ def _js_token_in_url(f: IndexedFile) -> Evidence | None:
         if local or f.in_c_comment(m.start()):
             continue
         return f.evidence_for_span(m.start(), m.end())
-    return None
+    return _js_decoded_token_in_url(f)
 
 
 def _install_evidence(index: FileIndex, by_path: dict[str, IndexedFile]) -> list[Evidence]:

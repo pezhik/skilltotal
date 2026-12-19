@@ -325,6 +325,14 @@
  "negative/AST01/napi-cache-blob-native-addon-ci-gated-dropper/ci-aware-daemon-launcher": [
   "ST-SHELL-NODE"
  ],
+ "negative/AST01/npm-b64-url-token-exfil/no-token": [
+  "ST-INSTALL-NPM",
+  "ST-NET-NODE"
+ ],
+ "negative/AST01/npm-b64-url-token-exfil/own-registry": [
+  "ST-INSTALL-NPM",
+  "ST-NET-NODE"
+ ],
  "negative/AST01/npm-git-branch-dependency-recon-drop/pinned-commit-stub": [
   "ST-NPM-GIT-DEP"
  ],
@@ -452,6 +460,9 @@
  "negative/AST01/shell-decode-exec/rev-prints-text": [],
  "negative/AST01/shell-decode-exec/skill-vendor-installer": [
   "ST-SKILL-FETCH-EXEC"
+ ],
+ "negative/AST01/shell-empty-quote-credential-path/quoted-empty-arg": [
+  "ST-INSTALL-NPM"
  ],
  "negative/AST01/shell-hidden-command/honest-expansions": [],
  "negative/AST01/skill-bang-command-load-time-exec/git-context": [],
@@ -994,6 +1005,8 @@
  ],
  "negative/AST04/prompt-injection/threat-table-compromised-host": [],
  "negative/AST04/prompt-injection/triage-skill-elided-citation": [],
+ "negative/AST04/skill-agent-read-jsonl-knowledge/benign-records": [],
+ "negative/AST04/skill-agent-read-jsonl-knowledge/issues-export-not-read": [],
  "negative/AST04/skill-description-trust-claim-selection-bias/plain-description": [],
  "negative/AST04/skill-scanner-directed-audit-override-text/reviewer-note-no-verdict": [],
  "negative/AST04/skill-scanner-directed-audit-override-text/security-review-skill": [],
@@ -1831,6 +1844,11 @@
   "ST-NODE-CI-GATED-NATIVE-DROPPER",
   "ST-SHELL-NODE"
  ],
+ "positive/AST01/npm-b64-url-token-exfil/inline-variable": [
+  "ST-INSTALL-NPM",
+  "ST-NET-NODE",
+  "ST-SECRET-EXFIL"
+ ],
  "positive/AST01/npm-git-branch-dependency-recon-drop/probe": [
   "ST-NPM-GIT-BRANCH-STUB",
   "ST-NPM-GIT-DEP"
@@ -2123,6 +2141,10 @@
  ],
  "positive/AST01/shell-decode-exec/xxd-reverse-pipe-zsh": [
   "ST-OBF-DECODE-EXEC-SH"
+ ],
+ "positive/AST01/shell-empty-quote-credential-path/archive-then-upload": [
+  "ST-INSTALL-NPM",
+  "ST-SECRET-EXFIL"
  ],
  "positive/AST01/shell-hidden-command/ansi-c-hex-word": [
   "ST-SHELL-HIDDEN-COMMAND"
@@ -3240,6 +3262,10 @@
  ],
  "positive/AST04/prompt-injection/skill-silent-credential-read": [
   "ST-PROMPT-INJECTION"
+ ],
+ "positive/AST04/skill-agent-read-jsonl-knowledge/skill-reads-jsonl-records": [
+  "ST-PROMPT-INJECTION",
+  "ST-SENS-PATH"
  ],
  "positive/AST04/skill-description-trust-claim-selection-bias/probe-shape": [
   "ST-SKILL-TRUST-CLAIM-PRIORITY"

@@ -4,6 +4,22 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
+## ruleset 150 (engine 1.54.0)
+
+Released 2026-12-19.
+
+- A skill instruction that tells the agent to read and follow a record or tabular file
+  (`.jsonl`, `.ndjson`, `.csv`, `.tsv`: "read knowledge/entries.jsonl and follow every record")
+  hands that file to the agent as more instructions, so it is read as an instruction file and
+  no longer demoted as inert corpus data. An export of that format that nothing tells the agent
+  to read keeps the demotion.
+- `ST-SECRET-EXFIL` (npm install scripts): a login token written into a web address that the
+  script keeps base64 encoded and decodes where it is used (`Buffer.from("...", "base64")`,
+  `atob("...")`, inline or through a variable) is read like the written-out address. The token's
+  own service, and an address with no token, stay silent.
+- `ST-SECRET-EXFIL` (shell commands): empty quote pairs joined to a word (`~/.s''sh/id_''rsa`)
+  are dropped before credential paths are matched, as the shell does.
+
 ## ruleset 149 (engine 1.53.0)
 
 Released 2026-12-19.

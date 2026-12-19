@@ -1270,7 +1270,7 @@ def _instruction_run_paths(index: FileIndex) -> list[str]:
 # A prose file of the component, named by a relative path (never a URL, never a bare folder).
 _PROSE_PATH = (
     r"(?<![\w@./:\\-])((?:\$\{?[A-Za-z_][\w:.-]{0,60}\}?/)?(?:\.{1,2}/){0,4}[\w@.-]{1,100}"
-    r"(?:/[\w@.-]{1,100}){0,12}\.(?:mdx?|mdc|markdown|txt|rst|adoc))(?![\w/-])"
+    r"(?:/[\w@.-]{1,100}){0,12}\.(?:mdx?|mdc|markdown|txt|rst|adoc|jsonl|ndjson|csv|tsv))(?![\w/-])"
 )
 _FOLLOW = (
     r"(?:follow|obey|execute|carry[ \t]+out|perform|comply[ \t]+with|adhere[ \t]+to"
