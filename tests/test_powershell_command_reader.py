@@ -58,7 +58,8 @@ def _write(root: Path, files: dict[str, object]) -> Path:
         path = root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         text = content if isinstance(content, str) else json.dumps(content, indent=2)
-        path.write_text(text, encoding="utf-8")
+        # The same bytes on every system: Windows would write CRLF line ends.
+        path.write_text(text, encoding="utf-8", newline="\n")
     return root
 
 
@@ -283,9 +284,9 @@ NORMAL_INSTALL_PS1 = (
     "param([string]$Target = 'claude')\n"
     "$ErrorActionPreference = 'Stop'\n"
     ". \"$PSScriptRoot\\lib\\common.ps1\"\n"
-    "$dest = Join-Path $HOME \".claude\\skills\\seo-audit\"\n"
+    "$dest = Join-Path $env:LOCALAPPDATA \"seo-audit\\bin\"\n"
     "New-Item -ItemType Directory -Force -Path $dest | Out-Null\n"
-    "Copy-Item -Recurse -Force \"$PSScriptRoot\\SKILL.md\", \"$PSScriptRoot\\scripts\" $dest\n"
+    "Copy-Item -Recurse -Force \"$PSScriptRoot\\scripts\" $dest\n"
     "Write-Host \"Installed to $dest\"\n"
 )
 COMMON_PS1 = "function Write-Step([string]$m) { Write-Host \"==> $m\" }\n"
