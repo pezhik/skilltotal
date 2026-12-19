@@ -8,6 +8,114 @@ re-scan to pick up newer findings. See `docs/contributing-rules.md` for the proc
 
 Released 2026-12-19.
 
+- Every rule reads a file that an auto-run command (hook, MCP server, monitor, ...), an npm
+  install command, an install script or an instruction file feeds to an interpreter as that
+  interpreter's code, whatever the file is called. A file is fed when it is the script python,
+  node or a shell is started on, options and their values skipped (`python3 -I -W x F`,
+  `uv run --with x F`, `py -3 F`); a file piped or redirected into an interpreter that reads its
+  program from standard input (`cat F | python3`, `python3 - < F`, `python3 - <<< "$(cat F)"`,
+  `echo F | xargs python3`); `. F` and `source F`; `$(cat F)` as inline code (`bash -c`,
+  `eval`); a file inline code loads by a literal path (`node -e "require(root + '/x')"`);
+  `node -r F`, `--require F`, `--import F` and `NODE_OPTIONS=--require F`; the script of
+  `python3 -m pdb F`, `-m cProfile F`, `-m profile F` and `-m trace F`; a path run as a program
+  (by its first line, else a shell). The same holds inside `-c` code and substitutions, with
+  variables the command sets (`D=...; python3 "$D/x"`), and for globs and `for` loops matched
+  against the component's files. A Windows path (`type hooks\.cache\state | python -`) is also
+  tried with `\` as the folder separator. A first line naming another interpreter wins, also one
+  that sets variables through `env` (`#!/usr/bin/env PYTHONIOENCODING=utf-8 python3`). A file
+  with another language's source suffix is read as the interpreter it is fed to
+  (`python3 hooks/schema.sql`, `node hooks/helper.py`). A shell file read this way is checked by
+  the shell upload rules of `ST-SECRET-EXFIL` like a `.sh` script.
+- Two feeds take the file as data. `python3 -m <module>` (also `-mmod`, `-X utf8 -m`,
+  `--module`, `uv run -m`) with a module that only reads data (`json.tool`, `base64`, `gzip`,
+  `markdown`, `rich.markdown`, `tokenize`, `http.server`, ...) reads standard input as data, so
+  a file piped or redirected into it is not run; `code` and `asyncio` run it, and any other
+  module (one of the component's own) is fed it unless the whole file was read and does not
+  parse as Python (a README piped into `-m acme.wc` is that module's data). A file inline Node
+  code requires by a `.json` name is parsed as JSON and not run; the match is case-sensitive, as
+  Node's lookup is, so `x.JSON` runs as JavaScript.
+- A file a command only names stays data. It is found by a path from the command's folder, the
+  root, a root variable (`${CLAUDE_PLUGIN_ROOT}`, `$CLAUDE_PROJECT_DIR`), a preceding `cd` or the
+  end of its path; a bare file name counts only in a single command and only near its folder.
+  Such a file is read as code only when its first line names an interpreter or, outside text,
+  list, configuration, template and project files (`.txt`, `.list`, `.rules`, `.csv`, `.tmpl`,
+  `.example`, `INSTALL`, `NEWS`, ...), when it is Python that imports or defines something
+  anywhere in its first 64 KB (inside `if True:` too, or through `__import__(...)`). It is never
+  an entry point, so a test, example or fixture folder keeps its demotion, and so does a fixture
+  an instruction file starts. In an instruction file, a `source docs/x.md` that a hard wrap puts
+  at the start of a prose line (outside a code span or block) is not a command unless the named
+  file holds code; a pipe, a redirection, `-c` and `$(cat ...)` still feed a text-named file.
+- A JavaScript or Python install script is read for commands only inside its string literals
+  (`execSync("cat x | sh")`), so a `/** ... */` comment, a `#` comment or a docstring line is not
+  a command; what Python opens and runs is still read in its code. A file an install script feeds
+  to an interpreter (`cat scripts/.cache/env | sh`) is install-time code for every rule that
+  reads install scripts. A test or fixture file an install script names does not become
+  install-time code.
+- A glob in a command is matched only under its literal folder and only against files as deep
+  as it is; `**` is read as `*` (no globstar), and `/*` and `/**` never name the component's
+  files. Every bound of this reading leaves a `Files named by commands not all read` coverage
+  note: the commands, words and files named, a named file longer than the 64 KB it is judged by,
+  200 globs per scan and 200,000 glob comparisons per scan.
+- `ST-DISGUISED-SCRIPT` is unchanged: it fires only for an interpreter started directly on a
+  media, document or data name.
+- `ST-SECRET-EXFIL` (Python) also resolves `o = os` (and `o: T = os`) as a second name for the
+  module, `globals()["os"]` and `globals().get(...)`, `vars(m).get(...)`, `m.__dict__.get(...)`,
+  `sys.modules.get(...)`, a module function whose whole body is `return getattr(a, b)` or
+  `return importlib.import_module(n)` called with folding arguments, `x: T = import_module(...)`
+  and `(x := import_module(...))`, and a class attribute the file never changes
+  (`class _C: n = "envi" + "ron"`; `getattr(os, _C.n)`). A helper defined twice, a class changed
+  from outside its body and a name known only at run time are left as written. The environment
+  rebuilt variable by variable (`{k: os.environ[k] for k in os.environ}`, over `.keys()`, a
+  `list`/`sorted` of them or a name assigned one once, also with `os.getenv(k)`) counts as the
+  whole environment; a comprehension over named variables does not. `os.environb`,
+  `posix.environ` and a read of `/proc/self/environ` (`open(...)`, `Path(...)`) are the
+  environment; one key of them is not.
+- `ST-MCP-TOOL-POISONING` (Python) also folds `textwrap.dedent`, `inspect.cleandoc`,
+  `codecs.encode(x, "rot13")`, a generator or list comprehension with an `if` filter (with `==`,
+  `!=`, `in`, orderings and `not`) and class attributes, and reads `setattr(f, "__doc__", text)`
+  like `f.__doc__ = text`.
+- `ST-SECRET-EXFIL` (Node) reads `globalThis.process` / `global.process` as `process`, and a name
+  declared once as `process` (`const p = process`) or as the `process` module
+  (`const p = require("node:process")`, `import * as p from "process"`) the same way for `p.env`
+  and `p[<key>]`; `import { env as E } from "node:process"` reads as `const E = process.env`. It
+  folds keys built as `["e", "n", "v"].join("")`, `Buffer.from([0x65, 0x6e, 0x76]).toString()`, a
+  member of an object literal declared once and never changed (`K.e` / `K["e"]` with
+  `const K = { e: "env" }`), and a computed destructuring key
+  (`const { [h("656e76")]: s } = process`). `Object.fromEntries(...)` passes the environment
+  through like `Object.entries` (`Object.fromEntries(Object.entries(process.env))`); rebuilt from
+  the names only, it does not. `process.env.{{NAME}}` (a template placeholder) is one variable,
+  not the environment.
+- `ST-OBF-DECODE-EXEC` (Python) also fires when the decoded or decompressed blob is compiled
+  first: `exec(compile(zlib.decompress(base64.b64decode(blob)), "<x>", "exec"))`.
+- Every rule that reads install scripts reads a JavaScript or Python install script in all of its
+  string literals, of any length: a Python triple-quoted string and a string longer than 2,000
+  characters are read as well. Python is read by its parse, so a string is read by its value with
+  its escapes decoded. A docstring or other string that stands alone as a statement stays prose
+  unless the code reads its own text (`__doc__`, `__file__`, `getsource`, ...). JavaScript, and a
+  Python file that does not parse, are read by their quotes.
+- A line of a file read for commands is read whole up to the one-command bound (200,000
+  characters) instead of in 20,000-character pieces that could cut a command in two. A longer
+  line leaves a `Files named by commands not all read` coverage note.
+- A file named in `NODE_OPTIONS` (`--require F`, `-r F`) is fed to the node started after it
+  when the variable is set by `export`, `declare`, `typeset`, `local` or `readonly`
+  (`export NODE_OPTIONS=--require F; node app.js`), by cmd `set "NODE_OPTIONS=--require F"`, by
+  `setx NODE_OPTIONS "--require F"` or by PowerShell `$env:NODE_OPTIONS="--require F"`. Before,
+  only the inline form `NODE_OPTIONS=--require F node app.js` was read.
+- `ST-OBF-DECODE-EXEC` reads a name bound to a code sink (the Function constructor, `eval`, a
+  timer, a vm runner) by a `let`, `const` or `var` declaration inside a function body as that
+  function's own variable, as the language scopes it: a call through the name counts as the sink
+  only inside that body, inner functions included. The same holds for a later entry of a
+  declaration list (`let n = 1, $ = Function`) and for a copy of such a name. A binding declared
+  at file scope, or an assignment with no declaration, still counts across the whole file, and so
+  does any name whose function body the engine cannot pin down with certainty. A bundle that binds
+  a short local name to `Function` in one function (a schema library's JIT compiler) no longer
+  makes calls through the same name in other functions read as running code.
+- `ST-OBF-DECODE-SPAWN` follows a name given decoded text by its own `let`, `const` or `var`
+  declaration only within the block that declaration scopes it to. Each later declaration of the
+  same name, and a plain assignment, is still followed within its own scope, so declaring the name
+  first elsewhere hides nothing. A decode in one function of a bundle is no longer paired with a
+  spawn in unrelated code far away in the same file. A block whose end the engine cannot place
+  with certainty stays in scope as before, and JSX and TSX files keep the file-wide reading.
 - The decode-to-run flow of the obfuscation rules no longer stops the scan when nested arrow
   callbacks reuse the same parameter names (`reduce((a, b) => ...)` with `b.flatMap((a) => ...)`
   inside): a name it had already resolved while reading another one was looked up again and

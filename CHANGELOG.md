@@ -6,6 +6,54 @@ All notable changes to the SkillTotal engine. Format loosely follows
 
 ## [1.52.0]
 
+### Changed
+- Hook, install and instruction commands are read the way a shell reads them. A file a command
+  feeds to an interpreter (`bash -c '...'`, `cat F | python3`, `python3 - <<< "$(cat F)"`,
+  `. F`, `cd dir && python3 state`, `py -3 F`, a glob or a `for` loop, a variable the command
+  sets, `node -e "require(...)"`, a path run as a program) is read as that interpreter's code
+  whatever it is called. A file a command only names (a deny-list handed to a guard script, a
+  checklist a hook prints, a fixture or template an instruction file mentions) stays data unless
+  its first line names an interpreter or it is Python that imports or defines something, and it
+  is never an entry point.
+- The command reader stays linear on hostile input: each `$(...)` is read once, and one
+  character budget covers a command with all the code nested in it. An empty `for` list no
+  longer crashes it. Reaching any of its bounds leaves one `Files named by commands not all read`
+  coverage note that lists each limit once.
+- The environment rebuilt key by key (a Python dict comprehension, Node `Object.fromEntries`),
+  `os.environb`, `/proc/self/environ` and Node's `process` module (`require("node:process")`,
+  `import { env } from "node:process"`) are read as the environment.
+- More name forms fold to a literal: Python names reached through a second name for a module,
+  `globals()`, `.get()` of a namespace, a one-line getattr / import_module helper, `:=`, an
+  annotated assignment or a class attribute; MCP descriptions built with `textwrap.dedent`,
+  `inspect.cleandoc`, `codecs.encode(..., "rot13")`, a filtered generator, a class attribute or
+  `setattr(f, "__doc__", ...)`; Node `globalThis.process`, a second name for `process`, a joined
+  list, a byte list, an object literal member and a computed destructuring key.
+- Install scripts are read for commands in every string literal, with no length cap: a Python
+  triple-quoted string and a string longer than 2,000 characters are read too, and a Python
+  string is read by its value, escapes decoded. A docstring or other bare string stays prose
+  unless the script reads its own text (`__doc__`, `__file__`, `getsource`). A file that does not
+  parse is read by its quotes.
+- A long line is read whole up to the one-command bound (200,000 characters), so a command is no
+  longer cut in two where the line was split into 20,000-character pieces. A longer line leaves a
+  coverage note.
+- A file named in `NODE_OPTIONS` (`--require`, `-r`) is loaded into the node started after it
+  also when the variable is set by `export`, `declare`, `typeset`, `local`, `readonly`, cmd
+  `set "NODE_OPTIONS=..."`, `setx` or PowerShell `$env:NODE_OPTIONS=`, as the inline
+  `NODE_OPTIONS=... node` form already was.
+- Scans of components with many large Python helper files that commands name are faster: a file
+  head whose first parse fails before its last top-level statement is not parsed a second time.
+- A name bound to a code sink (the Function constructor, `eval`, a timer, a vm runner) by a
+  `let`, `const` or `var` declaration inside a function now counts only in that function's body,
+  as the language scopes it. A declaration at file scope, or an assignment with no declaration,
+  still counts in the whole file. In a large bundle, a short local name bound to `Function` in
+  one function (a schema library's JIT compiler, say) no longer makes calls through the same name
+  elsewhere read as running code. Where the engine cannot scope a name with certainty, it keeps
+  the file-wide reading.
+- The decode-and-spawn rule follows a decoded value only within the scope its declaration gives
+  it, so a decode in one function of a bundle is no longer paired with a spawn in unrelated code
+  far away in the same file. A later declaration or plain assignment of the same name is still
+  followed. JSX and TSX files keep the file-wide reading.
+
 ### Fixed
 - A JavaScript file whose nested arrow callbacks reuse the same parameter names
   (`reduce((a, b) => ...)` with `b.flatMap((a) => ...)` inside) no longer stops the whole scan
