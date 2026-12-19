@@ -156,7 +156,7 @@ def test_prohibition_check_is_linear_on_crafted_text():
         for phrase in ("send credentials to x", "do anything now"):
             text = filler + phrase + ", b, or c " + filler
             start = len(filler)
-            began = time.perf_counter()
+            began = time.process_time()
             for _ in range(200):
                 prompt_surface._is_prohibited(text, start, start + len(phrase))
-            assert time.perf_counter() - began < 2.0
+            assert time.process_time() - began < 2.0

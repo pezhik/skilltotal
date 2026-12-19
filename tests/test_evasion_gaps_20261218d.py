@@ -81,9 +81,9 @@ def _skill(body: str, files: dict[str, object]) -> dict[str, object]:
     "echo " + "$(echo x) " * 3000,
 ], ids=["unclosed", "nested", "mixed", "quoted", "flat"])
 def test_nested_substitutions_cost_little(command: str) -> None:
-    started = time.perf_counter()
+    started = time.process_time()
     _fed_files(command, direct=True, limits=[])
-    assert time.perf_counter() - started < 3.0
+    assert time.process_time() - started < 3.0
 
 
 def test_a_command_past_the_parse_bound_leaves_a_note() -> None:

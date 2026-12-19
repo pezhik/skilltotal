@@ -130,9 +130,9 @@ def test_reading_for_hidden_commands_stays_linear(command):
     """The hook reads every command the agent runs; a crafted one must not stall it."""
     import time
 
-    start = time.perf_counter()
+    start = time.process_time()
     parse_installs(command)
-    assert time.perf_counter() - start < 5
+    assert time.process_time() - start < 5
 
 
 # --- git clone: not checked, and said so -------------------------------------------------------

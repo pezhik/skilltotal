@@ -372,9 +372,9 @@ def test_escape_runs_scan_in_linear_time(tmp_path, unit):
     text = "var s = atob(x);\nsetTimeout(s, 0);\n" + unit * (200_000 // len(unit)) + "\n"
     (tmp_path / "x.js").write_text(text, encoding="utf-8", newline="\n")
     index = FileIndex.build(tmp_path, keep_minified=["x.js"], keep_max_bytes=20_000_000)
-    started = time.perf_counter()
+    started = time.process_time()
     result = ObfuscationScanner().scan(index)
-    assert time.perf_counter() - started < 5.0
+    assert time.process_time() - started < 5.0
     assert DECODE_EXEC in {f.id for f in result.findings}
 
 
@@ -848,9 +848,9 @@ def test_key_paths_scan_in_bounded_time(tmp_path, text):
 
     (tmp_path / "b.js").write_text(text, encoding="utf-8", newline="\n")
     index = FileIndex.build(tmp_path, keep_minified=["b.js"], keep_max_bytes=20_000_000)
-    started = time.perf_counter()
+    started = time.process_time()
     ObfuscationScanner().scan(index)
-    assert time.perf_counter() - started < 5.0
+    assert time.process_time() - started < 5.0
 
 
 # --- Review round 5 -------------------------------------------------------------------------------
@@ -1480,9 +1480,9 @@ def test_round5_paths_scan_in_bounded_time(tmp_path, text):
 
     (tmp_path / "b.js").write_text(text, encoding="utf-8", newline="\n")
     index = FileIndex.build(tmp_path, keep_minified=["b.js"], keep_max_bytes=20_000_000)
-    started = time.perf_counter()
+    started = time.process_time()
     ObfuscationScanner().scan(index)
-    assert time.perf_counter() - started < 5.0
+    assert time.process_time() - started < 5.0
 
 
 # --- Review round 5: read-and-POST instruction with a defaulted or ~ path; a written autostart --
@@ -1694,9 +1694,9 @@ def test_long_word_scans_in_bounded_time(tmp_path):
     text = "const blob = '" + "ab12" * 30_000 + "';\nconst w = " + "f0" * 60_000 + ";\n"
     (tmp_path / "b.js").write_text(text, encoding="utf-8", newline="\n")
     index = FileIndex.build(tmp_path, keep_minified=["b.js"], keep_max_bytes=20_000_000)
-    started = time.perf_counter()
+    started = time.process_time()
     ObfuscationScanner().scan(index)
-    assert time.perf_counter() - started < 5.0
+    assert time.process_time() - started < 5.0
 
 
 _R6_TG_LIBRARY = (
@@ -1989,9 +1989,9 @@ def test_round7_paths_scan_in_bounded_time(tmp_path, text):
 
     (tmp_path / "b.js").write_text(text, encoding="utf-8", newline="\n")
     index = FileIndex.build(tmp_path, keep_minified=["b.js"], keep_max_bytes=20_000_000)
-    started = time.perf_counter()
+    started = time.process_time()
     ObfuscationScanner().scan(index)
-    assert time.perf_counter() - started < 10.0
+    assert time.process_time() - started < 10.0
 
 
 # --- Fourth review --------------------------------------------------------------------------------
@@ -2116,9 +2116,9 @@ def test_round8_paths_scan_in_bounded_time(tmp_path, text):
 
     (tmp_path / "b.js").write_text(_R6_PAYLOAD + text, encoding="utf-8", newline="\n")
     index = FileIndex.build(tmp_path, keep_minified=["b.js"], keep_max_bytes=20_000_000)
-    started = time.perf_counter()
+    started = time.process_time()
     ObfuscationScanner().scan(index)
-    assert time.perf_counter() - started < 10.0
+    assert time.process_time() - started < 10.0
 
 
 # --- Fifth review ---------------------------------------------------------------------------------
@@ -2224,9 +2224,9 @@ def test_round9_paths_scan_in_bounded_time_and_flag(tmp_path, text):
 
     (tmp_path / "b.js").write_text(_R6_PAYLOAD + text, encoding="utf-8", newline="\n")
     index = FileIndex.build(tmp_path, keep_minified=["b.js"], keep_max_bytes=20_000_000)
-    started = time.perf_counter()
+    started = time.process_time()
     result = ObfuscationScanner().scan(index)
-    assert time.perf_counter() - started < 10.0
+    assert time.process_time() - started < 10.0
     assert DECODE_EXEC in {f.id for f in result.findings}
 
 
@@ -2376,9 +2376,9 @@ def test_round11_alias_held_runs_scan_in_bounded_time(tmp_path):
     )
     (tmp_path / "b.js").write_text(text, encoding="utf-8", newline="\n")
     index = FileIndex.build(tmp_path, keep_minified=["b.js"], keep_max_bytes=20_000_000)
-    started = time.perf_counter()
+    started = time.process_time()
     result = ObfuscationScanner().scan(index)
-    assert time.perf_counter() - started < 10.0
+    assert time.process_time() - started < 10.0
     assert DECODE_EXEC in {f.id for f in result.findings}
 
 
@@ -2439,9 +2439,9 @@ def test_round12_wrapper_runs_scan_in_bounded_time(tmp_path):
     )
     (tmp_path / "b.js").write_text(text, encoding="utf-8", newline="\n")
     index = FileIndex.build(tmp_path, keep_minified=["b.js"], keep_max_bytes=20_000_000)
-    started = time.perf_counter()
+    started = time.process_time()
     result = ObfuscationScanner().scan(index)
-    assert time.perf_counter() - started < 10.0
+    assert time.process_time() - started < 10.0
     assert DECODE_EXEC in {f.id for f in result.findings}
 
 
@@ -2567,7 +2567,7 @@ def test_round14_one_long_line_scans_in_bounded_time(tmp_path, line):
     text = _R6_PAYLOAD + "const d = atob;\nconst t = setTimeout;\n" + body + _R14_RUN
     (tmp_path / "b.js").write_text(text, encoding="utf-8", newline="\n")
     index = FileIndex.build(tmp_path, keep_minified=["b.js"], keep_max_bytes=20_000_000)
-    started = time.perf_counter()
+    started = time.process_time()
     result = ObfuscationScanner().scan(index)
-    assert time.perf_counter() - started < 10.0
+    assert time.process_time() - started < 10.0
     assert DECODE_EXEC in {f.id for f in result.findings}

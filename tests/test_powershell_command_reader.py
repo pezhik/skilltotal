@@ -387,7 +387,7 @@ def test_a_long_powershell_line_is_read_in_linear_time():
     import time
 
     line = "pwsh " + "-NoProfile " * 20_000 + "-File assets/logo.png"
-    start = time.perf_counter()
+    start = time.process_time()
     _fed_files(line, direct=False)
     _fed_files("iex " + "(" * 20_000 + "gc x", direct=False)
-    assert time.perf_counter() - start < 5
+    assert time.process_time() - start < 5

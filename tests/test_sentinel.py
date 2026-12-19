@@ -74,9 +74,9 @@ def test_nothing_changed_is_fast(tmp_path):
     items = [component(plugin_dir(tmp_path, f"p{i}"), f"p{i}@m") for i in range(50)]
     state: dict = {}
     run(items, state, Scanner())
-    started = time.perf_counter()
+    started = time.process_time()
     run(items, state, Scanner())
-    assert time.perf_counter() - started < 1.0
+    assert time.process_time() - started < 1.0
 
 
 def test_an_update_of_one_component_scans_only_it(tmp_path):

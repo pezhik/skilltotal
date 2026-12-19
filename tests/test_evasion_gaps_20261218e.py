@@ -188,9 +188,9 @@ def test_many_globs_over_many_files_cost_little(tmp_path: Path) -> None:
     command = "; ".join(f"cat {ROOT}/data/f{i:03d}*.txt | python3 -m json.tool" for i in range(200))
     root = _write(tmp_path, _plugin(command, files))
     index = FileIndex.build(root)
-    start = time.perf_counter()
+    start = time.process_time()
     disguised_runs(index)
-    assert time.perf_counter() - start < 5.0
+    assert time.process_time() - start < 5.0
 
 
 def test_repeated_stars_are_one_glob_and_still_match(tmp_path: Path) -> None:

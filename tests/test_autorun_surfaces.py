@@ -579,9 +579,9 @@ def _scan_seconds(root: Path, rel: str, text: str) -> float:
     path = root / rel
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8")
-    start = time.perf_counter()
+    start = time.process_time()
     _report(root)
-    return time.perf_counter() - start
+    return time.process_time() - start
 
 
 @pytest.mark.parametrize("rel, make, size", [

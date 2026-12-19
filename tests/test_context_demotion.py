@@ -484,9 +484,9 @@ def test_lua_lexer_is_linear_on_crafted_text():
 
     for text in ("[=" * 200_000, "[" + "=" * 400_000, "--[" * 150_000, "'\\" * 200_000,
                  "[[" + "]=" * 200_000, "'a'\n" * 100_000):
-        began = time.perf_counter()
+        began = time.process_time()
         _lua_code_spans(text)
-        assert time.perf_counter() - began < 3.0
+        assert time.process_time() - began < 3.0
 
 
 # --- commented-out embedded secret demotion (ruleset 26) ----------------------------

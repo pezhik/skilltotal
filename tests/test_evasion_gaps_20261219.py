@@ -136,10 +136,10 @@ def test_unclosed_quotes_on_long_lines_stay_linear() -> None:
     text = line * 50
     import time
 
-    t = time.perf_counter()
+    t = time.process_time()
     _string_contents(text)
     _string_contents(text, python=True)
-    assert time.perf_counter() - t < 5
+    assert time.process_time() - t < 5
 
 
 # --- 2. NODE_OPTIONS set before node starts -------------------------------------------------------

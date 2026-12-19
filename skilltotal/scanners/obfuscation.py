@@ -4367,7 +4367,7 @@ def _file_scope_code_at(f: IndexedFile, at: int) -> bool:
 
 # What makes a line unclear to the lexer: a `/` (a comment, a regex literal or a division), a
 # backtick, an HTML-like comment opener.
-_JS_UNCLEAR_MARK = re.compile(r"[/`]|<!--|-->")
+_JS_UNCLEAR_MARK = re.compile(r"[/`]|<!--|--!?>")
 # A line that ends in a backslash: a string may run on to the next one.
 _JS_CONTINUED_LINE = re.compile(r"\\\r?\n")
 

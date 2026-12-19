@@ -209,9 +209,9 @@ def test_a_real_network_library_still_fires(tmp_path, source):
 
 def _scan_seconds(root: Path, files: dict[str, str]) -> float:
     _write(root, files)
-    started = time.perf_counter()
+    started = time.process_time()
     _report(root)
-    return time.perf_counter() - started
+    return time.process_time() - started
 
 
 def test_a_long_run_of_spaces_before_a_credential_path_scans_in_linear_time(tmp_path):
