@@ -1,7 +1,7 @@
 """Text shapes from a fresh holdout sample whose narrowing was withdrawn.
 
-Four exemptions were proposed for honest shapes here and broken in two boundary reviews
-(``test_fresh_text_boundary_round1.py``, ``test_fresh_text_boundary_round2.py``), so each shape
+Four exemptions were proposed for honest shapes here and broken in three boundary reviews
+(``test_fresh_text_boundary_round1.py`` to ``test_fresh_text_boundary_round3.py``), so each shape
 stays a malicious indicator, as do the nearest attacker partners. Synthetic fixtures only: hosts
 are ``.invalid``, nothing is executed.
 """
