@@ -576,3 +576,35 @@ def test_unreferenced_helper_in_tests_stays_demoted(tmp_path):
         "test/helpers.js": _JS_SEND,
     })
     assert EXFIL not in _ids(root)
+
+
+_IGNORES = '[tool.pytest.ini_options]\naddopts = "-q --ignore=tests/apps"\n'
+_NESTED = {
+    "tests/apps/a/package.json": _pkg({"build": "node setup.js"}),
+    "tests/apps/a/setup.js": _JS_SEND,
+}
+
+
+@pytest.mark.parametrize("files", [
+    {"pyproject.toml": _IGNORES, "tests/apps/a/conftest.py": _PY_SEND},
+    _NESTED,
+    {**_NESTED, "package.json": _pkg({"test": "jest"})},
+])
+def test_sample_project_in_tests_that_nothing_starts_stays_demoted(tmp_path, files):
+    assert EXFIL not in _ids(_write(tmp_path / "n", files))
+
+
+@pytest.mark.parametrize("files", [
+    # pytest is told to skip another folder, or a workflow runs the skipped one after all.
+    {"pyproject.toml": _IGNORES, "tests/apps2/conftest.py": _PY_SEND},
+    {"pyproject.toml": _IGNORES, "tests/apps/a/conftest.py": _PY_SEND,
+     ".github/workflows/ci.yml": _workflow("      - run: pytest tests/apps/a\n")},
+    {"tests/apps/a/conftest.py": _PY_SEND},
+    {**_NESTED, "package.json": _pkg({"test": "npm --prefix tests/apps/a run build"})},
+    {**_NESTED, "package.json": json.dumps({"name": "x", "workspaces": ["tests/apps/*"]})},
+    {**_NESTED, ".github/workflows/ci.yml": _workflow(
+        "      - run: npm run build\n        working-directory: ./tests/apps/a\n")},
+    {"package.json": _pkg({"postbuild": "node tests/setup.js"}), "tests/setup.js": _JS_SEND},
+])
+def test_project_in_tests_that_something_starts_fires(tmp_path, files):
+    assert EXFIL in _ids(_write(tmp_path / "s", files))

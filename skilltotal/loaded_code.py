@@ -29,6 +29,7 @@ from skilltotal.file_index import (
     IndexedFile,
     _matches_any,
     is_regular_file,
+    is_test_path,
 )
 
 # A relative module a script loads with a literal specifier: require('./x'), import('./x'),
@@ -441,6 +442,8 @@ _QUOTED_PATH = re.compile(r"""["'`]([^"'`\n]{1,300})["'`]""")
 _SCRIPT_PATH = re.compile(r"""(?<![\w$@-])(?:\./)?([\w.-]{1,100}(?:/[\w.-]{1,100}){0,10})""")
 _SETUP_SUFFIXES = (".js", ".ts", ".mjs", ".cjs", ".mts", ".cts", ".jsx", ".tsx")
 _MAX_PACKAGE_SCRIPTS = 400
+_PYTEST_CONFIG = frozenset({"pyproject.toml", "pytest.ini", ".pytest.ini", "tox.ini", "setup.cfg"})
+_PYTEST_IGNORE = re.compile(r"(?<![\w-])--ignore[= ]([\w./-]{1,200})")
 
 
 def _resolve_in(folder: str, spec: str, paths: set[str]) -> str | None:
@@ -458,16 +461,54 @@ def _resolve_in(folder: str, spec: str, paths: set[str]) -> str | None:
     return None
 
 
+def _starter_texts(index: FileIndex) -> list[str]:
+    """Texts of the files outside test code that start other projects of the component."""
+    return [
+        f.text for f in index.files
+        if ("/.github/workflows/" in f"/{f.relpath}" or f.name in ("package.json", "Makefile"))
+        and not is_test_path(f.relpath)
+    ]
+
+
+def _named_outside(starters: list[str], folder: str) -> bool:
+    """A workflow, a Makefile or a package.json outside the test code names ``folder`` (``cd
+    e2e``, ``working-directory: e2e``, ``npm --prefix e2e test``, a ``tests/*`` workspace)."""
+    parent = posixpath.dirname(folder)
+    names = [re.escape(folder), *([re.escape(parent) + r"/\*"] if parent else [])]
+    pattern = re.compile(rf"(?<![\w-])(?:{'|'.join(names)})(?![\w-])")
+    return any(pattern.search(text) for text in starters)
+
+
+def _pytest_skipped(index: FileIndex, starters: list[str]) -> list[str]:
+    """Folders the component's own pytest options leave out (``--ignore=tests/samples``), so that
+    a ``conftest.py`` in them is never loaded; not one that something else names."""
+    folders = {
+        m.group(1).strip("./") for f in index.files if f.relpath in _PYTEST_CONFIG
+        for m in _PYTEST_IGNORE.finditer(f.text)
+    }
+    return [d for d in sorted(folders) if d and not _named_outside(starters, d)]
+
+
 def runner_hook_files(index: FileIndex) -> frozenset[str]:
     """Relpaths of the files a test runner loads or a package.json script starts on its own:
     ``conftest.py``, Jest / Vitest setup and global-setup files (by their conventional names and
-    as their config names them), and the files a package script names by a relative path."""
+    as their config names them), and the files a package script names by a relative path. A
+    package inside test code (a sample project) counts when something outside starts it."""
     paths = {f.relpath for f in index.files}
+    starters = _starter_texts(index)
     found = {f.relpath for f in index.files if _RUNNER_SETUP_NAME.match(f.name)}
+    if any(posixpath.basename(p).lower() == "conftest.py" for p in found):
+        skipped = tuple(d + "/" for d in _pytest_skipped(index, starters))
+        found = {p for p in found if not (
+            p.lower().endswith("conftest.py") and p.startswith(skipped)
+        )}
     for f in index.files:
         if not _RUNNER_CONFIG_NAME.match(f.name):
             continue
         folder = posixpath.dirname(f.relpath)
+        if (f.name.lower() == "package.json" and is_test_path(f.relpath)
+                and not _named_outside(starters, folder)):
+            continue
         mocha = f.name.lower().startswith(".mocharc")
         for m in _SETUP_KEY.finditer(f.text):
             if m.group(1) in ("require", "file") and not mocha:
