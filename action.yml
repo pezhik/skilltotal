@@ -113,6 +113,10 @@ runs:
         # printed once commands are back on, each one line with its data escaped.
         STOP_TOKEN="$(python -I -c 'import secrets; print(secrets.token_hex(16))')"
         echo "::stop-commands::$STOP_TOKEN"
+        # A private repository can be given as https://user:token@host/x.git. The scan gets it as
+        # written; the log, the summary and the pull request comment get it without the credentials
+        # (GitHub masks a secret in the log, not in a comment).
+        SHOWN_SOURCE="$(python -I -c 'import re, sys; sys.stdout.reconfigure(encoding="utf-8"); print(re.sub(r"(?i)((?:git\+)?ssh://[^/?#\s:@]*):[^/?#\s]*@", r"\1@", re.sub(r"(?i)((?:git\+)?https?://)[^/?#\s]*@", r"\1", sys.argv[1])))' "$INPUT_SOURCE")"
         REPORT_JSON="${RUNNER_TEMP:-/tmp}/skilltotal.json"
         SCAN_LOG="${RUNNER_TEMP:-/tmp}/skilltotal-scan.log"
         SARIF_LOG="${RUNNER_TEMP:-/tmp}/skilltotal-sarif.log"
@@ -220,7 +224,7 @@ runs:
           PREFIX="$(python -I -c 'import os, sys; src = os.path.abspath(sys.argv[1]); src = src if os.path.isdir(src) else os.path.dirname(src); rel = os.path.relpath(src, os.path.abspath(sys.argv[2])).replace(os.sep, "/"); print("" if rel == "." or rel == ".." or rel.startswith("../") else rel)' "$INPUT_SOURCE" "${GITHUB_WORKSPACE:-$PWD}")"
           if [ -n "$PREFIX" ]; then SARIF_ARGS+=(--sarif-uri-prefix "$PREFIX"); fi
         else
-          echo "SkillTotal: '$INPUT_SOURCE' is not a path in this repository, so its SARIF report is not uploaded to Code Scanning (the alerts would point at files the repository does not have)."
+          echo "SkillTotal: '$SHOWN_SOURCE' is not a path in this repository, so its SARIF report is not uploaded to Code Scanning (the alerts would point at files the repository does not have)."
         fi
         echo "sarif-upload=$SARIF_UPLOAD" >> "$GITHUB_OUTPUT"
         CATEGORY="$INPUT_SARIF_CATEGORY"
@@ -275,7 +279,7 @@ runs:
         echo "risk-level=$LEVEL" >> "$GITHUB_OUTPUT"
         VERDICT=$(python -I -c "import json,sys;print((json.load(open(sys.argv[1])).get('verdict') or {}).get('level',''))" "$REPORT_JSON" 2>/dev/null || echo "")
         echo "verdict=$VERDICT" >> "$GITHUB_OUTPUT"
-        echo "SkillTotal: ${LEVEL:-unknown} risk (${SCORE:-?}/100) for '$INPUT_SOURCE'"
+        echo "SkillTotal: ${LEVEL:-unknown} risk (${SCORE:-?}/100) for '$SHOWN_SOURCE'"
         # The findings, in the log too: Code Scanning is off in many repositories, and the log is
         # then the only place a failed gate can be read. Every location of each risk finding (up
         # to 10 per rule), with control characters in file names shown as <U+XXXX>.
@@ -283,7 +287,7 @@ runs:
         # gate's error annotations. File names, titles and messages come from the scanned files:
         # in Markdown every punctuation mark is escaped (no HTML, link or image) and an @ cannot
         # mention anyone; locations are code spans; an annotation is one line with % escaped.
-        python -I - "$REPORT_JSON" "$SCAN_LOG" "$GATE_EXIT" "$INPUT_SOURCE" "$COMMENT_MD" "$ANNOTATIONS" <<'PY' || true
+        python -I - "$REPORT_JSON" "$SCAN_LOG" "$GATE_EXIT" "$SHOWN_SOURCE" "$COMMENT_MD" "$ANNOTATIONS" <<'PY' || true
         import json, os, re, sys, unicodedata
         report_path, log_path, gate_exit, source, comment_path, annotations_path = sys.argv[1:7]
         sys.stdout.reconfigure(errors='replace')  # a log that cannot show a character still goes on

@@ -819,15 +819,20 @@ def _run_git(args: list[str], dest: Path, env: dict, url: str) -> None:
         _, stderr = proc.communicate(timeout=_CLONE_TIMEOUT)
     except subprocess.TimeoutExpired as exc:
         _kill_and_drain(proc)
-        raise CollectionError(f"git clone timed out after {_CLONE_TIMEOUT}s for {url}") from exc
+        raise CollectionError(
+            f"git clone timed out after {_CLONE_TIMEOUT}s for {without_credentials(url)}"
+        ) from exc
     finally:
         watcher.join(timeout=2)
     if exceeded["hit"]:
         raise SourceTooLargeError(
-            f"repository exceeds the {_MAX_CLONE_MB} MB scan limit (aborted mid-clone): {url}"
+            f"repository exceeds the {_MAX_CLONE_MB} MB scan limit (aborted mid-clone): "
+            f"{without_credentials(url)}"
         )
     if proc.returncode != 0:
-        raise CollectionError(f"git clone failed for {url}: {(stderr or '').strip()}")
+        raise CollectionError(
+            without_credentials(f"git clone failed for {url}: {(stderr or '').strip()}")
+        )
 
 
 # Windows refuses to create a path much over 260 characters, and real repositories contain them:
@@ -922,6 +927,20 @@ def _clone(clone_url: str, ref: str | None, subpath: str | None, dest: Path, env
             raise CollectionError(f"commit '{ref}' not found in {clone_url}") from exc
 
 
+_URL_USERINFO = re.compile(r"(?i)\b((?:git\+)?https?://)[^/?#\s]*@")
+_SSH_PASSWORD = re.compile(r"(?i)\b((?:git\+)?ssh://[^/?#\s:@]*):[^/?#\s]*@")
+
+
+def without_credentials(text: str) -> str:
+    """``text`` with the credentials of every web or ssh address in it left out.
+
+    A private repository is often scanned as ``https://user:token@host/x.git``. The address goes to
+    git as given, but what is printed or stored (an error, the report's ``source``) must not carry
+    the token. An ssh user name is part of the address and stays; a password after it does not.
+    """
+    return _SSH_PASSWORD.sub(r"\1@", _URL_USERINFO.sub(r"\1", text))
+
+
 def _collect_remote(
     url: str, *, on_size: Callable[[TreeSize], None] | None = None
 ) -> SourceContext:
@@ -955,13 +974,17 @@ def _collect_remote(
             raise CollectionError(f"unsafe subpath in URL: {subpath}") from None
         if not candidate.is_dir():
             tmp.cleanup()
-            raise CollectionError(f"path '{subpath}' not found in repository {clone_url}")
+            raise CollectionError(
+                f"path '{subpath}' not found in repository {without_credentials(clone_url)}"
+            )
         root = candidate
 
     # A whole repository is checked out into a temp folder named "repo": with no manifest to
     # name it, the repository's own name stands in for that folder name.
     default_name = None if subpath else _repo_name(clone_url)
-    component = detect_component(root, source=url, default_name=default_name)
+    component = detect_component(
+        root, source=without_credentials(url), default_name=default_name
+    )
     return SourceContext(root=root, component=component, _tempdir=tmp, note=note)
 
 

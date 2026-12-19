@@ -311,3 +311,15 @@ def test_a_sarif_folder_that_is_a_link_is_refused(tmp_path):
     assert (outside / "st.sarif").read_text(encoding="utf-8") == "keep me"
     assert ("reports is a symbolic link or junction; refusing to write the SARIF report"
             in _after_resume(log))
+
+
+def test_credentials_in_the_source_address_stay_out_of_the_log_and_the_comment(tmp_path):
+    ws = _workspace(tmp_path)
+    token = "tok" + "en-value-123"
+    outputs, log = _run(ws, tmp_path, source=f"https://bot:{token}@127.0.0.1:9/team/app.git")
+    assert outputs["gate-exit"] == "1"
+    assert "127.0.0.1:9/team/app.git" in log
+    written = [tmp_path / "step_summary.md", tmp_path / "skilltotal-comment.md"]
+    shown = log + "".join(f.read_text(encoding="utf-8") for f in written if f.exists())
+    assert "127.0.0.1" in written[0].read_text(encoding="utf-8")
+    assert token not in shown
