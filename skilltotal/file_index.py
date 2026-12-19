@@ -1918,16 +1918,31 @@ def is_binary_content(name: str, head: bytes) -> bool:
     return _sniffed_text(name, head[:_BINARY_SNIFF_BYTES]) is None
 
 
+# CR characters right before a newline: a Windows (CRLF) line end, or a run of CRs ending a line.
+_CR_LINE_END = re.compile(r"\r+\n")
+
+
+def _one_line_end(text: str) -> str:
+    """``text`` with every CRLF line end read as LF.
+
+    Patterns end a match at a line end (``$`` under ``re.M``, ``\\n``), and ``$`` does not match
+    before ``\\r``: the same install script saved with CRLF ends escaped every such rule. Line
+    numbers and stripped snippets are unchanged. A lone ``\\r`` is kept: inside a line it is the
+    terminal overwrite trick the hidden-text rules read.
+    """
+    return _CR_LINE_END.sub("\n", text) if "\r" in text else text
+
+
 def _sniffed_text(name: str, raw: bytes) -> str | None:
-    """The file's text, or None when the sniff says it is binary."""
+    """The file's text, or None when the sniff says it is binary. CRLF line ends read as LF."""
     for bom, encoding in _WIDE_BOMS:
         if raw.startswith(bom):
-            return raw.decode(encoding, errors="replace")
+            return _one_line_end(raw.decode(encoding, errors="replace"))
     if b"\x00" in raw[:_BINARY_SNIFF_BYTES]:
         if Path(name).suffix.lower() not in _NUL_TOLERANT_SUFFIXES:
             return None
         raw = raw.replace(b"\x00", b" ")
-    return raw.decode("utf-8", errors="replace")
+    return _one_line_end(raw.decode("utf-8", errors="replace"))
 
 # Maximum characters kept in an evidence snippet (protects against minified one-liners).
 MAX_SNIPPET_CHARS = 240
