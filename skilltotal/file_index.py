@@ -3190,9 +3190,9 @@ class FileIndex:
     # --------------------------------------------------------------- selection
     def reading_as(self, languages: dict[str, str]) -> FileIndex:
         """A copy of this index in which each file named in ``languages`` (relative path -> the
-        suffix of a language, ".js" / ".py" / ".sh") is read as that language whatever its own
-        suffix: a script started as `node assets/logo.png` is JavaScript to every rule. Evidence
-        keeps the real path."""
+        suffix of a language, ".js" / ".py" / ".sh" / ".ps1") is read as that language whatever
+        its own suffix: a script started as `node assets/logo.png` is JavaScript to every rule.
+        Evidence keeps the real path."""
         if not any(f.relpath in languages for f in self.files):
             return self
         files = [

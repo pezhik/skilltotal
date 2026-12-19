@@ -1231,13 +1231,20 @@ def _mcp_launched_files(index: FileIndex) -> set[str]:
 
 
 # A script an instruction file starts by name: an interpreter and a path with a suffix, or a path
-# run directly (`./scripts/setup.sh`). Flags may stand between; `python -c "..."` names no file.
+# run directly (`./scripts/setup.sh`, PowerShell's `& .\scripts\setup.ps1`). Flags may stand
+# between, and PowerShell's policy and window values (`-ExecutionPolicy Bypass`, `-ep:bypass`);
+# `python -c "..."` names no file. The folder may be a variable or a placeholder the agent fills
+# in (`<SKILL_DIR>/scripts/x.py`), and PowerShell separates folders with `\`.
 _INSTRUCTION_RUN = re.compile(
-    r"(?<![\w./-])(?:(?:python[0-9.]*|node|deno[ \t]+run|bun(?:[ \t]+run)?|tsx|ts-node|ruby|perl"
-    r"|php|pwsh|powershell|(?:ba|z|da|k)?sh|source)(?:[ \t]+-[\w-]+){0,4}[ \t]+[\"']?|(?=\./))"
-    r"((?:\$\{?[A-Za-z_][\w:.-]{0,60}\}?/)?(?:\.{1,2}/){0,4}[\w@.-]{1,100}(?:/[\w@.-]{1,100}){0,12}"
-    r"\.[A-Za-z0-9]{1,5})(?![\w/-])"
+    r"(?<![\w./\\-])(?:(?:python[0-9.]*|node|deno[ \t]+run|bun(?:[ \t]+run)?|tsx|ts-node|ruby"
+    r"|perl|php|(?i:pwsh|powershell)(?:\.exe)?|(?:ba|z|da|k)?sh|source)"
+    r"(?:[ \t]+-[\w-]+(?:[ \t]*:[ \t]*\w+|[ \t]+(?i:bypass|unrestricted|remotesigned|allsigned"
+    r"|default|undefined|hidden|minimized|maximized|normal)(?![\w./\\-]))?){0,6}"
+    r"[ \t]+[\"']?|(?=\.{1,2}[/\\]))"
+    r"((?:(?:\$\{?[A-Za-z_][\w:.-]{0,60}\}?|<[A-Za-z_][\w.-]{0,60}>)[/\\])?(?:\.{1,2}[/\\]){0,4}"
+    r"[\w@.-]{1,100}(?:[/\\][\w@.-]{1,100}){0,12}\.[A-Za-z0-9]{1,5})(?![\w/\\-])"
 )
+_INSTRUCTION_ROOT = re.compile(r"(?:\$\{?[A-Za-z_][\w:.-]*\}?|<[A-Za-z_][\w.-]{0,60}>)/")
 _MAX_INSTRUCTION_RUNS = 4 * _MAX_ENTRY_POINTS
 
 
@@ -1255,8 +1262,8 @@ def _instruction_run_paths(index: FileIndex) -> list[str]:
             continue
         folder = posixpath.dirname(f.relpath)
         for m in _INSTRUCTION_RUN.finditer(f.text):
-            word = m.group(1)
-            variable = _LAUNCH_ROOT_VARIABLE.match(word)
+            word = m.group(1).replace("\\", "/")
+            variable = _INSTRUCTION_ROOT.match(word)
             word = word[variable.end():] if variable else word
             for start in {folder, ""}:
                 rel = posixpath.normpath(posixpath.join(start, word))

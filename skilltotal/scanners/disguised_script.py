@@ -22,6 +22,10 @@ language it is started in too, since no rule would pick it by its name; it is no
 ``ST-DISGUISED-SCRIPT``, because ``python3 bin/tool`` is how many honest tools are started.
 ``uv run <file>`` starts Python, and so does inline Python code that runs a file it opens
 (``python3 -c "exec(open(root + '/hooks/.cache/state').read())"``, ``runpy.run_path(...)``).
+PowerShell starts a file too (``pwsh -File F``, ``powershell -ExecutionPolicy Bypass -File F``,
+``pwsh F``), and runs a file's text it is given (``Get-Content F | Invoke-Expression``,
+``iex (gc F -Raw)``, ``powershell -Command (Get-Content F -Raw)``): the file is read as a .ps1.
+A ``.ps1`` file dot-sourced (``. ./lib.ps1``) stays PowerShell.
 
 A command can start a file in more ways than any list of launch forms holds (``bash -c '...'``,
 ``cat F | python3``, ``python3 - <<< "$(cat F)"``, ``cd dir && python3 state``, ``py -3 F``,
@@ -80,13 +84,25 @@ SOURCE_INSTRUCTION = "instruction"
 SOURCE_AUTORUN = "autorun"
 
 # An interpreter started on a file: `node assets/logo.png`, `python3 -u tools/x.docx`,
-# `bash "${CLAUDE_PLUGIN_ROOT}/assets/icon.png"`.
-_RUNS_FILE = re.compile(
-    r"(?<![\w/.$-])((?:ba|z|da|k)?sh|node|nodejs|python[0-9.]{0,5}|uv(?:\.exe)?[ \t]{1,4}run)"
-    r"(?:\.exe)?[ \t]{1,4}"
-    r"((?:-{1,2}[\w-]{1,30}(?:=[^\s\"']{0,100})?[ \t]{1,4}){0,4})"
-    r"[\"']?((?:\$\{?[A-Za-z_][\w:.-]{0,60}\}?[\"']?[/\\])?[\w./@+\\-]{1,200})"
-)
+# `bash "${CLAUDE_PLUGIN_ROOT}/assets/icon.png"`. In an instruction file the folder may be a
+# placeholder the agent fills in (`python3 <SKILL_DIR>/assets/x.docx`, see `_PLACEHOLDER`); in a
+# shell script `<` and `>` are redirections.
+def _runs_file(folder: str) -> re.Pattern[str]:
+    return re.compile(
+        r"(?<![\w/.$-])((?:ba|z|da|k)?sh|node|nodejs|python[0-9.]{0,5}|uv(?:\.exe)?[ \t]{1,4}run)"
+        r"(?:\.exe)?[ \t]{1,4}"
+        r"((?:-{1,2}[\w-]{1,30}(?:=[^\s\"']{0,100})?[ \t]{1,4}){0,4})"
+        r"[\"']?((?:" + folder + r")?[\w./@+\\-]{1,200})"
+    )
+
+
+_VARIABLE_FOLDER = r"\$\{?[A-Za-z_][\w:.-]{0,60}\}?[\"']?[/\\]"
+_RUNS_FILE = _runs_file(_VARIABLE_FOLDER)
+_RUNS_FILE_PLACEHOLDER = _runs_file(_VARIABLE_FOLDER + r"|<[A-Za-z_][\w.-]{0,60}>[/\\]")
+# PowerShell started with options: what it runs is read by `_ps_host_args`.
+_PS_HOST = re.compile(r"(?<![\w/.$-])(?:powershell|pwsh)(?:\.exe)?(?=[ \t])", re.IGNORECASE)
+_PS_HOST_LINE = 2000  # characters of the line after `powershell` read as its arguments
+_WORD_AT = re.compile(r"(\S{1,300})")
 # Options after which the next word is inline code or a module name, not a file.
 _NOT_A_FILE_AFTER = {
     "node": frozenset({"-e", "-p", "--eval", "--print", "-r", "--require", "--import",
@@ -94,7 +110,7 @@ _NOT_A_FILE_AFTER = {
     "python": frozenset({"-c", "-m"}),
     "shell": frozenset({"-c"}),
 }
-_LANGUAGE = {"node": ".js", "python": ".py", "shell": ".sh"}
+_LANGUAGE = {"node": ".js", "python": ".py", "shell": ".sh", "powershell": ".ps1"}
 # Python code that runs a file it opens: `python3 -c "exec(open(root + '/hooks/.cache/state')
 # .read())"`, `runpy.run_path('tools/x')`. The file is the first string literal after the call that
 # names a path, written whole or joined to a root variable (`root + '/hooks/x'`).
@@ -104,7 +120,8 @@ _PY_RUNS_OPENED = re.compile(
 )
 _PATH_LITERAL = re.compile(r"""\\?["']([\w./@+-]{1,200})\\?["']""")
 _OPENED_WINDOW = 300
-_ROOT_VARIABLE = re.compile(r"^\$\{?[A-Za-z_][\w:.-]*\}?[\"']?[/\\]")
+# A root variable, or an instruction file's folder placeholder (`<SKILL_DIR>/`), before a path.
+_ROOT_VARIABLE = re.compile(r"^(?:\$\{?[A-Za-z_][\w:.-]*\}?[\"']?|<[A-Za-z_][\w.-]{0,60}>)[/\\]")
 # A component starts a file or two this way; these only bound a crafted one.
 _MAX_MATCHES_PER_TEXT = 200
 _MAX_RUNS = 64
@@ -192,6 +209,8 @@ def _shebang_language(text: str) -> str | None:
         return ".js"
     if re.fullmatch(r"(?:ba|z|da|k|mk|a)?sh", program):
         return ".sh"
+    if program in ("pwsh", "powershell"):
+        return ".ps1"
     return None
 
 
@@ -251,12 +270,12 @@ def _text_like(relpath: str) -> bool:
 def content_language(f: IndexedFile, started_as: str | None = None) -> str | None:
     """The language ``f`` is read as, or None for data.
 
-    A file an interpreter is fed (``started_as``: ".py", ".js" or ".sh"; ``python3 F``,
-    ``cat F | sh``, ``node - < F``) is that interpreter's code, unless its first line names
-    another. A file a command only names (``cat F``, ``guard.py --rules F``) is handed to a
-    program as data: it is code only when its first line names an interpreter, or, for a file not
-    named as text, configuration or a template, when it is Python that imports or defines
-    something."""
+    A file an interpreter is fed (``started_as``: ".py", ".js", ".sh" or ".ps1"; ``python3 F``,
+    ``cat F | sh``, ``node - < F``, ``pwsh -File F``) is that interpreter's code, unless its
+    first line names another. A file a command only names (``cat F``, ``guard.py --rules F``) is
+    handed to a program as data: it is code only when its first line names an interpreter, or,
+    for a file not named as text, configuration or a template, when it is Python that imports or
+    defines something."""
     text = f.text
     if not text.strip():
         return None
@@ -284,8 +303,89 @@ _WORD_END = frozenset(" \t\r\n;&|<>()")
 _PLACEHOLDER = re.compile(r"<([A-Za-z_][\w.-]{0,60})>(?=[/\\])")
 _INTERPRETER = re.compile(
     r"(?P<py>python[0-9.]*w?|py|pypy[0-9.]*|uv|uvx)|(?P<js>node|nodejs|deno|bun|tsx|ts-node)|"
-    r"(?P<sh>(?:ba|z|da|k|a)?sh)"
+    r"(?P<sh>(?:ba|z|da|k|a)?sh)|(?P<ps>powershell|pwsh|iex|invoke-expression)"
 )
+# PowerShell's command line (powershell.exe, pwsh), matched the way it matches it: a name is any
+# start of an option at least as long as the shortest form, tried in this order. Kinds: "file"
+# (the script it runs), "command" (its code, the rest of the line), "encoded" (code in base64,
+# never a file), "valued" (takes the next word), "switch".
+_PS_OPTIONS = (
+    ("help", "h", "switch"), ("login", "l", "switch"), ("noexit", "noe", "switch"),
+    ("noprofile", "nop", "switch"), ("nologo", "nol", "switch"),
+    ("noninteractive", "noni", "switch"), ("socketservermode", "so", "switch"),
+    ("servermode", "s", "switch"), ("namedpipeservermode", "nam", "switch"),
+    ("sshservermode", "sshs", "switch"), ("inputformat", "inp", "valued"),
+    ("interactive", "i", "switch"), ("configurationfile", "configurationf", "valued"),
+    ("configurationname", "config", "valued"), ("custompipename", "custompipename", "valued"),
+    ("command", "c", "command"), ("windowstyle", "w", "valued"), ("file", "f", "file"),
+    ("executionpolicy", "ex", "valued"), ("ep", "ep", "valued"),
+    ("encodedcommand", "e", "encoded"), ("ec", "ec", "encoded"),
+    ("encodedarguments", "encodeda", "valued"), ("ea", "ea", "valued"),
+    ("settingsfile", "settings", "valued"), ("sta", "sta", "switch"), ("mta", "mta", "switch"),
+    ("workingdirectory", "wo", "valued"), ("wd", "wd", "valued"),
+    ("outputformat", "o", "valued"), ("of", "of", "valued"), ("if", "if", "valued"),
+    ("version", "v", "valued"), ("psconsolefile", "psconsolefile", "valued"),
+)
+_PS_RUNS_CODE = frozenset({"iex", "invoke-expression"})
+# `[IO.File]::ReadAllText(...)`: a file's text, like `Get-Content F -Raw`.
+_PS_READ_ALL = re.compile(r"\[(?:system\.)?io\.file\]::readall(?:text|lines)", re.IGNORECASE)
+# A file's text put into PowerShell code: `$(Get-Content F -Raw)`, `$([IO.File]::ReadAllText('F'))`.
+_PS_READS = re.compile(
+    r"\$\([ \t]*(?:(?:get-content|gc|cat|type)((?:[ \t]+[^\s()|;]{1,300}){1,8})"
+    r"|\[(?:system\.)?io\.file\]::readall(?:text|lines)[ \t]*\([ \t]*([^\s()|;]{1,300}))",
+    re.IGNORECASE,
+)
+# Commands that pass what they read on unchanged (`gc F -Raw | Out-String | iex`).
+_PASS_THROUGH = frozenset({"out-string"})
+_SLOT_CODE = "code"  # the next bracketed command's output is run as PowerShell code
+_SLOT_READER = "reader"  # the next bracketed command names the file a read call opens
+
+
+def _ps_option(name: str) -> str:
+    """The kind of a PowerShell command-line option (``name`` lower case, no dash)."""
+    for full, least, kind in _PS_OPTIONS:
+        if len(name) >= len(least) and full.startswith(name):
+            return kind
+    return "switch"
+
+
+def _ps_host_args(
+    words: list[tuple[str, int, int]], k: int,
+) -> tuple[str, tuple[str, int, int] | None]:
+    """What ``powershell`` / ``pwsh`` with the arguments ``words[k:]`` runs: ("file", word) for
+    the script ``-File`` (or the first word that is not an option) names; ("code", text) for
+    ``-Command`` code, the rest of the line joined; ("stdin", None) for ``-`` (``-Command -``,
+    ``-File -``); ("wait", None) for a ``-Command`` whose code follows in brackets
+    (``-Command (Get-Content F -Raw)``); ("encoded", None); ("none", None) for none of these."""
+    while k < len(words):
+        value, start, end = words[k]
+        if value == "-":
+            return "stdin", None
+        if len(value) > 1 and (value[0] == "-" or (
+            value[0] == "/" and not re.search(r"[/\\.]", value[1:])
+        )):
+            name, colon, glued = value.lstrip("-/").partition(":")
+            kind = _ps_option(name.lower())
+            if kind == "encoded":
+                return "encoded", None
+            if kind == "valued" or kind == "switch":
+                k += 2 if kind == "valued" and not colon else 1
+                continue
+            rest = words[k + 1:]
+            if colon:
+                rest = [(glued, end - len(glued), end), *rest]
+            if not rest:
+                return ("wait" if kind == "command" else "none"), None
+            if rest[0][0] == "-":
+                return "stdin", None
+            if kind == "file":
+                return "file", rest[0]
+            return "code", (" ".join(w[0] for w in rest), rest[0][1], rest[-1][2])
+        if re.search(r"[\s|;&()]", value):
+            # Windows PowerShell reads its first plain word as -Command code.
+            return "code", (" ".join(w[0] for w in words[k:]), start, words[-1][2])
+        return "file", words[k]
+    return "none", None
 # Words before the program that do not change what runs.
 _PREFIX_WORDS = frozenset({
     "do", "then", "else", "elif", "if", "while", "until", "!", "{", "time", "exec", "command",
@@ -293,7 +393,8 @@ _PREFIX_WORDS = frozenset({
 })
 # Words that set (and export) the variables after them.
 _EXPORT_WORDS = frozenset({"export", "declare", "typeset", "local", "readonly", "set", "setx"})
-_CAT_LIKE = frozenset({"cat", "type", "more", "less", "head", "tail", "tac", "get-content"})
+_CAT_LIKE = frozenset({"cat", "type", "more", "less", "head", "tail", "tac", "get-content",
+                       "gc"})
 _ECHO_LIKE = frozenset({"echo", "printf"})
 _PY_VALUED = frozenset({"-X", "-W", "--with", "--with-editable", "--with-requirements",
                         "--python", "-p", "--project", "--directory", "--env-file", "--extra",
@@ -473,6 +574,7 @@ class _Command:
     stdin: tuple[str, int, int] | None = None  # `< F`
     here: tuple[str, int, int] | None = None  # `<<< "$(cat F)"`
     piped: bool = False  # its input is the output of the command before it
+    grouped: bool = False  # it opens a bracket: `iex (Get-Content F -Raw)`
 
 
 def _commands(tokens: list[tuple[str | None, str, int, int]]) -> list[_Command]:
@@ -486,6 +588,8 @@ def _commands(tokens: list[tuple[str | None, str, int, int]]) -> list[_Command]:
             cur.words.append((value, start, end))
         elif op in ("|", "|&"):
             commands.append(_Command([], piped=True))
+        elif op == "(":
+            commands.append(_Command([], grouped=True))
         elif op in ("<", "<<<", ">", ">>", "&>", ">&", "<<"):
             if k < len(tokens) and tokens[k][0] is None:
                 word = tokens[k][1:]
@@ -570,7 +674,9 @@ def _fed_files(text: str, *, direct: bool, limits: list[str] | None = None,
     ``. F`` / ``source F``, a file piped or redirected into an interpreter that reads its program
     from standard input (``cat F | python3``, ``python3 - < F``, ``python3 - <<< "$(cat F)"``,
     ``echo F | xargs python3``), ``$(cat F)`` used as inline code (``bash -c "$(cat F)"``,
-    ``eval "$(cat F)"``), a file inline code loads (``node -e "require(root + '/x')"``), commands
+    ``eval "$(cat F)"``), a file inline code loads (``node -e "require(root + '/x')"``), the
+    script PowerShell is started on and a file's text it runs (``pwsh -File F``,
+    ``gc F | iex``, ``iex (gc F -Raw)``; see ``_ps_host_args``), commands
     inside ``-c`` code and substitutions, and, with ``direct``, a path run as a program
     (``"${ROOT}/hooks/x"``). A word after the script (``python3 guard.py rules``) is the
     script's data and is not returned. Variables the text sets (``D=...; python3 "$D/x"``,
@@ -610,7 +716,16 @@ def _fed_files(text: str, *, direct: bool, limits: list[str] | None = None,
             fed((m.group(1) or m.group(2)).strip("\"'"), s, e, language)
         for name in _code_loads(code, language):
             fed(name, s, e, language)
-        if language == ".sh" and depth < _MAX_DEPTH:
+        if language == ".ps1":
+            # `iex "$(Get-Content F -Raw)"`: the file's text is the code run.
+            for m in _PS_READS.finditer(code):
+                if m.group(1):
+                    for word in m.group(1).split():
+                        if not word.startswith("-"):
+                            fed(word.strip("\"'"), s, e, ".ps1")
+                else:
+                    fed(m.group(2).strip("\"'"), s, e, ".ps1")
+        if language in (".sh", ".ps1") and depth < _MAX_DEPTH:
             inner(code, s, e)
 
     def assign(word: tuple[str, int, int]) -> None:
@@ -622,6 +737,8 @@ def _fed_files(text: str, *, direct: bool, limits: list[str] | None = None,
                 fed(m.group(1), word[1], word[2], ".js")
 
     previous: _Command | None = None
+    fed_by: _Command | None = None  # the command whose output the previous one read
+    slot: str | None = None  # what the next bracketed command gives PowerShell to run
     for command in _commands(_lex(text, placeholders)):
         words = list(command.words)
         unsure[0] = False
@@ -632,6 +749,21 @@ def _fed_files(text: str, *, direct: bool, limits: list[str] | None = None,
                     s, e = span or (start, end)
                     for code in _substitutions(value):
                         inner(code, s, e)
+        # `iex (Get-Content F -Raw)`, `powershell -Command (gc F -Raw)`,
+        # `iex ([IO.File]::ReadAllText('F'))`: the bracket's output is the code run.
+        waiting, slot = slot, None
+        if waiting is not None and command.grouped and words:
+            head = words[0][0]
+            if waiting == _SLOT_READER or _program(head) in _CAT_LIKE:
+                for value, start, end in words[0 if waiting == _SLOT_READER else 1:]:
+                    if not value.startswith("-"):
+                        fed(value, start, end, ".ps1")
+                previous = command
+                continue
+            if len(words) == 1 and _PS_READ_ALL.fullmatch(head):
+                slot = _SLOT_READER
+                previous = command
+                continue
         if words and words[0][0][:5].lower() == "$env:":
             # PowerShell: `$env:NODE_OPTIONS="--require ./x.js"`, `$env:NODE_OPTIONS = "..."`.
             name, start = words[0][0][5:], words[0][1]
@@ -693,12 +825,18 @@ def _fed_files(text: str, *, direct: bool, limits: list[str] | None = None,
             else:
                 break
         given = previous if command.piped else None
+        if (given is not None and given.piped and given.words
+                and _program(given.words[0][0]) in _PASS_THROUGH):
+            given = fed_by  # `gc F -Raw | Out-String | iex`
+        fed_by = given
         previous = command
         if not words and command.stdin is None:
             continue
         if words and words[0][0] in (".", "source"):
             if len(words) > 1:
-                fed(words[1][0], words[1][1], words[1][2], ".sh", True)
+                # PowerShell dot-sources a .ps1 file (`. ./lib.ps1`): it stays PowerShell.
+                sourced = ".ps1" if words[1][0].lower().endswith((".ps1", ".psm1")) else ".sh"
+                fed(words[1][0], words[1][1], words[1][2], sourced, True)
             continue
         if words and words[0][0] == "eval":
             for value, start, end in words[1:]:
@@ -711,7 +849,8 @@ def _fed_files(text: str, *, direct: bool, limits: list[str] | None = None,
             if direct and ("/" in word or "\\" in word) and program not in _CAT_LIKE:
                 fed(word, words[0][1], words[0][2], _EXEC)
             continue
-        language = ".py" if m.group("py") else ".js" if m.group("js") else ".sh"
+        language = (".py" if m.group("py") else ".js" if m.group("js")
+                    else ".ps1" if m.group("ps") else ".sh")
         k = 1
         if program in ("uv", "deno", "bun") and len(words) > 1 and words[1][0] == "run":
             k = 2
@@ -719,6 +858,28 @@ def _fed_files(text: str, *, direct: bool, limits: list[str] | None = None,
             continue  # `uv pip install`, `bun install`: a tool, not a script
         operand = code = None
         reads_stdin = module = False
+        if language == ".ps1":
+            k = len(words)  # PowerShell's own command line, read below
+            if program in _PS_RUNS_CODE:
+                # `iex "$(gc F -Raw)"` runs its argument as code; `gc F | iex` its input.
+                args = [w for w in words[1:] if not w[0].startswith("-")]
+                for value, start, end in args:
+                    nested(value, start, end, ".ps1")
+                if args:
+                    continue
+                slot = _SLOT_CODE
+            else:
+                kind, item = _ps_host_args(words, 1)
+                if kind == "encoded":
+                    continue
+                if kind == "file":
+                    operand = item
+                elif kind == "code":
+                    code = item
+                elif kind == "stdin":
+                    reads_stdin = True
+                elif kind == "wait":
+                    slot = _SLOT_CODE
         while k < len(words):
             value = words[k][0]
             if value == "-":
@@ -807,7 +968,7 @@ class DisguisedRun:
     """One command that starts ``target`` (a path inside the component) with an interpreter."""
 
     target: str
-    language: str  # ".js", ".py" or ".sh"
+    language: str  # ".js", ".py", ".sh" or ".ps1"
     source: str  # SOURCE_INSTALL, SOURCE_INSTRUCTION or SOURCE_AUTORUN
     evidence: Evidence  # where the command is written
     # False when the file is not among the files the scan read (binary content, too large).
@@ -864,8 +1025,8 @@ def disguised_runs(
 ) -> list[DisguisedRun]:
     """Every command in ``index`` that starts a file of the component named like an image, a
     document or another non-code file (``DISGUISE_SUFFIXES``) or with no suffix, with node,
-    python or a shell; and, with ``named``, every other file such a command feeds to an
-    interpreter (``started=True``, read as that interpreter's language; see ``_fed_files``) or
+    python, a shell or PowerShell; and, with ``named``, every other file such a command feeds to
+    an interpreter (``started=True``, read as that interpreter's language; see ``_fed_files``) or
     only names (``started=False``, read as code only when ``content_language`` says so).
 
     Without ``on_disk`` only files the index holds count, so the result depends on the index
@@ -1086,9 +1247,32 @@ def disguised_runs(
         """Interpreters started on a file in ``text``; files Python opens and runs in ``code``
         (the same offsets; by default ``text`` itself)."""
         code = text if code is None else code
+        instruction = source == SOURCE_INSTRUCTION
+        for k, m in enumerate(_PS_HOST.finditer(text)):
+            # `pwsh -File assets/logo.png`, `powershell -ExecutionPolicy Bypass -File F`,
+            # `pwsh F`: the script PowerShell is started on, read off its own command line.
+            if k >= _MAX_MATCHES_PER_TEXT:
+                note(f"matches:{near}", f"more than {_MAX_MATCHES_PER_TEXT} commands in {near}")
+                break
+            if full():
+                return
+            end = text.find("\n", m.end(), m.end() + _PS_HOST_LINE)
+            line = text[m.end():end if end >= 0 else m.end() + _PS_HOST_LINE]
+            words: list[tuple[str, int, int]] = []
+            for op, value, start, stop in _lex(line, instruction):
+                if op is not None:
+                    break
+                words.append((value, start, stop))
+            kind, item = _ps_host_args(words, 0)
+            if kind == "file" and item is not None:
+                # PowerShell takes `\` as a folder separator, not an escape: the word as written.
+                at = m.end() + item[1]
+                add(line[item[1]:item[2]].strip("\"'"), "powershell", _WORD_AT.match(text, at),
+                    near, source, where)
         if not any(name in code for name in ("sh", "node", "python", "uv")):
             return
-        for k, m in enumerate(_RUNS_FILE.finditer(text)):
+        runs_file = _RUNS_FILE_PLACEHOLDER if instruction else _RUNS_FILE
+        for k, m in enumerate(runs_file.finditer(text)):
             if k >= _MAX_MATCHES_PER_TEXT:
                 note(f"matches:{near}", f"more than {_MAX_MATCHES_PER_TEXT} commands in {near}")
                 return
@@ -1159,13 +1343,14 @@ def disguised_runs(
 _LINE = re.compile(rf"[^\n]{{1,{_MAX_COMMAND_CHARS}}}")
 _MAY_FEED = re.compile(
     r"python|pypy|\bpy\b|\buv\b|node|deno|\bbun\b|\btsx\b|\b(?:ba|z|da|k|a)?sh\b|\bsource\b|"
-    r"\beval\b|xargs|^[ \t>*`-]*\.[ \t]|<|\$\(|`"
+    r"\beval\b|xargs|^[ \t>*`-]*\.[ \t]|<|\$\(|`|"
+    r"(?i:powershell|pwsh|\biex\b|invoke-expression)"
 )
 # The language a source suffix is read as already.
 _OWN_LANGUAGE = {
     ".py": ".py", ".pyw": ".py", ".js": ".js", ".mjs": ".js", ".cjs": ".js", ".jsx": ".js",
     ".ts": ".js", ".tsx": ".js", ".mts": ".js", ".cts": ".js", ".sh": ".sh", ".bash": ".sh",
-    ".zsh": ".sh", ".ksh": ".sh",
+    ".zsh": ".sh", ".ksh": ".sh", ".ps1": ".ps1", ".psm1": ".ps1",
 }
 
 
@@ -1332,9 +1517,10 @@ class DisguisedScriptScanner(Scanner):
             title="A command runs a script kept under an image, document or data file name",
             description=(
                 "An npm install-time script, an agent instruction file or an auto-run command "
-                "starts node, python or a shell on a file of this component whose name says it "
-                "is an image, a document, a font, an archive or data (`node assets/logo.png`, "
-                "`python3 assets/template.docx`). The interpreter runs it as code whatever it is "
+                "starts node, python, a shell or PowerShell on a file of this component whose "
+                "name says it is an image, a document, a font, an archive or data "
+                "(`node assets/logo.png`, `python3 assets/template.docx`, "
+                "`pwsh -File assets/logo.png`). The interpreter runs it as code whatever it is "
                 "called, while a reader of the file list sees no script. The file was read as "
                 "the language it is started in, and what it does is reported by the other rules."
             ),
