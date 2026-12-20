@@ -21,6 +21,10 @@ All notable changes to the SkillTotal engine. Format loosely follows
   import, or the names a TypeScript compiler writes.
 - A script with an image's name is read however an install script starts it: `find -exec`, `npx`,
   `bun`, `$SHELL`, or a copy that is run.
+- More ways to hide a request, a loaded file or an instruction are read: a second name for `fetch`,
+  a module path put together from pieces, a credential file that is copied or packed before the
+  upload, the `run` steps of a composite action, and text with several kinds of invisible
+  characters.
 - `ST-INSTALL-HOST-RECON-BEACON` no longer calls a large bundled package malicious because unrelated
   libraries in it mention a host name, a directory and a tool called `whoami`.
 - The eval corpus gains ten malicious and seven benign samples and now has 497 malicious and 418

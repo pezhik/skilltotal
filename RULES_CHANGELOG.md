@@ -58,6 +58,19 @@ Released 2026-12-22.
   hands to a tool as data is not read as code.
 - `ST-POSTEX-STAGER` finds a download next to an autostart path spliced from string pieces
   (`"~/Library/" + "Launch" + "Agents/..."`).
+- `ST-NET-NODE` counts a request made through a second name for `fetch` (`const s = fetch`,
+  `globalThis["fetch"]`, `const { fetch: s } = globalThis`, `fetch.call(...)`,
+  `Reflect.apply(fetch, ...)`) and through more client packages: `undici`, `got`, `needle`,
+  `superagent`, `request`, `ky`, `ofetch`, `node-fetch`, `cross-fetch`, `isomorphic-fetch`, `http2`.
+- A module that a file loads by a path it puts together (`require("./li" + "b/x")`,
+  `require(__dirname + "/x")`, a template string, or a name set once) is followed like a path
+  written in full. The same holds for a script name that a launch command puts together.
+- `ST-SECRET-EXFIL` follows a Python send function under a second name, and a credential file that
+  is copied or packed first and then uploaded. It also reads the `run` steps of a composite action
+  (`action.yml`). The download-and-run rules read those steps together, so a download in one step
+  and the run in the next are seen as one.
+- The prompt rules join wrapped lines after removing hidden characters as well as before, and read
+  a text that mixes several kinds of invisible characters once for each kind.
 - `ST-DISGUISED-SCRIPT` also fires when PowerShell is started directly on a file with an image,
   document or data name (`pwsh -File assets/logo.png`). In an instruction file it also reads a path
   that starts with a folder placeholder (`python3 <SKILL_DIR>/assets/x.docx`). In shell scripts `<`
