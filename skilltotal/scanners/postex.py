@@ -27,6 +27,7 @@ import ast
 import bisect
 import ipaddress
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from itertools import islice
 
@@ -1036,11 +1037,21 @@ def _signal_evidence(scan: _FileScan, signal: _Signal) -> list[Evidence]:
         evidence.append(f.evidence_for_span(start, end))
         if len(evidence) >= MAX_EVIDENCE_SCANNED:
             break
-    if signal.fold_near and not evidence:
+    if (signal.fold_near or signal.quoted) and not evidence:
         evidence.extend(_folded_evidence(scan, signal))
     if evidence and required is not None:
         evidence.append(f.evidence_for_span(required.start(), required.end()))
     return evidence
+
+
+def _spliced_match(pattern: re.Pattern[str], text: str, idx: Sequence[int],
+                   lo: int, hi: int) -> bool:
+    """True if ``pattern`` matches in the folded ``text[lo:hi]`` across a joint of two literals."""
+    for m in islice(pattern.finditer(text, lo, hi), _MAX_ANCHORS):
+        start, end = original_span(idx, m.start(), m.end())
+        if end - start > m.end() - m.start():
+            return True
+    return False
 
 
 def _folded_evidence(scan: _FileScan, signal: _Signal) -> list[Evidence]:
@@ -1057,7 +1068,14 @@ def _folded_evidence(scan: _FileScan, signal: _Signal) -> list[Evidence]:
         if start >= end or _in_comment(f, start) or scan.in_pattern_list(start):
             continue
         lo, hi = max(0, m.start() - signal.window), min(len(text), m.end() + signal.window)
-        if not all(near.search(text, lo, hi) for near in signal.near):
+        if signal.quoted:
+            # The command is read as in the source text; only a place spliced from string pieces
+            # (`"~/Library/" + "Launch" + "Agents/x.plist"`), which that reading cannot see, counts.
+            if not _in_quoted(f, start) or f.in_printed_command(start):
+                continue
+            if not all(_spliced_match(near, text, idx, lo, hi) for near in signal.near):
+                continue
+        elif not all(near.search(text, lo, hi) for near in signal.near):
             continue
         evidence.append(f.evidence_for_span(start, end))
         if len(evidence) >= MAX_EVIDENCE_SCANNED:

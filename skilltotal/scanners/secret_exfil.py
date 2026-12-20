@@ -78,7 +78,13 @@ from skilltotal.scanners.install_scripts import (
     install_run_interpreters,
     npm_install_commands,
 )
-from skilltotal.scanners.python_ast import SHELL_CALLS, _shell_command_text, walk_deep
+from skilltotal.scanners.js_client_names import client_name_edits
+from skilltotal.scanners.python_ast import (
+    SHELL_CALLS,
+    _shell_command_text,
+    heredoc_programs,
+    walk_deep,
+)
 from skilltotal.scanners.python_literal_fold import may_resolve_reflection, resolve_reflection
 from skilltotal.scanners.sensitive_paths import _STRONG_PATHS
 from skilltotal.scanners.shell_exec import _call_end, _string_literals, exec_call_pattern
@@ -432,7 +438,7 @@ _JS_MEMBER_READ = re.compile(
 )
 _JS_SINK = re.compile(
     r"(?<![\w$.])(?:fetch|axios(?:\.(?:post|put|patch|request|get))?|got(?:\.(?:post|put|patch))?|"
-    r"needle|ky(?:\.(?:post|put|patch))?|superagent\.(?:post|put|patch)|"
+    r"needle(?:\.(?:post|put|patch|request))?|ky(?:\.(?:post|put|patch))?|superagent\.(?:post|put|patch)|"
     r"(?:https?|http2)\.(?:request|get)|request(?:\.(?:post|put|patch))?|\$\.(?:post|ajax)|"
     r"navigator\.sendBeacon|undici\.request|ofetch)\s*\("
 )
@@ -1273,6 +1279,13 @@ def _js_keyed_env_view(f: IndexedFile) -> IndexedFile | None:
         got = _js_destructured_env(text, tail, literals)
         if got is not None and _code_offset(f, got[0]):
             edits.append((got[0], tail.end(), got[1]))
+    return _rewritten(f, edits)
+
+
+def _rewritten(f: IndexedFile, edits: list[tuple[int, int, str]]) -> IndexedFile | None:
+    """``f`` with each (start, end, new text) applied, or None without one. A replaced span keeps
+    its line breaks, so every line of the copy is the same line of ``f``."""
+    text = f.text
     parts: list[str] = []
     last = 0
     for start, end, new in sorted(edits):
@@ -1288,12 +1301,67 @@ def _js_keyed_env_view(f: IndexedFile) -> IndexedFile | None:
                        agent_read=f.agent_read)
 
 
+def _js_client_view(f: IndexedFile) -> IndexedFile | None:
+    """``f`` with every HTTP client the file reaches under another name (``require("https")
+    .request(``, ``h.request(`` after ``const h = require("https")``, ``axios_1.default.post(``)
+    written under its usual one; None when there is none or the file never names the whole
+    environment (see :mod:`skilltotal.scanners.js_client_names`)."""
+    if "process.env" not in f.text or not _JS_WHOLE_ENV.search(f.text):
+        return None
+    view = None
+    for _ in range(3):  # `const h = require("https"); const r = h.request; r(...)`
+        at = view or f
+        edits = client_name_edits(
+            at.text, lambda pos, at=at: _code_offset(at, pos), _Blocks(at).around)
+        edits = [e for e in edits if at.text[e[0]:e[1]] != e[2]]
+        step = _rewritten(at, edits)
+        if step is None:
+            break
+        view = step
+    return view
+
+
+# JavaScript a shell script hands to its runtime as a here-document: `node - <<'JS'`,
+# `node <<EOF`, `node -e "$(cat <<'EOF'`, `cat <<'JS' | node`. A file name after the runtime makes
+# the here-document data.
+_JS_RUNTIMES = ("node", "bun", "deno")
+_JS_RUNTIME = r"(?:[\w./-]*/)?(?:node(?:js)?|bun|deno)(?:\.exe)?(?:[ \t]+run)?"
+_HEREDOC_WORD = (
+    r"""<<(?!<)(?P<dash>-?)[ \t]*(?:'(?P<sq>\w{1,40})'|"(?P<dq>\w{1,40})"|\\?(?P<bare>\w{1,40}))"""
+)
+_JS_OPTIONS = r"(?:[ \t]+--?(?!(?:e|p|eval|print)\b)[A-Za-z][\w=:./-]{0,60})*"
+_JS_HEREDOCS = (
+    re.compile(
+        r"""(?:[^#'"]|"(?=\$\())*?(?:^|[\s;&|(])""" + _JS_RUNTIME + _JS_OPTIONS
+        + r"""(?:(?:[ \t]+(?:-|/dev/stdin)(?:[ \t]+[^<>|;&#]{1,200}?)?)?[ \t]*"""
+        r"""|[ \t]+(?:-e|-p|--eval|--print)[ \t]+["']?\$\([ \t]*cat[ \t]*)""" + _HEREDOC_WORD
+    ),
+    re.compile(
+        r"""(?:[^#'"]|"(?=\$\())*?(?:^|[\s;&|(])cat[ \t]+""" + _HEREDOC_WORD
+        + r"""[ \t]*\|[ \t]*(?:sudo[ \t]+(?:-\w+[ \t]+)*)?""" + _JS_RUNTIME + _JS_OPTIONS
+        + r"""(?:[ \t]+(?:-|/dev/stdin))?[ \t]*(?:\r?$|[;&|)#])"""
+    ),
+)
+
+
+def _js_heredoc_sends(script: IndexedFile) -> list[Evidence]:
+    """The environment sent by JavaScript a shell script runs from a here-document."""
+    if "process" not in script.text:
+        return []
+    return [
+        script.evidence_for_lines(ev.line_start, ev.line_end)
+        for program in heredoc_programs(script, _JS_RUNTIMES, _JS_HEREDOCS, ".js")
+        for ev in _js_all_env_sends(program)[0]
+    ]
+
+
 def _js_all_env_sends(f: IndexedFile) -> tuple[list[Evidence], bool]:
     """``_js_env_sends`` of ``f``, and of its view with the environment reached by a computed
-    key written out (``_js_keyed_env_view``); a send only the view shows is anchored to its
-    lines in ``f``."""
+    key (``_js_keyed_env_view``) and a client under another name (``_js_client_view``) written
+    out; a send only the view shows is anchored to its lines in ``f``."""
     sends, truncated = _js_env_sends(f)
     view = _js_keyed_env_view(f)
+    view = _js_client_view(view or f) or view
     if view is None:
         return sends, truncated
     more, more_truncated = _js_env_sends(view)
@@ -2018,6 +2086,10 @@ class SecretExfilScanner(Scanner):
                 partly.append((f.relpath, None))
             if len(evidence) >= MAX_EVIDENCE_SCANNED:
                 break
+        for f in index.files:
+            if len(evidence) >= MAX_EVIDENCE_SCANNED:
+                break
+            evidence.extend(_js_heredoc_sends(f))
         transcripts: list[tuple[str, int | None]] = []
         pid_set: bool | None = None  # worked out once, for the first file it could change
         for f in index.select(suffixes=(".py", ".pyw")):

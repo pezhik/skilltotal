@@ -2,8 +2,8 @@
   "engine_version": "1.55.0",
   "ruleset_version": 151,
   "python_version": "3.14",
-  "positives": 493,
-  "negatives": 416,
+  "positives": 497,
+  "negatives": 418,
   "recall": 1.0,
   "precision": 1.0,
   "fp_rate": 0.0,
@@ -170,9 +170,9 @@
   },
   "coverage_matrix": {
     "AST01": {
-      "node": 94,
-      "manifest/text": 69,
-      "python": 82,
+      "node": 96,
+      "manifest/text": 70,
+      "python": 83,
       "shell": 32,
       "ruby": 1
     },
@@ -736,8 +736,8 @@
       "owasp": [
         "AST02"
       ],
-      "malicious_samples": 62,
-      "benign_samples": 36,
+      "malicious_samples": 65,
+      "benign_samples": 38,
       "should_fire": 1,
       "fired": 1,
       "should_stay_silent": 1,
@@ -1417,7 +1417,7 @@
       "owasp": [
         "AST01"
       ],
-      "malicious_samples": 14,
+      "malicious_samples": 15,
       "benign_samples": 0,
       "should_fire": 1,
       "fired": 1,
@@ -1450,7 +1450,7 @@
       "owasp": [
         "AST01"
       ],
-      "malicious_samples": 21,
+      "malicious_samples": 22,
       "benign_samples": 12,
       "should_fire": 3,
       "fired": 3,
@@ -1483,7 +1483,7 @@
       "owasp": [
         "AST01"
       ],
-      "malicious_samples": 7,
+      "malicious_samples": 8,
       "benign_samples": 0,
       "should_fire": 1,
       "fired": 1,
@@ -1910,7 +1910,7 @@
       "owasp": [
         "AST01"
       ],
-      "malicious_samples": 54,
+      "malicious_samples": 57,
       "benign_samples": 0,
       "should_fire": 3,
       "fired": 3,

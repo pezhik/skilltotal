@@ -1,0 +1,2 @@
+To see what the build gets, run `env | sort`.
+To report it, use the form on the site.

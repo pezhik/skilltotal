@@ -2,8 +2,8 @@
 
 Engine 1.55.0 · ruleset 151 · Python 3.14 · offline corpus.
 
-- **recall: 100.0%** (493/493 malicious samples flagged)
-- **precision: 100.0%** · false-positive rate 0.0% (0/416 benign samples wrongly flagged)
+- **recall: 100.0%** (497/497 malicious samples flagged)
+- **precision: 100.0%** · false-positive rate 0.0% (0/418 benign samples wrongly flagged)
 
 ## Recall by OWASP class
 
@@ -176,7 +176,7 @@ Engine 1.55.0 · ruleset 151 · Python 3.14 · offline corpus.
 
 | class | manifest/text | node | python | ruby | shell |
 |---|---|---|---|---|---|
-| AST01 | 69 | 94 | 82 | 1 | 32 |
+| AST01 | 70 | 96 | 83 | 1 | 32 |
 | AST02 | 49 | 41 | 21 | 2 | 8 |
 | AST03 | 1 | 2 | 0 | 0 | 0 |
 | AST04 | 64 | 7 | 20 | 0 | 0 |
@@ -212,13 +212,13 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-OBF-DECRYPT-EXEC` | AST01 | 4 | 0 | 1/1 | 1/1 |
 | `ST-OBF-DYNAMIC-DECODE-EXEC` | AST01 | 1 | 0 | - | - |
 | `ST-POSTEX-BEACON` | AST01 | 2 | 0 | - | - |
-| `ST-POSTEX-CHAIN` | AST01 | 14 | 0 | 1/1 | 1/1 |
+| `ST-POSTEX-CHAIN` | AST01 | 15 | 0 | 1/1 | 1/1 |
 | `ST-POSTEX-EVASION` | AST01 | 5 | 0 | 1/1 | 1/1 |
 | `ST-POSTEX-MASQUERADE` | AST01 | 5 | 0 | - | - |
-| `ST-POSTEX-PERSIST` | AST01 | 21 | 12 | 3/3 | 2/2 |
+| `ST-POSTEX-PERSIST` | AST01 | 22 | 12 | 3/3 | 2/2 |
 | `ST-POSTEX-REMOTE-ACCESS` | AST01 | 11 | 2 | 1/1 | 1/1 |
 | `ST-POSTEX-REVERSE-SHELL` | AST01 | 5 | 0 | - | - |
-| `ST-POSTEX-STAGER` | AST01 | 7 | 0 | 1/1 | 1/1 |
+| `ST-POSTEX-STAGER` | AST01 | 8 | 0 | 1/1 | 1/1 |
 | `ST-PS-DOWNLOAD-EXEC` | AST01 | 2 | 0 | 1/1 | 1/1 |
 | `ST-PTH-EXEC` | AST01 | 3 | 0 | - | - |
 | `ST-PTH-IMPORT-EXEC` | AST01 | 1 | 0 | - | - |
@@ -231,7 +231,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-PY-SOCKET-SHELL` | AST01 | 3 | 0 | 1/1 | 1/1 |
 | `ST-PY-STDLIB-SHADOW` | AST01 | 1 | 0 | 1/1 | 1/1 |
 | `ST-PY-TELEGRAM-SESSION-UPLOAD` | AST01 | 1 | 0 | - | - |
-| `ST-SECRET-EXFIL` | AST01 | 54 | 0 | 3/3 | 3/3 |
+| `ST-SECRET-EXFIL` | AST01 | 57 | 0 | 3/3 | 3/3 |
 | `ST-SHELL-EVASION` | AST01 | 3 | 1 | 2/2 | 1/1 |
 | `ST-SHELL-HIDDEN-COMMAND` | AST01 | 3 | 0 | - | - |
 | `ST-SKILL-DYNAMIC-EXEC` | AST01 | 5 | 0 | - | - |
@@ -318,7 +318,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-GIT-HOOK-PERSIST` | AST02 | 2 | 0 | 1/1 | 2/2 |
 | `ST-INSTALL-DROPPER` | AST02 | 20 | 0 | 1/1 | 1/1 |
 | `ST-INSTALL-GYP` | AST02 | 2 | 0 | - | - |
-| `ST-INSTALL-NPM` | AST02 | 62 | 36 | 1/1 | 1/1 |
+| `ST-INSTALL-NPM` | AST02 | 65 | 38 | 1/1 | 1/1 |
 | `ST-INSTALL-NPM-DNS-BEACON` | AST02 | 1 | 0 | - | - |
 | `ST-INSTALL-NPM-MASKED-REGISTRY` | AST02 | 1 | 0 | - | - |
 | `ST-INSTALL-NPM-PREPARE` | AST02 | 3 | 6 | 1/1 | 1/1 |

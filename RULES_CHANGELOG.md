@@ -40,6 +40,20 @@ Released 2026-12-22.
   (`pwsh -File F`, `powershell -ExecutionPolicy Bypass -File F`, `pwsh F`) and a file whose text it
   runs (`Get-Content F | Invoke-Expression`, `iex (gc F -Raw)`, `iex ([IO.File]::ReadAllText('F'))`,
   `powershell -Command (Get-Content F -Raw)`, `Get-Content F | powershell -Command -`).
+- `ST-SECRET-EXFIL` knows a JavaScript HTTP client by the module it comes from, not only by its
+  usual name. It reads `require("https").request(...)`, `(await import("axios")).default.post(...)`,
+  `h.request(...)` after `const h = require("https")`, a method taken out
+  (`const { request: r } = require("https")`), `globalThis.fetch(...)`, and what a TypeScript
+  compiler writes (`axios_1.default.post(...)`, `(0, undici_1.request)(...)`). A name counts only in
+  the block that ties it to the client. Environment values that configure a client stay silent.
+  JavaScript that a shell script runs from a here-document (`node - <<'JS'`) is read too.
+- Every rule reads a file that an install script, a hook or an instruction file starts in these
+  ways: `find ... -exec sh {} ;`, `find ... | xargs sh`, a package runner (`npx tsx F`,
+  `pnpm dlx tsx F`), `bun F`, `deno F`, `$SHELL F`, a copy under another name
+  (`cp F /tmp/a.sh && sh /tmp/a.sh`), or a `cd` inside a script. A file that such a command only
+  hands to a tool as data is not read as code.
+- `ST-POSTEX-STAGER` finds a download next to an autostart path spliced from string pieces
+  (`"~/Library/" + "Launch" + "Agents/..."`).
 - `ST-DISGUISED-SCRIPT` also fires when PowerShell is started directly on a file with an image,
   document or data name (`pwsh -File assets/logo.png`). In an instruction file it also reads a path
   that starts with a folder placeholder (`python3 <SKILL_DIR>/assets/x.docx`). In shell scripts `<`

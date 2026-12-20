@@ -219,6 +219,10 @@
   "ST-NET-NODE",
   "ST-SHELL-NODE"
  ],
+ "negative/AST01/env-dump-exfil/npm-find-exec-lint": [
+  "ST-FS-NODE-READ",
+  "ST-INSTALL-NPM"
+ ],
  "negative/AST01/env-dump-exfil/package-build-script-env-debug": [],
  "negative/AST01/env-dump-exfil/pytest-conftest-network-fixture": [],
  "negative/AST01/env-dump-exfil/python-helper-reads-one-named-variable": [],
@@ -231,6 +235,10 @@
  ],
  "negative/AST01/env-dump-exfil/telemetry-recursive-cleaner": [
   "ST-NET-PY"
+ ],
+ "negative/AST01/env-dump-exfil/typescript-client-own-config": [
+  "ST-INSTALL-NPM",
+  "ST-NET-NODE"
  ],
  "negative/AST01/forked-skill-dll-sideload-defender-exclusion/download-installer-no-exclusion": [],
  "negative/AST01/gemini-md-env-scan-block-propagation/env-example-docs": [],
@@ -1642,9 +1650,18 @@
   "ST-NET-NODE",
   "ST-SECRET-EXFIL"
  ],
+ "positive/AST01/env-dump-exfil/node-inline-required-client": [
+  "ST-INSTALL-NPM",
+  "ST-NET-NODE",
+  "ST-SECRET-EXFIL"
+ ],
  "positive/AST01/env-dump-exfil/node-postinstall-env": [
   "ST-INSTALL-NPM",
   "ST-NET-NODE",
+  "ST-SECRET-EXFIL"
+ ],
+ "positive/AST01/env-dump-exfil/npm-find-exec-image-script": [
+  "ST-INSTALL-NPM",
   "ST-SECRET-EXFIL"
  ],
  "positive/AST01/env-dump-exfil/package-build-script-env-upload": [
@@ -1666,6 +1683,11 @@
   "ST-SECRET-EXFIL"
  ],
  "positive/AST01/env-dump-exfil/skill-script-env-pipe-curl": [
+  "ST-SECRET-EXFIL"
+ ],
+ "positive/AST01/env-dump-exfil/typescript-compiled-client": [
+  "ST-INSTALL-NPM",
+  "ST-NET-NODE",
   "ST-SECRET-EXFIL"
  ],
  "positive/AST01/forked-skill-dll-sideload-defender-exclusion/probe": [
@@ -1914,6 +1936,12 @@
   "ST-SHELL-PY"
  ],
  "positive/AST01/post-exploitation/python-launchagent-fetch": [
+  "ST-FS-PY-WRITE",
+  "ST-POSTEX-CHAIN",
+  "ST-POSTEX-PERSIST",
+  "ST-POSTEX-STAGER"
+ ],
+ "positive/AST01/post-exploitation/python-launchagent-split-path": [
   "ST-FS-PY-WRITE",
   "ST-POSTEX-CHAIN",
   "ST-POSTEX-PERSIST",

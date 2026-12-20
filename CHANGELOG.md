@@ -16,7 +16,12 @@ All notable changes to the SkillTotal engine. Format loosely follows
 - A file that a hook, an install script or an instruction file runs with PowerShell is read as
   PowerShell, whatever the file is called.
 - A file saved with Windows (CRLF) line ends gets the same findings as the same file with LF ends.
-- The eval corpus gains six malicious and five benign samples and now has 493 malicious and 416
+- `ST-SECRET-EXFIL` finds the whole environment sent by an HTTP client under any name the file
+  gives it: `require("https").request(...)` in one expression, `const h = require("https")`, an
+  import, or the names a TypeScript compiler writes.
+- A script with an image's name is read however an install script starts it: `find -exec`, `npx`,
+  `bun`, `$SHELL`, or a copy that is run.
+- The eval corpus gains ten malicious and seven benign samples and now has 497 malicious and 418
   benign. The report shape is unchanged.
 
 ### Security

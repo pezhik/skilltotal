@@ -74,18 +74,30 @@ _MAX_OPENER_LINE = 1000
 
 def _python_heredocs(f: IndexedFile) -> list[IndexedFile]:
     """Each Python here-document of shell script ``f`` as a module of its own (see above)."""
+    return heredoc_programs(f, ("python",), (_PY_HEREDOC, _PY_HEREDOC_PIPED))
+
+
+def heredoc_programs(
+    f: IndexedFile, names: tuple[str, ...], openers: tuple[re.Pattern[str], ...], suffix: str = "",
+) -> list[IndexedFile]:
+    """The here-documents shell script ``f`` hands to an interpreter as its program, each a file
+    of its own with the script's line numbers. ``names``: what a line with an opener holds;
+    ``openers``: patterns with the groups ``dash`` and ``sq``/``dq``/``bare``; ``suffix`` is added
+    to the name, for readers that go by it."""
     if not f.is_shell_like or f.suffix in _SHELL_HEREDOC_SKIP:
         return []
     text = f.text
-    if "<<" not in text or "python" not in text:
+    if "<<" not in text or not any(name in text for name in names):
         return []
     lines = text.split("\n")
     out: list[IndexedFile] = []
     resume = 0  # the line after the last body taken: an opener inside a body is not one
     for k, raw in enumerate(lines):
-        if k < resume or "python" not in raw or "<<" not in raw or len(raw) > _MAX_OPENER_LINE:
+        if k < resume or "<<" not in raw or len(raw) > _MAX_OPENER_LINE:
             continue
-        opener = _PY_HEREDOC.match(raw) or _PY_HEREDOC_PIPED.match(raw)
+        if not any(name in raw for name in names):
+            continue
+        opener = next((m for m in (p.match(raw) for p in openers) if m), None)
         if opener is None:
             continue
         if len(out) >= _MAX_PY_HEREDOCS:
@@ -107,7 +119,8 @@ def _python_heredocs(f: IndexedFile) -> list[IndexedFile]:
             for n in range(len(lines))
         ]
         source = "\n".join(body)
-        out.append(IndexedFile(path=f.path, relpath=f.relpath, text=source,
+        path = f.path.with_name(f.path.name + suffix) if suffix else f.path
+        out.append(IndexedFile(path=path, relpath=f.relpath + suffix, text=source,
                                _line_starts=FileIndex._compute_line_starts(source)))
     return out
 

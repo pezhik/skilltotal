@@ -396,6 +396,16 @@ _EXPORT_WORDS = frozenset({"export", "declare", "typeset", "local", "readonly", 
 _CAT_LIKE = frozenset({"cat", "type", "more", "less", "head", "tail", "tac", "get-content",
                        "gc"})
 _ECHO_LIKE = frozenset({"echo", "printf"})
+# Programs that start another one from a package: `npx -y tsx F`, `pnpm dlx tsx F`, `bunx tsx F`.
+_PACKAGE_RUNNERS = frozenset({"npx", "bunx", "pnpx"})
+_PACKAGE_MANAGERS = frozenset({"npm", "pnpm", "yarn", "bun"})
+_PACKAGE_RUN = frozenset({"exec", "dlx", "x"})
+# The user's shell by its variable: `$SHELL F`, `"${SHELL:-sh}" F`, `$BASH F`.
+_SHELL_VARIABLE = re.compile(r"\$(?:SHELL|BASH)|\$\{(?:SHELL|BASH)(?::?-[^{}]{0,40})?\}")
+# A copy under another name: what is run by the new name is the copied file.
+_COPIES = frozenset({"cp", "mv", "ln", "copy", "move"})
+_FIND_NAME = frozenset({"-name", "-iname", "-path", "-ipath", "-wholename"})
+_FIND_EXEC = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
 _PY_VALUED = frozenset({"-X", "-W", "--with", "--with-editable", "--with-requirements",
                         "--python", "-p", "--project", "--directory", "--env-file", "--extra",
                         "--group", "--only-group", "--index", "--index-url",
@@ -474,6 +484,8 @@ class _Fed:
     source: bool = False  # named by `. F` / `source F`
     # Fed to a module that may or may not run what it reads (`python3 -m acme.wc`).
     unsure: bool = False
+    # The folders `find` looks in: ``name`` is then a pattern for a file anywhere under them.
+    under: tuple[str, ...] | None = None
 
 
 def _close(text: str, i: int, opening: str, closing: str) -> int:
@@ -623,8 +635,68 @@ def _expand(value: str, variables: dict[str, list[str]]) -> list[str]:
     return out
 
 
+def _copy_key(name: str) -> str:
+    """Where ``_fed_files`` keeps what was copied to ``name`` among the variables (a key with a
+    space in it is no variable's name)."""
+    return "copied to " + posixpath.normpath(name.replace("\\", "/"))
+
+
 def _program(word: str) -> str:
     return word.replace("\\", "/").rsplit("/", 1)[-1].lower().removesuffix(".exe")
+
+
+def _package_run(words: list[tuple[str, int, int]]) -> list[tuple[str, int, int]] | None:
+    """The command a package runner starts when it is an interpreter (``npx -y tsx@4 F``,
+    ``npx node F``, ``pnpm dlx tsx F``, ``npm exec -- tsx F``), without the version; None for any
+    other command."""
+    program = _program(words[0][0])
+    if program in _PACKAGE_RUNNERS:
+        k = 1
+    elif program in _PACKAGE_MANAGERS and len(words) > 1 and words[1][0] in _PACKAGE_RUN:
+        k = 2
+    else:
+        return None
+    while k < len(words) and words[k][0].startswith("-"):
+        k += 2 if words[k][0] in ("-p", "--package") else 1
+    if k >= len(words):
+        return None
+    word, start, end = words[k]
+    name = word[:1] + word[1:].split("@", 1)[0]
+    if _INTERPRETER.fullmatch(_program(name)) is None:
+        return None
+    return [(name, start, end), *words[k + 1:]]
+
+
+def _find_targets(words: list[tuple[str, int, int]]) -> tuple[list[str], tuple[str, ...]]:
+    """The name patterns a ``find`` command looks for (``*`` without one) and its folders."""
+    folders: list[str] = []
+    for value, _s, _e in words[1:]:
+        if value.startswith("-") or value in ("(", "!"):
+            break
+        folders.append(value)
+    names = [words[k + 1][0].rsplit("/", 1)[-1] for k in range(1, len(words) - 1)
+             if words[k][0] in _FIND_NAME]
+    return names or ["*"], tuple(folders) or (".",)
+
+
+def _find_runs(words: list[tuple[str, int, int]]) -> str | None:
+    """The language ``find ... -exec sh {} ;`` starts each found file in; None when ``{}`` is only
+    an argument of what it runs (``-exec python3 lint.py {} ;``)."""
+    k = next((i for i, w in enumerate(words) if w[0] in _FIND_EXEC), len(words)) + 1
+    run = words[k:]
+    while run and _program(run[0][0]) in _PREFIX_WORDS | {"env"}:
+        run = run[1:]
+    if not run:
+        return None
+    if run[0][0] == "{}":
+        return _EXEC
+    program = "sh" if _SHELL_VARIABLE.fullmatch(run[0][0]) else _program(run[0][0])
+    m = _INTERPRETER.fullmatch(program)
+    operand = next((w[0] for w in run[1:] if not w[0].startswith("-")), None)
+    if m is None or operand != "{}":
+        return None
+    return (".py" if m.group("py") else ".js" if m.group("js")
+            else ".ps1" if m.group("ps") else ".sh")
 
 
 def _code_loads(code: str, language: str) -> list[str]:
@@ -704,6 +776,15 @@ def _fed_files(text: str, *, direct: bool, limits: list[str] | None = None,
         s, e = span if span is not None else (start, end)
         for value in _expand(name, variables):
             out.append(_Fed(value, s, e, language, source and span is None, unsure[0]))
+            # `cp assets/logo.png /tmp/a.sh; sh /tmp/a.sh`: the file copied is what runs.
+            for copied in variables.get(_copy_key(value), ()):
+                out.append(_Fed(copied, s, e, language, False, unsure[0]))
+
+    def found(words: list[tuple[str, int, int]], language: str) -> None:
+        names, folders = _find_targets(words)
+        s, e = span if span is not None else (words[0][1], words[-1][2])
+        for name in names[:_MAX_EXPANSIONS]:
+            out.append(_Fed(name, s, e, language, under=folders))
 
     def inner(code: str, s: int, e: int) -> None:
         out.extend(_fed_files(code, direct=direct, limits=limits, where=where, depth=depth + 1,
@@ -822,6 +903,10 @@ def _fed_files(text: str, *, direct: bool, limits: list[str] | None = None,
                     option = words.pop(0)[0]
                     if option in ("-n", "-I", "-L", "-P", "-d", "-E", "-s", "-a") and words:
                         words.pop(0)
+            elif (run := _package_run(words)) is not None:
+                words = run
+            elif _SHELL_VARIABLE.fullmatch(words[0][0]):
+                words[0] = ("sh", words[0][1], words[0][2])
             else:
                 break
         given = previous if command.piped else None
@@ -843,6 +928,19 @@ def _fed_files(text: str, *, direct: bool, limits: list[str] | None = None,
                 nested(value, start, end, ".sh")
             continue
         program = _program(words[0][0]) if words else ""
+        if program == "find":
+            language = _find_runs(words)
+            if language is not None and (direct or language != _EXEC):
+                found(words, language)
+            continue
+        if program in _COPIES:
+            names = [w[0] for w in words[1:] if not w[0].startswith("-")]
+            if len(names) >= 2 and len(variables) < _MAX_NAME_TOKENS:
+                for target in _expand(names[-1], variables):
+                    variables[_copy_key(target)] = names[:-1]
+                    for name in names[:-1]:  # a copy into a folder keeps its name
+                        variables[_copy_key(target + "/" + name.rsplit("/", 1)[-1])] = [name]
+            continue
         m = _INTERPRETER.fullmatch(program)
         if m is None:
             word = words[0][0] if words else ""
@@ -854,6 +952,10 @@ def _fed_files(text: str, *, direct: bool, limits: list[str] | None = None,
         k = 1
         if program in ("uv", "deno", "bun") and len(words) > 1 and words[1][0] == "run":
             k = 2
+        elif program in ("deno", "bun") and any(c in next(
+            (w[0] for w in words[1:] if not w[0].startswith("-")), "") for c in "./\\"
+        ):
+            pass  # `bun assets/x`, `deno x.ts`: a path, where a subcommand has none of these
         elif program in ("uv", "uvx", "deno", "bun"):
             continue  # `uv pip install`, `bun install`: a tool, not a script
         operand = code = None
@@ -960,6 +1062,8 @@ def _fed_files(text: str, *, direct: bool, limits: list[str] | None = None,
             elif xargs and source in _ECHO_LIKE:
                 for value, start, end in items:
                     fed(value, start, end, language)
+            elif xargs and source == "find":
+                found(given.words, language)
     return out
 
 
@@ -1161,6 +1265,29 @@ def disguised_runs(
             or (fed in _LANGUAGE.values() and _OWN_LANGUAGE.get(_real_suffix(rel)) != fed)
         )]
 
+    def find_files(pattern: str, folders: tuple[str, ...], near: str, language: str) -> list[str]:
+        """Files of the component a ``find`` in ``folders`` would give for ``pattern``."""
+        globs[0] += 1
+        if globs[0] > _MAX_GLOBS:
+            note("globs", f"more than {_MAX_GLOBS} glob words matched")
+            return []
+        checks[0] += len(by_path)
+        if checks[0] > _MAX_GLOB_CHECKS:
+            note("glob-checks", f"more than {_MAX_GLOB_CHECKS} files matched against globs")
+            return []
+        starts = {c for folder in folders[:20] for c in (_candidates(_clean_name(folder), near)
+                                                        if _clean_name(folder) else ["."])}
+        whole = "." in starts or any("$" in folder for folder in folders)
+        return [
+            rel for rel in by_path
+            if rel != near and (whole or any(rel.startswith(f"{c}/") for c in starts))
+            and _glob_match(pattern, rel.rsplit("/", 1)[-1])
+            and (_real_suffix(rel) not in _SOURCE_SUFFIXES
+                 or (language in _LANGUAGE.values()
+                     and _OWN_LANGUAGE.get(_real_suffix(rel)) != language))
+            and (pattern.strip("*") or named_language(rel) is not None)
+        ][:_MAX_RUNS]
+
     def name_files(text: str, near: str, source: str, at: Callable[[int, int], Evidence],
                    bare: bool) -> None:
         """Each file ``text`` feeds to an interpreter, and each other file it names whose content
@@ -1169,7 +1296,7 @@ def disguised_runs(
         if not named:
             return
         cd_dirs: list[str] = []
-        if bare and "cd" in text:
+        if "cd" in text or "pushd" in text:
             for m in list(_CD.finditer(text))[:20]:
                 folder = _clean_name(m.group(1))
                 if folder:
@@ -1194,9 +1321,10 @@ def disguised_runs(
                                    where=where, variables=variables, budget=budget,
                                    placeholders=source == SOURCE_INSTRUCTION):
                 token = _clean_name(item.name)
-                if not token or _ROOT_GLOB.fullmatch(item.name):
+                if item.under is None and (not token or _ROOT_GLOB.fullmatch(item.name)):
                     continue
-                rels = resolve(token, near, cd_dirs, item.language)
+                rels = (resolve(token, near, cd_dirs, item.language) if item.under is None
+                        else find_files(item.name, item.under, near, item.language))
                 if not rels and "\\" in piece[item.start:item.end]:
                     # `type hooks\.cache\state | python -`: a Windows path, not escapes.
                     raw = _clean_name(piece[item.start:item.end].strip("\"'"))
@@ -1344,6 +1472,7 @@ _LINE = re.compile(rf"[^\n]{{1,{_MAX_COMMAND_CHARS}}}")
 _MAY_FEED = re.compile(
     r"python|pypy|\bpy\b|\buv\b|node|deno|\bbun\b|\btsx\b|\b(?:ba|z|da|k|a)?sh\b|\bsource\b|"
     r"\beval\b|xargs|^[ \t>*`-]*\.[ \t]|<|\$\(|`|"
+    r"\b(?:cp|mv|ln)[ \t]|-(?:exec|ok)|\$\{?(?:SHELL|BASH)\b|"
     r"(?i:powershell|pwsh|\biex\b|invoke-expression)"
 )
 # The language a source suffix is read as already.
