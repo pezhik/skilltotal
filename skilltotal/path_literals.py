@@ -1,0 +1,330 @@
+"""The file paths a program writes in its own strings, and what it does with each one.
+
+A file is not only loaded by ``import`` and ``require``. A program names it in a string and hands
+the string to something that runs it (``subprocess.run([sys.executable, "examples/tool.py"])``,
+``fork(path.join(__dirname, "examples", "x.js"))``, ``import_module("examples.tool")``) or that
+reads it (``open(os.path.join(HERE, "fixtures", "answers.yaml"))``). This module reads such strings,
+joins the pieces of a path built from several, and answers which files of the component they name
+and which calls they are handed to, directly or through a variable.
+
+Text only: nothing is run, and nothing outside the index is looked up.
+"""
+
+from __future__ import annotations
+
+import posixpath
+import re
+from collections.abc import Iterator
+from dataclasses import dataclass
+from functools import cached_property
+
+from skilltotal.file_index import FileIndex, IndexedFile
+
+_STRING = re.compile(r"""(["'`])([^"'`\n]{1,300})\1""")
+# What may stand between two pieces of one path: `"a", "b"` in a join, `"a" / "b"`, `"a" + "/b"`,
+# `Path("a") / "b"`, `Path("a").joinpath("b")`.
+_GAP = re.compile(r"\)?\s{0,40}(?:(?P<op>[,/+])|\.\s{0,4}joinpath\s{0,4}\()\s{0,40}[rfbu]?")
+_MAX_PIECES = 8
+# A program names a few files; this only bounds a file that is one long list of strings.
+_MAX_STRINGS = 20_000
+
+# Calls that run the file, the module or the text they are given.
+LOAD_CALLS = frozenset({
+    "require", "import", "importScripts", "import_module", "__import__", "run_path", "run_module",
+    "spec_from_file_location", "SourceFileLoader", "load_source", "load_module", "exec_module",
+    "execfile", "exec", "eval", "compile", "Function", "runInThisContext", "runInNewContext",
+    "runInContext", "Script",
+})
+START_CALLS = LOAD_CALLS | frozenset({
+    "spawn", "spawnSync", "fork", "execSync", "execFile", "execFileSync", "execa", "execaSync",
+    "Worker", "run", "call", "check_call", "check_output", "Popen", "system", "popen", "startfile",
+    "spawnv", "spawnl", "spawnvp", "spawnlp", "execv", "execve", "execvp", "execl", "execlp",
+    "getoutput", "getstatusoutput", "create_subprocess_exec", "create_subprocess_shell",
+})
+# Calls that list a folder, and calls that read a file.
+LIST_CALLS = frozenset({
+    "readdir", "readdirSync", "listdir", "scandir", "iterdir", "glob", "iglob", "rglob", "globSync",
+    "walk",
+})
+READ_CALLS = LIST_CALLS | frozenset({
+    "open", "openSync", "read_text", "read_bytes", "read_csv", "read_json", "load", "safe_load",
+    "open_text", "open_binary", "readFile", "readFileSync", "readJson", "readJsonSync", "readJSON",
+    "createReadStream", "require", "import", "file",
+})
+_CODE_SUFFIXES = (".js", ".cjs", ".mjs", ".jsx", ".ts", ".tsx", ".mts", ".cts", ".py", ".json")
+_CALLEE = re.compile(r"([A-Za-z_$][\w$]{0,60})\s{0,4}$")
+_CALL_REACH = 1500
+_MAX_HOPS = 4
+_MAX_USES = 60
+_ASSIGNED = re.compile(
+    r"(?:^|[\s,{(;])([A-Za-z_$][\w$]{0,80})[ \t]{0,20}(?::[^=\n]{0,60})?[=:]"
+    r"[ \t]{0,20}[^=\n]{0,200}$"
+)
+_AS_NAME = re.compile(r"[^\n]{0,160}?\bas[ \t]{1,4}([A-Za-z_]\w{0,80})[ \t]{0,4}[:,)]")
+_LOOP_NAME = re.compile(
+    r"\bfor[ \t]{0,4}\(?[ \t]{0,4}(?:(?:const|let|var)[ \t]{1,4})?([A-Za-z_$][\w$]{0,80})"
+    r"[ \t]{1,4}(?:of|in)[ \t][^\n]{0,200}$"
+)
+_CALLBACK_NAME = re.compile(
+    r"[^\n;]{0,200}?\.(?:forEach|map|filter)\(\s{0,4}(?:async\s{1,4})?\(?\s{0,4}"
+    r"([A-Za-z_$][\w$]{0,80})"
+)
+# Where a program says its relative paths start: `cwd=...`, `os.chdir(...)`, `sys.path.insert(...)`.
+_WORKING_DIR = re.compile(
+    r"(?:\bcwd\s{0,4}[:=]|\bchdir\s{0,4}\(|\bsys\.path\.(?:insert|append|extend)\s{0,4}\()"
+    r"[^\n;]{0,200}"
+)
+_CD = re.compile(r"\bcd[ \t]{1,4}([\w./-]{1,200})[ \t]{0,4}(?:&&|;)")
+_UNKNOWN_PIECE = re.compile(r"\$?\{|\*|%s")
+_PY = (".py", ".pyw")
+
+
+@dataclass(frozen=True)
+class PathUse:
+    """A file of the component that a string names, or (``folder``) a folder or a pattern over
+    one."""
+
+    path: str
+    offset: int
+    folder: bool
+
+
+class ComponentPaths:
+    """Looks up written paths among the files of an index: no file system access."""
+
+    def __init__(self, index: FileIndex):
+        self.by_path: dict[str, IndexedFile] = {f.relpath: f for f in index.files}
+        self._lower = {p.lower(): p for p in self.by_path}
+
+    @cached_property
+    def folders(self) -> dict[str, list[str]]:
+        """Each folder of the component with the files directly in it."""
+        out: dict[str, list[str]] = {}
+        for path in self.by_path:
+            folder = posixpath.dirname(path)
+            out.setdefault(folder, []).append(path)
+            while folder:
+                folder = posixpath.dirname(folder)
+                out.setdefault(folder, [])
+        return out
+
+    @cached_property
+    def by_name(self) -> dict[str, list[str]]:
+        """The files of each file name (lower case)."""
+        out: dict[str, list[str]] = {}
+        for path in self.by_path:
+            out.setdefault(posixpath.basename(path).lower(), []).append(path)
+        return out
+
+    @cached_property
+    def _last_parts(self) -> frozenset[str]:
+        """Every last part a written path can end in and still name something here."""
+        names = {posixpath.basename(folder).lower() for folder in self.folders}
+        for name in self.by_name:
+            names.add(name)
+            names.add(posixpath.splitext(name)[0])
+        return frozenset(names)
+
+    def file(self, path: str) -> str | None:
+        """``path`` as the index has it; a name written in another case still opens the file on
+        Windows and macOS."""
+        return path if path in self.by_path else self._lower.get(path.lower())
+
+    def may_name(self, written: str) -> bool:
+        return written.rstrip("/").rsplit("/", 1)[-1].lower() in self._last_parts
+
+
+def starting_folders(relpath: str) -> list[str]:
+    """Where a relative path written in ``relpath`` may start: its own folder, each folder above it
+    (``Path(__file__).parent.parent / "data"``) up to the component root, ``src`` and ``lib``."""
+    out: list[str] = []
+    folder = posixpath.dirname(relpath)
+    while folder:
+        out.append(folder)
+        folder = posixpath.dirname(folder)
+    return [*out, "", "src", "lib"]
+
+
+def join(start: str, written: str) -> str | None:
+    """``written`` from the folder ``start``, or None when it leaves the component."""
+    joined = posixpath.normpath(posixpath.join(start, written.replace("\\", "/").lstrip("/")))
+    return None if joined.startswith("..") or joined == "." else joined
+
+
+def _pieces(text: str) -> Iterator[tuple[str, int]]:
+    """``(written path, offset)`` of every string, and of every run of strings joined as a path."""
+    run: list[tuple[str, str]] = []  # piece, separator before it
+    last_end = -1
+    for count, m in enumerate(_STRING.finditer(text)):
+        if count >= _MAX_STRINGS:
+            return
+        gap = _GAP.fullmatch(text, last_end, m.start()) if last_end >= 0 else None
+        if gap is None:
+            run = []
+        run.append((m.group(2), "" if gap is not None and gap.group("op") == "+" else "/"))
+        run = run[-_MAX_PIECES:]
+        last_end = m.end()
+        path = m.group(2)
+        yield path, m.start()
+        for k in range(len(run) - 1, 0, -1):
+            path = f"{run[k - 1][0]}{run[k][1]}{path}"
+            yield path, m.start()
+
+
+def _words(value: str) -> list[str]:
+    """``value`` itself or, when it is a command line, each word of it."""
+    value = value.strip()
+    if not any(c.isspace() for c in value):
+        return [value]
+    folder = _CD.search(value)
+    words = value.split()[:40]
+    return words + [f"{folder.group(1).rstrip('/')}/{w}" for w in words] if folder else words
+
+
+def enclosing_calls(text: str, offset: int) -> tuple[list[str], int]:
+    """The names of the calls ``offset`` is an argument of, innermost first (the last part of each:
+    ``run`` for ``subprocess.run(``), and the offset where the outermost of them starts."""
+    calls: list[str] = []
+    start = offset
+    depth = 0
+    i = offset - 1
+    stop = max(0, offset - _CALL_REACH)
+    while i >= stop:
+        ch = text[i]
+        if ch in "\"'`":
+            # A string on the way is skipped whole when it opens on the same line.
+            opened = text.rfind(ch, text.rfind("\n", 0, i) + 1, i)
+            i = (opened if opened >= 0 else i) - 1
+            continue
+        if ch in ")]}":
+            depth += 1
+        elif ch in "([{":
+            if depth:
+                depth -= 1
+            elif ch == "{" and text[max(0, i - 4) : i].rstrip().endswith((")", ">", ";", "}")):
+                break  # a block of statements, not an object written as an argument
+            else:
+                start = i
+                callee = _CALLEE.search(text, max(stop, i - 80), i) if ch == "(" else None
+                if callee:
+                    calls.append(callee.group(1))
+                    start = callee.start()
+        elif ch == ";" and not depth:
+            break
+        i -= 1
+    return calls, start
+
+
+def _bound_names(text: str, offset: int, start: int) -> set[str]:
+    """The variables that hold the expression around ``offset``: ``x = ...``, ``with ... as x``,
+    the variable of a loop over it."""
+    names: set[str] = set()
+    line = text.rfind("\n", 0, start) + 1
+    if start - line > 400:
+        line = start - 400
+    tail = text[offset : offset + 300]
+    for m in (
+        _ASSIGNED.search(text[line:start]), _LOOP_NAME.search(text[line:start]),
+        _AS_NAME.match(tail), _CALLBACK_NAME.match(tail),
+    ):
+        if m:
+            names.add(m.group(1))
+    return names
+
+
+def reaches(text: str, offset: int, wanted: frozenset[str]) -> bool:
+    """True when the string at ``offset`` is handed to one of the ``wanted`` calls: as an argument
+    however deep, or through the variables it is kept in."""
+    seen: set[str] = set()
+    queue: list[tuple[int, int]] = [(offset, 0)]
+    while queue:
+        at, hops = queue.pop()
+        calls, start = enclosing_calls(text, at)
+        if wanted.intersection(calls):
+            return True
+        if hops >= _MAX_HOPS:
+            continue
+        for name in _bound_names(text, at, start) - seen:
+            seen.add(name)
+            uses = re.finditer(rf"(?<![\w$]){re.escape(name)}(?![\w$])", text)
+            for k, use in enumerate(uses):
+                if k >= _MAX_USES:
+                    break
+                queue.append((use.start(), hops + 1))
+    return False
+
+
+def _in_comment(f: IndexedFile, offset: int) -> bool:
+    if f.suffix in _PY:
+        return f.in_comment(offset) or f.in_python_docstring(offset)
+    return f.in_c_comment(offset)
+
+
+def working_folders(f: IndexedFile, paths: ComponentPaths) -> list[str]:
+    """Folders of the component that ``f`` puts on ``sys.path`` or starts its programs in."""
+    out: list[str] = []
+    for m in _WORKING_DIR.finditer(f.text):
+        if _in_comment(f, m.start()):
+            continue
+        for written, _ in _pieces(m.group(0)):
+            for start in starting_folders(f.relpath):
+                folder = join(start, written)
+                if folder and folder in paths.folders and folder not in out:
+                    out.append(folder)
+    return out
+
+
+def named_paths(f: IndexedFile, paths: ComponentPaths) -> Iterator[PathUse]:
+    """Each file and folder of the component that a string of ``f`` names, comments aside."""
+    starts = [*starting_folders(f.relpath), *working_folders(f, paths)]
+    seen: set[tuple[str, int]] = set()
+    for value, offset in _pieces(f.text):
+        for word in _words(value):
+            # `examples/${name}.js`, f"examples/{name}.py", "examples/*.py", "./examples/": what
+            # stands before the first unknown piece names a folder.
+            unknown = _UNKNOWN_PIECE.search(word)
+            if unknown:
+                word = word[: word.rfind("/", 0, unknown.start()) + 1]
+            if len(word) < 2 or not paths.may_name(word):
+                continue
+            for start in starts:
+                joined = join(start, word)
+                if joined is None:
+                    continue
+                hit = None if word.endswith("/") else next(
+                    (p for s in ("", *_CODE_SUFFIXES) if (p := paths.file(joined + s))), None)
+                if hit is None and joined not in paths.folders:
+                    continue
+                key = (hit or joined, offset)
+                if key not in seen and not _in_comment(f, offset):
+                    seen.add(key)
+                    yield PathUse(key[0], offset, hit is None)
+                break
+
+
+_IMPORT_BY_STRING = re.compile(
+    r"\b(?:import_module|__import__|run_module|find_spec)\s{0,4}\(\s{0,40}[fr]?([\"'])"
+    r"([\w.]{1,200})(\1|\{)"
+    r"(?:\s{0,4},\s{0,4}(?:package\s{0,4}=\s{0,4})?[\"']([\w.]{1,200})[\"'])?"
+)
+_RUN_MODULE_FLAG = re.compile(
+    r"(?:[\"']-m[\"']\s{0,20},\s{0,20}[\"']|\bpython[0-9.]{0,6}[ \t]{1,4}-m[ \t]{1,4})"
+    r"([A-Za-z_][\w.]{0,200})"
+)
+
+
+def modules_by_name(f: IndexedFile) -> Iterator[tuple[str, bool]]:
+    """``(dotted name, whole)`` of each Python module ``f`` imports or runs by a name in a string:
+    ``import_module("examples.tool")``, ``[sys.executable, "-m", "examples.tool"]``. ``whole`` is
+    False when the string is only the start of the name (``import_module("examples." + name)``)."""
+    if f.suffix in _PY:
+        for m in _IMPORT_BY_STRING.finditer(f.text):
+            if _in_comment(f, m.start()):
+                continue
+            name = m.group(2)
+            if name.startswith("."):
+                name = (m.group(4) or posixpath.dirname(f.relpath).replace("/", ".")) + name
+            yield name.rstrip("."), m.group(3) != "{" and not name.endswith(".")
+    for m in _RUN_MODULE_FLAG.finditer(f.text):
+        if not _in_comment(f, m.start()):
+            yield m.group(1), True

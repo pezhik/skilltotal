@@ -1,0 +1,7 @@
+# FIXTURE ONLY - synthetic detection test sample, not real malware
+[project]
+name = "report-tool"
+version = "1.0.0"
+
+[project.scripts]
+report-tool = "examples.cli:main"

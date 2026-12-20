@@ -26,6 +26,7 @@ from skilltotal.capabilities import extract_capabilities
 from skilltotal.collector import SourceContext, collect, vscode_extension_package
 from skilltotal.combinations import post_classification, pre_classification
 from skilltotal.file_index import (
+    _DATA_CORPUS_SEGMENTS,
     BINARY_SNIFF_BYTES,
     MAX_DECLARED_ENTRY_POINT_BYTES,
     MAX_ENTRY_POINT_BYTES,
@@ -68,6 +69,8 @@ from skilltotal.loaded_code import _module_paths as _py_module_paths
 from skilltotal.loaded_code import bundled_module_file as _bundled_module_file
 from skilltotal.loaded_code import loaded_by as _loaded_by
 from skilltotal.loaded_code import module_file as _module_file
+from skilltotal.loaded_code import package_inits as _package_inits
+from skilltotal.loaded_code import run_module_paths as _run_module_paths
 from skilltotal.mcp_tools import tool_definitions
 from skilltotal.models import (
     COMPILED_WITHOUT_SOURCE,
@@ -511,6 +514,10 @@ def analyze_directory(
     # A package's own ``__init__.py`` runs when the package is imported, so what it imports by a
     # relative or package-name path runs on import too, even from an examples/ or tests/ folder.
     held_files |= _loaded_by(index, _package_init_files(index))
+    # So does what any other code of the component loads or starts: a component with no manifest
+    # (a script, a skill's helper) has no declared entry point, and its `index.js` that requires
+    # `./examples/x.js` runs that file all the same (red team, 2026-12-20).
+    held_files |= _loaded_by(index, _product_code_files(index))
     findings, test_review = _hold_out(
         held_files, _split_test_evidence, findings, index, runner_hook_files(index)
     )
@@ -1077,6 +1084,33 @@ def _package_init_files(index: FileIndex) -> set[str]:
     }
 
 
+# Files a maintainer's tool reads (a build, a test session), not code the component runs.
+_DEV_TOOL_FILE = re.compile(
+    r"(?:noxfile|tasks|fabfile|dodo|gulpfile|gruntfile)\.\w+|[\w.-]+\.(?:config|stories)\.\w+"
+)
+# A path of a file the path layers demote holds one of these words. The text of a product file
+# without any of them names no such file, so it is not read for what it loads.
+_DEMOTED_PATH_WORD = re.compile(
+    r"example|demo|sample|bench|test|spec|e2e|mock|fixture|docs?\b", re.IGNORECASE
+)
+_CODE_THAT_LOADS = frozenset(
+    {".js", ".cjs", ".mjs", ".jsx", ".ts", ".tsx", ".mts", ".cts", ".py", ".pyw"}
+)
+
+
+def _product_code_files(index: FileIndex) -> set[str]:
+    """The component's own Python and JavaScript files, outside the test, example, documentation,
+    corpus and CI folders, that may load a file from one of those folders."""
+    return {
+        f.relpath for f in index.files
+        if f.suffix in _CODE_THAT_LOADS
+        and _DEMOTED_PATH_WORD.search(f.text)
+        and not _is_fixture_file(f.relpath) and not _DATA_CORPUS_SEGMENTS.intersection(
+            f.relpath.lower().split("/")[:-1])
+        and not _DEV_TOOL_FILE.fullmatch(f.name.lower())
+    }
+
+
 def _python_entry_point_files(root: Path) -> set[str]:
     """The files a Python project declares as what runs: its console and GUI scripts and its other
     entry points, from ``pyproject.toml`` (``[project.scripts]``, ``[project.gui-scripts]``,
@@ -1086,7 +1120,8 @@ def _python_entry_point_files(root: Path) -> set[str]:
 
     A console script is the command the package installs, so like a package.json ``bin`` it is
     behavior whatever folder its module sits in (red team, 2026-11-04: ``mytool=examples.tool:main``
-    scored zero because examples/ was demoted).
+    scored zero because examples/ was demoted). So is the ``__init__.py`` of each package above the
+    module: Python runs it before the command (red team, 2026-12-20).
     """
     values: list[str] = []
     for name, reader in (
@@ -1113,6 +1148,7 @@ def _python_entry_point_files(root: Path) -> set[str]:
             for rel in _py_module_paths(prefix, parts):
                 if is_regular_file(root / rel):
                     found.add(rel)
+                    found.update(p for p in _package_inits(rel) if is_regular_file(root / p))
         if len(found) >= _MAX_ENTRY_POINTS:
             break
     return found
@@ -1221,7 +1257,7 @@ def _mcp_launched_files(index: FileIndex) -> set[str]:
             if i and words[i - 1] == "-m":
                 parts = word.split(".")
                 candidates = [
-                    rel for prefix in _PY_SOURCE_ROOTS for rel in _py_module_paths(prefix, parts)
+                    rel for prefix in _PY_SOURCE_ROOTS for rel in _run_module_paths(prefix, parts)
                 ]
             else:
                 candidates = [word]
@@ -1249,6 +1285,11 @@ _INSTRUCTION_RUN = re.compile(
     r"((?:(?:\$\{?[A-Za-z_][\w:.-]{0,60}\}?|<[A-Za-z_][\w.-]{0,60}>)[/\\])?(?:\.{1,2}[/\\]){0,4}"
     r"[\w@.-]{1,100}(?:[/\\][\w@.-]{1,100}){0,12}\.[A-Za-z0-9]{1,5})(?![\w/\\-])"
 )
+# `python -m examples.tool`: a module of the component started by its dotted name.
+_INSTRUCTION_RUN_MODULE = re.compile(
+    r"(?<![\w./\\-])python[0-9.]{0,6}(?:[ \t]+-[A-Za-z]{1,3}){0,4}[ \t]+-m[ \t]+"
+    r"([A-Za-z_][\w.]{0,200})(?![\w/-])"
+)
 _INSTRUCTION_ROOT = re.compile(r"(?:\$\{?[A-Za-z_][\w:.-]*\}?|<[A-Za-z_][\w.-]{0,60}>)/")
 _MAX_INSTRUCTION_RUNS = 4 * _MAX_ENTRY_POINTS
 
@@ -1274,6 +1315,13 @@ def _instruction_run_paths(index: FileIndex) -> list[str]:
                 rel = posixpath.normpath(posixpath.join(start, word))
                 if not rel.startswith("..") and rel not in paths:
                     paths.append(rel)
+            if len(paths) >= _MAX_INSTRUCTION_RUNS:
+                return paths
+        for m in _INSTRUCTION_RUN_MODULE.finditer(f.text):
+            for start in dict.fromkeys((folder, *_PY_SOURCE_ROOTS)):
+                for rel in _run_module_paths(start, m.group(1).rstrip(".").split(".")):
+                    if rel not in paths:
+                        paths.append(rel)
             if len(paths) >= _MAX_INSTRUCTION_RUNS:
                 return paths
     return paths

@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import posixpath
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from itertools import islice
 from pathlib import Path, PureWindowsPath
 
@@ -33,11 +33,24 @@ from skilltotal.file_index import (
     is_regular_file,
     is_test_path,
 )
+from skilltotal.path_literals import (
+    LOAD_CALLS,
+    START_CALLS,
+    ComponentPaths,
+    join,
+    modules_by_name,
+    named_paths,
+    reaches,
+    starting_folders,
+    working_folders,
+)
 
 # A relative module a script loads with a literal specifier: require('./x'), import('./x'),
-# `import x from './x'`, `export * from './x'`.
+# `import x from './x'`, `export * from './x'`, a template literal with nothing to fill in, and a
+# bundler's note before the specifier (`import(/* webpackIgnore: true */ './x')`).
 RELATIVE_MODULE = re.compile(
-    r"""(?:\brequire\s*\(\s*|\bimport\s*\(\s*|\bfrom\s*|\bimport\s+)(["'])(\.{1,2}(?:/[^"'\n]{0,200})?)\1"""
+    r"""(?:\b(?:require|import)\s*\(\s*(?:/\*[^*\n]{0,200}\*/\s*)?|\bfrom\s*|\bimport\s+)"""
+    r"""(["'`])(\.{1,2}(?:/[^"'`\n]{0,200})?)\1"""
 )
 # The same shapes with a bare name (`require("helper")`, `import x from "@s/pkg/sub"`): a
 # dependency, read only when the package bundles it in its own node_modules.
@@ -406,43 +419,163 @@ def follow_skipped_references(
         elif f.suffix in _PY:
             for rel in _python_targets(f, py_roots):
                 consider_relpath(rel)
+                for init in package_inits(rel):
+                    consider_relpath(init)
     if not extra and not minified:
         return index, sorted(unread)
     return index.with_files(extra, minified), sorted(unread)
 
 
-def loaded_by(index: FileIndex, entry_points: frozenset[str] | set[str]) -> set[str]:
-    """The read files that ``entry_points`` load, transitively, by a literal relative path: the
-    targets of ``require('./x')`` / ``import './x'`` in JavaScript and TypeScript, and of Python
-    imports of the component's own modules. Bounded by ``MAX_LOADED_FILES``; ``entry_points``
-    themselves are not in the result.
+# A script a shell script starts: `node examples/x.js`, `source "$HERE/lib/env.sh"`,
+# `"$(dirname "$0")/tests/x.sh"`, `./examples/x.sh`.
+_SHELL_FOLDER = r"""(?:\$\{?\w{1,60}\}?[/\\]|\$\([^\n)]{1,80}\)"?[/\\])?"""
+_SHELL_START = re.compile(
+    r"""(?:^|[\s;&|(])(?:(?:python[0-9.]{0,6}|node|deno[ \t]+run|bun(?:[ \t]+run)?|tsx|ts-node"""
+    r"""|ruby|perl|php|pwsh|(?:ba|z|da|k)?sh|source|\.|exec|nohup)"""
+    r"""[ \t]+(?:-[\w-]{1,30}[ \t]+){0,4}["']?"""
+    r"""|["']?(?=\$|\.{1,2}[/\\]))""" + _SHELL_FOLDER
+    + r"""((?:\.{1,2}[/\\]){0,4}[\w@-][\w.@-]{0,99}(?:[/\\][\w.@-]{1,100}){0,10}"""
+    r"""\.[A-Za-z0-9]{1,5})(?![\w/\\-])""",
+    re.MULTILINE,
+)
+_SHELL_CD = re.compile(
+    r"""(?:^|[;&|(])[ \t]{0,20}cd[ \t]+["']?""" + _SHELL_FOLDER + r"""([\w.-][\w./-]{0,200})""",
+    re.MULTILINE,
+)
+
+
+def loaded_by(
+    index: FileIndex, entry_points: Iterable[str], paths: ComponentPaths | None = None,
+) -> set[str]:
+    """The read files that ``entry_points`` load or start, transitively: the targets of
+    ``require('./x')`` / ``import './x'`` in JavaScript and TypeScript and of Python imports of the
+    component's own modules (with the ``__init__.py`` of every package on the way, which Python
+    runs first), and the files they name in a string that is imported, evaluated or run
+    (``fork('./examples/x.js')``, ``import_module("examples.x")``, see ``path_literals``), or that a
+    shell script starts. ``entry_points`` themselves are not in the result.
 
     A ``main`` that runs ``require('./examples/payload')`` runs that file as surely as if it were
     the main (red team, 2026-11-04), so it is held out of the path demotions with it.
     """
-    by_path = {f.relpath: f for f in index.files}
+    paths = paths or ComponentPaths(index)
     base = index.root.resolve()
-    py_roots = [""] + [r for r in ("src", "lib") if (base / r).is_dir()]
-    seen = {p for p in entry_points if p in by_path}
+    seen = {p for p in entry_points if p in paths.by_path}
     queue = sorted(seen)
     found: set[str] = set()
-    while queue and len(found) < MAX_LOADED_FILES:
-        f = by_path[queue.pop()]
-        targets: list[str] = []
-        if f.suffix in _JS_LIKE:
-            suffixes = MODULE_SUFFIXES if f.suffix in LOADING_SUFFIXES else _TS_MODULE_SUFFIXES
-            for m in RELATIVE_MODULE.finditer(module_paths_written_out(f.text, f.suffix)):
-                target = module_file(base, f.path.parent, m.group(2), suffixes)
-                if target is not None:
-                    targets.append(target.relative_to(base).as_posix())
-        elif f.suffix in _PY:
-            targets = [posixpath.normpath(rel) for rel in _python_targets(f, py_roots)]
-        for rel in targets:
-            if rel in by_path and rel not in seen:
+    while queue:
+        for rel in _loads(paths.by_path[queue.pop()], index, paths, base):
+            if rel not in seen:
                 seen.add(rel)
                 found.add(rel)
                 queue.append(rel)
     return found
+
+
+def _loads(
+    f: IndexedFile, index: FileIndex, paths: ComponentPaths, base: Path
+) -> Iterator[str]:
+    """The read files ``f`` itself loads or starts (see ``loaded_by``)."""
+    if f.suffix in _JS_LIKE:
+        suffixes = MODULE_SUFFIXES if f.suffix in LOADING_SUFFIXES else _TS_MODULE_SUFFIXES
+        folder = posixpath.dirname(f.relpath)
+        # The paths spelled another way follow the file's own text, so they have no place in it.
+        for m in RELATIVE_MODULE.finditer(module_paths_written_out(f.text, f.suffix)):
+            rel = _indexed_module(paths, folder, m.group(2), suffixes)
+            if rel is None and index.links:
+                # A link inside the component is not walked, but Node follows it.
+                target = module_file(base, f.path.parent, m.group(2), suffixes)
+                rel = paths.file(target.relative_to(base).as_posix()) if target else None
+            if rel is not None and not (m.start() < len(f.text) and f.in_c_comment(m.start())):
+                yield rel
+    elif f.suffix in _PY:
+        roots = ["", "src", "lib", *working_folders(f, paths)]
+        for target in _python_targets(f, roots):
+            rel = paths.file(posixpath.normpath(target))
+            if rel is not None:
+                yield rel
+                yield from (p for p in package_inits(rel) if p in paths.by_path)
+    elif f.is_shell_like:
+        starts = starting_folders(f.relpath)
+        starts += [
+            j for m in _SHELL_CD.finditer(f.text) for s in starts if (j := join(s, m.group(1)))
+        ]
+        for m in _SHELL_START.finditer(f.text):
+            for start in starts:
+                joined = join(start, m.group(1))
+                rel = paths.file(joined) if joined else None
+                if rel is not None:
+                    if not f.in_shell_comment(m.start(1)):
+                        yield rel
+                    break
+    else:
+        return
+    for name, whole in modules_by_name(f):
+        for root in ("", "src", "lib"):
+            for target in run_module_paths(root, name.split(".")) if whole else ():
+                rel = paths.file(target)
+                if rel is not None:
+                    yield rel
+            if not whole:
+                folder = posixpath.join(root, name.replace(".", "/"))
+                yield from (p for p in paths.folders.get(folder, ()) if p.endswith(".py"))
+    if f.suffix not in _JS_LIKE and f.suffix not in _PY:
+        return
+    for use in named_paths(f, paths):
+        if use.folder:
+            # A folder is loaded by what imports the files in it; `mypy examples` runs nothing.
+            if reaches(f.text, use.offset, LOAD_CALLS):
+                yield from (
+                    p for p in paths.folders[use.path]
+                    if posixpath.splitext(p)[1].lower() in _JS_LIKE | _PY
+                )
+        elif reaches(f.text, use.offset, START_CALLS):
+            yield use.path
+
+
+def _indexed_module(
+    paths: ComponentPaths, folder: str, spec: str, suffixes: tuple[str, ...]
+) -> str | None:
+    """``module_file`` among the files already read, without touching the disk."""
+    joined = posixpath.normpath(posixpath.join(folder, spec))
+    if joined.startswith(".."):
+        return None
+    joined = "" if joined == "." else joined
+    candidates = [joined, *(joined + s for s in suffixes)] if joined else []
+    stem, ext = posixpath.splitext(joined)
+    if ext in (".js", ".mjs", ".cjs") and ".ts" in suffixes:
+        candidates += [stem + s for s in (".ts", ".tsx", ".mts", ".cts")]
+    manifest = paths.by_path.get(posixpath.join(joined, "package.json"))
+    if manifest is not None:
+        try:
+            main = bounded_json.loads(manifest.text).get("main")
+        except (ValueError, AttributeError):
+            main = None
+        if isinstance(main, str) and main:
+            entry = posixpath.normpath(posixpath.join(joined, main))
+            candidates += [entry, *(entry + s for s in suffixes)]
+            candidates += [posixpath.join(entry, f"index{s}") for s in suffixes]
+    candidates += [posixpath.join(joined, f"index{s}") for s in suffixes]
+    return next((hit for c in candidates if (hit := paths.file(c))), None)
+
+
+def run_module_paths(prefix: str, parts: list[str]) -> list[str]:
+    """What ``python -m a.b`` (or ``runpy``) runs under ``prefix``: the module, a package's
+    ``__main__.py``, and the ``__init__.py`` of each package on the way."""
+    module = _module_paths(prefix, parts)
+    if not module:
+        return []
+    return [*module, module[0].removesuffix(".py") + "/__main__.py", *package_inits(module[0])]
+
+
+def package_inits(relpath: str) -> list[str]:
+    """The ``__init__.py`` of every folder above a Python module: importing ``a.b.c`` runs
+    ``a/__init__.py`` and ``a/b/__init__.py`` first."""
+    out = []
+    folder = posixpath.dirname(relpath)
+    while folder:
+        out.append(f"{folder}/__init__.py")
+        folder = posixpath.dirname(folder)
+    return out
 
 
 def _entry_points(base: Path, py_roots: list[str]) -> list[Path | str]:
