@@ -21,6 +21,8 @@ All notable changes to the SkillTotal engine. Format loosely follows
   import, or the names a TypeScript compiler writes.
 - A script with an image's name is read however an install script starts it: `find -exec`, `npx`,
   `bun`, `$SHELL`, or a copy that is run.
+- `ST-INSTALL-HOST-RECON-BEACON` no longer calls a large bundled package malicious because unrelated
+  libraries in it mention a host name, a directory and a tool called `whoami`.
 - The eval corpus gains ten malicious and seven benign samples and now has 497 malicious and 418
   benign. The report shape is unchanged.
 - The hosted MCP endpoint now needs a free account for tool calls. The local server (`skilltotal mcp`)

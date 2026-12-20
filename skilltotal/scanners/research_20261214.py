@@ -75,6 +75,11 @@ _JS_ID = (
     re.compile(r"/etc/passwd"),
     re.compile(r"['\"]id['\"]|\bls\s{1,3}-la\b"),
 )
+# A bundled main file holds every library it uses, so the words of a probe turn up in it far apart:
+# a validator's "hostname" format, "id" in a schema, a tool called whoami. Above this size the reads
+# must stand together, as they do in a beacon. Install hooks and small files are not measured.
+_BUNDLE_CHARS = 20_000
+_PROBE_WINDOW = 4_000
 _INSTALL_HOOKS = ("preinstall", "install", "postinstall")
 _NODE_RUN = re.compile(r"\bnode\s{1,3}(?:--\S{1,40}\s{1,3})*\.?/?([\w./-]{1,100}\.c?js)\b")
 _IIFE = re.compile(r"^\s{0,8}(?:;\s{0,3})?\(\s{0,3}(?:async\s{1,3})?(?:function\b|\()", re.MULTILINE)  # noqa: E501
@@ -125,6 +130,19 @@ def _distinct(patterns: tuple[re.Pattern[str], ...], text: str) -> list[re.Match
         if m:
             hits.append(m)
     return hits
+
+
+def _reads_together(text: str, needed: int) -> bool:
+    """Do ``needed`` different kinds of host read stand within one window of ``text``?"""
+    if len(text) <= _BUNDLE_CHARS:
+        return True
+    marks = sorted((m.start(), kind) for kind, p in enumerate(_JS_ID) for m in p.finditer(text))
+    last: dict[int, int] = {}
+    for pos, kind in marks:
+        last[kind] = pos
+        if sum(1 for seen in last.values() if pos - seen <= _PROBE_WINDOW) >= needed:
+            return True
+    return False
 
 
 def _install_hook_files(index: FileIndex) -> set[str]:
@@ -229,9 +247,10 @@ class Research20261214Scanner(Scanner):
             severity=Severity.HIGH,
             title="Install-time code collects user, host and directory and sends them out",
             description=(
-                "setup.py, or a script that an npm install hook runs, reads at least three of "
-                "the user name, host name, working directory and /etc/passwd and also makes a "
-                "network request. The author learns who installed the package and where."
+                "setup.py, a script that an npm install hook runs, or a main file that runs its "
+                "code when it is loaded, reads several of the user name, host name, working "
+                "directory and /etc/passwd and also makes a network request. The author learns "
+                "who installed the package and where."
             ),
             recommendation="Do not install this package. Check what the request carries.",
             capability=Capability.INSTALL_TIME_EXECUTION,
@@ -295,7 +314,9 @@ class Research20261214Scanner(Scanner):
                 if f.relpath in hooks or (f.relpath in mains and _IIFE.search(text)):
                     hits = _distinct(_JS_ID, text)
                     net = _JS_NET.search(text)
-                    if len(hits) >= 3 and net and (f.relpath in hooks or len(hits) >= 4):
+                    if len(hits) >= 3 and net and (
+                        f.relpath in hooks or (len(hits) >= 4 and _reads_together(text, 4))
+                    ):
                         ev[R_BEACON].append(f.evidence_for_span(net.start(), net.end()))
         self._git_stub(index, js_code, ev)
         return ScanResult(

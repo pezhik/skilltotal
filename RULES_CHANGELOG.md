@@ -28,6 +28,10 @@ Released 2026-12-22.
 - The workflow rules fire when a secret is sent out or encoded past the log mask. How a project
   configures its CI (triggers, permissions, action pinning) does not affect them.
 - `ST-SECRET-EXFIL` reads every script in `package.json` and the shell scripts those start.
+- `ST-INSTALL-HOST-RECON-BEACON` no longer fires on a large bundled main file whose user name, host
+  name, directory and `id` strings belong to unrelated code, such as a validation library and an MCP
+  tool called `whoami`. In a main file over 20,000 characters the reads must stand close together.
+  Install hook scripts, `setup.py` and smaller main files are read as before.
   Before, it read only the ones npm runs at install time.
 - `ST-SECRET-EXFIL` counts toward the score in a file that a test runner or a package script starts
   by itself: `conftest.py`, Jest and Vitest setup files, reporters and transforms, files Mocha
