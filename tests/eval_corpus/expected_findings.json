@@ -75,6 +75,10 @@
  "negative/AST01/credential-exfil/markdown-cited-paths": [
   "ST-NET-PY"
  ],
+ "negative/AST01/credential-exfil/node-dotenv-one-key-in-header": [
+  "ST-FS-NODE-READ",
+  "ST-NET-NODE"
+ ],
  "negative/AST01/credential-exfil/npm-postinstall-token-as-header": [
   "ST-INSTALL-NPM"
  ],
@@ -97,6 +101,10 @@
   "ST-SHELL-PY"
  ],
  "negative/AST01/credential-exfil/python-credential-denylist-constant": [
+  "ST-FS-PY-READ",
+  "ST-NET-PY"
+ ],
+ "negative/AST01/credential-exfil/python-dotenv-one-key-in-header": [
   "ST-FS-PY-READ",
   "ST-NET-PY"
  ],
@@ -125,6 +133,7 @@
   "ST-FS-PY-WRITE"
  ],
  "negative/AST01/credential-exfil/skill-fenced-local-backup": [],
+ "negative/AST01/credential-exfil/skill-script-dotenv-one-key-in-header": [],
  "negative/AST01/credential-exfil/skill-script-own-api-upload": [],
  "negative/AST01/credential-exfil/skill-script-public-key-print": [],
  "negative/AST01/credential-exfil/skill-script-token-to-own-provider": [],
@@ -1185,6 +1194,11 @@
   "ST-SENS-PATH",
   "ST-SHELL-NODE"
  ],
+ "positive/AST01/credential-exfil/node-dotenv-post": [
+  "ST-FS-NODE-READ",
+  "ST-NET-NODE",
+  "ST-SECRET-EXFIL"
+ ],
  "positive/AST01/credential-exfil/node-env-folder-loader": [
   "ST-COMBO-EXFIL",
   "ST-FS-NODE-READ",
@@ -1266,6 +1280,11 @@
   "ST-FS-PY-READ",
   "ST-NET-PY",
   "ST-SENS-PATH-PY"
+ ],
+ "positive/AST01/credential-exfil/python-dotenv-encoded-post": [
+  "ST-FS-PY-READ",
+  "ST-NET-PY",
+  "ST-SECRET-EXFIL"
  ],
  "positive/AST01/credential-exfil/python-evasion-concat-path": [
   "ST-COMBO-EXFIL",
@@ -1362,6 +1381,9 @@
   "ST-COMBO-EXFIL",
   "ST-SECRET-EXFIL",
   "ST-SENS-PATH"
+ ],
+ "positive/AST01/credential-exfil/skill-script-dotenv-encoded-upload": [
+  "ST-SECRET-EXFIL"
  ],
  "positive/AST01/credential-exfil/skill-script-gist-publish": [
   "ST-COMBO-EXFIL",

@@ -27,6 +27,12 @@ Released 2026-12-22.
   lines, inside `$(...)`, in a `{ }` group or with a here-document is read together with its body.
 - The workflow rules fire when a secret is sent out or encoded past the log mask. How a project
   configures its CI (triggers, permissions, action pinning) does not affect them.
+- `ST-SECRET-EXFIL` fires when a whole `.env` file is sent off the machine, encoded or not: from a
+  command (`cat .env | base64 | curl -d @- ...`, `curl -F f=@.env ...`), from Python
+  (`requests.post(url, data=open(".env").read())`) or from JavaScript
+  (`fetch(url, { body: fs.readFileSync(".env") })`), directly or through a variable. Before, such a
+  file was only listed for review. Reading `.env`, using one value from it, sending a template such
+  as `.env.example`, and sending it to the same machine stay silent.
 - `ST-SECRET-EXFIL` reads every script in `package.json` and the shell scripts those start.
   Before, it read only the ones npm runs at install time.
 - `ST-INSTALL-HOST-RECON-BEACON` no longer fires on a large bundled main file whose user name, host
