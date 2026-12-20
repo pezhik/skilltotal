@@ -21,16 +21,16 @@ All notable changes to the SkillTotal engine. Format loosely follows
   import, or the names a TypeScript compiler writes.
 - A script with an image's name is read however an install script starts it: `find -exec`, `npx`,
   `bun`, `$SHELL`, or a copy that is run.
-- More ways to hide a request, a loaded file or an instruction are read: a second name for `fetch`,
-  a module path put together from pieces, a credential file that is copied or packed before the
-  upload, the `run` steps of a composite action, and text with several kinds of invisible
-  characters.
+- The scanner follows a request made through a second name for `fetch`, a module path put together
+  from pieces, and a credential file that is copied or packed before the upload. It also reads the
+  `run` steps of a composite action and text that mixes several kinds of invisible characters.
 - `ST-INSTALL-HOST-RECON-BEACON` no longer calls a large bundled package malicious because unrelated
   libraries in it mention a host name, a directory and a tool called `whoami`.
-- A file's name or folder no longer excuses it when the component uses it (ruleset 151). Findings
-  now count in code under `examples/` or `tests/` that the component's own code loads or starts, in
-  a reference or data file a skill sends the agent to, and in a data file an MCP server loads.
-  `ST-SENS-PATH-PY` also finds a credential path kept in a constant and opened later.
+- The name or folder of a file no longer moves its findings to review when the component uses the
+  file. Findings count in code under `examples/` or `tests/` that the component's own code loads or
+  starts. Prompt-injection findings count in a reference or data file that a skill sends the agent
+  to, and in a data file that an MCP server loads.
+- `ST-SENS-PATH-PY` also finds a credential path that is kept in a constant and opened later.
 - The eval corpus gains 18 malicious and 14 benign samples and now has 505 malicious and 425
   benign. The report shape is unchanged.
 - The hosted MCP endpoint now needs a free account for tool calls. The local server (`skilltotal mcp`)

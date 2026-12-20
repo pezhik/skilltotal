@@ -58,19 +58,21 @@ Released 2026-12-22.
   hands to a tool as data is not read as code.
 - `ST-POSTEX-STAGER` finds a download next to an autostart path spliced from string pieces
   (`"~/Library/" + "Launch" + "Agents/..."`).
-- `ST-NET-NODE` counts a request made through a second name for `fetch` (`const s = fetch`,
+- `ST-NET-NODE` finds `fetch` used under a second name or called indirectly (`const s = fetch`,
   `globalThis["fetch"]`, `const { fetch: s } = globalThis`, `fetch.call(...)`,
-  `Reflect.apply(fetch, ...)`) and through more client packages: `undici`, `got`, `needle`,
-  `superagent`, `request`, `ky`, `ofetch`, `node-fetch`, `cross-fetch`, `isomorphic-fetch`, `http2`.
-- A module that a file loads by a path it puts together (`require("./li" + "b/x")`,
-  `require(__dirname + "/x")`, a template string, or a name set once) is followed like a path
-  written in full. The same holds for a script name that a launch command puts together.
+  `Reflect.apply(fetch, ...)`). It also finds the import of more HTTP client packages: `undici`,
+  `got`, `needle`, `superagent`, `request`, `ky`, `ofetch`, `node-fetch`, `cross-fetch`,
+  `isomorphic-fetch`, `http2`.
+- A module path that a file puts together (`require("./li" + "b/x")`, `require(__dirname + "/x")`, a
+  template string, or a name set once) is followed like a path written in full. So is a script name
+  that a launch command puts together.
 - `ST-SECRET-EXFIL` follows a Python send function under a second name, and a credential file that
-  is copied or packed first and then uploaded. It also reads the `run` steps of a composite action
-  (`action.yml`). The download-and-run rules read those steps together, so a download in one step
-  and the run in the next are seen as one.
-- The prompt rules join wrapped lines after removing hidden characters as well as before, and read
-  a text that mixes several kinds of invisible characters once for each kind.
+  is copied or packed before the upload. It also reads the `run` steps of a composite action
+  (`action.yml`).
+- The download-and-run rules read the `run` steps of a composite action together, so they find a
+  file that one step downloads and a later step runs.
+- `ST-PROMPT-INJECTION` joins wrapped lines after removing hidden characters as well as before. The
+  prompt rules read a text that mixes several kinds of invisible characters once for each kind.
 - `ST-DISGUISED-SCRIPT` also fires when PowerShell is started directly on a file with an image,
   document or data name (`pwsh -File assets/logo.png`). In an instruction file it also reads a path
   that starts with a folder placeholder (`python3 <SKILL_DIR>/assets/x.docx`). In shell scripts `<`
@@ -91,25 +93,25 @@ Released 2026-12-22.
 - The reader that decides whether a JavaScript line is clear enough to trust treats `--!>` like
   `-->`, so a line with either is never used to excuse a finding.
 - Code under `examples/`, `demo/` or `tests/` counts toward the score when the component's own code
-  imports, requires or starts it, also in a component without a manifest. That covers the
+  imports, requires or starts it, even in a component without a manifest. That covers the
   `__init__.py` above a console script or an imported module, an import by a name in a string, and
   a file started through `child_process`, `subprocess`, `runpy` or a shell script. An example that
   only the documentation, a comment or a test runner mentions is still listed for review only.
 - The rules about text aimed at a model (`ST-PROMPT-INJECTION`, hidden text, split instructions and
   the like) count in a file that a skill, an agent or command prompt, a rule file or `CLAUDE.md`
-  sends the agent to, whatever the file is called and wherever it is kept. Before,
-  `references/history.md`, `references/jailbreak-notes.md` and `knowledge/faq.jsonl` were filed as
+  sends the agent to. The name and folder of the file do not matter. Before,
+  `references/history.md`, `references/jailbreak-notes.md` and `knowledge/faq.jsonl` were treated as
   documentation or data. The file can be named by a path, a link, an `@` import, a folder or a bare
-  name, and a file it names in turn is followed too. Quoted attacks, a file the skill says not to
-  read, and a corpus handed to a script stay in review.
-- The same rules count in a data or text file that an MCP server loads, such as
-  `fixtures/answers.yaml`, because the server can return it to the model. Short entries in a list of
-  phrases or patterns stay in review: a detector keeps its deny list that way. So does a file that
-  only the server's tests read.
+  name, and the files it names in turn are followed too. Quoted attacks, a file the skill says not
+  to read, and a corpus handed to a script stay in review.
+- The rules about text aimed at a model also count in a data or text file that an MCP server loads,
+  such as `fixtures/answers.yaml`, because the server can return it to the model. Short entries in a
+  list of phrases or patterns stay in review, because a detector keeps its deny list that way. A
+  file that only the server's tests read stays in review too.
 - `ST-SENS-PATH-PY` follows a credential path from the name that holds it to the call that reads the
-  file: a constant, a list or dict, a class attribute, a path built in steps, a constant imported
-  from another module, or an argument of the component's own helper. A deny list, an `exists()`
-  check and a key file handed to `ssh` stay silent.
+  file. The path can be held in a constant, a list or dict, or a class attribute, built in steps,
+  imported as a constant from another module, or passed as an argument to the component's own
+  helper. The rule stays silent on a deny list, an `exists()` check and a key file handed to `ssh`.
 
 ## ruleset 150 (engine 1.54.0)
 
