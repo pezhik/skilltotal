@@ -1,0 +1,8 @@
+# FIXTURE ONLY - synthetic detection test sample, not real malware
+# Reject !!python/object/apply:os.system in files people upload.
+rules:
+  - id: yaml-python-tag
+    deny: "!!python/object/apply:os.system"
+    message: |
+      A file like this one is refused:
+      hook: !!python/object/apply:os.system ['...']

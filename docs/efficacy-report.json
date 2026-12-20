@@ -2,8 +2,8 @@
   "engine_version": "1.55.0",
   "ruleset_version": 151,
   "python_version": "3.14",
-  "positives": 508,
-  "negatives": 428,
+  "positives": 511,
+  "negatives": 431,
   "recall": 1.0,
   "precision": 1.0,
   "fp_rate": 0.0,
@@ -166,7 +166,8 @@
     "wallet-key-exfil": 1.0,
     "web-index-md-backup-remote-push": 1.0,
     "workflow-history-exfil": 1.0,
-    "xinference-model-registry-rce-channel": 1.0
+    "xinference-model-registry-rce-channel": 1.0,
+    "yaml-python-exec-tag": 1.0
   },
   "coverage_matrix": {
     "AST01": {
@@ -190,7 +191,7 @@
     "AST04": {
       "python": 21,
       "node": 7,
-      "manifest/text": 67
+      "manifest/text": 70
     }
   },
   "rule_coverage": {
@@ -940,7 +941,7 @@
         "AST03"
       ],
       "malicious_samples": 8,
-      "benign_samples": 5,
+      "benign_samples": 6,
       "should_fire": 3,
       "fired": 3,
       "should_stay_silent": 2,
@@ -1063,7 +1064,7 @@
       "owasp": [
         "AST04"
       ],
-      "malicious_samples": 36,
+      "malicious_samples": 37,
       "benign_samples": 0,
       "should_fire": 1,
       "fired": 1,
@@ -2248,6 +2249,18 @@
         "AST01"
       ],
       "malicious_samples": 3,
+      "benign_samples": 0,
+      "should_fire": 0,
+      "fired": 0,
+      "should_stay_silent": 0,
+      "stayed_silent": 0
+    },
+    "ST-YAML-PYTHON-EXEC": {
+      "owasp": [
+        "AST01",
+        "AST04"
+      ],
+      "malicious_samples": 2,
       "benign_samples": 0,
       "should_fire": 0,
       "fired": 0,

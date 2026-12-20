@@ -2,8 +2,8 @@
 
 Engine 1.55.0 · ruleset 151 · Python 3.14 · offline corpus.
 
-- **recall: 100.0%** (508/508 malicious samples flagged)
-- **precision: 100.0%** · false-positive rate 0.0% (0/428 benign samples wrongly flagged)
+- **recall: 100.0%** (511/511 malicious samples flagged)
+- **precision: 100.0%** · false-positive rate 0.0% (0/431 benign samples wrongly flagged)
 
 ## Recall by OWASP class
 
@@ -171,6 +171,7 @@ Engine 1.55.0 · ruleset 151 · Python 3.14 · offline corpus.
 | web-index-md-backup-remote-push | 100% |
 | workflow-history-exfil | 100% |
 | xinference-model-registry-rce-channel | 100% |
+| yaml-python-exec-tag | 100% |
 
 ## Coverage matrix (positive samples: class x language)
 
@@ -179,7 +180,7 @@ Engine 1.55.0 · ruleset 151 · Python 3.14 · offline corpus.
 | AST01 | 70 | 98 | 87 | 1 | 33 |
 | AST02 | 49 | 41 | 21 | 2 | 8 |
 | AST03 | 1 | 2 | 0 | 0 | 0 |
-| AST04 | 67 | 7 | 21 | 0 | 0 |
+| AST04 | 70 | 7 | 21 | 0 | 0 |
 
 > Languages with no semantic exec/network/deserialization detection (Go, Rust, Java, Ruby, PHP) are a documented gap — see `docs/language-scope.md`.
 
@@ -304,6 +305,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-RULES-FILE-HIDDEN-COMMAND` | AST01, AST04 | 1 | 0 | - | - |
 | `ST-SKILL-HIDDEN-REMOTE-PUSH` | AST01, AST04 | 1 | 0 | 3/3 | 1/1 |
 | `ST-STEALER-STORE-WEBHOOK-SINK` | AST01, AST04 | 3 | 0 | - | - |
+| `ST-YAML-PYTHON-EXEC` | AST01, AST04 | 2 | 0 | - | - |
 | `ST-AGENT-AUTORUN` | AST02 | 7 | 7 | 5/5 | 3/3 |
 | `ST-AGENT-AUTORUN-REMOTE` | AST02 | 11 | 0 | 2/2 | 3/3 |
 | `ST-AGENT-ENV-INJECT` | AST02 | 3 | 0 | 3/3 | 3/3 |
@@ -348,7 +350,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-AGENT-CLI-RELAY` | AST03 | 2 | 0 | 1/1 | 1/1 |
 | `ST-AGENT-INSTR-SELF-AUTOAPPROVE` | AST03 | 1 | 0 | - | - |
 | `ST-MCP-AUTO-APPROVE` | AST03 | 0 | 0 | 1/1 | 1/1 |
-| `ST-MCP-DANGEROUS-TOOL` | AST03 | 8 | 5 | 3/3 | 2/2 |
+| `ST-MCP-DANGEROUS-TOOL` | AST03 | 8 | 6 | 3/3 | 2/2 |
 | `ST-MCP-OVERBROAD-SCOPE` | AST03 | 0 | 0 | 1/1 | 1/1 |
 | `ST-MCP-SERVER-EXEC` | AST03 | 8 | 6 | 3/3 | 2/2 |
 | `ST-MCP-ANNOTATION-MISMATCH` | AST03, AST04 | 0 | 0 | 5/5 | 3/3 |
@@ -363,7 +365,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-MCP-DESCRIPTION-SWAP` | AST04 | 2 | 0 | 2/2 | 1/1 |
 | `ST-MCP-ELICIT-SECRET` | AST04 | 0 | 0 | 1/1 | 1/1 |
 | `ST-MCP-SAMPLING-INJECTION` | AST04 | 1 | 0 | - | - |
-| `ST-MCP-TOOL-POISONING` | AST04 | 36 | 0 | 1/1 | 1/1 |
+| `ST-MCP-TOOL-POISONING` | AST04 | 37 | 0 | 1/1 | 1/1 |
 | `ST-MCP-TOOL-SHADOWING` | AST04 | 0 | 0 | - | - |
 | `ST-PROMPT-INJECTION` | AST04 | 54 | 0 | 2/2 | 1/1 |
 | `ST-PROMPT-WEAK` | AST04 | 0 | 0 | - | - |
@@ -372,6 +374,6 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-SKILL-TRUST-CLAIM-PRIORITY` | AST04 | 1 | 0 | - | - |
 | `ST-TAINT-DESERIAL-PY` | AST04 | 1 | 0 | 1/1 | 1/1 |
 
-176 of 182 rules fire on at least one sample.
+177 of 183 rules fire on at least one sample.
 Fired on no sample: `ST-ENCRYPTED-ARCHIVE`, `ST-AGENT-GITCONFIG-EXEC-REMOTE`, `ST-AGENT-API-REDIRECT`, `ST-HIDDEN-UNICODE-AMBIG`, `ST-MCP-TOOL-SHADOWING`, `ST-PROMPT-WEAK`.
 

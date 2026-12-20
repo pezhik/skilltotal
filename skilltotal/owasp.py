@@ -95,6 +95,7 @@ OWASP_BY_RULE: dict[str, tuple[str, ...]] = {
     # A __reduce__ returning os.system/eval runs code the moment the object is unpickled: a
     # deliberate deserialize-and-execute gadget (AST01) built on unsafe deserialization (AST04).
     "ST-PICKLE-REDUCE": ("AST01", "AST04"),
+    "ST-YAML-PYTHON-EXEC": ("AST01", "AST04"),
     "ST-OBF-DECODE-EXEC-SH": ("AST01",),
     "ST-PS-DOWNLOAD-EXEC": ("AST01",),
     "ST-OBF-DYNAMIC-DECODE-EXEC": ("AST01",),

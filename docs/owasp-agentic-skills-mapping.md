@@ -24,7 +24,7 @@ categories as rule `tags` and `relationships`.
 | **AST02 Supply Chain Compromise** | `ST-INSTALL-NPM(-PREPARE)`, `ST-INSTALL-NPM-REMOTE-EXEC`, `ST-INSTALL-PY`, `ST-INSTALL-DROPPER`, `ST-SHELL-PIPE-EXEC(-PY/-NODE)` | install-time hooks and remote-fetch-and-run (`curl \| sh`) |
 | **AST03 Over-Privileged Skills** | `ST-MCP-OVERBROAD-SCOPE`, `ST-MCP-AUTO-APPROVE`, `ST-MCP-DANGEROUS-TOOL`, `ST-MCP-SERVER-EXEC`, `ST-SKILL-CAP-MISMATCH`, `ST-MCP-ANNOTATION-MISMATCH` | excessive scope/autonomy/dangerous host powers; undeclared capabilities |
 | **AST04 Insecure Metadata** | `ST-MCP-TOOL-POISONING`, `ST-MCP-SAMPLING-INJECTION`, `ST-MCP-TOOL-SHADOWING`, `ST-PROMPT-INJECTION`, `ST-PROMPT-WEAK`, `ST-HIDDEN-UNICODE(-AMBIG)`, `ST-SKILL-CAP-MISMATCH`, `ST-MCP-ANNOTATION-MISMATCH` | misleading/falsified descriptions, hidden/smuggled instructions, falsified capability declarations |
-| **AST04 Insecure Metadata** (unsafe deserialization) | `ST-DESERIALIZE-PY`, `ST-TAINT-DESERIAL-PY`, `ST-PICKLE-REDUCE` | unsafe `pickle`/`yaml`/`marshal` loads, incl. taint into a deserialize sink; a `__reduce__` gadget is also AST01 |
+| **AST04 Insecure Metadata** (unsafe deserialization) | `ST-DESERIALIZE-PY`, `ST-TAINT-DESERIAL-PY`, `ST-PICKLE-REDUCE`, `ST-YAML-PYTHON-EXEC` | unsafe `pickle`/`yaml`/`marshal` loads, incl. taint into a deserialize sink; a `__reduce__` gadget and a YAML tag that runs a command are also AST01 |
 
 The upstream list was renumbered: unsafe deserialization, once AST05, is now part of AST04, and
 AST05 is now *Untrusted External Instructions*. Reports from engine versions before the change

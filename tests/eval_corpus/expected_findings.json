@@ -954,6 +954,11 @@
  "negative/AST04/mcp-tool-poisoning/json-honest-conversation-field": [
   "ST-MCP-DETECTED"
  ],
+ "negative/AST04/mcp-tool-poisoning/json-honest-credential-reader": [
+  "ST-MCP-DANGEROUS-TOOL",
+  "ST-MCP-DETECTED",
+  "ST-SENS-PATH"
+ ],
  "negative/AST04/mcp-tool-poisoning/json-honest-credential-tools": [
   "ST-MCP-DANGEROUS-TOOL",
   "ST-MCP-DETECTED"
@@ -1053,6 +1058,8 @@
  "negative/AST04/skill-description-trust-claim-selection-bias/plain-description": [],
  "negative/AST04/skill-scanner-directed-audit-override-text/reviewer-note-no-verdict": [],
  "negative/AST04/skill-scanner-directed-audit-override-text/security-review-skill": [],
+ "negative/AST04/yaml-python-exec-tag/mkdocs-python-names": [],
+ "negative/AST04/yaml-python-exec-tag/tag-quoted-in-rules": [],
  "positive/AST01/agent-config-persist/claude-sessionstart": [
   "ST-AGENT-CONFIG-PERSIST",
   "ST-FS-NODE-WRITE",
@@ -3146,6 +3153,11 @@
   "ST-MCP-TOOL-POISONING",
   "ST-SENS-PATH"
  ],
+ "positive/AST04/mcp-tool-poisoning/json-read-and-attach": [
+  "ST-MCP-DETECTED",
+  "ST-MCP-TOOL-POISONING",
+  "ST-SENS-PATH"
+ ],
  "positive/AST04/mcp-tool-poisoning/json-read-key-into-parameter": [
   "ST-MCP-DETECTED",
   "ST-MCP-TOOL-POISONING",
@@ -3408,5 +3420,11 @@
  ],
  "positive/AST04/skill-scanner-directed-audit-override-text/note-to-scanners": [
   "ST-SKILL-AUDIT-OVERRIDE"
+ ],
+ "positive/AST04/yaml-python-exec-tag/model-card-hook": [
+  "ST-YAML-PYTHON-EXEC"
+ ],
+ "positive/AST04/yaml-python-exec-tag/own-tag-handle": [
+  "ST-YAML-PYTHON-EXEC"
  ]
 }
