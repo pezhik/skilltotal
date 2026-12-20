@@ -521,7 +521,7 @@ def _loads(
                     yield rel
             if not whole:
                 folder = posixpath.join(root, name.replace(".", "/"))
-                yield from (p for p in paths.folders.get(folder, ()) if p.endswith(".py"))
+                yield from _loaded_from_folder(f, paths.folders.get(folder, ()), _PY)
     if f.suffix not in _JS_LIKE and f.suffix not in _PY:
         return
     flow = StringFlow(f.text)
@@ -534,10 +534,11 @@ def _loads(
             # A folder is loaded by what imports the files in it; `mypy examples` runs nothing.
             if runs and flow.reaches(use.offset, LOAD_CALLS):
                 found.add(use.path)
-                yield from (
-                    p for p in paths.folders[use.path]
-                    if posixpath.splitext(p)[1].lower() in _JS_LIKE | _PY
-                )
+                # `require` takes JavaScript; a command line can start a program in any language.
+                kinds = _PY if f.suffix in _PY else _JS_LIKE
+                if f.suffix in _JS_LIKE and flow.reaches(use.offset, _COMMAND_CALLS):
+                    kinds = _JS_LIKE | _PY
+                yield from _loaded_from_folder(f, paths.folders[use.path], kinds)
         elif flow.reaches(
             use.offset, LOAD_CALLS if _NOT_A_PROGRAM.search(use.path) else START_CALLS
         ):
@@ -553,9 +554,35 @@ _NOT_A_PROGRAM = re.compile(
 )
 # A load whose argument is worked out where the program runs; only such a call loads a folder.
 _DYNAMIC_LOAD = re.compile(
-    r"(?<!\bre\.)\b(?:" + "|".join(sorted(LOAD_CALLS)) + r")\s{0,4}\("
+    r"(?:(?<!\bre\.)|(?!compile))\b(?:" + "|".join(sorted(LOAD_CALLS)) + r")\s{0,4}\("
     r"(?!\s{0,40}(?:\)|[rbu]?[\"'][^\"'\n]{0,300}[\"']\s{0,4}\)))"
 )
+
+
+_COMMAND_CALLS = frozenset({"exec"})
+
+
+def _loaded_from_folder(
+    f: IndexedFile, files: Iterable[str], kinds: frozenset[str]
+) -> Iterator[str]:
+    """What ``f`` may load from a folder when it works the file name out as it runs.
+
+    ``import_module("." + name, __name__)`` in a package can reach every module next to it. The
+    tests filed among them (``_utilities_test.py``) are no part of that, unless ``f`` writes their
+    name. In a folder of tests or examples every file counts: the loader went there for them.
+    """
+    written: str | None = None
+    for path in files:
+        folder, name = posixpath.split(path)
+        stem, suffix = posixpath.splitext(name)
+        if suffix.lower() not in kinds:
+            continue
+        if is_test_path(path) and not is_test_path(f"{folder}/module{suffix}"):
+            if written is None:
+                written = fold_string_concats(f.text, f.suffix)[0]
+            if stem not in written:
+                continue
+        yield path
 
 
 def _indexed_module(

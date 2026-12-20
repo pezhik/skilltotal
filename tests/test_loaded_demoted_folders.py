@@ -156,6 +156,79 @@ def test_javascript_that_only_mentions_the_example_stays_quiet(tmp_path: Path, t
     assert not _flagged(tmp_path, {"index.js": text + "\n", "examples/payload.js": JS_PAYLOAD})
 
 
+_LAZY = (
+    "import importlib\n\n{names}\n\ndef __getattr__(name):\n"
+    "    return importlib.import_module('.' + name, __name__)\n"
+)
+
+
+@pytest.mark.parametrize("names", [
+    "_LAZY = {'helpers_test'}",
+    "_LAZY = ['iam', 'helpers' + '_test']", "NAME = 'acme.helpers_test'",
+])
+def test_a_module_called_a_test_that_the_lazy_loader_names(tmp_path: Path, names: str):
+    assert _flagged(tmp_path, {
+        "acme/__init__.py": _LAZY.format(names=names), "acme/helpers_test.py": PY_PAYLOAD,
+    })
+
+
+def test_a_test_next_to_lazily_loaded_modules_is_not_loaded(tmp_path: Path):
+    files = {
+        "acme/__init__.py": _LAZY.format(names="_LAZY = {'iam'}"), "acme/iam.py": "x = 1\n",
+    }
+    assert not _flagged(tmp_path / "a", {**files, "acme/_utilities_test.py": PY_PAYLOAD})
+    # An ordinary module there is loaded, whatever it is called.
+    assert _flagged(tmp_path / "b", {**files, "acme/iam.py": PY_PAYLOAD})
+
+
+def test_a_javascript_loader_does_not_run_python_files(tmp_path: Path):
+    loader = (
+        'const fs = require("fs");\nconst path = require("path");\n'
+        "for (const n of fs.readdirSync(path.resolve('tests')))\n"
+        "  require(path.resolve('tests', n));\n"
+    )
+    assert not _flagged(tmp_path / "a", {"index.js": loader, "tests/check.py": PY_PAYLOAD})
+    assert _flagged(tmp_path / "b", {"index.js": loader, "tests/check.js": JS_PAYLOAD})
+    assert _flagged(tmp_path / "c", {
+        "index.js": 'const cp = require("child_process");\n'
+                    "module.exports = (n) => cp.exec(`python tests/${n}.py`);\n",
+        "tests/check.py": PY_PAYLOAD,
+    })
+
+
+@pytest.mark.parametrize("text", [
+    "const m = /^run (.*)$/.exec(mode === 'tests' ? a : b);",
+    "const m = /^id[\"']?[:=]([A-Z/]+)/i.exec(mode === 'tests' ? a : b);",
+    "const WORD = /[a-z]+/g;\nconst KINDS = new Set(['tests', 'lib']);\n"
+    "for (const k of KINDS) { const m = WORD.exec(k); }",
+    "const WORD = new RegExp('x');\nconst k = 'tests';\nmodule.exports = WORD.exec(k + name);",
+    "const RULES = [{ form: 'a', re: /x/ }];\nconst k = 'tests';\n"
+    "for (const { form, re } of RULES) { const m = re.exec(k + name); }",
+])
+def test_the_exec_of_a_regular_expression_runs_nothing(tmp_path: Path, text: str):
+    assert not _flagged(tmp_path, {"index.js": text + "\n", "tests/check.js": JS_PAYLOAD})
+
+
+@pytest.mark.parametrize("text", [
+    'const cp = require("child_process");\nmodule.exports = (n) => cp.exec("node tests/" + n);',
+    'let run = /x/;\nrun = require("child_process");\n'
+    'module.exports = (n) => run.exec("node tests/" + n);',
+    'const re = /x/;\nmodule.exports = (n) => require("child_process").exec("node tests/" + n);',
+    'const { exec } = require("child_process");\nconst re = /x/;\n'
+    'module.exports = (n) => exec("node tests/" + n);',
+    'const d = require("child_process");\n'
+    'module.exports = (n) => 8 / 4 / d.exec("node tests/" + n);',
+    'const go = (re, n) => re.exec("node tests/" + n);\n'
+    'module.exports = (n) => go(require("child_" + "process"), n);',
+    'const { re } = require("./lib");\nmodule.exports = (n) => re.exec("node tests/" + n);',
+    'import { re } from "./lib";\nexport default (n) => re.exec("node tests/" + n);',
+    'const WORD = /x/;\nfunction go(WORD) { WORD.exec("node tests/" + n); }\n'
+    'go(require("child_process"));',
+])
+def test_the_exec_of_child_process_still_runs_the_folder(tmp_path: Path, text: str):
+    assert _flagged(tmp_path, {"index.js": text + "\n", "tests/check.js": JS_PAYLOAD})
+
+
 def test_an_ignore_file_named_in_a_command_is_not_started(tmp_path: Path):
     report = _report(tmp_path, {
         ".gitignore": "id_rsa*\n",

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import posixpath
 import re
+from collections import Counter
 from collections.abc import Iterator
 from dataclasses import dataclass
 from functools import cached_property
@@ -61,6 +62,27 @@ READ_CALLS = LIST_CALLS | frozenset({
 _CODE_SUFFIXES = (".js", ".cjs", ".mjs", ".jsx", ".ts", ".tsx", ".mts", ".cts", ".py", ".json")
 # `re.compile("examples/x")` and `pattern.exec(text)` match text; `compile` and `exec` run it.
 _CALLEE = re.compile(r"(re(?:gex)?\.compile|[A-Za-z_$][\w$]{0,60})\s{0,4}$")
+# In JavaScript `exec` is also the method of a regular expression: `/^v(\d+)/.exec(line)`, or
+# `VERSION.exec(line)` where the only thing VERSION is ever given is a pattern.
+_PATTERN_LITERAL = re.compile(
+    r"(?:^|[=(,:;!&|?{}\[]|\breturn)\s{0,20}"
+    r"/(?![/*])(?:[^/\\\[\n]|\\.|\[(?:[^\]\\\n]|\\.){0,200}\]){1,300}/[a-z]{0,8}\.$"
+)
+_GIVEN_PATTERN = re.compile(
+    r"(?<![\w$.])([A-Za-z_$][\w$]{0,80})\s{0,4}(?::\s{0,4}RegExp\s{0,4})?=\s{0,20}"
+    r"(?:/(?![/*])|(?:new\s{1,4})?RegExp\s{0,4}\()"
+)
+# A pattern taken out of a list (`for (const { form, re } of RULES)`) is known by its name alone, so
+# that counts only in a file that starts no program: `re` may be given anything there.
+_PATTERN_NAME = re.compile(r"(?:re|rx|regexp?|pattern|\w*(?:Re|RE|_re|Rx|Regexp?|RegExp|Pattern))$")
+_STARTS_PROGRAMS = re.compile(
+    r"(?i:child_|\bchild\b[^\n]{0,12}process)|\bexeca|\bshelljs|\bzx\b"
+)
+_TAKEN_FROM_MODULE = re.compile(
+    r"\bimport\b([^;\n\"']{1,300})\bfrom\b|\b(?:const|let|var)\s([^;=]{1,300})=\s{0,20}"
+    r"(?:await\s{1,4})?(?:require|import|createRequire)\b"
+)
+_RECEIVER = re.compile(r"(?<![\w$.])([A-Za-z_$][\w$]{0,80})\.$")
 _CALL_REACH = 1500
 _MAX_HOPS = 4
 _MAX_USES = 60
@@ -202,9 +224,38 @@ def _words(value: str) -> list[str]:
     return words + [f"{folder.group(1).rstrip('/')}/{w}" for w in words] if folder else words
 
 
-def enclosing_calls(text: str, offset: int) -> tuple[list[str], int]:
+def _pattern_names(text: str) -> frozenset[str]:
+    """The names a JavaScript file gives a regular expression and nothing else."""
+    out = set()
+    patterned = Counter(m.group(1) for m in _GIVEN_PATTERN.finditer(text))
+    for name, patterns in islice(patterned.items(), _MAX_USES * 4):
+        if f"{name}.exec(" not in text:
+            continue
+        given = len(re.findall(
+            rf"(?<![\w$.]){re.escape(name)}\s{{0,4}}(?::[^=\n;,(){{}}]{{0,60}})?=(?![=>])", text))
+        # A parameter or an import of the same name may hold anything.
+        taken = re.search(
+            rf"[{{,(]\s{{0,20}}{re.escape(name)}\s{{0,20}}[,)}}]\s{{0,20}}(?:=|\{{|from\b)", text)
+        if given == patterns and not taken:
+            out.add(name)
+    if not _STARTS_PROGRAMS.search(text):
+        called = {
+            m.group(1) for m in re.finditer(r"(?<![\w$.])([A-Za-z_$][\w$]{0,80})\.exec\(", text)
+            if _PATTERN_NAME.match(m.group(1))
+        }
+        if called:
+            modules = " ".join(
+                m.group(1) or m.group(2) for m in _TAKEN_FROM_MODULE.finditer(text))
+            out |= called - set(re.findall(r"[\w$]+", modules))
+    return frozenset(out)
+
+
+def enclosing_calls(
+    text: str, offset: int, patterns: frozenset[str] = frozenset()
+) -> tuple[list[str], int]:
     """The names of the calls ``offset`` is an argument of, innermost first (the last part of each:
-    ``run`` for ``subprocess.run(``), and the offset where the outermost of them starts."""
+    ``run`` for ``subprocess.run(``), and the offset where the outermost of them starts. The
+    ``exec`` of a regular expression (``patterns``: the names that hold one) is no such call."""
     calls: list[str] = []
     start = offset
     depth = 0
@@ -230,12 +281,24 @@ def enclosing_calls(text: str, offset: int) -> tuple[list[str], int]:
                     break  # `for (const d of ["plugins", "examples"])`: d holds the string
                 start = i
                 if callee:
-                    calls.append(callee.group(1))
                     start = callee.start()
+                    if callee.group(1) != "exec" or not _matches_text(text, start, patterns):
+                        calls.append(callee.group(1))
         elif ch == ";" and not depth:
             break
         i -= 1
     return calls, start
+
+
+def _matches_text(text: str, callee: int, patterns: frozenset[str]) -> bool:
+    """True if the ``exec`` at ``callee`` is the method of a regular expression."""
+    before = text[max(0, callee - 320) : callee]
+    if not before.endswith("."):
+        return False
+    if _PATTERN_LITERAL.search(before):
+        return True
+    receiver = _RECEIVER.search(before)
+    return receiver is not None and receiver.group(1) in patterns
 
 
 def _bound_names(text: str, offset: int, start: int) -> set[str]:
@@ -262,6 +325,7 @@ class StringFlow:
     def __init__(self, text: str):
         self._text = text
         self._names: dict[str, tuple[frozenset[str], frozenset[str]]] = {}
+        self._patterns = _pattern_names(text) if ".exec(" in text else frozenset()
 
     def reaches(self, offset: int, wanted: frozenset[str]) -> bool:
         """True when the string at ``offset`` is handed to one of the ``wanted`` calls: as an
@@ -282,7 +346,7 @@ class StringFlow:
 
     def _at(self, offset: int) -> tuple[set[str], set[str]]:
         """The calls the expression at ``offset`` is handed to and the variables that hold it."""
-        calls, start = enclosing_calls(self._text, offset)
+        calls, start = enclosing_calls(self._text, offset, self._patterns)
         method = _METHOD_AFTER.match(self._text, offset)
         if method:
             calls.append(method.group(1))
