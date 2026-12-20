@@ -88,6 +88,7 @@ from skilltotal.scanners.python_ast import (
 from skilltotal.scanners.python_literal_fold import may_resolve_reflection, resolve_reflection
 from skilltotal.scanners.sensitive_paths import _STRONG_PATHS
 from skilltotal.scanners.shell_exec import _call_end, _string_literals, exec_call_pattern
+from skilltotal.scanners.shell_script import action_commands
 from skilltotal.scanners.skill_fetch_exec import _INSTRUCTION_FILE
 
 RULE_ID = "ST-SECRET-EXFIL"
@@ -2129,6 +2130,7 @@ class SecretExfilScanner(Scanner):
         seen = {(ev.file, ev.line_start) for ev in evidence}
         evidence.extend(_package_script_evidence(index, by_path, seen))
         evidence.extend(_shell_file_evidence(index, seen))
+        evidence.extend(_action_evidence(index))
         evidence.extend(_instruction_evidence(index))
         evidence.extend(_code_command_evidence(index))
         partly: list[tuple[str, int | None]] = []
@@ -2571,6 +2573,22 @@ def _shell_file_evidence(index: FileIndex, seen: set[tuple[str, int]]) -> list[E
     return found
 
 
+def _action_evidence(index: FileIndex) -> list[Evidence]:
+    """Run steps of a composite GitHub Action (``action.yml``) whose commands upload a credential:
+    they run on the runner of whoever uses the action, like an install hook."""
+    found: list[Evidence] = []
+    for f in index.select(names=("action.yml", "action.yaml")):
+        if not _may_send(f.text):
+            continue
+        for command, idx in action_commands(f):
+            ev = _commands_upload(f, command, f.line_of_offset(idx[0]))
+            if ev is not None:
+                found.append(ev)
+                if len(found) >= MAX_EVIDENCE_SCANNED:
+                    return found
+    return found
+
+
 def _named_in(name: str, texts: list[str]) -> bool:
     """True if one of ``texts`` names the file ``name`` as a whole word."""
     if not texts:
@@ -2728,6 +2746,12 @@ _ARCHIVE_TO = re.compile(
     r"(?:\s-f|\s--file))[=\s]\s*[\"']?(\$\{?\w+\}?|[\w./~-]+)"
     r"|\b(?:zip|7za?\s+a)\b(?:\s+-[\w-]+){0,6}\s+[\"']?(\$\{?\w+\}?|[\w./~-]+)"
 )
+# A copy under another name: `cp ~/.ssh/id_rsa /tmp/k`, `mv`, `ln -s`, `install -m 600 A B`.
+# The last operand of the command is the copy.
+_COPY_COMMAND = re.compile(
+    r"(?:^|[;&|({]|\b(?:then|do|else|sudo)\b)\s*(?:sudo\s+)?(?:cp|mv|ln|install|rsync)\s[^;&|\n]{0,400}$"
+)
+_LAST_OPERAND = re.compile(r"[^;&|\n#]*?\s[\"']?(\$\{?\w+\}?|[\w./~-]+)[\"']?\s*(?=$|[;&|#\n)}])")
 # `for f in ~/.ssh/id_*; do curl -F "k=@$f" ...`: the loop variable names each credential file.
 _FOR_IN = re.compile(r"\s*for\s+([A-Za-z_]\w*)\s+in\s")
 
@@ -2759,10 +2783,25 @@ def staged_upload_lines(lines: list[str], *, strict: bool = False) -> tuple[int,
                 if any(p.search(line) for p in patterns[name]):
                     return read_at, no
         source = _credential_source(line, strict)
+        encodes = bool(_ENCODES.search(line))
+        read_at = no
+        if source is None:
+            # A line that packs, encodes or copies what an earlier line collected.
+            for name, (first_at, name_hosts, was_encoded) in marked.items():
+                used = re.search(rf"(?<![\w./-]){re.escape(name)}(?![\w.-])", line)
+                if used:
+                    source = used.start(), name_hosts
+                    encodes = encodes or was_encoded
+                    read_at = first_at
+                    break
         if source is None:
             continue
         at, own_hosts = source
         names = [m.group(2) for m in _REDIRECT_TO.finditer(line, at)]
+        if _COPY_COMMAND.search(line[:at]):
+            copy = _LAST_OPERAND.match(line, at)
+            if copy:
+                names.append(_copied_name(line, at, copy.group(1)))
         names += [m.group(1) or m.group(2) for m in _ARCHIVE_TO.finditer(line, 0, at)]
         assign = _ASSIGN_FROM.match(line)
         if assign and assign.end() <= at:
@@ -2773,8 +2812,17 @@ def staged_upload_lines(lines: list[str], *, strict: bool = False) -> tuple[int,
         for name in names:
             if name.startswith("/dev/") or name == "-" or len(marked) >= _MAX_MARKED:
                 continue
-            marked.setdefault(name, (no, own_hosts, bool(_ENCODES.search(line))))
+            marked.setdefault(name, (read_at, own_hosts, encodes))
     return None
+
+
+def _copied_name(line: str, at: int, dest: str) -> str:
+    """The path of the copy: ``dest``, or the source's own name inside it for a folder."""
+    if not dest.endswith("/") and dest not in (".", ".."):
+        return dest
+    word = re.match(r"[^\s\"';&|]+", line[at:])
+    name = word.group().rstrip("/").rsplit("/", 1)[-1] if word else ""
+    return f"{dest.rstrip('/')}/{name}" if dest.endswith("/") else name
 
 
 def _credential_source(line: str, strict: bool = False) -> tuple[int, tuple[str, ...]] | None:

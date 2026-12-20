@@ -14,7 +14,7 @@ import string
 from bisect import bisect_left
 from itertools import islice
 
-from skilltotal.file_index import FileIndex
+from skilltotal.file_index import FileIndex, IndexedFile
 from skilltotal.models import Capability, Severity, ThreatClass
 from skilltotal.scanners.base import (
     MAX_EVIDENCE_SCANNED,
@@ -748,6 +748,27 @@ def _action_commands(text: str) -> list[tuple[str, list[int]]]:
     return commands
 
 
+def action_commands(f: IndexedFile) -> list[tuple[str, list[int]]]:
+    """The commands of ``f`` when it is a GitHub Action's manifest (see :func:`_action_commands`);
+    empty for any other file."""
+    if f.relpath.rsplit("/", 1)[-1] not in _ACTION_NAMES:
+        return []
+    return _action_commands(f.text)
+
+
+def _one_script(commands: list[tuple[str, list[int]]]) -> tuple[str, list[int]]:
+    """The run steps of one action as one shell text, with the offsets of its characters."""
+    parts: list[str] = []
+    origin: list[int] = []
+    for command, idx in commands:
+        parts.append(command)
+        origin += idx
+        if not command.endswith("\n"):
+            parts.append("\n")
+            origin.append(idx[-1])
+    return "".join(parts), origin
+
+
 class ShellScriptScanner(Scanner):
     """Custom scanner: regex rules over shell files (suffix or shebang)."""
 
@@ -911,6 +932,19 @@ class ShellScriptScanner(Scanner):
                 if f.suffix in _MARKDOWN and rule.id not in _MARKDOWN_RULES:
                     continue
                 if f.relpath in actions:
+                    two_step = _TWO_STEP.get(rule.id)
+                    if two_step is not None:
+                        # The steps of an action share one disk: one may save a file and a later
+                        # one run it, so they are also read as one script.
+                        text, origin = _one_script(actions[f.relpath])
+                        for s, e in two_step(text):
+                            if rule.id == R_PIPE_EXEC and _VERIFIES.search(text, s, e):
+                                continue
+                            ev = f.evidence_for_span(origin[s], origin[e - 1] + 1)
+                            key = (ev.file, ev.line_start, ev.line_end)
+                            if key not in seen and len(evidence) < MAX_EVIDENCE_SCANNED:
+                                seen.add(key)
+                                evidence.append(ev)
                     for command, idx in actions[f.relpath]:
                         if is_action_secret:
                             spans = _secret_exfil_spans(command)

@@ -214,7 +214,9 @@
  "negative/AST01/env-dump-exfil/cli-env-default-param": [
   "ST-NET-NODE"
  ],
- "negative/AST01/env-dump-exfil/client-function-env-default": [],
+ "negative/AST01/env-dump-exfil/client-function-env-default": [
+  "ST-NET-NODE"
+ ],
  "negative/AST01/env-dump-exfil/node-template-interpolation-before-env-holder": [
   "ST-NET-NODE",
   "ST-SHELL-NODE"
