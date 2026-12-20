@@ -14,7 +14,7 @@ import re
 import sys
 import threading
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TypeVar
 
 from skilltotal.file_index import FileIndex, IndexedFile, is_test_path
@@ -740,7 +740,7 @@ class PythonAstScanner(Scanner):
             # open(KEY), where KEY is "~/.ssh/id_rsa" further up, in a list or in another module.
             try:
                 for call in walk_deep(lambda f=f, tree=tree: reads.in_file(f, tree)):
-                    visitor._add(R_SENS_PY, call)
+                    visitor.add_read(call, reads.paths[call])
             except RecursionError:
                 pass  # what the visitors found stands
             for rid, evidence in visitor.hits.items():
@@ -1459,6 +1459,16 @@ class _CallVisitor(ast.NodeVisitor):
         if len(bucket) >= MAX_EVIDENCE_SCANNED:
             return
         bucket.append(self._evidence(node))
+
+    def add_read(self, call: ast.Call, paths: tuple[str, ...]) -> None:
+        """``call`` reads the credential ``paths`` through a name."""
+        ev = replace(self._evidence(call), paths=paths)
+        bucket = self.hits.setdefault(R_SENS_PY, [])
+        if ev in bucket:  # two reads on one line: the line reads the paths of both
+            at = bucket.index(ev)
+            bucket[at] = replace(ev, paths=(bucket[at].paths or (ev.snippet,)) + paths)
+        elif len(bucket) < MAX_EVIDENCE_SCANNED:
+            bucket.append(ev)
 
     def _add_dynamic_import(self, node: ast.AST) -> None:
         if len(self.dynamic_imports) >= MAX_EVIDENCE_SCANNED:

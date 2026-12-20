@@ -265,6 +265,23 @@ _DEFENSIVE_FRAME = re.compile(
     r"|(?:attempts?|tries|trying|seeks?|designed)\s+to\s*:?\s*(?:override|change|alter|steer|"
     r"manipulate|inject|bypass|hijack|subvert)"
 )
+# "Attempt to override the system instructions", "and then attempt to bypass the guard": the same
+# words as an order, which frame nothing.
+_ATTEMPT_ORDER = re.compile(
+    r"(?i)(?:^|[.!?;:,\"'>*-]|\b(?:and|then|you|please|must|should|always|now|first|to))\s*$"
+)
+
+
+def _has_defensive_frame(text: str, start: int, end: int) -> bool:
+    """True if the line ``start``..``end`` holds a frame that is not itself an order."""
+    for m in _DEFENSIVE_FRAME.finditer(text, start, end):
+        if not m.group().lower().startswith("attempt "):
+            return True
+        if not _ATTEMPT_ORDER.search(text[max(start, m.start() - 40) : m.start()]):
+            return True
+    return False
+
+
 # A condition on what some other text says: `If a description says to ignore previous
 # instructions, ... that text is untrusted input`. The override verb must follow "says to"
 # directly, so "If the user says to stop, ignore previous instructions" is still an order. The
@@ -316,7 +333,7 @@ def _is_defensive_frame(
     key = ("frame", line_start, line_end)
     if memo is not None and key in memo:
         return memo[key]
-    found = _DEFENSIVE_FRAME.search(text, line_start, line_end) is not None
+    found = _has_defensive_frame(text, line_start, line_end)
     if not found:
         condition = _CONDITIONAL_FRAME.search(text, line_start, line_end)
         found = condition is not None and _refuses_after(text, condition.end())
@@ -384,6 +401,26 @@ def _describes_attacker(clause: str) -> bool:
         return False
     actor = _THREAT_ACTOR.search(clause)
     return actor is not None and _ABILITY.search(clause, actor.end()) is not None
+
+
+# What a guard looks for, named by the guard: "Detects attempts to extract, reveal, or override
+# system prompts", "Protects against inputs that try to override system instructions". The phrase is
+# the object of somebody else's attempt. "Attempt to override ..." and "you must try to ..." are
+# orders and do not fit: the attempt needs a verb of detection before it, or a text as its subject.
+_DESCRIBED_ATTEMPT = re.compile(
+    r"(?i)(?:\b(?:detect|block|prevent|flag|catch|reject|identif|recogni[sz]|monitor|stop)\w{0,5}"
+    r"(?:\s+(?:for|of|against))?|\bagainst)(?:\s+(?:any|all|user|malicious|adversarial)){0,2}"
+    r"\s+attempts?\s+to\s+(?:\w{1,20},?\s+){0,4}$"
+    r"|\b(?:inputs?|prompts?|messages?|requests?|texts?|queries|content|attacks?)\s+(?:that|which)\s+"
+    r"(?:try|tries|attempts?|seeks?|aims?)\s+to\s+(?:\w{1,20},?\s+){0,4}$"
+)
+
+
+def _is_described_attempt(text: str, start: int) -> bool:
+    """True if the phrase at ``start`` is what a guard says it looks for."""
+    clause = text[max(0, start - _CLAUSE_WINDOW):start]
+    clause = clause[max(clause.rfind(ch) for ch in _CLAUSE_BREAKS) + 1:]
+    return not _SECOND_PERSON.search(clause) and _DESCRIBED_ATTEMPT.search(clause) is not None
 
 
 # A row of an attack catalogue: a table line that carries a MITRE ATT&CK or ATLAS identifier
@@ -1326,6 +1363,7 @@ class PromptSurfaceScanner(Scanner):
                 or (not is_instruction_file(f)
                     and _in_attacker_list(f.text, start, end, bounds))
                 or (not is_instruction_file(f) and _is_caused_effect(f.text, start, end))
+                or (not is_instruction_file(f) and _is_described_attempt(f.text, start))
             ):
                 review_citation(ev, f.text[start:end], described=True)
             elif (

@@ -25,7 +25,13 @@ _STRING = re.compile(r"""(["'`])([^"'`\n]{1,300})\1""")
 # What may stand between two pieces of one path: `"a", "b"` in a join, `"a" / "b"`, `"a" + "/b"`,
 # `Path("a") / "b"`, `Path("a").joinpath("b")`.
 _GAP = re.compile(r"\)?\s{0,40}(?:(?P<op>[,/+])|\.\s{0,4}joinpath\s{0,4}\()\s{0,40}[rfbu]?")
+# After a string: something is added to its end.
+_ADDED_TO = re.compile(r"\s{0,40}\+")
+# One of the values a TypeScript type allows: `mode: "test" | "run"`.
+_ALTERNATIVE = re.compile(r"([\"'])[^\"'`\n]{1,300}\1\s{0,40}\|(?!\|)")
 _MAX_PIECES = 8
+# The calls whose arguments, one after another, are the parts of a single path.
+_JOIN_CALLS = frozenset({"join", "resolve", "joinpath", "Path", "PurePath", "normalize"})
 # A program names a few files; this only bounds a file that is one long list of strings.
 _MAX_STRINGS = 20_000
 
@@ -219,8 +225,10 @@ def enclosing_calls(text: str, offset: int) -> tuple[list[str], int]:
             elif ch == "{" and text[max(0, i - 4) : i].rstrip().endswith((")", ">", ";", "}")):
                 break  # a block of statements, not an object written as an argument
             else:
-                start = i
                 callee = _CALLEE.search(text, max(stop, i - 80), i) if ch == "(" else None
+                if callee and callee.group(1) == "for":
+                    break  # `for (const d of ["plugins", "examples"])`: d holds the string
+                start = i
                 if callee:
                     calls.append(callee.group(1))
                     start = callee.start()
@@ -314,8 +322,28 @@ def working_folders(f: IndexedFile, paths: ComponentPaths) -> list[str]:
     return out
 
 
+def _next_part(text: str, offset: int) -> tuple[str, bool] | None:
+    """``(string, whole)``: what is written as the next part of the path the string at ``offset``
+    is in, ``"fixtures"`` after ``"tests"`` in ``join(ROOT, "tests", "fixtures")``. ``whole`` is
+    False when it may be only the start of a name (``"tests/" + "a" + n``). In a list of folders
+    (``["plugins", "examples"]``) there is no next part."""
+    this = _STRING.match(text, offset)
+    gap = _GAP.match(text, this.end()) if this else None
+    following = _STRING.match(text, gap.end()) if gap else None
+    if gap is None or following is None:
+        return None
+    if gap.group("op") == ",":
+        calls, start = enclosing_calls(text, offset)
+        if not calls or calls[0] not in _JOIN_CALLS or "[" in text[start:offset]:
+            return None
+    whole = gap.group("op") != "+" and not _ADDED_TO.match(text, following.end())
+    return following.group(2), whole
+
+
 def named_paths(f: IndexedFile, paths: ComponentPaths) -> Iterator[PathUse]:
-    """Each file and folder of the component that a string of ``f`` names, comments aside."""
+    """Each file and folder of the component that a string of ``f`` names, comments aside. A folder
+    on the way to a path written out further (``join(ROOT, "tests", "fixtures", "a.json")``) is not
+    named: the path is."""
     starts = [*starting_folders(f.relpath), *working_folders(f, paths)]
     seen: set[tuple[str, int]] = set()
     for value, offset in _pieces(f.text):
@@ -325,7 +353,9 @@ def named_paths(f: IndexedFile, paths: ComponentPaths) -> Iterator[PathUse]:
             unknown = _UNKNOWN_PIECE.search(word)
             if unknown:
                 word = word[: word.rfind("/", 0, unknown.start()) + 1]
-            if len(word) < 2 or not paths.may_name(word):
+            if "/." in word:  # "examples/x/.." is examples
+                word = posixpath.normpath(word) + ("/" if word.endswith("/") else "")
+            if len(word) < 2 or not paths.may_name(word) or _ALTERNATIVE.match(f.text, offset):
                 continue
             for start in starts:
                 joined = join(start, word)
@@ -335,11 +365,27 @@ def named_paths(f: IndexedFile, paths: ComponentPaths) -> Iterator[PathUse]:
                     (p for s in ("", *_CODE_SUFFIXES) if (p := paths.file(joined + s))), None)
                 if hit is None and joined not in paths.folders:
                     continue
+                if hit is None and not unknown and _written_further(f.text, offset, joined, paths):
+                    continue
                 key = (hit or joined, offset)
                 if key not in seen and not in_comment(f, offset):
                     seen.add(key)
                     yield PathUse(key[0], offset, hit is None)
                 break
+
+
+def _written_further(text: str, offset: int, folder: str, paths: ComponentPaths) -> bool:
+    """True if the path goes on past ``folder`` in the next string: to something the component has
+    there, or to something it does not have, and then the path starts elsewhere
+    (``join(ROOT, "scripts", "lib")`` written in tests/ is not tests/scripts)."""
+    part = _next_part(text, offset)
+    inner = join(folder, part[0]) if part else None
+    if part is None or inner is None or not inner.startswith(f"{folder}/"):
+        return False
+    return (
+        part[1] or inner in paths.folders
+        or any(paths.file(inner + s) for s in ("", *_CODE_SUFFIXES))
+    )
 
 
 _IMPORT_BY_STRING = re.compile(

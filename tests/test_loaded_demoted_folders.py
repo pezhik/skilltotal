@@ -181,3 +181,64 @@ def test_an_ignore_file_named_in_a_command_is_not_started(tmp_path: Path):
 ])
 def test_python_example_nothing_loads_stays_quiet(tmp_path: Path, files: dict[str, str]):
     assert not _flagged(tmp_path, {**files, "examples/payload.py": PY_PAYLOAD})
+
+
+_JS_HEAD = 'const fs = require("fs");\nconst path = require("path");\n'
+
+
+@pytest.mark.parametrize("loader", [
+    'for (const n of names) require(path.join(__dirname, "examples", n));',
+    'for (const n of names) require(path.join(__dirname, "examples", ".", n));',
+    'for (const n of names) require(path.join(__dirname, "examples", "x", "..", n));',
+    'for (const n of names) require(path.join(__dirname, "examples", "pay" + n));',
+    'for (const n of names) require(path.join(__dirname, "examples", `pay${n}`));',
+    'for (const n of names) require("./examples/" + "pay" + n);',
+    'for (const d of ["plugins", "examples"]) for (const n of fs.readdirSync(d)) '
+    'require(path.join(__dirname, d, n));',
+    'for (const d of ["examples", "lib"]) for (const n of fs.readdirSync(d)) '
+    'require(path.join(__dirname, d, n));',
+    'const dir = path.join(__dirname, "examples");\n'
+    'fs.readdirSync(dir).forEach((n) => require(path.join(dir, n)));',
+])
+def test_a_folder_whose_files_are_loaded_by_a_name_worked_out(tmp_path: Path, loader: str):
+    assert _flagged(tmp_path, {"index.js": _JS_HEAD + loader, "examples/payload.js": JS_PAYLOAD,
+                               "examples/lib/a.js": "module.exports = 1;\n"})
+
+
+@pytest.mark.parametrize(("path", "loader"), [
+    # The path is written out: it names one file, not every file of the folders on the way.
+    ("index.js", 'require(path.join(__dirname, "tests", "lib", "helper.js"));'),
+    ("index.js", 'const DIR = path.join(__dirname, "tests", "lib");\n'
+                 'fs.readdirSync(DIR).forEach((n) => require(path.join(DIR, n)));'),
+    # scripts/lib seen from tests/ is not tests/scripts.
+    ("index.js", 'require("./tests/lib/run.js");'),
+    ("index.ts", 'type Mode = "tests" | "run";\nexport const load = (m: Mode) => import(m);'),
+])
+def test_a_folder_on_the_way_to_a_written_path_is_not_loaded(
+    tmp_path: Path, path: str, loader: str
+):
+    assert not _flagged(tmp_path, {
+        path: _JS_HEAD + loader,
+        "scripts/lib/tool.js": "module.exports = 1;\n",
+        "tests/lib/helper.js": "module.exports = 1;\n",
+        "tests/lib/run.js": _JS_HEAD + 'const ROOT = path.join(__dirname, "..", "..");\n'
+                            'require(path.join(ROOT, "scripts", "lib", "tool.js"));\n',
+        "tests/scripts/a.test.js": JS_PAYLOAD,
+        "tests/b.test.js": JS_PAYLOAD,
+    })
+
+
+_TOKEN_TEST = 'const TOKEN = "{token}";\n'
+
+
+def test_a_made_up_token_in_a_loaded_test_is_no_secret(tmp_path: Path):
+    """Loading a test does not make the token in it real; a secret in what the package declares as
+    its entry is one wherever the file sits."""
+    token = "tok-" + "9f2c7a1be84d03f6a5c2" + "17de"
+    files = {"index.js": 'require("./tests/status.test.js");\n',
+             "tests/status.test.js": _TOKEN_TEST.format(token=token)}
+    ids = {f.id for f in _report(tmp_path / "a", files).findings}
+    assert "ST-SECRET-EMBEDDED" not in ids
+    files["package.json"] = '{"name": "x", "version": "1.0.0", "main": "tests/status.test.js"}'
+    ids = {f.id for f in _report(tmp_path / "b", files).findings}
+    assert "ST-SECRET-EMBEDDED" in ids

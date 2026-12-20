@@ -46,6 +46,19 @@ def test_every_corpus_sample_gives_the_same_report_replayed(tmp_path):
         assert replay.scanned == len(SCANNERS) - _replayable()
 
 
+def test_a_replay_keeps_the_paths_a_line_opens_by_name(tmp_path):
+    """Whose credentials the line reads decides the verdict, and the snippet does not show it."""
+    (tmp_path / "x.py").write_text(
+        "import os\nKEY = '~/.ssh/id_rsa'\nbody = open(os.path.expanduser(KEY)).read()\n",
+        encoding="utf-8")
+    scanner = next(s for s in SCANNERS if type(s).__name__ == "PythonAstScanner")
+    result = scanner.scan(FileIndex.build(tmp_path))
+    again = scan_cache._decode(json.loads(json.dumps(scan_cache._encode(result))))
+    paths = [e.paths for f in result.findings for e in f.evidence]
+    assert ("~/.ssh/id_rsa",) in paths
+    assert [e.paths for f in again.findings for e in f.evidence] == paths
+
+
 def test_the_same_files_in_another_folder_replay(tmp_path):
     a = tmp_path / "a" / "pkg"
     a.mkdir(parents=True)

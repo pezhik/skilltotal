@@ -230,6 +230,8 @@ class CredentialReads:
         self._modules: dict[str, _Module | None] = {}
         self._scopes: dict[ast.AST, _Scope] = {}
         self._relevant = self._near_a_credential_path()
+        # The credential paths each found call reads.
+        self.paths: dict[ast.Call, tuple[str, ...]] = {}
         self._steps = 0
         self._file_steps = 0
         self._all_steps = 0
@@ -633,14 +635,15 @@ class CredentialReads:
         for scope, name in scopes:
             for node in scope.calls:
                 self._steps = 0
-                hit = False
+                hit: dict[str, None] = {}
                 for value in self._read_by(node, module, scope):
                     if self._names_credential(value):
-                        hit = True
+                        hit[value.text.replace("\\", "/")] = None
                     elif name is not None and _PARAMETER.search(value.text):
                         module.readers.setdefault(name, set()).add(value)
                 if hit:
                     found.append(node)
+                    self.paths[node] = tuple(hit)
         return found
 
     def _names_credential(self, value: _Value) -> bool:

@@ -105,6 +105,7 @@ _CREDENTIAL_DOMAINS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"(?i)~/\.ssh|\bid_rsa\b|" + _SEGMENT.format(r"\.ssh")), "ssh"),
     (re.compile(r"(?i)" + _SEGMENT.format(r"\.npmrc")), "npm"),
     (re.compile(r"(?i)" + _SEGMENT.format(r"\.pypirc")), "pypi"),
+    (re.compile(r"(?i)\.codex/auth\.json"), "codex"),
 )
 
 # Known official SDK / client packages mapped to the credential domain(s) they exist to use.
@@ -140,6 +141,8 @@ _SDK_PROVIDER_DOMAINS: dict[str, frozenset[str]] = {
     "azure-cli": frozenset({"azure"}), "azure-cli-core": frozenset({"azure"}),
     "azure-cli-telemetry": frozenset({"azure"}), "azure-identity": frozenset({"azure"}),
     "azure-common": frozenset({"azure"}),
+    # Pydantic AI's OpenAI Codex provider signs in with the login the Codex CLI keeps.
+    "pydantic-ai-slim": frozenset({"codex"}),
     # Package-index clients and upload tools read the index's upload configuration, ~/.pypirc:
     # twine and distlib (its PyPIRCFile), pip and pipenv (both ship distlib vendored), setuptools'
     # bundled distutils upload command, flit and pdm (publish).
@@ -434,6 +437,15 @@ def _credential_domain(snippet: str) -> str | None:
     return None
 
 
+def _reads_only(evidence: Evidence, domains: frozenset[str]) -> bool:
+    """Whether every credential path the evidence reads belongs to ``domains``. The path is in the
+    snippet, or in ``evidence.paths`` when the line opens a name."""
+    if not domains:
+        return False
+    texts = evidence.paths or (evidence.snippet,)
+    return all(_credential_domain(text) in domains for text in texts)
+
+
 def _package_base_name(component: Component) -> str:
     """The base package name, without a version suffix. A PyPI sdist's ``Component.name`` is the
     ``package-version`` dir (``botocore-1.43.42``), so match on the clean source spec
@@ -484,8 +496,7 @@ def is_own_provider_read(finding_id: str, evidence: Evidence, component: Compone
     """
     if finding_id not in _SENSITIVE_PATH_IDS:
         return False
-    domains = _package_provider_domains(component)
-    return bool(domains) and _credential_domain(evidence.snippet) in domains
+    return _reads_only(evidence, _package_provider_domains(component))
 
 
 def _dedupe(evidence: list[Evidence]) -> list[Evidence]:
@@ -558,9 +569,8 @@ def exfiltration_finding(
         and not (f.id == "ST-SENS-PATH" and _is_declarative_file(e.file))
         and not (f.id == "ST-SENS-PATH" and _is_write_target(e.snippet))
         and not (
-            provider_domains
-            and f.id in ("ST-SENS-PATH", "ST-SENS-PATH-PY")
-            and _credential_domain(e.snippet) in provider_domains
+            f.id in ("ST-SENS-PATH", "ST-SENS-PATH-PY")
+            and _reads_only(e, provider_domains)
         )
     ]
     net_evidence = capabilities.get(Capability.NETWORK_EGRESS, [])

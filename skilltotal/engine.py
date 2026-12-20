@@ -532,7 +532,7 @@ def analyze_directory(
     # references/history.md, in knowledge/faq.jsonl, in a server's fixtures/answers.yaml).
     handed = handed_files(index, _agent_instruction_files(index), paths)
     served = _served_data_files(index, findings, held_files, paths)
-    held = _Held(held_files | handed.whole, handed.text | served)
+    held = _Held(held_files | handed.whole, handed.text | served, install_files | entry_points)
     findings, test_review = _hold_out(
         held, _split_test_evidence, findings, index, runner_hook_files(index)
     )
@@ -562,8 +562,8 @@ def analyze_directory(
     if published:
         minified = frozenset(f.relpath for f in index.files if _is_minified(f.name, f.text))
         findings, build_review = _hold_out(
-            _Held(install_files), _split_build_output_evidence, findings, bundles, minified,
-            held_files - bundles, index,
+            _Held(install_files, declared=install_files), _split_build_output_evidence, findings,
+            bundles, minified, held_files - bundles, index,
         )
         needs_review.extend(build_review)
     else:
@@ -672,6 +672,10 @@ _TEXT_RULE_IDS = frozenset(r.id for r in get_rules() if r.category in _TEXT_RULE
 # Rules about text aimed at a model, wherever the model gets it from: their evidence counts in a
 # file the agent is sent to read and in one an MCP server loads.
 _MODEL_TEXT_RULE_IDS = _TEXT_RULE_IDS | {"ST-MCP-TOOL-POISONING"}
+
+_EXPOSURE_RULE_IDS = frozenset(
+    r.id for r in get_rules() if r.threat_class is ThreatClass.EXPOSURE
+)
 
 # Rule id -> Python code-context policy, for rules that need string/comment demotion.
 _CODE_CTX_POLICY = {r.id: r.code_context for r in get_rules() if r.code_context != "any"}
@@ -2150,8 +2154,13 @@ class _Held:
 
     files: frozenset[str]
     texts: frozenset[str] = frozenset()
+    # The files that run by declaration. A made-up token in a test is no secret because some code
+    # loads the test, so the exposure rules are judged by the path in every other file.
+    declared: frozenset[str] = frozenset()
 
     def holds(self, rule_id: str, file: str) -> bool:
+        if rule_id in _EXPOSURE_RULE_IDS and is_test_path(file):
+            return file in self.declared
         return file in self.files or (file in self.texts and rule_id in _MODEL_TEXT_RULE_IDS)
 
 

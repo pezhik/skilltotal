@@ -123,6 +123,9 @@ class Evidence:
     # construct from a pattern that merely appears inside a Python string literal or comment.
     # None when the evidence did not come from a regex match (e.g. AST/JSON anchored).
     match_offset: int | None = field(default=None, compare=False)
+    # The paths the line reads through a name (`open(KEY)`), when a rule worked them out: the
+    # snippet does not show them. Internal only, like ``match_offset``.
+    paths: tuple[str, ...] = field(default=(), compare=False)
 
     def to_dict(self) -> dict[str, Any]:
         return {

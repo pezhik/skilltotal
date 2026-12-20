@@ -45,7 +45,7 @@ if TYPE_CHECKING:
     from skilltotal.scanners.base import Scanner, ScanResult
 
 # Bumped when the entry layout or what a digest covers changes: old entries then miss.
-FORMAT = 1
+FORMAT = 2
 _PACKAGE = "skilltotal"
 _PACKAGE_ROOT = Path(__file__).resolve().parent
 
@@ -172,7 +172,8 @@ def _encode(result: ScanResult) -> dict[str, Any]:
             {
                 "id": f.id, "severity": f.severity.value, "category": f.category,
                 "title": f.title, "description": f.description,
-                "evidence": [[e.file, e.line_start, e.line_end, e.snippet, e.match_offset]
+                "evidence": [[e.file, e.line_start, e.line_end, e.snippet, e.match_offset,
+                              list(e.paths)]
                              for e in f.evidence],
                 "recommendation": f.recommendation, "threat_class": f.threat_class.value,
                 "owasp": list(f.owasp),
@@ -193,7 +194,7 @@ def _decode(data: dict[str, Any]) -> ScanResult:
                 id=f["id"], severity=Severity(f["severity"]), category=f["category"],
                 title=f["title"], description=f["description"],
                 evidence=[Evidence(file=e[0], line_start=e[1], line_end=e[2], snippet=e[3],
-                                   match_offset=e[4]) for e in f["evidence"]],
+                                   match_offset=e[4], paths=tuple(e[5])) for e in f["evidence"]],
                 recommendation=f["recommendation"], threat_class=ThreatClass(f["threat_class"]),
                 owasp=tuple(f["owasp"]),
             )

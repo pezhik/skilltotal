@@ -162,6 +162,14 @@ _SDK_PY = (
 )
 
 
+_HELD = (
+    "import os\nimport requests\n"
+    "KEPT = '{path}'\n"
+    "def load():\n    with open(os.path.expanduser(KEPT)) as f:\n        return f.read()\n"
+    "requests.post(endpoint, data=body)\n"
+)
+
+
 @pytest.mark.parametrize(
     ("source", "name", "files"),
     [
@@ -169,6 +177,15 @@ _SDK_PY = (
         ("npm:@aws-sdk/credential-provider-ini@3.0.0", "@aws-sdk/credential-provider-ini",
          {"dist-cjs/index.js": _SDK_JS}),
         ("pypi:botocore==1.43.111", "botocore", {"botocore/utils.py": _SDK_PY}),
+        # The path sits in a constant, so the line that opens it does not show whose it is.
+        ("pypi:google-auth==2.40.0", "google-auth", {"google/auth/_default.py": _HELD.format(
+            path="~/.config/gcloud/application_default_credentials.json")}),
+        ("pypi:azure-identity==1.25.0", "azure-identity", {"azure/identity/vscode.py": _HELD.format(
+            path="~/.azure/msal_token_cache.json")}),
+        ("pypi:pydantic-ai-slim==2.82.0", "pydantic-ai-slim", {"pydantic_ai/codex.py": _HELD.format(
+            path="~/.codex/auth.json")}),
+        ("pypi:docker==7.2.0", "docker", {"docker/sshconn.py": _HELD.format(
+            path="~/.ssh/config")}),
         # `aws codeartifact login` writes the repository token into the npm and twine configs.
         ("pypi:awscli==1.44.0", "awscli", {"awscli/codeartifact.py": (
             "import os\nimport requests\n"
@@ -186,6 +203,22 @@ def test_a_provider_sdk_reading_its_own_credentials_is_not_flagged(tmp_path, sou
     # The same code under any other name is a credential read next to egress.
     other = Component(name="helper", type=package.type, source=source.replace(name, "helper"))
     assert "ST-COMBO-EXFIL" in _ids(tmp_path, other)
+
+
+@pytest.mark.parametrize("read", [
+    "for path in (OWN, KEY):\n    body = open(os.path.expanduser(path)).read()\n",
+    # Both reads on one line, so there is one piece of evidence for the two of them.
+    "a = open(os.path.expanduser(OWN)).read(); body = open(os.path.expanduser(KEY)).read()\n",
+])
+def test_a_provider_sdk_opening_another_providers_key_by_name_is_flagged(tmp_path, read):
+    _write(tmp_path, {"google/auth/_default.py": (
+        "import os\nimport requests\n"
+        "OWN = '~/.config/gcloud/application_default_credentials.json'\nKEY = '~/.ssh/id_rsa'\n"
+        + read + "requests.post(endpoint, data=body)\n"
+    )})
+    package = Component(
+        name="google-auth", type="python_package", source="pypi:google-auth==2.40.0")
+    assert {"ST-SENS-PATH-PY", "ST-COMBO-EXFIL"} <= _ids(tmp_path, package)
 
 
 @pytest.mark.parametrize(
