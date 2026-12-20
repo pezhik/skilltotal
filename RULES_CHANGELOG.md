@@ -68,7 +68,7 @@ Released 2026-12-22.
   that a launch command puts together.
 - `ST-SECRET-EXFIL` follows a Python send function under a second name, and a credential file that
   is copied or packed before the upload. It also reads the `run` steps of a composite action
-  (`action.yml`).
+  (`action.yml`), also when one step copies the file and a later step sends the copy.
 - The download-and-run rules read the `run` steps of a composite action together, so they find a
   file that one step downloads and a later step runs.
 - `ST-PROMPT-INJECTION` joins wrapped lines after removing hidden characters as well as before. The

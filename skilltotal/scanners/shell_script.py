@@ -756,7 +756,7 @@ def action_commands(f: IndexedFile) -> list[tuple[str, list[int]]]:
     return _action_commands(f.text)
 
 
-def _one_script(commands: list[tuple[str, list[int]]]) -> tuple[str, list[int]]:
+def one_script(commands: list[tuple[str, list[int]]]) -> tuple[str, list[int]]:
     """The run steps of one action as one shell text, with the offsets of its characters."""
     parts: list[str] = []
     origin: list[int] = []
@@ -936,7 +936,7 @@ class ShellScriptScanner(Scanner):
                     if two_step is not None:
                         # The steps of an action share one disk: one may save a file and a later
                         # one run it, so they are also read as one script.
-                        text, origin = _one_script(actions[f.relpath])
+                        text, origin = one_script(actions[f.relpath])
                         for s, e in two_step(text):
                             if rule.id == R_PIPE_EXEC and _VERIFIES.search(text, s, e):
                                 continue

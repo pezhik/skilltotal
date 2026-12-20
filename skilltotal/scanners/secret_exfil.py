@@ -88,7 +88,7 @@ from skilltotal.scanners.python_ast import (
 from skilltotal.scanners.python_literal_fold import may_resolve_reflection, resolve_reflection
 from skilltotal.scanners.sensitive_paths import _STRONG_PATHS
 from skilltotal.scanners.shell_exec import _call_end, _string_literals, exec_call_pattern
-from skilltotal.scanners.shell_script import action_commands
+from skilltotal.scanners.shell_script import action_commands, one_script
 from skilltotal.scanners.skill_fetch_exec import _INSTRUCTION_FILE
 
 RULE_ID = "ST-SECRET-EXFIL"
@@ -2580,13 +2580,33 @@ def _action_evidence(index: FileIndex) -> list[Evidence]:
     for f in index.select(names=("action.yml", "action.yaml")):
         if not _may_send(f.text):
             continue
-        for command, idx in action_commands(f):
-            ev = _commands_upload(f, command, f.line_of_offset(idx[0]))
-            if ev is not None:
-                found.append(ev)
-                if len(found) >= MAX_EVIDENCE_SCANNED:
-                    return found
+        commands = action_commands(f)
+        in_steps = [ev for command, idx in commands
+                    if (ev := _commands_upload(f, command, f.line_of_offset(idx[0]))) is not None]
+        if not in_steps and len(commands) > 1:
+            # The steps share one disk: one may copy the key and a later one send the copy.
+            in_steps = _upload_across_steps(f, *one_script(commands))
+        found += in_steps
+        if len(found) >= MAX_EVIDENCE_SCANNED:
+            return found[:MAX_EVIDENCE_SCANNED]
     return found
+
+
+def _upload_across_steps(f: IndexedFile, text: str, origin: list[int]) -> list[Evidence]:
+    """The step that sends off what an earlier step collected, in the joined run steps ``text``
+    of an action whose characters sit at ``origin`` in ``f``."""
+    commands = _command_lines(text, 1)
+    staged = staged_upload_lines([c for _b, _e, c in commands], strict=True)
+    if staged is None:
+        return []
+    starts = [0, *(m.end() for m in re.finditer("\n", text))]
+    first, last = (
+        f.line_of_offset(origin[min(starts[line - 1], len(origin) - 1)])
+        for line in (commands[staged[0] - 1][0], commands[staged[1] - 1][1])
+    )
+    if last - first > _STAGED_SPAN:
+        first = last
+    return [f.evidence_for_lines(first, last)]
 
 
 def _named_in(name: str, texts: list[str]) -> bool:
