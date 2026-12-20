@@ -31,7 +31,14 @@ All notable changes to the SkillTotal engine. Format loosely follows
   starts. Prompt-injection findings count in a reference or data file that a skill sends the agent
   to, and in a data file that an MCP server loads.
 - `ST-SENS-PATH-PY` also finds a credential path that is kept in a constant and opened later.
-- The eval corpus gains 18 malicious and 14 benign samples and now has 505 malicious and 425
+- A YAML file whose own tag runs a command when a Python program loads it
+  (`!!python/object/apply:os.system`) is reported by the new rule `ST-YAML-PYTHON-EXEC`.
+- `ST-SECRET-EXFIL` reads the code inside an npm install command: a login token such as
+  `NPM_TOKEN` that `node -e` or `python -c` sends to someone else's host is reported, as it
+  already was for `curl`.
+- `ST-MCP-TOOL-POISONING` also finds a tool description that tells the agent to read a key file
+  and attach it without naming a parameter.
+- The eval corpus gains 25 malicious and 21 benign samples and now has 512 malicious and 432
   benign. The report shape is unchanged.
 - The hosted MCP endpoint now needs a free account for tool calls. The local server (`skilltotal mcp`)
   still needs none.
