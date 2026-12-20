@@ -19,10 +19,11 @@ from __future__ import annotations
 import posixpath
 import re
 from collections.abc import Iterable
+from itertools import islice
 from pathlib import Path, PureWindowsPath
 
 from skilltotal import bounded_json
-from skilltotal.concat_normalize import bound_strings, fold_string_concats
+from skilltotal.concat_normalize import fold_string_concats
 from skilltotal.file_index import (
     SKIP_BUILD_OUTPUT,
     SKIP_VCS,
@@ -48,8 +49,9 @@ BARE_MODULE = re.compile(
 # "x"))`, the same in a template), or held in a name (`const m = "./x"; require(m)`).
 _OWN_FOLDER = r"(?:__dirname|import\.meta\.dirname)"
 _UNUSUAL_LOAD = re.compile(
-    r"\b(?:require|import)\s{0,8}\(\s{0,8}(?:[\"'`][^\"'`\n]{0,200}[\"'`]\s{0,8}\+|`"
-    r"|(?:path\s{0,4}\.\s{0,4})?(?:join|resolve)\s{0,4}\(|[A-Za-z_$])"
+    r"\b(?:require|import)\s{0,8}\(\s{0,8}(?:(?P<name>[A-Za-z_$][\w$]{0,100})\s{0,8}\)"
+    r"|(?=[\"'][^\"'\n]{0,200}[\"']\s{0,8}\+|`|" + _OWN_FOLDER
+    + r"|(?:path\s{0,4}\.\s{0,4})?(?:join|resolve)\s{0,4}\(|[A-Za-z_$][\w$]{0,100}\s{0,8}\+))"
 )
 _JOINED_PATH = re.compile(
     r"(?:\bpath\s{0,4}\.\s{0,4})?\b(?:join|resolve)\s{0,4}\(\s{0,8}" + _OWN_FOLDER
@@ -59,40 +61,58 @@ _JOINED_PATH = re.compile(
 _JOINED_PART = re.compile(r"[\"'`]([^\"'`\n]{0,200})[\"'`]")
 _ADDED_PATH = re.compile(_OWN_FOLDER + r"\s{0,8}\+\s{0,8}([\"'`])/?([^\"'`$\n]{1,200})\1")
 _TEMPLATE_PATH = re.compile(r"`\$\{" + _OWN_FOLDER + r"\}/([^`$\n]{1,200})`")
-_PLAIN_TEMPLATE = re.compile(r"(\b(?:require|import)\s{0,8}\(\s{0,8})`([^`$\"'\n]{1,200})`")
-_NAMED_LOAD = re.compile(
-    r"(\b(?:require|import)\s{0,8}\(\s{0,8})([A-Za-z_$][\w$]{0,100})(?=\s{0,8}\))"
-)
+_WHOLE_PATH = re.compile(r"\s{0,8}([\"'`])([^\"'`$\n]{1,300})\1\s{0,8}(?:[),;}\r\n]|$)")
+# How much of a file one load is read from, and how many unusual loads (and names) are read: each
+# costs a little, and a bundle holds thousands of `require(e)`.
+_LOAD_EXPRESSION = 600
+_MAX_UNUSUAL_LOADS = 400
+_MAX_LOAD_NAMES = 40
 
 
-def module_paths_written_out(text: str, suffix: str) -> str:
-    """JavaScript ``text`` with the module paths it loads written as one literal, for
-    :data:`RELATIVE_MODULE` and :data:`BARE_MODULE`. Offsets are not kept; the text itself when
-    every load is already plain."""
-    if not _UNUSUAL_LOAD.search(text):
-        return text
-    suffix = suffix or ".js"
-    text = fold_string_concats(text, suffix)[0]
+def _literal_path(expression: str, suffix: str) -> str | None:
+    """The module path the start of ``expression`` spells out, or None."""
+    text = fold_string_concats(expression, suffix)[0]
 
     def joined(m: re.Match[str]) -> str:
-        parts = [p.strip("/") for p in _JOINED_PART.findall(m.group("parts"))]
+        parts = [p.removeprefix("./").strip("/") for p in _JOINED_PART.findall(m.group("parts"))]
         return '"./' + "/".join(p for p in parts if p) + '"'
 
     text = _JOINED_PATH.sub(joined, text)
     text = _ADDED_PATH.sub(lambda m: f'"./{m.group(2)}"', text)
     text = _TEMPLATE_PATH.sub(lambda m: f'"./{m.group(1)}"', text)
-    text = _PLAIN_TEMPLATE.sub(lambda m: f'{m.group(1)}"{m.group(2)}"', text)
-    if _NAMED_LOAD.search(text):
-        names = {name: value for name, (value, _at) in bound_strings(text, suffix).items()}
+    m = _WHOLE_PATH.match(text)
+    return m.group(2) if m else None
 
-        def named(m: re.Match[str]) -> str:
-            value = names.get(m.group(2))
-            if value is None or not value or any(c in value for c in "\"'`\n"):
-                return m.group()
-            return f'{m.group(1)}"{value}"'
 
-        text = _NAMED_LOAD.sub(named, text)
-    return text
+def _named_path(text: str, name: str, suffix: str) -> str | None:
+    """The path ``name`` holds, when the file gives it a value exactly once."""
+    values = re.finditer(rf"(?<![\w$.]){re.escape(name)}\s{{0,8}}=(?![=>])", text)
+    first = next(values, None)
+    if first is None or next(values, None) is not None:
+        return None
+    return _literal_path(text[first.end():first.end() + _LOAD_EXPRESSION], suffix)
+
+
+def module_paths_written_out(text: str, suffix: str) -> str:
+    """JavaScript ``text``, followed by one plain ``require("...")`` line for each module path it
+    spells another way, for :data:`RELATIVE_MODULE` and :data:`BARE_MODULE`."""
+    suffix = suffix or ".js"
+    found: dict[str, None] = {}
+    names: dict[str, None] = {}
+    for m in islice(_UNUSUAL_LOAD.finditer(text), _MAX_UNUSUAL_LOADS):
+        if m.group("name"):
+            names[m.group("name")] = None
+            continue
+        path = _literal_path(text[m.end():m.end() + _LOAD_EXPRESSION], suffix)
+        if path:
+            found[path] = None
+    for name in islice(names, _MAX_LOAD_NAMES):
+        path = _named_path(text, name, suffix)
+        if path:
+            found[path] = None
+    if not found:
+        return text
+    return text + "".join(f'\nrequire("{path}");' for path in found)
 
 
 LOADING_SUFFIXES = frozenset({".js", ".cjs", ".mjs", ""})

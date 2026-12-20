@@ -352,7 +352,11 @@ def _launch_of(f: IndexedFile, target: str) -> int | None:
             )
             if any(name.search(lit.group("s")) for lit in _STRING_LITERAL.finditer(arguments)):
                 return m.start() if origin is None else origin[m.start()]
-    names = bound_strings(f.text, f.suffix)
+    if _LAUNCH.search(f.text) is None:
+        return None
+    if "bound_strings" not in f.scanner_cache:
+        f.scanner_cache["bound_strings"] = bound_strings(f.text, f.suffix)
+    names: dict[str, tuple[str, int]] = f.scanner_cache["bound_strings"]  # type: ignore[assignment]
     started = {n for n, (value, _at) in names.items() if name.search(value)}
     if started:
         for m in _LAUNCH.finditer(f.text):
