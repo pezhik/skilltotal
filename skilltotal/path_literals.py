@@ -83,6 +83,7 @@ _TAKEN_FROM_MODULE = re.compile(
     r"(?:await\s{1,4})?(?:require|import|createRequire)\b"
 )
 _RECEIVER = re.compile(r"(?<![\w$.])([A-Za-z_$][\w$]{0,80})\.$")
+_NAME = re.compile(r"(?<![\w$])[A-Za-z_$][\w$]*")
 _CALL_REACH = 1500
 _MAX_HOPS = 4
 _MAX_USES = 60
@@ -327,6 +328,16 @@ class StringFlow:
         self._names: dict[str, tuple[frozenset[str], frozenset[str]]] = {}
         self._patterns = _pattern_names(text) if ".exec(" in text else frozenset()
 
+    @cached_property
+    def _uses(self) -> dict[str, list[int]]:
+        """Where each name stands in the text (the first ``_MAX_USES`` places)."""
+        out: dict[str, list[int]] = {}
+        for m in _NAME.finditer(self._text):
+            places = out.setdefault(m.group(), [])
+            if len(places) < _MAX_USES:
+                places.append(m.start())
+        return out
+
     def reaches(self, offset: int, wanted: frozenset[str]) -> bool:
         """True when the string at ``offset`` is handed to one of the ``wanted`` calls: as an
         argument however deep, or through the variables it is kept in."""
@@ -356,9 +367,8 @@ class StringFlow:
         if name not in self._names:
             calls: set[str] = set()
             names: set[str] = set()
-            uses = re.finditer(rf"(?<![\w$]){re.escape(name)}(?![\w$])", self._text)
-            for use in islice(uses, _MAX_USES):
-                more_calls, more_names = self._at(use.start())
+            for use in self._uses.get(name, ()):
+                more_calls, more_names = self._at(use)
                 calls |= more_calls
                 names |= more_names
             self._names[name] = frozenset(calls), frozenset(names)

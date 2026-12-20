@@ -30,8 +30,9 @@ Released 2026-12-22.
 - `ST-SECRET-EXFIL` fires when a whole `.env` file is sent off the machine, encoded or not: from a
   command (`cat .env | base64 | curl -d @- ...`, `curl -F f=@.env ...`), from Python
   (`requests.post(url, data=open(".env").read())`) or from JavaScript
-  (`fetch(url, { body: fs.readFileSync(".env") })`), directly or through a variable. Before, such a
-  file was only listed for review. Reading `.env`, using one value from it, sending a template such
+  (`fetch(url, { body: fs.readFileSync(".env") })`), directly or through a variable, a loop, a
+  copy, an archive, a callback or a function of the same file. Before, such a file was only listed
+  for review. Reading `.env`, using one value from it, sending a template such
   as `.env.example`, and sending it to the same machine stay silent.
 - `ST-SECRET-EXFIL` reads every script in `package.json` and the shell scripts those start.
   Before, it read only the ones npm runs at install time.
@@ -102,7 +103,9 @@ Released 2026-12-22.
   imports, requires or starts it, even in a component without a manifest. That covers the
   `__init__.py` above a console script or an imported module, an import by a name in a string, and
   a file started through `child_process`, `subprocess`, `runpy` or a shell script. An example that
-  only the documentation, a comment or a test runner mentions is still listed for review only.
+  only the documentation, a comment or a test runner mentions is still listed for review only. So
+  is a test filed next to modules that a package loads by a name it works out at run time, unless
+  the loader writes the name of that test.
 - The rules about text aimed at a model (`ST-PROMPT-INJECTION`, hidden text, split instructions and
   the like) count in a file that a skill, an agent or command prompt, a rule file or `CLAUDE.md`
   sends the agent to. The name and folder of the file do not matter. Before,
