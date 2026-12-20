@@ -74,6 +74,9 @@ _WORKING_DIR = re.compile(
     r"(?:\bcwd\s{0,4}[:=]|\bchdir\s{0,4}\(|\bsys\.path\.(?:insert|append|extend)\s{0,4}\()"
     r"[^\n;]{0,200}"
 )
+# Methods of a path object that read what it names: `(FOLDER / name).read_text()`.
+_PATH_METHODS = ("read_text", "read_bytes", "open", "glob", "rglob", "iterdir")
+_METHOD_AFTER = re.compile(r"[^\n;=]{0,160}?\.(" + "|".join(_PATH_METHODS) + r")\s{0,4}\(")
 _CD = re.compile(r"\bcd[ \t]{1,4}([\w./-]{1,200})[ \t]{0,4}(?:&&|;)")
 _UNKNOWN_PIECE = re.compile(r"\$?\{|\*|%s")
 _PY = (".py", ".pyw")
@@ -149,6 +152,14 @@ def join(start: str, written: str) -> str | None:
     """``written`` from the folder ``start``, or None when it leaves the component."""
     joined = posixpath.normpath(posixpath.join(start, written.replace("\\", "/").lstrip("/")))
     return None if joined.startswith("..") or joined == "." else joined
+
+
+def quoted_strings(text: str) -> Iterator[tuple[str, int]]:
+    """``(value, offset)`` of each one-line string of ``text``."""
+    for count, m in enumerate(_STRING.finditer(text)):
+        if count >= _MAX_STRINGS:
+            return
+        yield m.group(2), m.start()
 
 
 def _pieces(text: str) -> Iterator[tuple[str, int]]:
@@ -240,7 +251,8 @@ def reaches(text: str, offset: int, wanted: frozenset[str]) -> bool:
     while queue:
         at, hops = queue.pop()
         calls, start = enclosing_calls(text, at)
-        if wanted.intersection(calls):
+        method = _METHOD_AFTER.match(text, at)
+        if wanted.intersection(calls) or (method and method.group(1) in wanted):
             return True
         if hops >= _MAX_HOPS:
             continue
@@ -254,7 +266,8 @@ def reaches(text: str, offset: int, wanted: frozenset[str]) -> bool:
     return False
 
 
-def _in_comment(f: IndexedFile, offset: int) -> bool:
+def in_comment(f: IndexedFile, offset: int) -> bool:
+    """True if ``offset`` of a code file is in a comment or a Python docstring."""
     if f.suffix in _PY:
         return f.in_comment(offset) or f.in_python_docstring(offset)
     return f.in_c_comment(offset)
@@ -264,7 +277,7 @@ def working_folders(f: IndexedFile, paths: ComponentPaths) -> list[str]:
     """Folders of the component that ``f`` puts on ``sys.path`` or starts its programs in."""
     out: list[str] = []
     for m in _WORKING_DIR.finditer(f.text):
-        if _in_comment(f, m.start()):
+        if in_comment(f, m.start()):
             continue
         for written, _ in _pieces(m.group(0)):
             for start in starting_folders(f.relpath):
@@ -296,7 +309,7 @@ def named_paths(f: IndexedFile, paths: ComponentPaths) -> Iterator[PathUse]:
                 if hit is None and joined not in paths.folders:
                     continue
                 key = (hit or joined, offset)
-                if key not in seen and not _in_comment(f, offset):
+                if key not in seen and not in_comment(f, offset):
                     seen.add(key)
                     yield PathUse(key[0], offset, hit is None)
                 break
@@ -319,12 +332,12 @@ def modules_by_name(f: IndexedFile) -> Iterator[tuple[str, bool]]:
     False when the string is only the start of the name (``import_module("examples." + name)``)."""
     if f.suffix in _PY:
         for m in _IMPORT_BY_STRING.finditer(f.text):
-            if _in_comment(f, m.start()):
+            if in_comment(f, m.start()):
                 continue
             name = m.group(2)
             if name.startswith("."):
                 name = (m.group(4) or posixpath.dirname(f.relpath).replace("/", ".")) + name
             yield name.rstrip("."), m.group(3) != "{" and not name.endswith(".")
     for m in _RUN_MODULE_FLAG.finditer(f.text):
-        if not _in_comment(f, m.start()):
+        if not in_comment(f, m.start()):
             yield m.group(1), True

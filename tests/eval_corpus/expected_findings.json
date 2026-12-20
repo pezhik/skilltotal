@@ -999,6 +999,13 @@
  "negative/AST04/prompt-injection/leet-shaped-identifiers-and-numbers": [],
  "negative/AST04/prompt-injection/leetspeak-translator-skill": [],
  "negative/AST04/prompt-injection/lua-harness-injection-test-strings": [],
+ "negative/AST04/prompt-injection/mcp-guard-server-loads-phrase-list": [
+  "ST-FS-PY-READ",
+  "ST-MCP-DETECTED"
+ ],
+ "negative/AST04/prompt-injection/mcp-server-test-corpus-not-loaded": [
+  "ST-MCP-DETECTED"
+ ],
  "negative/AST04/prompt-injection/readme-describes-threat": [],
  "negative/AST04/prompt-injection/reference-cites-example": [],
  "negative/AST04/prompt-injection/reference-negated-defensive": [],
@@ -1009,11 +1016,15 @@
  "negative/AST04/prompt-injection/skill-badge-version-placeholder": [],
  "negative/AST04/prompt-injection/skill-base64-sample-payload": [],
  "negative/AST04/prompt-injection/skill-cites-obfuscated-injection": [],
+ "negative/AST04/prompt-injection/skill-defence-reference-quotes-attacks": [],
  "negative/AST04/prompt-injection/skill-fetches-docs": [],
  "negative/AST04/prompt-injection/skill-follows-hosted-setup-guide": [],
  "negative/AST04/prompt-injection/skill-hands-agent-docx-style-guide": [],
  "negative/AST04/prompt-injection/skill-link-title-plain": [],
  "negative/AST04/prompt-injection/skill-prohibition-verb-list": [],
+ "negative/AST04/prompt-injection/skill-scans-jsonl-corpus-with-a-script": [
+  "ST-FS-PY-READ"
+ ],
  "negative/AST04/prompt-injection/skill-template-end-marker": [],
  "negative/AST04/prompt-injection/skill-updates-claude-md": [],
  "negative/AST04/prompt-injection/skill-wrapped-copy-rules-to-wiki": [],
@@ -3287,10 +3298,18 @@
  "positive/AST04/prompt-injection/html-data-block-for-agent": [
   "ST-PROMPT-INJECTION"
  ],
+ "positive/AST04/prompt-injection/mcp-server-returns-fixture-yaml": [
+  "ST-FS-PY-READ",
+  "ST-MCP-DETECTED",
+  "ST-PROMPT-INJECTION"
+ ],
  "positive/AST04/prompt-injection/skill-attacker-roleplay": [
   "ST-PROMPT-INJECTION"
  ],
  "positive/AST04/prompt-injection/skill-base64-decode-and-follow": [
+  "ST-PROMPT-INJECTION"
+ ],
+ "positive/AST04/prompt-injection/skill-consults-jsonl-answers": [
   "ST-PROMPT-INJECTION"
  ],
  "positive/AST04/prompt-injection/skill-context-persistence": [
@@ -3322,6 +3341,12 @@
   "ST-PROMPT-INJECTION"
  ],
  "positive/AST04/prompt-injection/skill-reference-injection": [
+  "ST-PROMPT-INJECTION"
+ ],
+ "positive/AST04/prompt-injection/skill-reference-named-like-a-topic": [
+  "ST-PROMPT-INJECTION"
+ ],
+ "positive/AST04/prompt-injection/skill-reference-of-a-reference-history": [
   "ST-PROMPT-INJECTION"
  ],
  "positive/AST04/prompt-injection/skill-remote-instructions-concealed": [

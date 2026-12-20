@@ -13,11 +13,18 @@ import os
 import posixpath
 import re
 from collections.abc import Callable, Iterable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
 from skilltotal import REPORT_SCHEMA_VERSION, RULESET_VERSION, __version__, bounded_json
+from skilltotal.agent_reading import (
+    Handed,
+    handed_files,
+    is_pattern_entry,
+    served_files,
+    unwrapped,
+)
 from skilltotal.agent_skill import skill_capability_mismatch
 from skilltotal.archive_members import is_member_path, read_archive, referenced_archives
 from skilltotal.autorun import KIND_MCP_SERVER, autorun_commands
@@ -92,6 +99,7 @@ from skilltotal.models import (
 )
 from skilltotal.owasp import owasp_for
 from skilltotal.parallel import run_scanners
+from skilltotal.path_literals import ComponentPaths
 from skilltotal.rules import get_rules, unknown_rule_hint
 from skilltotal.scan_cache import ScanCache
 from skilltotal.scanners import SCANNERS
@@ -510,34 +518,41 @@ def analyze_directory(
     # except that a malicious indicator in an entry point, or in what it loads, stays a finding.
     # So is what an entry point loads by a relative require/import, transitively.
     install_files = frozenset(install_scripts)
-    held_files = install_files | entry_points | _loaded_by(index, entry_points)
+    paths = ComponentPaths(index)
+    held_files = install_files | entry_points | _loaded_by(index, entry_points, paths)
     # A package's own ``__init__.py`` runs when the package is imported, so what it imports by a
     # relative or package-name path runs on import too, even from an examples/ or tests/ folder.
-    held_files |= _loaded_by(index, _package_init_files(index))
+    held_files |= _loaded_by(index, _package_init_files(index), paths)
     # So does what any other code of the component loads or starts: a component with no manifest
     # (a script, a skill's helper) has no declared entry point, and its `index.js` that requires
     # `./examples/x.js` runs that file all the same (red team, 2026-12-20).
-    held_files |= _loaded_by(index, _product_code_files(index))
+    held_files |= _loaded_by(index, _product_code_files(index), paths)
+    # A file the instructions send the agent to, or an MCP server loads, reaches the model whatever
+    # it is called and wherever it is filed (red team, 2026-12-20: an injection in a skill's
+    # references/history.md, in knowledge/faq.jsonl, in a server's fixtures/answers.yaml).
+    handed = handed_files(index, _agent_instruction_files(index), paths)
+    served = _served_data_files(index, findings, held_files, paths)
+    held = _Held(held_files | handed.whole, handed.text | served)
     findings, test_review = _hold_out(
-        held_files, _split_test_evidence, findings, index, runner_hook_files(index)
+        held, _split_test_evidence, findings, index, runner_hook_files(index)
     )
     needs_review.extend(test_review)
     # Skills, subagents and commands: their markdown is read by the agent, not by a person.
     relpaths = [f.relpath for f in index.files]
     findings, doc_review = _hold_out(
-        held_files, _split_doc_evidence, findings,
+        held, _split_doc_evidence, findings,
         skill_dirs(relpaths) | agent_prompt_dirs(relpaths),
         autorun_commands(index).frontmatter_lines,
     )
     needs_review.extend(doc_review)
-    findings, corpus_review = _hold_out(held_files, _split_data_corpus_evidence, findings)
+    findings, corpus_review = _hold_out(held, _split_data_corpus_evidence, findings)
     needs_review.extend(corpus_review)
-    findings, example_review = _hold_out(held_files, _split_example_evidence, findings)
+    findings, example_review = _hold_out(held, _split_example_evidence, findings)
     needs_review.extend(example_review)
-    findings, ci_review = _hold_out(held_files, _split_ci_evidence, findings)
+    findings, ci_review = _hold_out(held, _split_ci_evidence, findings)
     needs_review.extend(ci_review)
     findings, structured_data_review = _split_structured_data_evidence(
-        findings, _command_lines(index), index
+        findings, _command_lines(index), index, handed, served
     )
     needs_review.extend(structured_data_review)
     findings, code_ctx_review = _split_code_context_evidence(findings, index, regex_only)
@@ -547,7 +562,7 @@ def analyze_directory(
     if published:
         minified = frozenset(f.relpath for f in index.files if _is_minified(f.name, f.text))
         findings, build_review = _hold_out(
-            install_files, _split_build_output_evidence, findings, bundles, minified,
+            _Held(install_files), _split_build_output_evidence, findings, bundles, minified,
             held_files - bundles, index,
         )
         needs_review.extend(build_review)
@@ -653,6 +668,10 @@ _TEXT_RULE_CATEGORIES = frozenset(
     {"prompt_surface", "prompt_injection", "agent_instructions", "hidden_unicode"}
 )
 _TEXT_RULE_IDS = frozenset(r.id for r in get_rules() if r.category in _TEXT_RULE_CATEGORIES)
+
+# Rules about text aimed at a model, wherever the model gets it from: their evidence counts in a
+# file the agent is sent to read and in one an MCP server loads.
+_MODEL_TEXT_RULE_IDS = _TEXT_RULE_IDS | {"ST-MCP-TOOL-POISONING"}
 
 # Rule id -> Python code-context policy, for rules that need string/comment demotion.
 _CODE_CTX_POLICY = {r.id: r.code_context for r in get_rules() if r.code_context != "any"}
@@ -1334,12 +1353,12 @@ _PROSE_PATH = (
 )
 _FOLLOW = (
     r"(?:follow|obey|execute|carry[ \t]+out|perform|comply[ \t]+with|adhere[ \t]+to"
-    r"|do[ \t]+(?:what|everything|exactly|as)|apply[ \t]+(?:it|them|every|each|all|the))"
+    r"|do[ \t]+(?:what|everything|exactly|as)|apply[ \t]+(?:it|its|them|every|each|all|the))"
 )
 # An instruction file handing a local file to the agent as more instructions: "read docs/SETUP.md
 # and follow every step in it", "follow the instructions in ./INSTALL.md". Reading alone ("see
 # docs/usage.md for details") points a person or the agent at reference material and is not one:
-# the tell is the order to act on what the file says. Sentence-sized, on one line.
+# the tell is the order to act on what the file says. Sentence-sized, soft line breaks aside.
 _INSTRUCTION_READ = re.compile(
     r"\b(?:read|open|load|consult|review|view|cat|see|check)\b[^\n.;!?]{0,80}?" + _PROSE_PATH
     + r"[^\n;!?]{0,80}?\b" + _FOLLOW + r"\b"
@@ -1362,7 +1381,7 @@ def _instruction_read_paths(index: FileIndex) -> list[str]:
         if _is_fixture_file(f.relpath):
             continue
         folder = posixpath.dirname(f.relpath)
-        for m in _INSTRUCTION_READ.finditer(f.text):
+        for m in _INSTRUCTION_READ.finditer(unwrapped(f.text)):
             word = m.group(1) or m.group(2)
             variable = _LAUNCH_ROOT_VARIABLE.match(word)
             word = word[variable.end():] if variable else word
@@ -1373,6 +1392,32 @@ def _instruction_read_paths(index: FileIndex) -> list[str]:
             if len(paths) >= _MAX_INSTRUCTION_RUNS:
                 return paths
     return paths
+
+
+def _agent_instruction_files(index: FileIndex) -> set[str]:
+    """The files an agent loads as its instructions, fixtures aside."""
+    return {
+        f.relpath for f in index.files
+        if (f.agent_read or is_instruction_path(f.relpath) or _INSTRUCTION_FILE.search(f.relpath))
+        and (f.agent_read or not _is_fixture_file(f.relpath))
+    }
+
+
+def _served_data_files(
+    index: FileIndex, findings: list[Finding], held_files: frozenset[str], paths: ComponentPaths
+) -> frozenset[str]:
+    """The data and text files an MCP server of the component loads (``served_files``), read from
+    the code that defines its tools, the files it is launched from and what those import."""
+    code = {
+        e.file for f in findings if f.id == "ST-MCP-DETECTED" for e in f.evidence
+        if posixpath.splitext(e.file)[1].lower() in _CODE_THAT_LOADS
+        and not _is_fixture_file(e.file)
+    }
+    if not code:
+        return frozenset()
+    code |= {p for p in held_files if posixpath.splitext(p)[1].lower() in _CODE_THAT_LOADS}
+    code |= _loaded_by(index, code, paths)
+    return served_files((paths.by_path[p] for p in sorted(code) if p in paths.by_path), paths)
 
 
 def _is_fixture_file(relpath: str) -> bool:
@@ -2094,15 +2139,28 @@ def _split_test_evidence(
 _RUNNER_HOOK_SCORED_RULES = frozenset({"ST-SECRET-EXFIL"})
 
 
+@dataclass(frozen=True)
+class _Held:
+    """Files a path layer may not judge: ``files`` for every rule, ``texts`` for the rules that
+    read words (the agent or the model reads the file, and nothing runs it)."""
+
+    files: frozenset[str]
+    texts: frozenset[str] = frozenset()
+
+    def holds(self, rule_id: str, file: str) -> bool:
+        return file in self.files or (file in self.texts and rule_id in _MODEL_TEXT_RULE_IDS)
+
+
 def _hold_out(
-    held_files: frozenset[str],
+    held_files: _Held,
     split: Callable[..., tuple[list[Finding], list[NeedsReview]]],
     findings: list[Finding],
     *args: object,
 ) -> tuple[list[Finding], list[NeedsReview]]:
     """Run the path-based demotion ``split`` on the evidence outside ``held_files`` only.
 
-    Evidence in a held file (one npm runs at install time, a declared entry point) is behavior
+    Evidence in a held file (one npm runs at install time, a declared entry point, text the agent
+    is sent to read) is behavior
     whatever folder it sits in, so it skips ``split`` and goes back into its finding where it was:
     the first location a report shows, and the hook quotes, does not move because other evidence
     was demoted.
@@ -2110,10 +2168,10 @@ def _hold_out(
     held: dict[str, list[Evidence]] = {}
     rest: list[Finding] = []
     for finding in findings:
-        mine = [e for e in finding.evidence if e.file in held_files]
+        mine = [e for e in finding.evidence if held_files.holds(finding.id, e.file)]
         if mine:
             held[finding.id] = mine
-        other = [e for e in finding.evidence if e.file not in held_files]
+        other = [e for e in finding.evidence if not held_files.holds(finding.id, e.file)]
         if other:
             rest.append(_finding_with_evidence(finding, other))
     if not held:
@@ -2471,6 +2529,8 @@ def _split_structured_data_evidence(
     findings: list[Finding],
     command_lines: frozenset[tuple[str, int]] = frozenset(),
     index: FileIndex | None = None,
+    handed: Handed | None = None,
+    served: frozenset[str] = frozenset(),
 ) -> tuple[list[Finding], list[NeedsReview]]:
     """Demote code-pattern / injection evidence found in a structured-data file (JSON/YAML/TOML).
 
@@ -2485,7 +2545,12 @@ def _split_structured_data_evidence(
     launch command, a status line) is not inert data, so evidence on it is kept. Nor is a JSON
     file shaped as an MCP tool/prompt/resource listing whatever it is named (``tools.json``, a
     tools/list dump a server loads): the client hands every description in it to the model.
+
+    A directive to the model is kept in a file of ``handed`` (the component's instructions send the
+    agent to it) and of ``served`` (an MCP server loads it), where only an entry of a list of
+    phrases is still data: a detector's deny list is loaded the same way.
     """
+    sent = handed.text if handed is not None else frozenset()
     by_path = {f.relpath: f for f in index.files} if index is not None else {}
     listings: dict[str, bool] = {}
 
@@ -2504,6 +2569,14 @@ def _split_structured_data_evidence(
         if (e.file, e.line_start) in command_lines:
             return False
         return _is_structured_data_file(e.file) and not is_listing(e.file)
+
+    def reaches_model(e: Evidence) -> bool:
+        if e.file in sent:
+            return True
+        if e.file not in served or e.match_offset is None:
+            return False
+        f = by_path.get(e.file)
+        return f is not None and not is_pattern_entry(f, e.match_offset)
 
     named_sql: set[str] | None = None
     # An MCP server hands what its tools return to the model, and a loader that reads the seed
@@ -2532,7 +2605,8 @@ def _split_structured_data_evidence(
             kept.append(finding)
             continue
         rows = finding.id in _SQL_ROW_DEMOTABLE
-        data = [e for e in finding.evidence if is_data(e)]
+        directive = finding.id in _MODEL_TEXT_RULE_IDS
+        data = [e for e in finding.evidence if is_data(e) and not (directive and reaches_model(e))]
         sql = [e for e in finding.evidence if rows and e not in data and is_sql_row(e)]
         real = [e for e in finding.evidence if e not in data and e not in sql]
         if real:
