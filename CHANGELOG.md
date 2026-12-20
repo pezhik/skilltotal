@@ -23,6 +23,8 @@ All notable changes to the SkillTotal engine. Format loosely follows
   `bun`, `$SHELL`, or a copy that is run.
 - The eval corpus gains ten malicious and seven benign samples and now has 497 malicious and 418
   benign. The report shape is unchanged.
+- The hosted MCP endpoint now needs a free account for tool calls. The local server (`skilltotal mcp`)
+  still needs none.
 
 ### Security
 - Credentials in a source address (`https://user:token@host/x.git`) no longer appear in the
