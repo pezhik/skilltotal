@@ -90,6 +90,26 @@ Released 2026-12-22.
   is kept, because the hidden-text rules read it.
 - The reader that decides whether a JavaScript line is clear enough to trust treats `--!>` like
   `-->`, so a line with either is never used to excuse a finding.
+- Code under `examples/`, `demo/` or `tests/` counts toward the score when the component's own code
+  imports, requires or starts it, also in a component without a manifest. That covers the
+  `__init__.py` above a console script or an imported module, an import by a name in a string, and
+  a file started through `child_process`, `subprocess`, `runpy` or a shell script. An example that
+  only the documentation, a comment or a test runner mentions is still listed for review only.
+- The rules about text aimed at a model (`ST-PROMPT-INJECTION`, hidden text, split instructions and
+  the like) count in a file that a skill, an agent or command prompt, a rule file or `CLAUDE.md`
+  sends the agent to, whatever the file is called and wherever it is kept. Before,
+  `references/history.md`, `references/jailbreak-notes.md` and `knowledge/faq.jsonl` were filed as
+  documentation or data. The file can be named by a path, a link, an `@` import, a folder or a bare
+  name, and a file it names in turn is followed too. Quoted attacks, a file the skill says not to
+  read, and a corpus handed to a script stay in review.
+- The same rules count in a data or text file that an MCP server loads, such as
+  `fixtures/answers.yaml`, because the server can return it to the model. Short entries in a list of
+  phrases or patterns stay in review: a detector keeps its deny list that way. So does a file that
+  only the server's tests read.
+- `ST-SENS-PATH-PY` follows a credential path from the name that holds it to the call that reads the
+  file: a constant, a list or dict, a class attribute, a path built in steps, a constant imported
+  from another module, or an argument of the component's own helper. A deny list, an `exists()`
+  check and a key file handed to `ssh` stay silent.
 
 ## ruleset 150 (engine 1.54.0)
 

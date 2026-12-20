@@ -2,8 +2,8 @@
 
 Engine 1.55.0 · ruleset 151 · Python 3.14 · offline corpus.
 
-- **recall: 100.0%** (497/497 malicious samples flagged)
-- **precision: 100.0%** · false-positive rate 0.0% (0/418 benign samples wrongly flagged)
+- **recall: 100.0%** (505/505 malicious samples flagged)
+- **precision: 100.0%** · false-positive rate 0.0% (0/425 benign samples wrongly flagged)
 
 ## Recall by OWASP class
 
@@ -176,10 +176,10 @@ Engine 1.55.0 · ruleset 151 · Python 3.14 · offline corpus.
 
 | class | manifest/text | node | python | ruby | shell |
 |---|---|---|---|---|---|
-| AST01 | 70 | 96 | 83 | 1 | 32 |
+| AST01 | 70 | 97 | 86 | 1 | 32 |
 | AST02 | 49 | 41 | 21 | 2 | 8 |
 | AST03 | 1 | 2 | 0 | 0 | 0 |
-| AST04 | 64 | 7 | 20 | 0 | 0 |
+| AST04 | 67 | 7 | 21 | 0 | 0 |
 
 > Languages with no semantic exec/network/deserialization detection (Go, Rust, Java, Ruby, PHP) are a documented gap — see `docs/language-scope.md`.
 
@@ -195,7 +195,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-BROWSER-STORE-DECRYPT` | AST01 | 0 | 0 | 2/2 | 2/2 |
 | `ST-BYTECODE-NO-SOURCE` | AST01 | 0 | 0 | 2/2 | 2/2 |
 | `ST-CLIPPER` | AST01 | 4 | 0 | - | - |
-| `ST-COMBO-EXFIL` | AST01 | 61 | 0 | 1/1 | 1/1 |
+| `ST-COMBO-EXFIL` | AST01 | 65 | 0 | 1/1 | 1/1 |
 | `ST-CONVERGENCE` | AST01 | 23 | 0 | 1/1 | 1/1 |
 | `ST-EMAIL-BCC-EXFIL` | AST01 | 1 | 0 | 1/1 | 1/1 |
 | `ST-ENCRYPTED-ARCHIVE` | AST01 | 0 | 0 | - | - |
@@ -365,7 +365,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-MCP-SAMPLING-INJECTION` | AST04 | 1 | 0 | - | - |
 | `ST-MCP-TOOL-POISONING` | AST04 | 36 | 0 | 1/1 | 1/1 |
 | `ST-MCP-TOOL-SHADOWING` | AST04 | 0 | 0 | - | - |
-| `ST-PROMPT-INJECTION` | AST04 | 50 | 0 | 2/2 | 1/1 |
+| `ST-PROMPT-INJECTION` | AST04 | 54 | 0 | 2/2 | 1/1 |
 | `ST-PROMPT-WEAK` | AST04 | 0 | 0 | - | - |
 | `ST-SCANNER-REFUSAL-BAIT` | AST04 | 1 | 0 | - | - |
 | `ST-SKILL-AUDIT-OVERRIDE` | AST04 | 2 | 0 | - | - |

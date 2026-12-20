@@ -27,7 +27,11 @@ All notable changes to the SkillTotal engine. Format loosely follows
   characters.
 - `ST-INSTALL-HOST-RECON-BEACON` no longer calls a large bundled package malicious because unrelated
   libraries in it mention a host name, a directory and a tool called `whoami`.
-- The eval corpus gains ten malicious and seven benign samples and now has 497 malicious and 418
+- A file's name or folder no longer excuses it when the component uses it (ruleset 151). Findings
+  now count in code under `examples/` or `tests/` that the component's own code loads or starts, in
+  a reference or data file a skill sends the agent to, and in a data file an MCP server loads.
+  `ST-SENS-PATH-PY` also finds a credential path kept in a constant and opened later.
+- The eval corpus gains 18 malicious and 14 benign samples and now has 505 malicious and 425
   benign. The report shape is unchanged.
 - The hosted MCP endpoint now needs a free account for tool calls. The local server (`skilltotal mcp`)
   still needs none.

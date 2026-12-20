@@ -2,8 +2,8 @@
   "engine_version": "1.55.0",
   "ruleset_version": 151,
   "python_version": "3.14",
-  "positives": 497,
-  "negatives": 418,
+  "positives": 505,
+  "negatives": 425,
   "recall": 1.0,
   "precision": 1.0,
   "fp_rate": 0.0,
@@ -170,9 +170,9 @@
   },
   "coverage_matrix": {
     "AST01": {
-      "node": 96,
+      "node": 97,
       "manifest/text": 70,
-      "python": 83,
+      "python": 86,
       "shell": 32,
       "ruby": 1
     },
@@ -188,9 +188,9 @@
       "manifest/text": 1
     },
     "AST04": {
-      "python": 20,
+      "python": 21,
       "node": 7,
-      "manifest/text": 64
+      "manifest/text": 67
     }
   },
   "rule_coverage": {
@@ -480,7 +480,7 @@
       "owasp": [
         "AST01"
       ],
-      "malicious_samples": 61,
+      "malicious_samples": 65,
       "benign_samples": 0,
       "should_fire": 1,
       "fired": 1,
@@ -1494,7 +1494,7 @@
       "owasp": [
         "AST04"
       ],
-      "malicious_samples": 50,
+      "malicious_samples": 54,
       "benign_samples": 0,
       "should_fire": 2,
       "fired": 2,
