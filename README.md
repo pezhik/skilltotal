@@ -291,7 +291,7 @@ forms and the path rules are in [docs/mcp-server.md](https://github.com/pezhik/s
 
 If you would rather install nothing, add the hosted endpoint instead:
 `claude mcp add --transport http skilltotal https://mcp.skilltotal.ai/mcp`. It checks packages and
-public repositories, needs no account and has rate limits; see
+public repositories, needs a free account (sign in when the client asks) and has rate limits; see
 [Hosted endpoint](https://github.com/pezhik/skilltotal/blob/main/docs/mcp-server.md#hosted-endpoint).
 
 ## Install

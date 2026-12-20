@@ -93,7 +93,8 @@ entry in the client's config.
 ## Hosted endpoint
 
 The site runs a remote MCP server at `https://mcp.skilltotal.ai/mcp` (streamable HTTP). It needs
-no install and no account. In Claude Code:
+no install. Listing its tools is open, but calling a tool needs a free SkillTotal account. In
+Claude Code:
 
 ```bash
 claude mcp add --transport http skilltotal https://mcp.skilltotal.ai/mcp
@@ -102,36 +103,50 @@ claude mcp add --transport http skilltotal https://mcp.skilltotal.ai/mcp
 If the local server is already registered as `skilltotal`, give this one another name. In any
 other client, add a remote (HTTP) MCP server with the same URL.
 
-It has two read-only tools:
+A client that supports OAuth sign-in (Claude Code, Claude, ChatGPT, VS Code) opens the sign-in
+page of the site itself. Sign in there and press Allow. In Claude Code, run `/mcp` or
+`claude mcp login skilltotal` to start it. Any other client sends an API key made on the
+[account page](https://www.skilltotal.ai/account) in the `Authorization` header:
+
+```bash
+claude mcp add --transport http skilltotal https://mcp.skilltotal.ai/mcp --header "Authorization: Bearer stk_..."
+```
+
+It has seven read-only tools. Two check components:
 
 - `check_component` takes one package or public repository, written as for the CLI
   (`npm:<name>`, `pypi:<name>` or a repository URL). It returns the report the site already
   has, or scans the component first when the site has not seen it.
 - `check_components` does the same for up to 10 sources in one call.
 
-Each answer carries an `action`: `allow`, `review` or `block`. The values mean what the table
-above says, and they match what the [Claude Code plugin](plugin.md) does with an install. A
-fourth value, `unknown`, says there is no verdict for that source. `unknown` is never a permission: the agent
-should ask the person or not install.
+Each of their answers carries an `action`: `allow`, `review` or `block`. The values mean what
+the table above says, and they match what the [Claude Code plugin](plugin.md) does with an
+install. A fourth value, `unknown`, says there is no verdict for that source. `unknown` is never
+a permission: the agent should ask the person or not install.
 
-The endpoint has rate limits. An API key from the account page of the site raises them. Send it
-in the `Authorization` header:
+Five look up known threats:
 
-```bash
-claude mcp add --transport http skilltotal https://mcp.skilltotal.ai/mcp --header "Authorization: Bearer stk_..."
-```
+- `search_threats` and `get_threat` read the site's Threat Radar records.
+- `detection_coverage` says which of those techniques the released engine detects.
+- `check_known_malware` asks the public OSV database whether an npm or PyPI package was reported
+  as malicious.
+- `safe_use_advice` lists protection steps for one kind of component.
 
-The limits and the keys are described in the [site docs](https://www.skilltotal.ai/docs).
+These five carry no `action`.
+
+The limits are per account. They and the keys are described in the
+[site docs](https://www.skilltotal.ai/docs).
 
 Which one to use:
 
 | | Hosted endpoint | Local server (`skilltotal mcp`) |
 |---|---|---|
 | Install | None | The `skilltotal` CLI, or a `uvx` or `npx` entry |
+| Account | Free account | None |
 | Network | The name or URL you pass is sent to the site | Works offline for local paths; nothing is uploaded |
 | Sources | Packages and public repositories | The same, plus local paths and private code |
-| Limits | Rate limits, higher with an API key | None |
-| Tools | `check_component`, `check_components` | `scan_component`, `diff_components`, `list_rules` |
+| Limits | Rate limits per account | None |
+| Tools | `check_component`, `check_components`, and five threat lookups | `scan_component`, `diff_components`, `list_rules` |
 | Rules | The release that made the stored report | The release you installed ([updating](updating.md)) |
 
 Use the hosted endpoint when the client cannot start a local program, or when you want nothing
