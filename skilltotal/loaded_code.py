@@ -538,11 +538,19 @@ def _loads(
                     p for p in paths.folders[use.path]
                     if posixpath.splitext(p)[1].lower() in _JS_LIKE | _PY
                 )
-        elif flow.reaches(use.offset, START_CALLS):
+        elif flow.reaches(
+            use.offset, LOAD_CALLS if _NOT_A_PROGRAM.search(use.path) else START_CALLS
+        ):
             found.add(use.path)
             yield use.path
 
 
+# A program is not started on a text, a data file or a dot file: such a name in a command is an
+# argument (`git check-ignore .gitignore`). Its text can still be evaluated.
+_NOT_A_PROGRAM = re.compile(
+    r"(?:^|/)\.[^/.]+$|\.(?:md|mdx|txt|rst|jsonl?|ya?ml|toml|csv|tsv|xml|html?|lock|cfg|ini)$",
+    re.IGNORECASE,
+)
 # A load whose argument is worked out where the program runs; only such a call loads a folder.
 _DYNAMIC_LOAD = re.compile(
     r"(?<!\bre\.)\b(?:" + "|".join(sorted(LOAD_CALLS)) + r")\s{0,4}\("

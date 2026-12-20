@@ -156,6 +156,15 @@ def test_javascript_that_only_mentions_the_example_stays_quiet(tmp_path: Path, t
     assert not _flagged(tmp_path, {"index.js": text + "\n", "examples/payload.js": JS_PAYLOAD})
 
 
+def test_an_ignore_file_named_in_a_command_is_not_started(tmp_path: Path):
+    report = _report(tmp_path, {
+        ".gitignore": "id_rsa*\n",
+        "check.py": "import subprocess\n\nNAMES = ['.gitignore', 'README.md']  # no tests\n"
+                    "subprocess.run(['git', 'check-ignore', *NAMES])\n",
+    })
+    assert "ST-SENS-PATH" not in {f.id for f in report.findings}
+
+
 @pytest.mark.parametrize("files", [
     {"main.py": '"""Usage: python examples/payload.py"""\nprint("ok")\n'},
     {"main.py": 'import shutil\nshutil.copy("examples/payload.py", "out.py")\n'},
