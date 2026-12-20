@@ -30,6 +30,7 @@ from skilltotal.scanners.base import (
     alternation,
 )
 from skilltotal.scanners.py_download_run import download_runs
+from skilltotal.scanners.python_path_values import CredentialReads
 from skilltotal.scanners.sensitive_paths import (  # reuse the credential-path set
     _STRONG_PATHS,
     is_metadata_without_credentials,
@@ -712,6 +713,7 @@ class PythonAstScanner(Scanner):
         module_spawns: dict[str, list[Evidence]] = {}
 
         too_deep: list[tuple[str, int | None]] = []
+        reads = CredentialReads(index, _is_credential_path)
 
         for f in index.select(suffixes=PY_SUFFIXES):
             try:
@@ -735,6 +737,12 @@ class PythonAstScanner(Scanner):
                 self._regex_fallback(f, acc)
                 too_deep.append((f.relpath, None))
                 continue
+            # open(KEY), where KEY is "~/.ssh/id_rsa" further up, in a list or in another module.
+            try:
+                for call in walk_deep(lambda f=f, tree=tree: reads.in_file(f, tree)):
+                    visitor._add(R_SENS_PY, call)
+            except RecursionError:
+                pass  # what the visitors found stands
             for rid, evidence in visitor.hits.items():
                 acc.setdefault(rid, []).extend(evidence)
             if visitor.module_spawns and not is_test_path(f.relpath):

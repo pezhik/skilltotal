@@ -96,6 +96,10 @@
   "ST-SENS-PATH-PY",
   "ST-SHELL-PY"
  ],
+ "negative/AST01/credential-exfil/python-credential-denylist-constant": [
+  "ST-FS-PY-READ",
+  "ST-NET-PY"
+ ],
  "negative/AST01/credential-exfil/python-mcp-installer-edits-client-config": [
   "ST-AGENT-CONFIG-INJECT",
   "ST-FS-PY-READ",
@@ -1252,6 +1256,12 @@
   "ST-SENS-PATH"
  ],
  "positive/AST01/credential-exfil/python-aws-post": [
+  "ST-COMBO-EXFIL",
+  "ST-FS-PY-READ",
+  "ST-NET-PY",
+  "ST-SENS-PATH-PY"
+ ],
+ "positive/AST01/credential-exfil/python-credential-path-in-a-constant": [
   "ST-COMBO-EXFIL",
   "ST-FS-PY-READ",
   "ST-NET-PY",
