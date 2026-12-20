@@ -1388,18 +1388,20 @@ class PromptSurfaceScanner(Scanner):
         for f in index.files:
             if not _is_prose(f) or len(f.text) > _WRAPPED_MAX:
                 continue
-            view = _unwrapped(f.text)
-            if view is None:
-                continue
-            flat, cuts = view
             taken = matched.setdefault(f.relpath, [])
-            for m in inj_rule.pattern.finditer(flat):  # type: ignore[union-attr]
-                if not any(m.start() <= c < m.end() for c in cuts):
+            for text, idx in ((f.text, None), *f.folded_views()):
+                view = _unwrapped(text)
+                if view is None:
                     continue
-                if any(s < m.end() and m.start() < e for s, e in taken):
-                    continue
-                taken.append(m.span())
-                classify(f, m.start(), m.end(), f.evidence_for_span(m.start(), m.end()))
+                flat, cuts = view
+                for m in inj_rule.pattern.finditer(flat):  # type: ignore[union-attr]
+                    if not any(m.start() <= c < m.end() for c in cuts):
+                        continue
+                    start, end = m.span() if idx is None else original_span(idx, *m.span())
+                    if start >= end or any(s < end and start < e for s, e in taken):
+                        continue
+                    taken.append((start, end))
+                    classify(f, start, end, f.evidence_for_span(start, end))
         # Credentials sent off the machine and kept from the user (_covert_credential_sends), in
         # prose and agent-instruction files, as written and de-obfuscated.
         for f in index.files:

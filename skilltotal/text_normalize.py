@@ -93,6 +93,8 @@ def _class_range(lo: int, hi: int) -> str:
 
 # Any ignorable code point: a text without one has no gap view of its own.
 HAS_IGNORABLE = re.compile("[" + ignorable_class(exclude=()) + "]")
+# Invisible characters between two word characters.
+_BETWEEN_WORDS = re.compile(rf"(?<=\w)[{ignorable_class()}]{{1,40}}(?=\w)")
 
 
 def _letters(first: int, target: str) -> dict[int, str]:
@@ -189,7 +191,9 @@ def _fold_char(ch: str) -> str:
     return "".join(out)
 
 
-def normalize_with_map(text: str, *, gaps: bool = False) -> tuple[str, array[int]]:
+def normalize_with_map(
+    text: str, *, gaps: bool | frozenset[int] = False
+) -> tuple[str, array[int]]:
     """Return ``(normalized_text, index_map)``.
 
     ``index_map[i]`` is the offset in ``text`` of the character that produced
@@ -198,6 +202,8 @@ def normalize_with_map(text: str, *, gaps: bool = False) -> tuple[str, array[int
 
     With ``gaps``, a run of removed invisible characters between two word characters yields one
     space (mapped to the first of them), and a blank-drawn one yields a space wherever it sits.
+    A set of code points instead of True names the invisible characters that stand for a space;
+    the others are removed (see :func:`gap_kinds`).
 
     Text that is printable ASCII and ASCII whitespace only is returned unchanged with an EMPTY
     map: nothing in it folds, so normalization is the identity — and every caller treats
@@ -237,14 +243,14 @@ def normalize_with_map(text: str, *, gaps: bool = False) -> tuple[str, array[int
             ch = text[j]
             folded = _fold_char(ch)
             if not folded:
-                if gaps and is_ignorable(ord(ch)):
+                if gaps is not False and is_ignorable(ord(ch)):
                     if ord(ch) in BLANK_DRAWN:
                         if last != " ":
                             out.append(" ")
                             idx.append(j)
                             last = " "
                         gap_at = -1
-                    elif gap_at < 0:
+                    elif gap_at < 0 and (gaps is True or ord(ch) in gaps):
                         gap_at = j
                 continue
             if gap_at >= 0:
@@ -263,6 +269,28 @@ def normalize_with_map(text: str, *, gaps: bool = False) -> tuple[str, array[int
         out.append(text[pos:])
         idx.extend(range(pos, len(text)))
     return "".join(out), idx
+
+
+# How many readings :func:`gap_kinds` may ask for.
+_MAX_GAP_KINDS = 4
+
+
+def gap_kinds(text: str) -> list[frozenset[int]]:
+    """Which invisible characters of ``text`` may each stand for its spaces, when it uses more
+    than one kind between word characters: one splices the words ("ig<soft hyphen>nore") and
+    another replaces the blanks, and reading every kind as a space (or none) shows neither. Empty
+    for text with fewer than two kinds."""
+    kinds: dict[int, int] = {}
+    for m in _BETWEEN_WORDS.finditer(text):
+        for ch in m.group():
+            kinds[ord(ch)] = kinds.get(ord(ch), 0) + 1
+    if len(kinds) < 2:
+        return []
+    by_use = sorted((cp for cp in kinds if cp not in BLANK_DRAWN), key=lambda cp: (-kinds[cp], cp))
+    sets = [frozenset({cp}) for cp in by_use[:_MAX_GAP_KINDS]]
+    if any(cp in BLANK_DRAWN for cp in kinds):
+        sets.insert(0, frozenset())  # the blank-drawn ones alone are the spaces
+    return sets
 
 
 def original_span(index_map: Sequence[int], start: int, end: int) -> tuple[int, int]:

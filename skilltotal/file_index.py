@@ -29,6 +29,7 @@ from skilltotal.node_interop import call_sites, fold
 from skilltotal.text_normalize import (
     HAS_IGNORABLE,
     JS_ASCII_ESCAPE,
+    gap_kinds,
     js_unescaped,
     loose_fold,
     normalize_with_map,
@@ -2059,6 +2060,10 @@ class IndexedFile:
     _js_plain_cache: tuple[tuple[str, Sequence[int]] | None] | None = field(
         default=None, repr=False, compare=False
     )
+    # Lazily-computed readings of text that mixes invisible characters; see ``folded_views``.
+    _kind_cache: list[tuple[str, Sequence[int]]] | None = field(
+        default=None, repr=False, compare=False
+    )
     # Lazily-computed compiled module calls; see ``interop_sites``.
     _interop_cache: list[tuple[int, int, str]] | None = field(
         default=None, repr=False, compare=False
@@ -2103,10 +2108,19 @@ class IndexedFile:
         return self._gap_cache[0]
 
     def folded_views(self) -> list[tuple[str, Sequence[int]]]:
-        """The de-obfuscated views of this file that differ from its text (strict, then gap);
-        empty for ordinary text."""
-        return [v for v in (self.normalized_or_none(), self.gap_normalized_or_none())
-                if v is not None]
+        """The de-obfuscated views of this file that differ from its text (strict, then gap, then
+        one per kind of invisible character when it mixes several; see
+        :func:`skilltotal.text_normalize.gap_kinds`); empty for ordinary text."""
+        if self._kind_cache is None:
+            views: list[tuple[str, Sequence[int]]] = []
+            if self.gap_normalized_or_none() is not None:
+                for kinds in gap_kinds(self.text):
+                    view = normalize_with_map(self.text, gaps=kinds)
+                    if all(view[0] != v[0] for v in views):
+                        views.append(view)
+            self._kind_cache = views
+        return [*(v for v in (self.normalized_or_none(), self.gap_normalized_or_none())
+                  if v is not None), *self._kind_cache]
 
     def loose_or_none(self) -> tuple[str, Sequence[int], list[tuple[int, int]]] | None:
         """The loose view (leetspeak, spaced-out and doubled letters, markup inside a word; see

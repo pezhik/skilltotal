@@ -22,6 +22,7 @@ from collections.abc import Iterable
 from pathlib import Path, PureWindowsPath
 
 from skilltotal import bounded_json
+from skilltotal.concat_normalize import bound_strings, fold_string_concats
 from skilltotal.file_index import (
     SKIP_BUILD_OUTPUT,
     SKIP_VCS,
@@ -42,6 +43,58 @@ RELATIVE_MODULE = re.compile(
 BARE_MODULE = re.compile(
     r"""(?:\brequire\s*\(\s*|\bimport\s*\(\s*|\bfrom\s*|\bimport\s+)(["'])([A-Za-z0-9@_][^"'\s:]{0,200})\1"""
 )
+# A module path that is not one literal after `./`: spliced (`require("./src/ve" + "ndor/run")`),
+# built on the script's own folder (`require(__dirname + "/x")`, `require(path.join(__dirname,
+# "x"))`, the same in a template), or held in a name (`const m = "./x"; require(m)`).
+_OWN_FOLDER = r"(?:__dirname|import\.meta\.dirname)"
+_UNUSUAL_LOAD = re.compile(
+    r"\b(?:require|import)\s{0,8}\(\s{0,8}(?:[\"'`][^\"'`\n]{0,200}[\"'`]\s{0,8}\+|`"
+    r"|(?:path\s{0,4}\.\s{0,4})?(?:join|resolve)\s{0,4}\(|[A-Za-z_$])"
+)
+_JOINED_PATH = re.compile(
+    r"(?:\bpath\s{0,4}\.\s{0,4})?\b(?:join|resolve)\s{0,4}\(\s{0,8}" + _OWN_FOLDER
+    + r"(?P<parts>(?:\s{0,8},\s{0,8}(?:\"[^\"\n]{0,200}\"|'[^'\n]{0,200}'|`[^`$\n]{0,200}`)){1,12})"
+    + r"\s{0,8}\)"
+)
+_JOINED_PART = re.compile(r"[\"'`]([^\"'`\n]{0,200})[\"'`]")
+_ADDED_PATH = re.compile(_OWN_FOLDER + r"\s{0,8}\+\s{0,8}([\"'`])/?([^\"'`$\n]{1,200})\1")
+_TEMPLATE_PATH = re.compile(r"`\$\{" + _OWN_FOLDER + r"\}/([^`$\n]{1,200})`")
+_PLAIN_TEMPLATE = re.compile(r"(\b(?:require|import)\s{0,8}\(\s{0,8})`([^`$\"'\n]{1,200})`")
+_NAMED_LOAD = re.compile(
+    r"(\b(?:require|import)\s{0,8}\(\s{0,8})([A-Za-z_$][\w$]{0,100})(?=\s{0,8}\))"
+)
+
+
+def module_paths_written_out(text: str, suffix: str) -> str:
+    """JavaScript ``text`` with the module paths it loads written as one literal, for
+    :data:`RELATIVE_MODULE` and :data:`BARE_MODULE`. Offsets are not kept; the text itself when
+    every load is already plain."""
+    if not _UNUSUAL_LOAD.search(text):
+        return text
+    suffix = suffix or ".js"
+    text = fold_string_concats(text, suffix)[0]
+
+    def joined(m: re.Match[str]) -> str:
+        parts = [p.strip("/") for p in _JOINED_PART.findall(m.group("parts"))]
+        return '"./' + "/".join(p for p in parts if p) + '"'
+
+    text = _JOINED_PATH.sub(joined, text)
+    text = _ADDED_PATH.sub(lambda m: f'"./{m.group(2)}"', text)
+    text = _TEMPLATE_PATH.sub(lambda m: f'"./{m.group(1)}"', text)
+    text = _PLAIN_TEMPLATE.sub(lambda m: f'{m.group(1)}"{m.group(2)}"', text)
+    if _NAMED_LOAD.search(text):
+        names = {name: value for name, (value, _at) in bound_strings(text, suffix).items()}
+
+        def named(m: re.Match[str]) -> str:
+            value = names.get(m.group(2))
+            if value is None or not value or any(c in value for c in "\"'`\n"):
+                return m.group()
+            return f'{m.group(1)}"{value}"'
+
+        text = _NAMED_LOAD.sub(named, text)
+    return text
+
+
 LOADING_SUFFIXES = frozenset({".js", ".cjs", ".mjs", ""})
 MODULE_SUFFIXES = (".js", ".cjs", ".mjs", ".json")
 # TypeScript sources resolve the same specifiers to `.ts` files (and `./x.js` written in a `.ts`
@@ -321,7 +374,7 @@ def follow_skipped_references(
         if f.suffix in _JS_LIKE:
             folder = posixpath.dirname(f.relpath)
             suffixes = MODULE_SUFFIXES if f.suffix in LOADING_SUFFIXES else _TS_MODULE_SUFFIXES
-            for m in RELATIVE_MODULE.finditer(f.text):
+            for m in RELATIVE_MODULE.finditer(module_paths_written_out(f.text, f.suffix)):
                 spec = m.group(2)
                 joined = posixpath.normpath(posixpath.join(folder, spec)) if folder else (
                     posixpath.normpath(spec)
@@ -358,7 +411,7 @@ def loaded_by(index: FileIndex, entry_points: frozenset[str] | set[str]) -> set[
         targets: list[str] = []
         if f.suffix in _JS_LIKE:
             suffixes = MODULE_SUFFIXES if f.suffix in LOADING_SUFFIXES else _TS_MODULE_SUFFIXES
-            for m in RELATIVE_MODULE.finditer(f.text):
+            for m in RELATIVE_MODULE.finditer(module_paths_written_out(f.text, f.suffix)):
                 target = module_file(base, f.path.parent, m.group(2), suffixes)
                 if target is not None:
                     targets.append(target.relative_to(base).as_posix())

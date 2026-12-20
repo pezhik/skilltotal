@@ -59,6 +59,7 @@ from skilltotal.loaded_code import (
     _inside_by_name,
     follow_skipped_references,
     install_time_scripts,
+    module_paths_written_out,
     runner_hook_files,
 )
 from skilltotal.loaded_code import MODULE_SUFFIXES as _MODULE_SUFFIXES
@@ -796,11 +797,12 @@ def _install_script_files(root: Path, limits: list[str] | None = None) -> dict[s
         except OSError:
             continue
         if suffix in _LOADING_SUFFIXES:
-            for match in _RELATIVE_MODULE.finditer(text):
+            modules = module_paths_written_out(text, suffix)
+            for match in _RELATIVE_MODULE.finditer(modules):
                 loaded = _module_file(base, target.parent, match.group(2))
                 if loaded is not None:
                     queue.append((loaded, script, package))
-            for match in _BARE_MODULE.finditer(text):
+            for match in _BARE_MODULE.finditer(modules):
                 loaded = _bundled_module_file(base, target.parent, match.group(2))
                 if loaded is not None:
                     queue.append((loaded, script, package))

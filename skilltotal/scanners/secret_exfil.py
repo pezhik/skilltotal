@@ -1413,6 +1413,60 @@ class _PyImports:
             elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
                 for alias in node.names:
                     self.names[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+        self._add_second_names(tree)
+
+    def _add_second_names(self, tree: ast.AST) -> None:
+        """``send = requests.post`` (also ``getattr(requests, "post")`` and a name of that name):
+        a name the file binds exactly once, to a member of an imported network module."""
+        bound: dict[str, list[ast.expr | None]] = {}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load):
+                bound.setdefault(node.id, []).append(None)
+            elif isinstance(node, ast.arg):
+                bound.setdefault(node.arg, []).append(None)
+        values: dict[str, ast.expr] = {}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Assign) and len(node.targets) == 1:
+                target, value = node.targets[0], node.value
+            elif isinstance(node, (ast.AnnAssign, ast.NamedExpr)) and node.value is not None:
+                target, value = node.target, node.value
+            else:
+                continue
+            if isinstance(target, ast.Name) and len(bound.get(target.id, [])) == 1:
+                values[target.id] = value
+        for _ in range(3):  # `p = requests.post; send = p`
+            grown = False
+            for name, value in values.items():
+                if name in self.names or name in self.modules:
+                    continue
+                dotted = self._member(value)
+                if dotted and "." in dotted and dotted.split(".")[0] in _PY_NET_MODULES:
+                    self.names[name] = dotted
+                    grown = True
+            if not grown:
+                break
+
+    def _member(self, value: ast.expr) -> str | None:
+        if isinstance(value, ast.Call):
+            args = value.args
+            if not (isinstance(value.func, ast.Name) and value.func.id == "getattr"
+                    and len(args) >= 2 and isinstance(args[1], ast.Constant)
+                    and isinstance(args[1].value, str)):
+                return None
+            base, leaf = args[0], args[1].value
+        elif isinstance(value, ast.Attribute):
+            base, leaf = value.value, value.attr
+        elif isinstance(value, ast.Name):
+            return self.names.get(value.id)
+        else:
+            return None
+        root = base
+        while isinstance(root, ast.Attribute):
+            root = root.value
+        if not isinstance(root, ast.Name) or not (root.id in self.modules or root.id in self.names):
+            return None
+        head = self.dotted(base)
+        return f"{head}.{leaf}" if head else None
 
     def dotted(self, node: ast.expr) -> str | None:
         if isinstance(node, ast.Name):

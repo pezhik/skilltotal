@@ -15,6 +15,12 @@ NODE_SUFFIXES = (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs")
 
 CATEGORY = "network_egress"
 
+# Packages whose only job is to make HTTP requests (axios is matched by its name alone).
+_CLIENT_PACKAGES = (
+    r"node-fetch|cross-fetch|isomorphic-fetch|undici|got|needle|superagent|request|ky|ofetch"
+    r"|(?:node:)?http2"
+)
+
 
 class NetworkScanner(PatternScanner):
     name = "network"
@@ -43,6 +49,19 @@ class NetworkScanner(PatternScanner):
                 r"\baxios\b",
                 r"\bhttps?\.request\s*\(",
                 r"\bhttps?\.get\s*\(",
+                # The built-in fetch handed to another name or called through one: `s = fetch`,
+                # `globalThis.fetch`, `globalThis["fetch"]`, `{ fetch: s } = globalThis`,
+                # `fetch.call(…)`, `Reflect.apply(fetch, …)`.
+                r"(?:[=:(,]|\?\?|\|\|)[ \t]{0,8}fetch[ \t]{0,8}(?:[;)}\r\n]|\|\||\?\?|$)",
+                r"\bfetch\s{0,8}(?:\?\.|\.)\s{0,8}(?:call|apply|bind)\b",
+                r"\b(?:globalThis|global|window|self)\s{0,8}(?:(?:\?\.|\.)\s{0,8}fetch\b"
+                r"|(?:\?\.)?\[\s{0,8}[\"'`]fetch[\"'`]\s{0,8}\])",
+                r"\{[^{}\n]{0,120}\bfetch\b[^{}\n]{0,120}\}\s{0,8}=\s{0,8}"
+                r"(?:globalThis|global|window|self)\b",
+                r"\bReflect\.apply\(\s{0,8}fetch\b",
+                # An HTTP client package, whatever the file calls it.
+                rf"(?:require|import)\(\s{{0,8}}['\"](?:{_CLIENT_PACKAGES})['\"]\s{{0,8}}\)",
+                rf"(?:from|import)\s{{1,8}}['\"](?:{_CLIENT_PACKAGES})['\"]",
                 # The module itself, so `const h = require("https"); h.request(…)` counts too.
                 r"require\(\s*['\"](?:node:)?https?['\"]\s*\)",
                 r"from\s+['\"](?:node:)?https?['\"]",

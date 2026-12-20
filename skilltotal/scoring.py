@@ -16,7 +16,9 @@ painted as an exfiltration path.
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 
+from skilltotal.concat_normalize import bound_strings
 from skilltotal.file_index import FileIndex, IndexedFile
 from skilltotal.models import (
     Capability,
@@ -334,16 +336,34 @@ def _path_access(f: IndexedFile, access: re.Pattern[str]) -> dict[str, int]:
 def _launch_of(f: IndexedFile, target: str) -> int | None:
     """Offset of a call in ``f`` that starts the file ``target`` by its name, or None."""
     name = re.compile(r"(?:^|[\s/\\])" + re.escape(target.rsplit("/", 1)[-1]) + r"(?:$|\s)")
-    text = f.text
-    for m in _LAUNCH.finditer(text):
-        first, _last = f.line_bounds(m.start(), m.end())
-        if _COMMENT_LINE.match(text[first : m.start()] + " "):
-            continue
-        arguments = _call_arguments(
-            text, m.end() - 1, _line_end_after(text, m.start(), _LAUNCH_ARG_LINES)
-        )
-        if any(name.search(lit.group("s")) for lit in _STRING_LITERAL.finditer(arguments)):
-            return m.start()
+    # As written, then with spliced and once-named strings written out
+    # (`"colle" + "ct.py"`, `const s = "collect.py"; spawn("python3", [s])`).
+    views: list[tuple[str, Sequence[int] | None]] = [(f.text, None)]
+    folded = f.concat_folded_or_none()
+    if folded is not None:
+        views.append(folded)
+    for text, origin in views:
+        for m in _LAUNCH.finditer(text):
+            first = text.rfind("\n", 0, m.start()) + 1
+            if _COMMENT_LINE.match(text[first : m.start()] + " "):
+                continue
+            arguments = _call_arguments(
+                text, m.end() - 1, _line_end_after(text, m.start(), _LAUNCH_ARG_LINES)
+            )
+            if any(name.search(lit.group("s")) for lit in _STRING_LITERAL.finditer(arguments)):
+                return m.start() if origin is None else origin[m.start()]
+    names = bound_strings(f.text, f.suffix)
+    started = {n for n, (value, _at) in names.items() if name.search(value)}
+    if started:
+        for m in _LAUNCH.finditer(f.text):
+            first = f.text.rfind("\n", 0, m.start()) + 1
+            if _COMMENT_LINE.match(f.text[first : m.start()] + " "):
+                continue
+            arguments = _call_arguments(
+                f.text, m.end() - 1, _line_end_after(f.text, m.start(), _LAUNCH_ARG_LINES)
+            )
+            if started.intersection(_NAME_USE.findall(_STRING_LITERAL.sub("", arguments))):
+                return m.start()
     return None
 
 
