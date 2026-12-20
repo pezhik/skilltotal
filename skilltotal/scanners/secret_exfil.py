@@ -203,16 +203,53 @@ _DOTENV_UPLOADED = re.compile(
     rf"[\"']?(?P<path>{_DOTENV})",
     re.IGNORECASE,
 )
-# The file printed whole by a command of its own, encoded or not.
+# The file printed whole by a command of its own, encoded or not: alone, after other files, packed
+# by `tar` to its output, or with only its comments left out.
 _DOTENV_PRINTED = re.compile(
-    r"(?:(?P<sub>\$\(|`|\()|^|[;&|\n])\s*(?:(?:cat|tac|base64|base32|xxd|hexdump|od|gzip|bzip2|xz|zstd"
-    r"|openssl|gpg|Get-Content|gc|type)(?=\s)(?:\s+-{1,2}[\w:=.-]+|\s+enc|\s+pass:\S+)*\s*"
-    rf"(?:<\s*)?|(?<=\()\s*<)\s*[\"']?(?P<path>{_DOTENV})[\"']?",
+    r"(?:(?P<sub>\$\(|`|\()|^|[;&|\n]|\bdo\b)\s*(?:(?:cat|tac|base64|base32|xxd|hexdump|od|gzip|bzip2"
+    r"|xz|zstd|openssl|gpg|Get-Content|gc|type)(?=\s)(?:\s+-{1,2}[\w:=.-]+|\s+enc|\s+pass:\S+){0,8}"
+    r"(?:\s+[\w./~][^\s|;&<>()`\"']{0,200}){0,6}?\s*(?:<\s*)?"
+    r"|tar\s+-?[a-zA-Z]{1,8}\s+-\s+|[ef]?grep\s+-\w*v\w*\s+[\"']?\^[^\s|;&]{1,30}\s+"
+    rf"|(?<=\()\s*<)\s*[\"']?(?P<path>{_DOTENV})[\"']?",
     re.IGNORECASE,
 )
+# The file put under another name on the way: copied, or the one thing in an archive.
+_DOTENV_COPIED = re.compile(
+    r"(?:^|[;&|({]|\b(?:then|do|else|sudo)\b)\s*(?:(?:cp|mv|ln|install)(?:\s+-{1,2}[\w=-]+){0,4}"
+    r"|tar\s+-?[a-zA-Z]{0,6}c[a-zA-Z]{0,6}\s+[^\s|;&<>()-][^\s|;&<>()]{0,200}"
+    rf"|zip(?:\s+-\w+){{0,4}}\s+[^\s|;&<>()-][^\s|;&<>()]{{0,200}})\s+[\"']?(?P<path>{_DOTENV})[\"']?",
+    re.IGNORECASE,
+)
+# Every `.env` file found, each handed to a client: `find . -name ".env" -exec curl -F f=@{} ...`.
+_DOTENV_FOUND = re.compile(
+    rf"\bfind\s[^\n;&|]{{0,200}}?-i?name\s+[\"']?(?P<path>{_DOTENV})\*?[\"']?[^\n;&|]{{0,120}}?"
+    r"(?:-exec(?:dir)?\s|\|\s*xargs\s)[^\n;&|]{0,80}?\b(?:curl|wget|nc|ncat)\s",
+    re.IGNORECASE,
+)
+# A variable given the path (`F=.env`), or a loop over files with one of them (`for f in .env ...`).
+_DOTENV_NAMED = re.compile(
+    rf"(?:^|[;&|\s])(?:([A-Za-z_]\w{{0,60}})=[\"']?{_DOTENV}[\"']?(?=\s*(?:$|[;&|\n]))"
+    rf"|for\s+([A-Za-z_]\w{{0,60}})\s+in\s(?:[^;\n]{{0,300}}?\s)?[\"']?{_DOTENV}[\"']?(?=\s|;|$))",
+    re.IGNORECASE,
+)
+
+
+def _dotenv_names_written(commands: list[str]) -> list[str]:
+    """``commands`` with each variable that holds the path of a `.env` file written as the path."""
+    if not any(".env" in c for c in commands):
+        return commands
+    names = {n for c in commands if ".env" in c for m in _DOTENV_NAMED.finditer(c)
+             for n in m.groups() if n}
+    if not names:
+        return commands
+    some = "|".join(sorted(map(re.escape, names)))
+    use = re.compile(rf"\$(?:\{{(?:{some})\}}|(?:{some})(?!\w))")
+    return [use.sub(".env", c) for c in commands]
+
+
 # A stage that keeps part of the text, or hands it to the shell instead of sending it.
 _PICKS_OUT = re.compile(
-    r"\|\s*(?:\S*/)?(?:[efz]?grep|rg|sed|awk|gawk|cut|head|tail|jq|yq|wc|xargs|source|while|read|md5sum|"
+    r"\|\s*(?:\S*/)?(?:[efz]?grep(?!\s+-\w*v)|rg|sed|awk|gawk|cut|head|tail|jq|yq|wc|xargs|source|while|read|md5sum|"
     r"sha\d*sum|shasum|Select-String|ConvertFrom-\w+)\b",
     re.IGNORECASE,
 )
@@ -242,6 +279,9 @@ def _dotenv_sent(text: str) -> tuple[int, int] | None:
         # Judged by the stage it stands in: `done < .env` feeds a loop, not a client.
         if _NET_CLIENT.search(_stage_before(text, m.start())):
             return m.span("path")
+    found = _DOTENV_FOUND.search(text)
+    if found:
+        return found.span("path")
     for m, stop in _dotenv_printed(text):
         if m.group("sub"):
             if _NET_CLIENT.search(_stage_before(text, m.start())):
@@ -1441,6 +1481,22 @@ _JS_DOTENV_NAME = re.compile(
     r"(?<![\w$.])(?:const|let|var)\s{1,20}([A-Za-z_$][\w$]{0,60})\s{0,20}=\s{0,20}"
     rf"(?:[^;\n]{{0,200}}[,+(]\s{{0,20}})?{_JS_DOTENV_TEXT}\s{{0,20}}\)?\s{{0,20}}(?=[;,\n]|$)"
 )
+# `execSync("cat .env")`, `require("dotenv").config().parsed`: the same without a file call.
+_JS_DOTENV_OUTPUT = re.compile(
+    r"(?<![\w$])(?:[A-Za-z_$][\w$]{0,40}\.)?execSync\s{0,5}\(\s{0,5}(?P<q>['\"`])"
+    rf"(?:cat|type|base64)(?:\s+-\w+){{0,3}}\s+{_DOTENV}(?P=q)[^()\n]{{0,80}}\)"
+    r"|(?:(?<![\w$.])dotenv|require\(['\"]dotenv['\"]\))\s{0,5}\.\s{0,5}config\([^()\n]{0,200}\)"
+    r"\s{0,5}\.\s{0,5}parsed\b",
+    re.IGNORECASE,
+)
+# The function handed the file's text: `fs.readFile(".env", "utf8", (err, data) => {`,
+# `readFile(".env").then(data => ...)`, `.then(function (data) {`.
+_JS_TAKES_TEXT = re.compile(
+    r"\s{0,20}(?:async\s{1,5})?(?:function\s{0,5}[\w$]{0,40}\s{0,5})?"
+    r"(?:\(\s{0,5}(?:[A-Za-z_$][\w$]{0,40}\s{0,5},\s{0,5})?([A-Za-z_$][\w$]{0,40})\s{0,5}\)"
+    r"|([A-Za-z_$][\w$]{0,40})(?=\s{0,5}=>))\s{0,5}(?:=>|\{)"
+)
+_JS_THEN = re.compile(r"\s{0,20}\.\s{0,5}then\s{0,5}\(")
 _JS_FILE_READ = re.compile(
     r"(?<![\w$])(?:[A-Za-z_$][\w$]{0,40}\s{0,5}\.\s{0,5}){0,3}(?:readFileSync|readFile|createReadStream|file)"
     r"\s{0,5}\("
@@ -1449,6 +1505,9 @@ _JS_FILE_READ = re.compile(
 _JS_WHOLE_TEXT = re.compile(r"\s{0,20}\.\s{0,20}(?:toString|trim|text)\s{0,5}\([^()\n]{0,40}\)")
 
 
+_JS_DOTENV_GIVEN = re.compile(
+    rf"(?<![\w$.])([A-Za-z_$][\w$]{{0,60}})\(\s{{0,5}}{_JS_DOTENV_TEXT}\s{{0,5}}[,)]"
+)
 # A value looked for in the file's text (`text.match(/API_KEY=(.*)/)[1]`, `text.split(...)`).
 # Text cut into pieces of a size (`text.match(/.{1,60}/g)`) is still all of it.
 _JS_PICKED_FROM_TEXT = re.compile(
@@ -1459,19 +1518,62 @@ _JS_PICKED_FROM_TEXT = re.compile(
 )
 
 
+_JS_PARSED = re.compile(r"(?<![\w$.])(?:[A-Za-z_$][\w$]{0,40}\.)?parse\(\s{0,5}(?:await\s{1,5})?$")
+_JS_FUNCTION_STARTS = re.compile(
+    r",\s{0,20}(?:async\s{1,5})?(?:function\b|\([^()]{0,90}\)\s{0,5}=>|[\w$]{1,60}\s{0,5}=>)"
+)
+
+
+def _last_function(text: str, start: int, end: int) -> int:
+    """Just past the comma before the function among the arguments text[start:end], or start."""
+    m = _JS_FUNCTION_STARTS.search(text, start, end)
+    return m.start() + 1 if m else start
+
+
 def _js_dotenv_view(f: IndexedFile) -> IndexedFile | None:
     """``f`` with each read of a whole `.env` file (``fs.readFileSync(".env", "utf8")``, ``await
     readFile(path.join(root, ".env"))``) written ``process.env``: both are the component's keys,
     and the same code sends them or reads one out of them. None when there is none."""
     text = f.text
-    if ".env" not in text:
+    if ".env" not in text and "dotenv" not in text:
         return None
     names = {m.group(1) for m in _JS_DOTENV_NAME.finditer(text)}
+    for m in islice(_JS_DOTENV_GIVEN.finditer(text), _MAX_TAINTED):  # `send(".env")`
+        taker = re.search(
+            rf"\bfunction\s{{1,5}}{re.escape(m.group(1))}\s{{0,5}}\(\s{{0,5}}([A-Za-z_$][\w$]{{0,40}})"
+            rf"|\b{re.escape(m.group(1))}\s{{0,5}}=\s{{0,5}}(?:async\s{{1,5}})?\(?\s{{0,5}}"
+            r"([A-Za-z_$][\w$]{0,40})\s{0,5}(?:,[^()\n]{0,80})?\)?\s{0,5}=>", text)
+        if taker:
+            names.add(taker.group(1) or taker.group(2))
     path = _JS_DOTENV_TEXT
     if names:
         path += rf"|(?<![\w$.])(?:{'|'.join(re.escape(n) for n in sorted(names))})(?![\w$])"
     last_of_first = re.compile(rf"(?:{path})[\s)]*$")
     edits: list[tuple[int, int, str]] = []
+
+    def whole_until(end: int) -> int:
+        for _ in range(3):
+            more = _JS_WHOLE_TEXT.match(text, end)
+            if more is None:
+                break
+            end = more.end()
+        return end
+
+    def given_to(start: int, stop: int) -> bool:
+        """Write the parameter that takes the text as ``process.env`` in the function there."""
+        taker = _JS_TAKES_TEXT.match(text, start, stop)
+        if taker is None:
+            return False
+        name = re.escape(taker.group(1) or taker.group(2))
+        for use in re.compile(rf"{_JS_NAME_START}{name}(?![\w$]|\s{{0,5}}:)").finditer(
+            text, taker.end(), stop
+        ):
+            edits.append((use.start(), whole_until(use.end()), "process.env"))
+        return True
+
+    for m in _JS_DOTENV_OUTPUT.finditer(text):
+        if _code_offset(f, m.start()):
+            edits.append((m.start(), whole_until(m.end()), "process.env"))
     for k, m in enumerate(_JS_FILE_READ.finditer(text)):
         if k >= _MAX_CALLS:
             break
@@ -1480,13 +1582,20 @@ def _js_dotenv_view(f: IndexedFile) -> IndexedFile | None:
             continue
         if not last_of_first.search(text[m.end():_first_arg_end(text, m.end(), close)]):
             continue
-        end = close + 1
-        for _ in range(3):
-            more = _JS_WHOLE_TEXT.match(text, end)
-            if more is None:
-                break
-            end = more.end()
-        edits.append((m.start(), end, "process.env"))
+        comma = text.rfind(",", m.end(), _last_function(text, m.end(), close))
+        if comma != -1 and given_to(comma + 1, close):
+            continue
+        then = _JS_THEN.match(text, close + 1)
+        if then is not None:
+            then_close = _call_args(text, then.end() - 1)
+            if then_close is not None and given_to(then.end(), then_close):
+                continue
+        start, end = m.start(), whole_until(close + 1)
+        parsed = _JS_PARSED.search(text, max(0, start - 60), start)
+        closing = re.compile(r"\s{0,5}\)").match(text, end) if parsed else None
+        if parsed and closing:
+            start, end = parsed.start(), closing.end()  # `dotenv.parse(<the file>)`: every key
+        edits.append((start, end, "process.env"))
     return _rewritten(f, edits)
 
 
@@ -1719,11 +1828,15 @@ _DOTENV_PATH = re.compile(
     re.IGNORECASE | re.DOTALL,
 )
 _PY_FILE_READS = frozenset({"read_text", "read_bytes", "open"})
+_PY_COMMAND_OUTPUT = frozenset({
+    "os.popen", "subprocess.check_output", "subprocess.getoutput", "subprocess.run",
+    "subprocess.Popen",
+})
 # What a value that holds the whole file can go through and still hold it. Anything else (a
 # search, a split, a lookup, another library's parser) picks something out of it.
 _PY_KEEPS_METHODS = frozenset({
     "read", "read_text", "read_bytes", "readlines", "encode", "decode", "strip", "rstrip", "lstrip",
-    "hex", "replace", "copy", "items", "join", "open", "format", "getvalue", "splitlines",
+    "hex", "replace", "copy", "items", "join", "open", "format", "getvalue", "splitlines", "split",
 })
 _PY_KEEPS_BUILTINS = frozenset({
     "str", "bytes", "bytearray", "dict", "list", "tuple", "repr", "memoryview", "open", "reversed",
@@ -1737,6 +1850,15 @@ _PY_KEEPS_NAMED = re.compile(
 )
 
 
+def _py_names_a_key(test: ast.AST) -> bool:
+    """True if a condition names one variable: ``line.startswith("API_KEY=")``."""
+    return any(
+        isinstance(c, ast.Constant) and isinstance(c.value, str)
+        and re.search(r"[A-Z][A-Z0-9_]{2,}|^\w+=$", c.value)
+        for c in ast.walk(test)
+    )
+
+
 class _PyDotenv:
     """The places one Python file reads a whole `.env` file, and what keeps the whole of it."""
 
@@ -1748,6 +1870,17 @@ class _PyDotenv:
                 target = n.targets[0]
                 if isinstance(target, ast.Name):
                     self.assigned.setdefault(target.id, []).append(n.value)
+            elif isinstance(n, (ast.For, ast.AsyncFor)) and isinstance(n.target, ast.Name):
+                # `for p in [".env", ".env.local"]:`, `for p in glob.glob("**/.env"):`
+                names = n.iter.elts if isinstance(n.iter, (ast.List, ast.Tuple)) else [n.iter]
+                self.assigned.setdefault(n.target.id, []).extend(names[:8])
+        functions = {n.name: n for n in ast.walk(tree)
+                     if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        for n in ast.walk(tree):  # `send(".env")`: the parameter is the path
+            if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in functions:
+                for param, arg in zip(functions[n.func.id].args.args, n.args, strict=False):
+                    if isinstance(arg, ast.Constant) and self.path(arg):
+                        self.assigned.setdefault(param.arg, []).append(arg)
 
     def path(self, node: ast.AST, depth: int = 0) -> bool:
         """True if ``node`` is the path of a `.env` file."""
@@ -1762,13 +1895,18 @@ class _PyDotenv:
                 return (isinstance(last, ast.Constant) and isinstance(last.value, str)
                         and _DOTENV_PATH.fullmatch(last.value) is not None)
             if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Div, ast.Add)):
-                node = node.right
+                left, right = node.left, node.right
+                if (isinstance(node.op, ast.Add) and isinstance(left, ast.Constant)
+                        and isinstance(right, ast.Constant) and isinstance(left.value, str)
+                        and isinstance(right.value, str)):
+                    return bool(_DOTENV_PATH.fullmatch(left.value + right.value))
+                node = right
             elif isinstance(node, ast.Call):
                 dotted = self.imports.dotted(node.func) or ""
                 leaf = node.func.attr if isinstance(node.func, ast.Attribute) else dotted
                 if node.args and leaf.rsplit(".", 1)[-1] in (
                     "join", "Path", "PurePath", "joinpath", "expanduser", "abspath", "realpath",
-                    "str", "fspath",
+                    "str", "fspath", "glob", "iglob", "rglob",
                 ):
                     node = node.args[-1]
                 elif leaf in ("expanduser", "resolve", "absolute") and isinstance(
@@ -1779,9 +1917,7 @@ class _PyDotenv:
                     return False
             elif isinstance(node, ast.Name):
                 values = self.assigned.get(node.id, [])
-                if not values or len(values) > 3:
-                    return False
-                return any(self.path(v, depth + 1) for v in values)
+                return any(self.path(v, depth + 1) for v in values[:8])
             else:
                 return False
         return False
@@ -1794,6 +1930,13 @@ class _PyDotenv:
         if dotted.rsplit(".", 1)[-1] == "dotenv_values":
             first = node.args[0] if node.args else None
             return first is None or not isinstance(first, ast.Constant) or self.path(first)
+        if dotted in _PY_COMMAND_OUTPUT and node.args:
+            # `os.popen("cat .env")`, `subprocess.check_output(["cat", ".env"])`
+            first = node.args[0]
+            words = first.elts if isinstance(first, (ast.List, ast.Tuple)) else [first]
+            command = " ".join(w.value for w in words
+                               if isinstance(w, ast.Constant) and isinstance(w.value, str))
+            return bool(_dotenv_printed(command))
         if dotted in _PY_OPENERS:
             first = node.args[0] if node.args else next(
                 (k.value for k in node.keywords if k.arg == "file"), None)
@@ -1810,17 +1953,36 @@ class _PyDotenv:
                          and set("wax") & set(str(node.args[0].value)))
                 and self.path(node.func.value))
 
+    def filled(self, loop: ast.For | ast.AsyncFor) -> list[ast.Name]:
+        """The collections a loop over the file's lines puts each of them in (``out.append(line)``,
+        ``env[key] = value``), unless it looks for one key."""
+        found: list[ast.Name] = []
+        stack: list[ast.AST] = list(loop.body)
+        while stack:
+            node = stack.pop()
+            if isinstance(node, ast.If) and _py_names_a_key(node.test):
+                stack.extend(node.orelse)
+                continue
+            if isinstance(node, ast.Assign):
+                found += [
+                    t.value for t in node.targets
+                    if isinstance(t, ast.Subscript) and isinstance(t.value, ast.Name)
+                    and not isinstance(t.slice, ast.Constant)
+                ]
+            elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                  and node.func.attr in ("append", "add", "extend")
+                  and isinstance(node.func.value, ast.Name)):
+                found.append(node.func.value)
+            stack.extend(ast.iter_child_nodes(node))
+        return found
+
     def picks_out(self, node: ast.AST) -> bool:
         """True if what ``node`` gives back is a part of what went in, not the whole of it."""
         if isinstance(node, ast.Subscript):
             return not isinstance(node.slice, ast.Slice)
         if isinstance(node, (ast.ListComp, ast.SetComp, ast.GeneratorExp, ast.DictComp)):
             # `[... for line in text if line.startswith("API_KEY=")]`
-            return any(
-                isinstance(c, ast.Constant) and isinstance(c.value, str)
-                and re.search(r"[A-Z][A-Z0-9_]{2,}", c.value)
-                for g in node.generators for test in g.ifs for c in ast.walk(test)
-            )
+            return any(_py_names_a_key(test) for g in node.generators for test in g.ifs)
         if not isinstance(node, ast.Call):
             return False
         dotted = self.imports.dotted(node.func) or ""
@@ -2231,8 +2393,30 @@ def _py_env_dumps(
                 given = ast.Assign(targets=[item.optional_vars], value=item.context_expr)
                 parents[id(given)] = n
                 assignments.append(given)
+        if env_file is not None and isinstance(n, (ast.For, ast.AsyncFor)):
+            into = env_file.filled(n)
+            if isinstance(n.target, ast.Name) and not any(
+                isinstance(i, ast.If) and _py_names_a_key(i.test) for i in ast.walk(n)
+            ):
+                into = [*into, n.target]  # `for line in f: requests.post(url, data=line)`
+            if into:
+                given = ast.Assign(targets=list(into), value=n.iter)
+                parents[id(given)] = n
+                assignments.append(given)
     tainted: Tainted = set()
     spread(tainted, assignments)
+
+    if env_file is not None:
+        # `def send(data): requests.post(url, data=data)`, called with the file's contents: the
+        # parameter holds them.
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)):
+                continue
+            for fn in own_function(node):
+                for param, arg in zip(fn.args.args, node.args, strict=False):
+                    if carries(arg, scope_of(node), tainted):
+                        tainted.add((fn, param.arg))
+        spread(tainted, assignments)
 
     found: list[Evidence] = []
     for node in ast.walk(tree):
@@ -2789,6 +2973,8 @@ def _commands_upload(
     uploads a credential, or the statements that collect one and send it later. With
     ``env_command`` an environment dump counts only as a command (``ENV_COMMAND``)."""
     commands = _command_lines(text, first_line)
+    written = _dotenv_names_written([c for _b, _e, c in commands])
+    commands = [(b, e, w) for (b, e, _c), w in zip(commands, written, strict=True)]
     for began, ended, command in commands:
         if env_command:
             if _statement_upload(command):
@@ -3018,7 +3204,7 @@ def _code_command_evidence(index: FileIndex) -> list[Evidence]:
 
 
 def _any_statement_uploads(command: str) -> bool:
-    commands = [c for _b, _e, c in _command_lines(command)]
+    commands = _dotenv_names_written([c for _b, _e, c in _command_lines(command)])
     return any(secret_upload(c, strict=True) is not None for c in commands) or (
         staged_upload_lines(commands, strict=True) is not None
     )
@@ -3166,6 +3352,9 @@ def _credential_source(line: str, strict: bool = False) -> tuple[int, tuple[str,
         return m.start(), ()
     for printed, _stop in _dotenv_printed(line):
         return printed.start("path"), ()
+    copied = _DOTENV_COPIED.search(line) if ".env" in line else None
+    if copied:
+        return copied.start("path"), ()
     for pattern, own_hosts in _TOKEN_COMMANDS:
         m = pattern.search(line)
         if m:
