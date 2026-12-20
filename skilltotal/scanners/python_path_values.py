@@ -37,12 +37,16 @@ _STEPS_PER_CALL = 3_000
 _STEPS_PER_FILE = 60_000
 _STEPS_PER_COMPONENT = 1_500_000
 _MAX_PATH = 300
+# A package tool reads its registry settings from `.npmrc` in the home folder it is given.
+_SETTINGS = re.compile(r"~/\.(?:npmrc|pypirc)\b", re.IGNORECASE)
 # `~/.aws-tool` is another program's folder: the credential patterns end at `~/.aws`.
 _OTHER_FOLDER = re.compile(r"~/\.(?:aws|kube|azure|ssh)(?=[\w.-])", re.IGNORECASE)
 # A file where none of these words stands holds no credential path, whole or in pieces.
 _HINT = re.compile(
-    r"ssh|aws|id_rsa|id_ed|kube|gcloud|azure|docker|npmrc|pypirc|credential|solana|ethereum|wallet"
-    r"|169\.254|vault|huggingface|\.claude|\.codex|gemini|copilot|hosts\.yml", re.IGNORECASE,
+    r"""[."'/](?:ssh|aws|kube|azure|docker|claude|codex|gemini|ethereum)\b|\bid_(?:rsa|ed25519"""
+    r"""|ecdsa|dsa)\b|gcloud|npmrc|pypirc|git-credentials|application_default|solana"""
+    r"""|wallet\.dat|169\.254|vault-token|huggingface|github-copilot|hosts\.yml""",
+    re.IGNORECASE,
 )
 
 _IMPORT_LINE = re.compile(r"^[ \t]{0,40}(?:from|import)[ \t][^\n]{1,400}", re.MULTILINE)
@@ -86,10 +90,12 @@ _Function = ast.FunctionDef | ast.AsyncFunctionDef
 @dataclass(frozen=True)
 class _Value:
     """A path an expression can hold. ``whole`` when one string in it is a credential path by
-    itself, so it counts whatever folder it is joined to."""
+    itself, so it counts whatever folder it is joined to; ``given`` when a caller's argument is
+    part of it."""
 
     text: str
     whole: bool = False
+    given: bool = False
 
 
 @dataclass
@@ -100,6 +106,8 @@ class _Scope:
     values: dict[str, list[ast.expr]] = field(default_factory=dict)
     items: dict[str, list[tuple[ast.expr, int | None]]] = field(default_factory=dict)
     parameters: frozenset[str] = frozenset()
+    calls: list[ast.Call] = field(default_factory=list)
+    returns: list[ast.expr] = field(default_factory=list)
 
     def bind(self, target: ast.expr, value: ast.expr) -> None:
         if isinstance(target, ast.Name):
@@ -133,6 +141,10 @@ def _own_nodes(root: ast.AST) -> Iterator[ast.AST]:
 def _scope_of(root: ast.AST) -> _Scope:
     scope = _Scope()
     for node in _own_nodes(root):
+        if isinstance(node, ast.Call):
+            scope.calls.append(node)
+        elif isinstance(node, ast.Return) and node.value is not None:
+            scope.returns.append(node.value)
         if isinstance(node, ast.Assign):
             for target in node.targets:
                 scope.bind(target, node.value)
@@ -166,6 +178,7 @@ class _Module:
         self.tree = tree
         self.scope = _scope_of(tree)
         self.functions: dict[str, _Function] = {}
+        self.every_function: list[_Function] = []
         self.attributes: dict[str, list[ast.expr]] = {}
         self.aliases: dict[str, str] = {}
         # local name -> (dots, module, name in it or None for the module itself)
@@ -173,6 +186,7 @@ class _Module:
         for node in ast.walk(tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 self.functions.setdefault(node.name, node)
+                self.every_function.append(node)
             elif isinstance(node, ast.Import):
                 for alias in node.names:
                     local = alias.asname or alias.name.split(".")[0]
@@ -358,7 +372,8 @@ class CredentialReads:
             glue = sep if i else ""
             pieces = self._values(node, module, scope, depth)
             made = (
-                _Value(f"{a.text}{glue}{b.text}"[:_MAX_PATH], a.whole or b.whole)
+                _Value(
+                    f"{a.text}{glue}{b.text}"[:_MAX_PATH], a.whole or b.whole, a.given or b.given)
                 for a in out for b in pieces
             )
             out = list(dict.fromkeys(islice(made, 4 * _MAX_VALUES)))[:_MAX_VALUES]
@@ -450,7 +465,7 @@ class CredentialReads:
             return self._values(receiver, module, scope, depth)
         if receiver is not None and method == "format":
             return [
-                _Value(re.sub(r"\{[^{}]*\}", UNKNOWN, v.text), v.whole)
+                _Value(re.sub(r"\{[^{}]*\}", UNKNOWN, v.text), v.whole, v.given)
                 for v in self._values(receiver, module, scope, depth)
             ]
         if receiver is not None and method == "get" and node.args:
@@ -462,10 +477,9 @@ class CredentialReads:
             where, function = target
             names = self._function_scope(function)
             out = []
-            for sub in _own_nodes(function):
-                if isinstance(sub, ast.Return) and sub.value is not None:
-                    for v in self._values(sub.value, where, names, depth + 1):
-                        out += self._filled(v, node, function, module, scope, depth)
+            for returned in names.returns:
+                for v in self._values(returned, where, names, depth + 1):
+                    out += self._filled(v, node, function, module, scope, depth)
             return out[:_MAX_VALUES] or [_Value(UNKNOWN)]
         return [_Value(UNKNOWN)]
 
@@ -604,7 +618,7 @@ class CredentialReads:
             given = self._values(argument, module, scope, depth) if argument is not None else [
                 _Value(UNKNOWN)]
             out = [
-                _Value(v.text.replace(f"\x01{name}\x02", g.text), v.whole or g.whole)
+                _Value(v.text.replace(f"\x01{name}\x02", g.text), v.whole or g.whole, True)
                 for v in out for g in given
             ][:_MAX_VALUES]
         return out
@@ -612,14 +626,12 @@ class CredentialReads:
     # -- reads -------------------------------------------------------------------------------------
     def _scan(self, module: _Module) -> list[ast.Call]:
         found: list[ast.Call] = []
-        scopes: list[tuple[ast.AST, _Scope, str | None]] = [(module.tree, module.scope, None)]
-        for node in ast.walk(module.tree):
-            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                scopes.append((node, self._function_scope(node), node.name))
-        for root, scope, name in scopes:
-            for node in _own_nodes(root):
-                if not isinstance(node, ast.Call):
-                    continue
+        scopes: list[tuple[_Scope, str | None]] = [
+            (module.scope, None),
+            *((self._function_scope(f), f.name) for f in module.every_function),
+        ]
+        for scope, name in scopes:
+            for node in scope.calls:
                 self._steps = 0
                 hit = False
                 for value in self._read_by(node, module, scope):
@@ -633,6 +645,8 @@ class CredentialReads:
 
     def _names_credential(self, value: _Value) -> bool:
         text = re.sub(r"/{2,}", "/", value.text.replace("\\", "/"))
+        if value.given:
+            text = _SETTINGS.sub("", text)
         return value.whole or (text.startswith("~") and self._is_path(text))
 
     def _read_by(self, node: ast.Call, module: _Module, scope: _Scope) -> Iterator[_Value]:
@@ -640,7 +654,9 @@ class CredentialReads:
         name = module.dotted(node.func)
         method = node.func.attr if isinstance(node.func, ast.Attribute) else ""
         if name in _OPENS:
-            if not _writes_only(node, 1):
+            if not _writes_only(node, 1) and not (
+                len(node.args) > 1 and "O_WRONLY" in ast.dump(node.args[1])
+            ):
                 yield from self._argument_values(node, 0, "file", module, scope)
         elif name in _READERS:
             yield from self._argument_values(node, 0, "src", module, scope)
@@ -724,7 +740,8 @@ class CredentialReads:
             for name in _PARAMETER.findall(reader.text)[:1]:
                 for g in given:
                     yield _Value(
-                        reader.text.replace(f"\x01{name}\x02", g.text), reader.whole or g.whole)
+                        reader.text.replace(f"\x01{name}\x02", g.text),
+                        reader.whole or g.whole, True)
 
     def _readers_of(self, where: _Module, function: _Function) -> set[_Value]:
         """The paths ``function`` reads, in terms of its parameters."""

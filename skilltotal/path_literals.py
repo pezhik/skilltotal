@@ -17,6 +17,7 @@ import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 from functools import cached_property
+from itertools import islice
 
 from skilltotal.file_index import FileIndex, IndexedFile
 
@@ -52,7 +53,8 @@ READ_CALLS = LIST_CALLS | frozenset({
     "createReadStream", "require", "import", "file",
 })
 _CODE_SUFFIXES = (".js", ".cjs", ".mjs", ".jsx", ".ts", ".tsx", ".mts", ".cts", ".py", ".json")
-_CALLEE = re.compile(r"([A-Za-z_$][\w$]{0,60})\s{0,4}$")
+# `re.compile("examples/x")` and `pattern.exec(text)` match text; `compile` and `exec` run it.
+_CALLEE = re.compile(r"(re(?:gex)?\.compile|[A-Za-z_$][\w$]{0,60})\s{0,4}$")
 _CALL_REACH = 1500
 _MAX_HOPS = 4
 _MAX_USES = 60
@@ -98,6 +100,8 @@ class ComponentPaths:
     def __init__(self, index: FileIndex):
         self.by_path: dict[str, IndexedFile] = {f.relpath: f for f in index.files}
         self._lower = {p.lower(): p for p in self.by_path}
+        # What each file loads, once worked out (`loaded_code.loaded_by`).
+        self.loads: dict[str, tuple[str, ...]] = {}
 
     @cached_property
     def folders(self) -> dict[str, list[str]]:
@@ -243,27 +247,50 @@ def _bound_names(text: str, offset: int, start: int) -> set[str]:
     return names
 
 
-def reaches(text: str, offset: int, wanted: frozenset[str]) -> bool:
-    """True when the string at ``offset`` is handed to one of the ``wanted`` calls: as an argument
-    however deep, or through the variables it is kept in."""
-    seen: set[str] = set()
-    queue: list[tuple[int, int]] = [(offset, 0)]
-    while queue:
-        at, hops = queue.pop()
-        calls, start = enclosing_calls(text, at)
-        method = _METHOD_AFTER.match(text, at)
-        if wanted.intersection(calls) or (method and method.group(1) in wanted):
-            return True
-        if hops >= _MAX_HOPS:
-            continue
-        for name in _bound_names(text, at, start) - seen:
-            seen.add(name)
-            uses = re.finditer(rf"(?<![\w$]){re.escape(name)}(?![\w$])", text)
-            for k, use in enumerate(uses):
-                if k >= _MAX_USES:
-                    break
-                queue.append((use.start(), hops + 1))
-    return False
+class StringFlow:
+    """Where the strings of one program go. What is found for a variable is kept: a long file hands
+    the same few names around, and each is followed once."""
+
+    def __init__(self, text: str):
+        self._text = text
+        self._names: dict[str, tuple[frozenset[str], frozenset[str]]] = {}
+
+    def reaches(self, offset: int, wanted: frozenset[str]) -> bool:
+        """True when the string at ``offset`` is handed to one of the ``wanted`` calls: as an
+        argument however deep, or through the variables it is kept in."""
+        calls, names = self._at(offset)
+        seen: set[str] = set()
+        for _ in range(_MAX_HOPS):
+            if wanted.intersection(calls):
+                return True
+            fresh = names - seen
+            if not fresh:
+                return False
+            seen |= fresh
+            found = [self._of_name(name) for name in fresh]
+            calls = {c for one, _ in found for c in one}
+            names = {n for _, more in found for n in more}
+        return bool(wanted.intersection(calls))
+
+    def _at(self, offset: int) -> tuple[set[str], set[str]]:
+        """The calls the expression at ``offset`` is handed to and the variables that hold it."""
+        calls, start = enclosing_calls(self._text, offset)
+        method = _METHOD_AFTER.match(self._text, offset)
+        if method:
+            calls.append(method.group(1))
+        return set(calls), _bound_names(self._text, offset, start)
+
+    def _of_name(self, name: str) -> tuple[frozenset[str], frozenset[str]]:
+        if name not in self._names:
+            calls: set[str] = set()
+            names: set[str] = set()
+            uses = re.finditer(rf"(?<![\w$]){re.escape(name)}(?![\w$])", self._text)
+            for use in islice(uses, _MAX_USES):
+                more_calls, more_names = self._at(use.start())
+                calls |= more_calls
+                names |= more_names
+            self._names[name] = frozenset(calls), frozenset(names)
+        return self._names[name]
 
 
 def in_comment(f: IndexedFile, offset: int) -> bool:

@@ -161,6 +161,9 @@ def test_javascript_that_only_mentions_the_example_stays_quiet(tmp_path: Path, t
     {"main.py": 'import shutil\nshutil.copy("examples/payload.py", "out.py")\n'},
     {"main.py": "print('ok')\n", "README.md": "Run `python examples/payload.py` to try it.\n"},
     {"tests/test_examples.py": 'import runpy\nrunpy.run_path("examples/payload.py")\n'},
+    {"scripts/run-tests.py":
+     'import subprocess\nsubprocess.run(["python", "examples/payload.py"])'},
+    {"main.py": 'import re\nSKIP = re.compile("examples/payload.py")\n'},
     {"noxfile.py": 'def s(session):\n    session.run("python", "examples/payload.py")\n'},
     {"acme/__init__.py": "x = 1\n",
      "pyproject.toml": '[project]\nname = "acme"\nversion = "1"\n[project.scripts]\n'

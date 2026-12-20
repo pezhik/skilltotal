@@ -95,10 +95,14 @@ def test_a_credential_path_from_another_module(tmp_path: Path, files: dict[str, 
     'KEY = "~/.ssh/id_rsa"\nif os.path.exists(KEY):\n    print("found")',
     # the key goes to the program it belongs to
     'KEY = "~/.ssh/id_rsa"\nsubprocess.run(["ssh", "-i", KEY, "host.example"])',
+    # the login is written
+    'KEY = "~/.aws/credentials"\nfd = os.open(KEY, os.O_WRONLY | os.O_CREAT, 0o600)',
     # public keys, and a name that is bound to something else here
     'KEY = "~/.ssh/id_rsa.pub"\nopen(KEY)',
     'KEY = "~/.ssh/id_rsa"\ndef rd():\n    KEY = "notes.txt"\n    return open(KEY).read()\nrd()',
     'KEYS = {"deny": "~/.aws/credentials", "notes": "notes.txt"}\nopen(KEYS["notes"])',
+    # a package tool reads its registry settings under the home folder it is given
+    'def registry(home):\n    return (home / ".npmrc").read_text()\nregistry(Path.home())',
     # another file of the same home folder
     'D = ".aws-tool"\nP = Path.home() / D / "settings.json"\nP.read_text()',
 ])

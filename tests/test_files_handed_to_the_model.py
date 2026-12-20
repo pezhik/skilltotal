@@ -232,6 +232,10 @@ def test_a_file_a_javascript_server_loads(tmp_path: Path, load: str):
     # a corpus only the tests of the server read
     {"tests/test_server.py": 'CASES = open("tests/fixtures/attacks.yaml").read()\n',
      "tests/fixtures/attacks.yaml": _text("x.yaml")},
+    # the server points at its manual and does not read it
+    {"walker.py": 'MANUAL = "https://example.com/blob/main/docs/rules.md"\n'
+                  'print("rules are in", "docs/rules.md")\n',
+     "docs/rules.md": _text("x.md")},
     # one nothing names
     {"fixtures/attacks.yaml": _text("x.yaml")},
     # an ignore list names the folder and reads nothing from it

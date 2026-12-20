@@ -1103,9 +1103,13 @@ def _package_init_files(index: FileIndex) -> set[str]:
     }
 
 
-# Files a maintainer's tool reads (a build, a test session), not code the component runs.
+# Files a maintainer's tool reads (a build, a test session), not code the component runs, and the
+# scripts that start the tests (`scripts/run-tests.js`). One that a manifest, a hook or an
+# instruction file starts is an entry point, whatever it is called.
 _DEV_TOOL_FILE = re.compile(
     r"(?:noxfile|tasks|fabfile|dodo|gulpfile|gruntfile)\.\w+|[\w.-]+\.(?:config|stories)\.\w+"
+    r"|(?:run[-_]?)?(?:all[-_]?)?(?:tests?|specs?|bench(?:mark)?s?|coverage)"
+    r"(?:[-_.][\w.-]+)?\.\w+"
 )
 # A path of a file the path layers demote holds one of these words. The text of a product file
 # without any of them names no such file, so it is not read for what it loads.

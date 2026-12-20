@@ -37,10 +37,10 @@ from skilltotal.path_literals import (
     LOAD_CALLS,
     START_CALLS,
     ComponentPaths,
+    StringFlow,
     join,
     modules_by_name,
     named_paths,
-    reaches,
     starting_folders,
     working_folders,
 )
@@ -463,7 +463,11 @@ def loaded_by(
     queue = sorted(seen)
     found: set[str] = set()
     while queue:
-        for rel in _loads(paths.by_path[queue.pop()], index, paths, base):
+        path = queue.pop()
+        if path not in paths.loads:
+            paths.loads[path] = tuple(
+                dict.fromkeys(_loads(paths.by_path[path], index, paths, base)))
+        for rel in paths.loads[path]:
             if rel not in seen:
                 seen.add(rel)
                 found.add(rel)
@@ -520,16 +524,30 @@ def _loads(
                 yield from (p for p in paths.folders.get(folder, ()) if p.endswith(".py"))
     if f.suffix not in _JS_LIKE and f.suffix not in _PY:
         return
+    flow = StringFlow(f.text)
+    runs = _DYNAMIC_LOAD.search(f.text) is not None
+    found: set[str] = set()
     for use in named_paths(f, paths):
+        if use.path in found:
+            continue
         if use.folder:
             # A folder is loaded by what imports the files in it; `mypy examples` runs nothing.
-            if reaches(f.text, use.offset, LOAD_CALLS):
+            if runs and flow.reaches(use.offset, LOAD_CALLS):
+                found.add(use.path)
                 yield from (
                     p for p in paths.folders[use.path]
                     if posixpath.splitext(p)[1].lower() in _JS_LIKE | _PY
                 )
-        elif reaches(f.text, use.offset, START_CALLS):
+        elif flow.reaches(use.offset, START_CALLS):
+            found.add(use.path)
             yield use.path
+
+
+# A load whose argument is worked out where the program runs; only such a call loads a folder.
+_DYNAMIC_LOAD = re.compile(
+    r"(?<!\bre\.)\b(?:" + "|".join(sorted(LOAD_CALLS)) + r")\s{0,4}\("
+    r"(?!\s{0,40}(?:\)|[rbu]?[\"'][^\"'\n]{0,300}[\"']\s{0,4}\)))"
+)
 
 
 def _indexed_module(

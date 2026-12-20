@@ -34,11 +34,11 @@ from skilltotal.file_index import (
 from skilltotal.path_literals import (
     READ_CALLS,
     ComponentPaths,
+    StringFlow,
     in_comment,
     join,
     named_paths,
     quoted_strings,
-    reaches,
 )
 
 _PROSE = (".md", ".mdx", ".mdc", ".markdown", ".txt", ".rst", ".adoc")
@@ -374,18 +374,29 @@ def served_files(code: Iterable[IndexedFile], paths: ComponentPaths) -> frozense
     """The data and text files that ``code``, the files an MCP server runs, loads: named in a
     string by a path or by a bare file name that one place of the component has, or kept in a
     folder the code reads or lists. What a server loads it can return, so its words reach the
-    model."""
+    model. A page of documentation counts only where the code reads it: a server prints the address
+    of its manual, or writes the manual, as often as it serves one."""
     found: set[str] = set()
+
+    def named(flow: StringFlow, path: str, offset: int) -> None:
+        if path not in found and (
+            not is_doc_path(path) or flow.reaches(offset, READ_CALLS)
+        ):
+            found.add(path)
+
     for f in code:
+        flow = StringFlow(f.text)
         for use in named_paths(f, paths):
             if not use.folder:
-                found.add(use.path)
-            elif reaches(f.text, use.offset, READ_CALLS):
+                named(flow, use.path, use.offset)
+            elif flow.reaches(use.offset, READ_CALLS):
                 found.update(p for p in paths.by_path if p.startswith(use.path + "/"))
         for value, offset in quoted_strings(f.text):
+            if "://" in value:
+                continue
             places = paths.by_name.get(value.rsplit("/", 1)[-1].lower(), ())
             if len(places) == 1 and places[0] not in found and not in_comment(f, offset):
-                found.add(places[0])
+                named(flow, places[0], offset)
     return frozenset(
         p for p in found
         if p.lower().endswith(_READABLE) and not _RECORD_STEM.fullmatch(posixpath.basename(p))
