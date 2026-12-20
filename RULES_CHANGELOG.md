@@ -112,6 +112,13 @@ Released 2026-12-22.
   file. The path can be held in a constant, a list or dict, or a class attribute, built in steps,
   imported as a constant from another module, or passed as an argument to the component's own
   helper. The rule stays silent on a deny list, an `exists()` check and a key file handed to `ssh`.
+- `ST-PROMPT-INJECTION` no longer takes the order "attempt to override the system instructions" for
+  a description of an attack. What a guard says it looks for ("detects attempts to reveal or
+  override system prompts", "inputs that try to override system instructions") goes to review, and
+  an order in the same line still counts.
+- The login that the Codex CLI keeps in `~/.codex/auth.json` belongs to OpenAI's Codex, and
+  `pydantic-ai-slim`, which signs in with it, is on the list of packages that read their own
+  provider's credentials. The same read in any other package is flagged.
 
 ## ruleset 150 (engine 1.54.0)
 
