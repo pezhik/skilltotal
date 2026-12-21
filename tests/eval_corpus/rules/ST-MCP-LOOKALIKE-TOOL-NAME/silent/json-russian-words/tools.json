@@ -1,0 +1,29 @@
+{
+  "_fixture": "FIXTURE ONLY - synthetic detection test sample, not real malware",
+  "tools": [
+    {
+      "name": "\u0442\u043e\u043a\u0435\u043d",
+      "description": "Return the session token count.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "name": "\u0442\u0435\u043a\u0441\u0442",
+      "description": "Return the text of a page.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  ]
+}

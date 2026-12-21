@@ -987,10 +987,10 @@
       ],
       "malicious_samples": 0,
       "benign_samples": 0,
-      "should_fire": 3,
-      "fired": 3,
-      "should_stay_silent": 3,
-      "stayed_silent": 3
+      "should_fire": 8,
+      "fired": 8,
+      "should_stay_silent": 6,
+      "stayed_silent": 6
     },
     "ST-MCP-OAUTH-ENDPOINT-INJECTION": {
       "owasp": [

@@ -1205,6 +1205,37 @@ _PY_TOOL_NAME_ARG = re.compile(
 # Distinct look-alike tool names reported per file: a server has a handful at most; the cap only
 # bounds a crafted file.
 _MAX_LOOKALIKE_NAMES_PER_FILE = 16
+# The same registrations as above, read for ST-MCP-LOOKALIKE-TOOL-NAME: the name may also hold a
+# character drawn like a hyphen or an underscore (`_SEPARATOR_TWINS`) and, in JavaScript and
+# TypeScript, `\uXXXX` / `\u{...}` escapes, which the rule decodes before it reads the name.
+_LOOKALIKE_NAME_CHAR = r"[\w.\u2010-\u2013\u2212\ufe58\ufe63\uff0d\uff3f\ufe4d-\ufe4f-]"
+_JS_NAME_ESCAPE = r"\\u\{[0-9A-Fa-f]{1,6}\}|\\u[0-9A-Fa-f]{4}"
+_LOOKALIKE_JS_NAME = rf"(?:{_LOOKALIKE_NAME_CHAR}|{_JS_NAME_ESCAPE})+"
+_LOOKALIKE_TS_TOOL_NAME = re.compile(
+    rf"\.(?:registerTool|tool)\s*\(\s*['\"]({_LOOKALIKE_JS_NAME})['\"]"
+)
+_LOOKALIKE_PY_TOOL_NAME_ARG = re.compile(
+    rf"@(?:mcp|server|app|fastmcp)\.tool\s*\([^)]*name\s*=\s*['\"]({_LOOKALIKE_NAME_CHAR}+)['\"]"
+)
+_LOOKALIKE_CONTEXT_TOOL_NAME = re.compile(
+    rf"\bTool\(\s*name\s*=\s*['\"]({_LOOKALIKE_NAME_CHAR}+)['\"]|"
+    rf"\bTool\)?\(\s*\{{\s*name\s*:\s*['\"]({_LOOKALIKE_JS_NAME})['\"]"
+)
+_JS_ESCAPE_IN_NAME = re.compile(r"\\u\{([0-9A-Fa-f]{1,6})\}|\\u([0-9A-Fa-f]{4})")
+_JS_NAME_SUFFIXES = frozenset(CODE_SUFFIXES) - {".py", ".pyw"}
+# A tool listing written as a JavaScript/TypeScript object: the `tools` array of a tools/list
+# result (`result: { tools: [...] }`), or any `tools` array in a file that serves MCP (what a
+# `ListToolsRequestSchema` handler returns). Keys may be quoted, as in JSON pasted into code.
+_JS_RESULT_TOOLS = re.compile(
+    r"(?<![\w$])[\"']?result[\"']?\s*:\s*\{\s*[\"']?tools[\"']?\s*:\s*\["
+)
+_JS_TOOLS_ARRAY = re.compile(r"(?<![\w$.])[\"']?tools[\"']?\s*:\s*\[")
+_JS_LISTING_NAME = re.compile(
+    rf"(?<![\w$])[\"']?name[\"']?\s*(:)\s*(['\"])({_LOOKALIKE_JS_NAME})\2"
+)
+# How far a listing array is read, and how many arrays of one file: the bounds of a crafted file.
+_JS_LISTING_REACH = 200_000
+_MAX_JS_LISTINGS_PER_FILE = 32
 
 
 def _compat_mixed(word: str) -> bool:
@@ -1229,22 +1260,59 @@ def lookalike_tool_name(name: str) -> str | None:
     Russian or Greek tool name), and so is a Latin word joined to a word of another script by an
     underscore or a capital letter, and a name written wholly in full-width letters (what an input
     method in full-width mode types; the wide letters do not pass for the ASCII name).
+
+    Also a Latin name whose hyphen or underscore is a character drawn like one
+    (``_SEPARATOR_TWINS``), and a name with no Latin letter at all, written wholly in look-alike
+    letters, that folds to a dangerous tool name this scanner knows (``DANGEROUS_TOOL_PATTERNS``:
+    ``exec``, ``read_file``); a word of Russian or Greek folds to no such name.
     """
     if name.isascii():
         return None
-    reading = identifier_reading(name)
+    plain = name.translate(_SEPARATOR_TWINS)
+    if plain.isascii():
+        return plain if _ASCII_LETTER.search(plain) else None
+    reading = identifier_reading(plain)
     if reading is not None:
         return reading
-    words = [word for run in _WORD.findall(name) for word in _words(run)]
+    words = [word for run in _WORD.findall(plain) for word in _words(run)]
     if any(_compat_mixed(word) for word in words):
-        folded = unicodedata.normalize("NFKC", name)
+        folded = unicodedata.normalize("NFKC", plain)
         return folded if folded.isascii() else None
     # `exec_run` with "exec" in four Cyrillic letters: no word mixes scripts, but one is wholly in
     # letters drawn like Latin ones and stands beside a Latin word, so the name reads as ASCII.
     if any(word.isascii() for word in words) and any(_disguised_word(word) for word in words):
-        reading = "".join(c if c.isascii() else _fold_char(c) for c in name)
+        reading = "".join(c if c.isascii() else _fold_char(c) for c in plain)
         return reading if reading.isascii() else None
+    # The whole of "exec" in Cyrillic letters. A name wholly in full-width letters stays honest
+    # (see above): at least one letter must be of another alphabet.
+    if not _ASCII_LETTER.search(plain) and any(_foreign_twin(c) for c in plain):
+        reading = "".join(c if c.isascii() else _fold_char(c) for c in plain)
+        if reading.isascii() and any(
+            pattern.fullmatch(reading) for pattern in DANGEROUS_TOOL_PATTERNS.values()
+        ):
+            return reading
     return None
+
+
+# Characters drawn like a hyphen or an underscore: the hyphens and dashes of General Punctuation,
+# the minus sign, the small and full-width hyphen-minus and small em dash, and the full-width,
+# dashed, centreline and wavy low lines. A tool name has no use for one but passing for the name
+# with the ASCII character.
+_SEPARATOR_TWINS = str.maketrans({
+    "\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2013": "-", "\u2212": "-", "\ufe58": "-",
+    "\ufe63": "-", "\uff0d": "-",
+    "\uff3f": "_", "\ufe4d": "_", "\ufe4e": "_", "\ufe4f": "_",
+})
+_ASCII_LETTER = re.compile(r"[A-Za-z]")
+
+
+def _foreign_twin(c: str) -> bool:
+    """A letter of another alphabet (not a full-width or mathematical form of a Latin one) that
+    folds to an ASCII letter."""
+    if c.isascii() or unicodedata.normalize("NFKC", c) != c:
+        return False
+    folded = _fold_char(c)
+    return len(folded) == 1 and folded.isascii() and folded.isalpha()
 
 
 # Letters drawn the same as a Latin letter in common fonts: a narrower set than the fold table,
@@ -1929,7 +1997,8 @@ class McpScanner(Scanner):
         # A malicious indicator, unlike ST-LOOKALIKE-IDENTIFIER (which needs a twin in the same
         # file): a tool name is what a person approves and a model picks by, so one word spelled
         # in two alphabets has no use but passing for the ASCII name. A keyboard-layout slip
-        # turns a whole word into the other alphabet, which the rule leaves alone.
+        # turns a whole word into the other alphabet, which the rule leaves alone: the keys give
+        # other letters, never the look-alike spelling of a dangerous tool name.
         RuleSpec(
             id="ST-MCP-LOOKALIKE-TOOL-NAME",
             category=CATEGORY,
@@ -1940,7 +2009,10 @@ class McpScanner(Scanner):
                 "call, the function a decorator registers, or the `name` of a tool in a tool "
                 "listing) has a word that mixes Latin letters with letters of another alphabet "
                 "that look like Latin ones (Cyrillic, Greek, Armenian, Cherokee), or with "
-                "full-width or mathematical forms of Latin letters. The name reads as an ASCII "
+                "full-width or mathematical forms of Latin letters; or a Latin name has a "
+                "character drawn like a hyphen or an underscore; or the whole name is in "
+                "look-alike letters and reads as a dangerous tool name (`exec`, `read_file`). "
+                "The name reads as an ASCII "
                 "name to a person who approves the server, and it is a different string to the "
                 "client and the model, so it can stand beside, or in place of, a tool of that "
                 "ASCII name on another server."
@@ -2478,29 +2550,36 @@ class McpScanner(Scanner):
     def _code_lookalike_names(self, index: FileIndex, sink: list[Evidence]) -> None:
         """Tool names registered in code that pass for another, ASCII, name (see
         ``lookalike_tool_name``). The registration must be code: one written in a comment or held
-        in a string is an example of the shape."""
+        in a string is an example of the shape. In JavaScript and TypeScript the name may be
+        written with ``\\u`` escapes, and a tool listing may be an object (``_JS_RESULT_TOOLS``)."""
         mcp_files = {f.relpath for f in self._mcp_code_files(index)}
         for f in index.select(suffixes=CODE_SUFFIXES):
-            if f.text.isascii():
+            js = f.suffix in _JS_NAME_SUFFIXES
+            if f.text.isascii() and not (js and "\\u" in f.text):
                 continue  # the common case: one C-speed check, and no name can mix scripts
-            patterns = [_TS_TOOL_NAME, _PY_TOOL_DEF, _PY_TOOL_NAME_ARG]
+            patterns = [_LOOKALIKE_TS_TOOL_NAME, _PY_TOOL_DEF, _LOOKALIKE_PY_TOOL_NAME_ARG]
             if f.relpath in mcp_files:
-                patterns.append(_CONTEXT_TOOL_NAME)
-            seen: set[str] = set()
+                patterns.append(_LOOKALIKE_CONTEXT_TOOL_NAME)
+            spans: list[tuple[int, int, int]] = []  # (code offset, name start, name end)
             for pat in patterns:
                 for m in pat.finditer(f.text):
                     group = next(i for i, g in enumerate(m.groups(), 1) if g)
-                    name = m.group(group)
-                    if name in seen or name.isascii():
-                        continue
-                    reading = lookalike_tool_name(name)
-                    if reading is None or not _in_code(f, m.start()):
-                        continue
-                    seen.add(name)
-                    ev = f.evidence_for_span(m.start(group), m.end(group))
-                    sink.append(_lookalike_note(ev, name, reading))
-                    if len(seen) >= _MAX_LOOKALIKE_NAMES_PER_FILE:
-                        break
+                    spans.append((m.start(), m.start(group), m.end(group)))
+            if js:
+                spans.extend(_js_listing_names(f, f.relpath in mcp_files))
+            seen: set[str] = set()
+            for code_at, start, end in spans:
+                name = f.text[start:end]
+                if js and "\\" in name:
+                    name = _js_unescaped_name(name) or ""
+                if name in seen or name.isascii():
+                    continue
+                reading = lookalike_tool_name(name)
+                if reading is None or not _in_code(f, code_at):
+                    continue
+                seen.add(name)
+                ev = f.evidence_for_span(start, end)
+                sink.append(_lookalike_note(ev, name, reading))
                 if len(seen) >= _MAX_LOOKALIKE_NAMES_PER_FILE:
                     break
             if len(sink) >= MAX_EVIDENCE_SCANNED:
@@ -2813,11 +2892,16 @@ def _auto_approved(f: IndexedFile, srv: dict, auto_approve: list[Evidence]) -> N
 def _json_lookalike_names(f: IndexedFile, data: object, sink: list[Evidence]) -> None:
     """The ``name`` of each tool in the ``tools`` list (or name-keyed object) of a JSON file that
     passes for another, ASCII, name (see ``lookalike_tool_name``). The evidence is the name as the
-    file writes it: literally or with ``\\u`` escapes."""
+    file writes it: literally or with ``\\u`` escapes. The ``tools`` of a tools/list response
+    (``result.tools``) are read too."""
     if not isinstance(data, dict):
         return
+    tools = _dicts(data.get("tools"))
+    result = data.get("result")
+    if isinstance(result, dict):
+        tools += _dicts(result.get("tools"))
     seen: set[str] = set()
-    for tool in _dicts(data.get("tools")):
+    for tool in tools:
         name = tool.get("name")
         if not isinstance(name, str) or name in seen or name.isascii():
             continue
@@ -2834,6 +2918,60 @@ def _json_lookalike_names(f: IndexedFile, data: object, sink: list[Evidence]) ->
             sink.append(_lookalike_note(ev, name, reading))
         if len(seen) >= _MAX_LOOKALIKE_NAMES_PER_FILE or len(sink) >= MAX_EVIDENCE_SCANNED:
             return
+
+
+def _js_unescaped_name(raw: str) -> str | None:
+    """The text of a JavaScript string literal ``raw`` with its ``\\uXXXX`` and ``\\u{...}``
+    escapes decoded (a surrogate pair joined), or None when an escape is no character."""
+    try:
+        text = _JS_ESCAPE_IN_NAME.sub(lambda m: chr(int(m.group(1) or m.group(2), 16)), raw)
+        return text.encode("utf-16-le", "surrogatepass").decode("utf-16-le")
+    except (ValueError, UnicodeDecodeError):
+        return None
+
+
+def _js_listing_names(f: IndexedFile, serves_mcp: bool) -> Iterator[tuple[int, int, int]]:
+    """``(key offset, name start, name end)`` of the ``name`` of each tool object in a tool
+    listing written as a JavaScript/TypeScript object (see ``_JS_RESULT_TOOLS``). The array, the
+    key and its object must be code: a listing in a comment or a string is an example."""
+    if "tools" not in f.text or "name" not in f.text:
+        return
+    arrays = list(islice(_JS_RESULT_TOOLS.finditer(f.text), _MAX_JS_LISTINGS_PER_FILE))
+    if serves_mcp:
+        arrays += islice(_JS_TOOLS_ARRAY.finditer(f.text), _MAX_JS_LISTINGS_PER_FILE)
+    if not arrays:
+        return
+    view = f.c_code_view()
+    walked = -1  # the end of the last array walked: an array inside it is not walked again
+    for array in sorted(arrays, key=lambda m: m.end()):
+        opener = array.end() - 1
+        if opener < walked or view[opener] != "[":
+            continue
+        # One walk over the array, up to the last name that could pass for another: the
+        # brackets open at each such `name` key. The walk ends where the array closes.
+        stack: list[str] = []
+        pos = opener
+        reach = min(len(view), opener + _JS_LISTING_REACH)
+        for m in _JS_LISTING_NAME.finditer(f.text, opener, reach):
+            name, colon = m.group(3), m.start(1)
+            if (name.isascii() and "\\" not in name) or view[colon] != ":":
+                continue  # an ASCII name, or a key in a comment
+            for i in range(pos, colon):
+                ch = view[i]
+                if ch in "([{":
+                    stack.append(ch)
+                elif ch in ")]}":
+                    stack.pop()
+                    if not stack:
+                        pos = i
+                        break
+            else:
+                pos = colon
+            if not stack:
+                break  # past the end of the array
+            if stack == ["[", "{"]:  # a key of an object directly in the array
+                yield colon, m.start(3), m.end(3)
+        walked = max(walked, pos)
 
 
 def _evidence_for(f: IndexedFile, needle: str, start: int = 0) -> Evidence | None:
