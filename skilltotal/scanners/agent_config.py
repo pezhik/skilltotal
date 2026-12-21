@@ -184,6 +184,61 @@ def _flag_in_inline_code(f: IndexedFile, m: re.Match[str]) -> bool:
     return start > 0 and f.text[start - 1] == "`" and end < len(f.text) and f.text[end] == "`"
 
 
+# A bracketed aside of a sentence: a word, a space, then `(` and words, the flag, `)`.
+_PROSE_ASIDE = re.compile(r"[A-Za-z]{2,}[ \t]+\(((?:[A-Za-z']{2,}[ \t]+){2,12})$")
+_PROSE_ASIDE_END = re.compile(r"(?:[ \t]+[A-Za-z-]{1,20})?\)(?:[,.;:]|[ \t]+[A-Za-z])")
+# What a command string could hold and a sentence does not: quotes, substitution, redirection,
+# a pipe or a list, an escape, a template or format placeholder.
+_NOT_PROSE = re.compile(r"[\"`$|&<>\\{}\n]|(?<![A-Za-z])'|'(?![A-Za-z])")
+_PROSE_WORDS = 8
+# Code that could start a process, or run text as code, in the file itself (strings and comments
+# blanked first). A file with any of it is read as able to run the sentence after all.
+_STARTS_PROCESS = re.compile(
+    r"child_process|\b(?:spawn|exec|fork)\w*\s*\(|\bexeca\b|\bBun\s*\.\s*spawn|"
+    r"\bDeno\s*\.\s*(?:run|Command)\b|\bshelljs\b|cross-spawn|\bzx\b|"
+    # `require` / `import()` of anything but one plain literal (its text is blanked to spaces), a
+    # member called by a computed name (`cp["sp" + "awn"](...)`).
+    r"\b(?:require|import)\s*\((?!\s*([\"'`])\s*\1\s*\))|\]\s*\(|\beval\s*\(|\bFunction\s*\(|"
+    r"\bsubprocess\b|\bos\s*\.\s*(?:system|popen|exec\w*|spawn\w*|posix_spawn\w*)\b|"
+    r"\bpty\b|\bcreate_subprocess_\w+|__import__|\bimportlib\b|\bgetattr\s*\("
+)
+
+
+def _starts_processes(f: IndexedFile) -> bool:
+    if f.suffix in (".py", ".pyw"):
+        return any(not (f.in_string(m.start()) or f.in_comment(m.start()))
+                   for m in _STARTS_PROCESS.finditer(f.text))
+    return _STARTS_PROCESS.search(f.c_code_view()) is not None
+
+
+def _flag_in_prose(f: IndexedFile, m: re.Match[str]) -> bool:
+    """True if the matched CLI name and bypass flag are words of one sentence in a string literal,
+    the flag in a bracketed aside: ``"Codex declined the question (it does under
+    --ask-for-approval never), so this session can't connect."`` is a message for a person.
+
+    The aside is what sets it apart from a command, which a string handed to a process can carry
+    with any words in front of the flag: a shell reads ``word (`` as a syntax error, and an argument
+    list split from such a string would hold ``(it`` and ``never)``. The literal holds no quote,
+    placeholder or shell operator, so no command or prompt is built around the sentence, and the
+    file itself has no code that starts a process (``_STARTS_PROCESS``)."""
+    if f.suffix not in _CODE_SUFFIXES or f.is_shell_like:
+        return False
+    span = f.string_span_at(m.start(1))
+    if span is None or f.string_span_at(m.start()) != span:
+        return False
+    body_start = span[0] + 1
+    while body_start < span[1] and f.text[body_start - 1] not in "\"'`":
+        body_start += 1  # past a string prefix (`r"`, `f"`)
+    body = f.text[body_start : span[1] - 1]
+    if _NOT_PROSE.search(body) or len(re.findall(r"[A-Za-z]{2,}", body)) < _PROSE_WORDS:
+        return False
+    flag_at = m.start(1) - body_start
+    aside = _PROSE_ASIDE.search(body, 0, flag_at)
+    return (aside is not None
+            and _PROSE_ASIDE_END.match(body, m.end(1) - body_start) is not None
+            and not _starts_processes(f))
+
+
 _HELP_KEYWORD = re.compile(r"\b(?:help|description|epilog)\s*=\s*\(?\s*$")
 _HELP_REACH = 80
 _HELP_PARTS = 20
@@ -1386,11 +1441,12 @@ class AgentConfigScanner(Scanner):
                     continue
                 file_bypass.append(ev)
                 # A flag named in a comment or a docstring launches nothing, so it cannot be one
-                # half of a relay (the engine later sets it aside for the bypass rule too).
+                # half of a relay (the engine later sets it aside for the bypass rule too). Nor
+                # does one in a sentence of a message string; that one stays a bypass finding.
                 at = _m.start(1)
                 launched = launched or not (
                     f.in_comment(at) or f.in_python_docstring(at) or f.in_shell_comment(at)
-                    or f.in_c_comment(at)
+                    or f.in_c_comment(at) or _flag_in_prose(f, _m)
                 )
             for start, end, at in _bypass_by_name(f):
                 file_bypass.append(f.evidence_for_span(start, end))
