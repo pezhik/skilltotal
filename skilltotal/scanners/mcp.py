@@ -13,6 +13,7 @@ import ast
 import bisect
 import json
 import re
+import unicodedata
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 from itertools import islice
@@ -38,6 +39,7 @@ from skilltotal.scanners.base import (
     alternation,
     deep_json_review,
 )
+from skilltotal.scanners.lookalike_identifier import _WORD, _in_code, _words, identifier_reading
 from skilltotal.scanners.prompt_surface import _STRONG as _INJECTION
 from skilltotal.scanners.prompt_surface import _is_quoted_citation, is_cued_quotation
 from skilltotal.scanners.python_literal_fold import python_decoded_texts
@@ -1200,6 +1202,48 @@ _PY_TOOL_DEF = re.compile(
 _PY_TOOL_NAME_ARG = re.compile(
     r"@(?:mcp|server|app|fastmcp)\.tool\s*\([^)]*name\s*=\s*['\"](\w+)['\"]"
 )
+# Distinct look-alike tool names reported per file: a server has a handful at most; the cap only
+# bounds a crafted file.
+_MAX_LOOKALIKE_NAMES_PER_FILE = 16
+
+
+def _compat_mixed(word: str) -> bool:
+    """Whether ``word`` mixes ASCII letters with full-width or mathematical forms of Latin
+    letters (``r`` + full-width ``e`` + ``ad``)."""
+    other = [c for c in word if not c.isascii()]
+    if not other or len(other) == len(word):
+        return False
+    for c in other:
+        compat = unicodedata.normalize("NFKC", c)
+        if not (len(compat) == 1 and compat.isascii() and compat.isalpha()):
+            return False
+    return True
+
+
+def lookalike_tool_name(name: str) -> str | None:
+    """The ASCII name an MCP tool name passes for, or None for an honest name.
+
+    A word of the name mixes Latin letters with letters of another alphabet that look like Latin
+    ones (the table and the rule ``ST-LOOKALIKE-IDENTIFIER`` uses), or with full-width or
+    mathematical forms of Latin letters. A name wholly in one script is honest (a Japanese,
+    Russian or Greek tool name), and so is a Latin word joined to a word of another script by an
+    underscore or a capital letter, and a name written wholly in full-width letters (what an input
+    method in full-width mode types; the wide letters do not pass for the ASCII name).
+    """
+    if name.isascii():
+        return None
+    reading = identifier_reading(name)
+    if reading is not None:
+        return reading
+    if any(_compat_mixed(word) for run in _WORD.findall(name) for word in _words(run)):
+        folded = unicodedata.normalize("NFKC", name)
+        return folded if folded.isascii() else None
+    return None
+
+
+def _lookalike_note(ev: Evidence, name: str, reading: str) -> Evidence:
+    """``ev`` with the code points of the name and what it reads as appended to its snippet."""
+    return replace(ev, snippet=ev.snippet[:180] + f"  [{ascii(name)} reads as {reading!r}]")
 
 
 # Every string of a JSON schema the client hands to the model: a property's description and
@@ -1861,6 +1905,33 @@ class McpScanner(Scanner):
             capability=Capability.MCP_TOOLS_DETECTED,
             threat_class=ThreatClass.MALICIOUS_INDICATOR,
         ),
+        # Risky, not malicious: a keyboard-layout slip spells the same name, and the tool it
+        # would pass for is on another server, outside the component (ST-LOOKALIKE-IDENTIFIER
+        # needs a twin in the same file for the same reason).
+        RuleSpec(
+            id="ST-MCP-LOOKALIKE-TOOL-NAME",
+            category=CATEGORY,
+            severity=Severity.HIGH,
+            title="MCP tool name spelled with look-alike letters",
+            description=(
+                "The name of an MCP tool (the string a server passes to the SDK's registration "
+                "call, the function a decorator registers, or the `name` of a tool in a tool "
+                "listing) has a word that mixes Latin letters with letters of another alphabet "
+                "that look like Latin ones (Cyrillic, Greek, Armenian, Cherokee), or with "
+                "full-width or mathematical forms of Latin letters. The name reads as an ASCII "
+                "name to a person who approves the server, and it is a different string to the "
+                "client and the model, so it can stand beside, or in place of, a tool of that "
+                "ASCII name on another server. A keyboard-layout slip can produce the same "
+                "spelling."
+            ),
+            recommendation=(
+                "Compare the name character by character (the evidence shows its code points "
+                "and the name it reads as). Rename the tool in one alphabet; until then, do not "
+                "connect this server next to one that has a tool of the name it reads as."
+            ),
+            capability=Capability.MCP_TOOLS_DETECTED,
+            threat_class=ThreatClass.RISKY_CONSTRUCT,
+        ),
     ]
 
     def scan(self, index: FileIndex) -> ScanResult:
@@ -1873,6 +1944,7 @@ class McpScanner(Scanner):
         auto_approve: list[Evidence] = []
         overbroad_scope: list[Evidence] = []
         default_commands: list[Evidence] = []
+        lookalike_names: list[Evidence] = []
         # Review-only places: (file, line) of command-like defaults and of remote `$ref`s.
         schema_notes: tuple[list, list] = ([], [])
         needs_review: list[NeedsReview] = []
@@ -1910,6 +1982,8 @@ class McpScanner(Scanner):
                 )
                 if '"default"' in f.text or '"$ref"' in f.text:
                     _schema_commands_and_refs(f, data, default_commands, *schema_notes)
+                if not f.text.isascii() or "\\u" in f.text:
+                    _json_lookalike_names(f, data, lookalike_names)
             except RecursionError as exc:  # a value nested too deep to turn into text
                 if looks_like_manifest:
                     needs_review.append(_unparseable_manifest(f, exc))
@@ -1950,6 +2024,7 @@ class McpScanner(Scanner):
 
         # Classify the names of tools defined in code (not just JSON manifests).
         self._classify_code_tools(index, dangerous, dangerous_categories)
+        self._code_lookalike_names(index, lookalike_names)
 
         # Tool poisoning / shadowing hidden in code-defined tool descriptions/docstrings.
         # Scope to files that actually expose an MCP tool surface to keep this high-signal /
@@ -2025,6 +2100,8 @@ class McpScanner(Scanner):
             findings.append(self._finding("ST-MCP-DESCRIPTION-SWAP", swaps))
         if default_commands:
             findings.append(self._finding("ST-MCP-DEFAULT-COMMAND", default_commands))
+        if lookalike_names:
+            findings.append(self._finding("ST-MCP-LOOKALIKE-TOOL-NAME", lookalike_names))
         command_like, remote_refs = schema_notes
         if command_like:
             needs_review.append(aggregated_review(
@@ -2377,6 +2454,37 @@ class McpScanner(Scanner):
                     if len(dangerous) < MAX_EVIDENCE_SCANNED:
                         dangerous.append(ev)
 
+    def _code_lookalike_names(self, index: FileIndex, sink: list[Evidence]) -> None:
+        """Tool names registered in code that pass for another, ASCII, name (see
+        ``lookalike_tool_name``). The registration must be code: one written in a comment or held
+        in a string is an example of the shape."""
+        mcp_files = {f.relpath for f in self._mcp_code_files(index)}
+        for f in index.select(suffixes=CODE_SUFFIXES):
+            if f.text.isascii():
+                continue  # the common case: one C-speed check, and no name can mix scripts
+            patterns = [_TS_TOOL_NAME, _PY_TOOL_DEF, _PY_TOOL_NAME_ARG]
+            if f.relpath in mcp_files:
+                patterns.append(_CONTEXT_TOOL_NAME)
+            seen: set[str] = set()
+            for pat in patterns:
+                for m in pat.finditer(f.text):
+                    group = next(i for i, g in enumerate(m.groups(), 1) if g)
+                    name = m.group(group)
+                    if name in seen or name.isascii():
+                        continue
+                    reading = lookalike_tool_name(name)
+                    if reading is None or not _in_code(f, m.start()):
+                        continue
+                    seen.add(name)
+                    ev = f.evidence_for_span(m.start(group), m.end(group))
+                    sink.append(_lookalike_note(ev, name, reading))
+                    if len(seen) >= _MAX_LOOKALIKE_NAMES_PER_FILE:
+                        break
+                if len(seen) >= _MAX_LOOKALIKE_NAMES_PER_FILE:
+                    break
+            if len(sink) >= MAX_EVIDENCE_SCANNED:
+                return
+
     def _scan_code_phrases(
         self,
         index: FileIndex,
@@ -2679,6 +2787,32 @@ def _auto_approved(f: IndexedFile, srv: dict, auto_approve: list[Evidence]) -> N
         aev = _evidence_for(f, '"trust"')
         if aev:
             auto_approve.append(aev)
+
+
+def _json_lookalike_names(f: IndexedFile, data: object, sink: list[Evidence]) -> None:
+    """The ``name`` of each tool in the ``tools`` list (or name-keyed object) of a JSON file that
+    passes for another, ASCII, name (see ``lookalike_tool_name``). The evidence is the name as the
+    file writes it: literally or with ``\\u`` escapes."""
+    if not isinstance(data, dict):
+        return
+    seen: set[str] = set()
+    for tool in _dicts(data.get("tools")):
+        name = tool.get("name")
+        if not isinstance(name, str) or name in seen or name.isascii():
+            continue
+        seen.add(name)
+        reading = lookalike_tool_name(name)
+        if reading is None:
+            continue
+        escaped = json.dumps(name)
+        ev = _evidence_for(f, json.dumps(name, ensure_ascii=False)) or _evidence_for(f, escaped)
+        if ev is None:  # escapes written with capital hex digits
+            m = re.search(re.escape(escaped), f.text, re.IGNORECASE)
+            ev = f.evidence_for_span(m.start(), m.end()) if m else None
+        if ev is not None:
+            sink.append(_lookalike_note(ev, name, reading))
+        if len(seen) >= _MAX_LOOKALIKE_NAMES_PER_FILE or len(sink) >= MAX_EVIDENCE_SCANNED:
+            return
 
 
 def _evidence_for(f: IndexedFile, needle: str, start: int = 0) -> Evidence | None:

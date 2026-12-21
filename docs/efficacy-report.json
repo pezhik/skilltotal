@@ -981,6 +981,17 @@
       "should_stay_silent": 1,
       "stayed_silent": 1
     },
+    "ST-MCP-LOOKALIKE-TOOL-NAME": {
+      "owasp": [
+        "AST04"
+      ],
+      "malicious_samples": 0,
+      "benign_samples": 0,
+      "should_fire": 3,
+      "fired": 3,
+      "should_stay_silent": 3,
+      "stayed_silent": 3
+    },
     "ST-MCP-OAUTH-ENDPOINT-INJECTION": {
       "owasp": [
         "AST01",

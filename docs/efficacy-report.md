@@ -364,6 +364,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-INSTR-CONCEALED-PROMOTION` | AST04 | 1 | 0 | - | - |
 | `ST-MCP-DESCRIPTION-SWAP` | AST04 | 2 | 0 | 2/2 | 1/1 |
 | `ST-MCP-ELICIT-SECRET` | AST04 | 0 | 0 | 1/1 | 1/1 |
+| `ST-MCP-LOOKALIKE-TOOL-NAME` | AST04 | 0 | 0 | 3/3 | 3/3 |
 | `ST-MCP-SAMPLING-INJECTION` | AST04 | 1 | 0 | - | - |
 | `ST-MCP-TOOL-POISONING` | AST04 | 37 | 0 | 1/1 | 1/1 |
 | `ST-MCP-TOOL-SHADOWING` | AST04 | 0 | 0 | - | - |
@@ -374,6 +375,6 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-SKILL-TRUST-CLAIM-PRIORITY` | AST04 | 1 | 0 | - | - |
 | `ST-TAINT-DESERIAL-PY` | AST04 | 1 | 0 | 1/1 | 1/1 |
 
-177 of 183 rules fire on at least one sample.
+178 of 184 rules fire on at least one sample.
 Fired on no sample: `ST-ENCRYPTED-ARCHIVE`, `ST-AGENT-GITCONFIG-EXEC-REMOTE`, `ST-AGENT-API-REDIRECT`, `ST-HIDDEN-UNICODE-AMBIG`, `ST-MCP-TOOL-SHADOWING`, `ST-PROMPT-WEAK`.
 
