@@ -4,6 +4,47 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
+## ruleset 153 (engine 1.57.0)
+
+Released 2026-12-22.
+
+- New `ST-NODE-POLLING-C2-EXEC` (high, malicious indicator): a JavaScript file loops, collects host
+  details (`os.hostname()`, a device id), runs a shell command taken from the reply to a request it
+  makes (`execSync(task.command)`) and posts to the server. A loop with a fixed command, or without
+  host details, stays silent.
+- New `ST-NPM-URL-DEP-REEXPORT-STUB` (high, malicious indicator): `package.json` sets a dependency to
+  an http(s) address on a host that is not a registry or code host, and the package's entry file only
+  re-exports that dependency. An entry file with its own code, or a URL on a code host, stays silent.
+- New `ST-CI-PROC-MEM-SCRAPE` (high, malicious indicator, also scored in workflow files): a file
+  opens or reads `/proc/1/mem`, or names the Actions `Runner.Worker` process next to a memory
+  dumper. A deny list or a comment that names the path stays silent.
+- New `ST-PY-BUILD-BACKEND-NETWORK` (high, malicious indicator): the in-tree PEP 517 build backend
+  sends data over the network while it also copies files or reads the environment. A backend that
+  only downloads stays silent.
+- New `ST-NPM-INSTALL-ROOT-SERVICE` (high, malicious indicator): an npm install script fetches from
+  the network and writes under `/etc/systemd/system` or installs a service that runs as root. A
+  per-user unit without a fetch stays silent.
+- New `ST-PY-DOWNLOAD-RUN-DETACHED` (high, malicious indicator): a Python file saves a download and
+  hands it to a shell or script host with `start_new_session` or a detach flag and its output sent
+  to `DEVNULL`. A downloaded program started directly stays silent. The shared
+  download finder now also follows `data = urlopen(url).read()` written to a file.
+- New `ST-PY-INIT-IMPORT-DOWNLOAD-RUN` (high, malicious indicator): the top level of a package
+  `__init__.py` saves a download and runs it. The same code inside a function or under
+  `if __name__ == "__main__"` stays silent.
+- New `ST-NPM-BIN-TOOL-NAME-SQUAT` (high, malicious indicator): a package that is not the tool's own
+  maps the command name of a well-known tool (`tsc`, `eslint`, `npm`, ...) to a file with no
+  shebang.
+- New `ST-JS-COMMENT-SUBSTITUTION-SHELL` (high, malicious indicator): a JavaScript file with no
+  shebang whose first line is a `//` comment holding a `` `command` `` or `$(command)` that
+  fetches or decodes something and hands it to an interpreter, or any command in a file that a `bin`
+  entry names. A comment that only names a command stays silent.
+- New `ST-NPM-INSTALL-DOWNLOAD-RUN-INTERPRETER` (high, malicious indicator): an npm install script
+  makes a request, saves data and starts `node`, `sh`, `bash` or `python` on a script the package
+  does not ship. `node -v`, a script of the package's own and a download that is only made executable
+  stay silent.
+- `ST-SECRET-EXFIL` now also reads a DNS lookup whose label carries an encoded secret and whose zone
+  is a host name written out in the file and joined to the label through a variable.
+
 ## ruleset 152 (engine 1.56.0)
 
 Released 2026-12-21.

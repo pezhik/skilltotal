@@ -47,6 +47,11 @@ _PY_FETCH_INTO = re.compile(
     r"|(?:urllib\.request\.|request\.)?urlopen|[\w.]{0,60}PoolManager\(\s{0,3}\)\.request)\s{0,3}\("
     r"|\bwith\s{1,3}(?:urllib\.request\.)?urlopen\([^\n]{0,300}?\)\s{1,3}as\s{1,3}([A-Za-z_]\w{0,40})"
 )
+# `data = urlopen(url).read()`: the bytes of a fetched response held in a name.
+_PY_FETCH_READ = re.compile(
+    r"\b([A-Za-z_]\w{0,40})\s{0,3}=\s{0,3}(?:urllib\.request\.|request\.)?urlopen\([^()\n]{0,300}\)"
+    r"\s{0,3}\.\s{0,3}read\(\s{0,3}\)"
+)
 # A file opened for writing (`open(path, "wb")`) or written whole (`Path(path).write_bytes(`).
 _PY_WRITE_TARGET = r"(?:([\"'])([^\"'\n]{1,120})\1|([A-Za-z_]\w{0,40}))"
 _PY_OPEN_WRITE = re.compile(
@@ -101,6 +106,7 @@ def _py_downloads(f: IndexedFile) -> list[tuple[int, int, str | None, str | None
     if "urlretrieve" in text:
         out += [(m.start(), m.end(), None, m.group(1)) for m in _PY_DOWNLOAD_RESULT.finditer(text)]
     fetched = [(m.group(1) or m.group(2), m.end()) for m in _PY_FETCH_INTO.finditer(text)]
+    fetched += [(m.group(1), m.end()) for m in _PY_FETCH_READ.finditer(text)]
     if not fetched:
         return out
     for w in _PY_OPEN_WRITE.finditer(text):

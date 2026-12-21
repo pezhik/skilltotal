@@ -4,6 +4,15 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.57.0]
+
+### Changed
+- Ruleset 153 adds ten rules for npm and PyPI malware shapes (polling remote-command clients,
+  URL-dependency stubs, runner memory scraping, network-using in-tree build backends, install-time
+  root services, detached and import-time download-and-run, tool-name `bin` squats, comment
+  command substitution, install-time download-and-run) and lets the DNS-label secret rule follow a
+  zone held in a variable. See `RULES_CHANGELOG.md`.
+
 ## [1.56.0]
 
 ### Changed

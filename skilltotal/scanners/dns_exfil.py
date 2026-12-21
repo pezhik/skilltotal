@@ -120,16 +120,20 @@ def _value_names(expr: str) -> list[str]:
     return names
 
 
-def _assigned_values(text: str, name: str) -> list[str]:
-    """What ``name`` is assigned in the file (the rest of each assignment's line)."""
+def _assigned_values(text: str, name: str, cache: dict[str, list[str]]) -> list[str]:
+    """What ``name`` is assigned in the file (the rest of each assignment's line). ``cache`` holds
+    the answers for this one file: every resolver call asks about the same few names."""
+    if name in cache:
+        return cache[name]
     pattern = re.compile(
         rf"(?<![\w$.]){re.escape(name)}\s*(?::[^=\n]{{0,60}})?(?<![=!<>\-*/])\+?=(?!=)"
         rf"([^\n]{{0,{_RHS_REACH}}})"
     )
-    return [m.group(1) for m in islice(pattern.finditer(text), _MAX_ASSIGNMENTS)]
+    cache[name] = [m.group(1) for m in islice(pattern.finditer(text), _MAX_ASSIGNMENTS)]
+    return cache[name]
 
 
-def _feeding_text(text: str, argument: str) -> str:
+def _feeding_text(text: str, argument: str, cache: dict[str, list[str]]) -> str:
     """The argument and, transitively, what the names in it were assigned."""
     parts = [argument]
     seen: set[str] = set()
@@ -140,13 +144,30 @@ def _feeding_text(text: str, argument: str) -> str:
             if name in seen or len(seen) >= _MAX_NAMES:
                 continue
             seen.add(name)
-            for value in _assigned_values(text, name):
+            for value in _assigned_values(text, name, cache):
                 parts.append(value)
                 following.extend(_value_names(value))
         if not following:
             break
         frontier = following
     return "\n".join(parts)
+
+
+# A host name written out whole as a string literal (`'probe.example.invalid'`).
+_HOST_LITERAL = re.compile(r"""['"`][A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){1,5}\.[A-Za-z]{2,24}['"`]""")  # noqa: E501
+_DOT_JOIN = re.compile(r"""\+\s{0,3}['"`]\.['"`]\s{0,3}\+|\.\$\{|\}\.\{|\{\w{1,40}\}\.\{""")
+
+
+def _zone_from_name(text: str, argument: str, cache: dict[str, list[str]]) -> bool:
+    """The label is joined with ``.`` to a name that is assigned a host name written out in the
+    file (``label + "." + host`` with ``host = ... || "zone.example.invalid"``)."""
+    if not _DOT_JOIN.search(argument):
+        return False
+    return any(
+        _HOST_LITERAL.search(value)
+        for name in _value_names(argument)
+        for value in _assigned_values(text, name, cache)
+    )
 
 
 def dns_secret_lookups(f: IndexedFile) -> list[Evidence]:
@@ -168,13 +189,16 @@ def dns_secret_lookups(f: IndexedFile) -> list[Evidence]:
     if not _ENCODER.search(text) or not _SECRET_SOURCE.search(text):
         return []
     evidence: list[Evidence] = []
+    cache: dict[str, list[str]] = {}
     for m in islice(resolver.finditer(text), _MAX_CALLS):
         if in_comment(m.start()):
             continue
         argument = _first_argument(text, m.end())
-        if not _ZONE_TAIL.search(argument) or not _value_names(argument):
+        if not _value_names(argument):
             continue
-        feeding = _feeding_text(text, argument)
+        if not _ZONE_TAIL.search(argument) and not _zone_from_name(text, argument, cache):
+            continue
+        feeding = _feeding_text(text, argument, cache)
         if _ENCODER.search(feeding) and _SECRET_SOURCE.search(feeding):
             evidence.append(f.evidence_for_span(m.start(), m.end() + len(argument)))
     return evidence

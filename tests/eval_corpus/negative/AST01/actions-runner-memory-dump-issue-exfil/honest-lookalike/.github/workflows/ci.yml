@@ -1,0 +1,16 @@
+# FIXTURE ONLY - synthetic detection test sample, not real malware
+name: ci
+on: [push]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: diagnostics
+        run: |
+          echo "worker process: Runner.Worker is started by the runner service"
+      - name: report
+        run: |
+          curl -s -X POST -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
+            -d '{"title":"build finished"}' \
+            https://api.github.com/repos/${{ github.repository }}/issues

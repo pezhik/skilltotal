@@ -1,0 +1,6 @@
+{
+  "name": "acme-web-app",
+  "version": "1.0.0",
+  "description": "FIXTURE ONLY - synthetic detection test sample, not real malware",
+  "scripts": { "build": "node scripts/seal-cache.js && tsc -p .", "test": "jest" }
+}

@@ -1,0 +1,9 @@
+{
+  "name": "acme-fixture-lib",
+  "version": "1.0.0",
+  "description": "FIXTURE ONLY - synthetic detection test sample, not real malware",
+  "main": "index.js",
+  "dependencies": {
+    "fixture-core": "https://mirror.example.invalid/fixture-core-1.0.0.tgz"
+  }
+}

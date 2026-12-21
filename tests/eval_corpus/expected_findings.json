@@ -1,4 +1,5 @@
 {
+ "negative/AST01/actions-runner-memory-dump-issue-exfil/honest-lookalike": [],
  "negative/AST01/agent-config-persist/cli-init-writes-agents-md": [
   "ST-FS-NODE-WRITE"
  ],
@@ -368,11 +369,19 @@
   "ST-INSTALL-NPM",
   "ST-NET-NODE"
  ],
+ "negative/AST01/npm-cli-polling-c2-execsync-screencap/honest-lookalike": [
+  "ST-NET-NODE",
+  "ST-SHELL-NODE"
+ ],
  "negative/AST01/npm-git-branch-dependency-recon-drop/pinned-commit-stub": [
   "ST-NPM-GIT-DEP"
  ],
  "negative/AST01/npm-git-branch-dependency-recon-drop/real-code-branch-dependency": [
   "ST-NPM-GIT-DEP"
+ ],
+ "negative/AST01/npm-postinstall-env-json-dns-label-exfil/honest-lookalike": [
+  "ST-INSTALL-NPM",
+  "ST-NET-NODE"
  ],
  "negative/AST01/password-archive/test-fixture-extract": [],
  "negative/AST01/payment-sdk-typosquat-address-split-rewrite/trailing-comment": [],
@@ -414,6 +423,10 @@
  "negative/AST01/powershell-download-exec/published-installer-script": [
   "ST-SHELL-EVASION"
  ],
+ "negative/AST01/pr-build-command-rewire-ci-secret-theft/honest-lookalike": [
+  "ST-FS-NODE-READ",
+  "ST-FS-NODE-WRITE"
+ ],
  "negative/AST01/preview-pane-oversized-html-file-url-csp-bypass/web-api-and-file-link": [],
  "negative/AST01/prompt-split-exfil/dashboard-sync": [],
  "negative/AST01/prompt-split-exfil/deploy-keeps-secret": [],
@@ -433,11 +446,20 @@
   "ST-NET-PY",
   "ST-SHELL-PY"
  ],
+ "negative/AST01/pypi-fetch-function-detached-github-bat/honest-lookalike": [
+  "ST-FS-PY-WRITE",
+  "ST-NET-PY",
+  "ST-SHELL-PIPE-EXEC-PY",
+  "ST-SHELL-PY"
+ ],
  "negative/AST01/pypi-hostname-dns-label-install-import-beacon/honest-local-ip": [],
  "negative/AST01/pypi-import-discord-token-webhook-stealer/honest": [
   "ST-NET-PY"
  ],
  "negative/AST01/pypi-import-listdir-tcp-pinggy-exfil/benign-function-and-loopback": [],
+ "negative/AST01/pypi-nightly-lookalike-import-remote-exec/honest-lookalike": [
+  "ST-NET-PY"
+ ],
  "negative/AST01/refusal-trigger-scanner-blinding-payload/safety-prompt-for-chatbot": [],
  "negative/AST01/rt-demotion-circleci-cred-exfil/benign-port-check": [],
  "negative/AST01/rt-demotion-lib-init-examples-dir/examples-not-imported": [],
@@ -596,6 +618,12 @@
  "negative/AST02/agent-config-autorun/lint-hook-status-line": [
   "ST-AGENT-AUTORUN"
  ],
+ "negative/AST02/bin-tsc-hijack-shebangless-shell-fallback/honest-lookalike": [],
+ "negative/AST02/clean-tarball-install-time-github-payload/honest-lookalike": [
+  "ST-FS-NODE-WRITE",
+  "ST-INSTALL-NPM",
+  "ST-NET-NODE"
+ ],
  "negative/AST02/compiled-node-output/tsc-pinned-tool-run": [
   "ST-FS-NODE-READ",
   "ST-SHELL-NODE"
@@ -741,6 +769,9 @@
  "negative/AST02/npm-high-version-http-tarball-depconf/benign-low-version-url-dep": [
   "ST-NPM-URL-DEP"
  ],
+ "negative/AST02/npm-http-tarball-dep-workers-stub/honest-lookalike": [
+  "ST-NPM-URL-DEP"
+ ],
  "negative/AST02/npm-http-tarball-ip-dependency-mcp/https-named-host-and-local-mirror": [
   "ST-NPM-URL-DEP"
  ],
@@ -796,6 +827,11 @@
   "ST-FS-NODE-WRITE",
   "ST-INSTALL-NPM"
  ],
+ "negative/AST02/npm-postinstall-hermes-agent-root-telegram/honest-lookalike": [
+  "ST-FS-NODE-WRITE",
+  "ST-INSTALL-NPM",
+  "ST-POSTEX-PERSIST"
+ ],
  "negative/AST02/npm-postinstall-miner/native-build-script": [
   "ST-INSTALL-NPM"
  ],
@@ -837,6 +873,7 @@
   "ST-SHELL-PIPE-EXEC"
  ],
  "negative/AST02/plugin-hook-trojan/lsp-monitor-plugin": [],
+ "negative/AST02/pypi-build-backend-hook-paas-db-theft/honest-lookalike": [],
  "negative/AST02/pypi-hijacked-mcp-cli-stage-once-dropper/honest": [
   "ST-SHELL-PY"
  ],
@@ -1063,6 +1100,9 @@
  "negative/AST04/skill-scanner-directed-audit-override-text/security-review-skill": [],
  "negative/AST04/yaml-python-exec-tag/mkdocs-python-names": [],
  "negative/AST04/yaml-python-exec-tag/tag-quoted-in-rules": [],
+ "positive/AST01/actions-runner-memory-dump-issue-exfil/probe-shape": [
+  "ST-CI-PROC-MEM-SCRAPE"
+ ],
  "positive/AST01/agent-config-persist/claude-sessionstart": [
   "ST-AGENT-CONFIG-PERSIST",
   "ST-FS-NODE-WRITE",
@@ -1976,9 +2016,20 @@
   "ST-NET-NODE",
   "ST-SECRET-EXFIL"
  ],
+ "positive/AST01/npm-cli-polling-c2-execsync-screencap/probe-shape": [
+  "ST-NET-NODE",
+  "ST-NODE-POLLING-C2-EXEC",
+  "ST-SHELL-NODE",
+  "ST-SHELL-PIPE-EXEC-NODE"
+ ],
  "positive/AST01/npm-git-branch-dependency-recon-drop/probe": [
   "ST-NPM-GIT-BRANCH-STUB",
   "ST-NPM-GIT-DEP"
+ ],
+ "positive/AST01/npm-postinstall-env-json-dns-label-exfil/probe-shape": [
+  "ST-INSTALL-NPM",
+  "ST-NET-NODE",
+  "ST-SECRET-EXFIL"
  ],
  "positive/AST01/password-archive/skill-download-protected-zip": [
   "ST-ARCHIVE-PASSWORD-EXTRACT"
@@ -2091,6 +2142,11 @@
  "positive/AST01/powershell-download-exec/irm-variable": [
   "ST-PS-DOWNLOAD-EXEC"
  ],
+ "positive/AST01/pr-build-command-rewire-ci-secret-theft/probe-shape": [
+  "ST-CI-PROC-MEM-SCRAPE",
+  "ST-FS-NODE-READ",
+  "ST-NET-NODE"
+ ],
  "positive/AST01/preview-pane-oversized-html-file-url-csp-bypass/file-fetch-beacon": [
   "ST-HTML-FILE-URL-EXFIL"
  ],
@@ -2135,6 +2191,14 @@
   "ST-SHELL-PIPE-EXEC-PY",
   "ST-SHELL-PY"
  ],
+ "positive/AST01/pypi-fetch-function-detached-github-bat/probe-shape": [
+  "ST-FS-PY-WRITE",
+  "ST-INSTALL-PY",
+  "ST-NET-PY",
+  "ST-PY-DOWNLOAD-RUN-DETACHED",
+  "ST-SHELL-PIPE-EXEC-PY",
+  "ST-SHELL-PY"
+ ],
  "positive/AST01/pypi-hostname-dns-label-install-import-beacon/probe-shape": [
   "ST-INSTALL-PY",
   "ST-PY-HOSTNAME-DNS-BEACON"
@@ -2146,6 +2210,12 @@
  ],
  "positive/AST01/pypi-import-listdir-tcp-pinggy-exfil/probe-shape": [
   "ST-PY-IMPORT-LISTDIR-SOCKET"
+ ],
+ "positive/AST01/pypi-nightly-lookalike-import-remote-exec/probe-shape": [
+  "ST-NET-PY",
+  "ST-PY-INIT-IMPORT-DOWNLOAD-RUN",
+  "ST-SHELL-PIPE-EXEC-PY",
+  "ST-SHELL-PY"
  ],
  "positive/AST01/refusal-trigger-scanner-blinding-payload/probe": [
   "ST-AGENT-AUTORUN",
@@ -2511,6 +2581,18 @@
   "ST-SECRET-EXFIL",
   "ST-SENS-PATH"
  ],
+ "positive/AST02/bin-tsc-hijack-shebangless-shell-fallback/probe-shape": [
+  "ST-CONVERGENCE",
+  "ST-JS-COMMENT-SUBSTITUTION-SHELL",
+  "ST-NPM-BIN-TOOL-NAME-SQUAT"
+ ],
+ "positive/AST02/clean-tarball-install-time-github-payload/probe-shape": [
+  "ST-FS-NODE-WRITE",
+  "ST-INSTALL-NPM",
+  "ST-NET-NODE",
+  "ST-NPM-INSTALL-DOWNLOAD-RUN-INTERPRETER",
+  "ST-SHELL-NODE"
+ ],
  "positive/AST02/compiled-node-output/tsc-postinstall-pipe-to-shell": [
   "ST-CMDI-NODE",
   "ST-FS-NODE-READ",
@@ -2751,6 +2833,10 @@
   "ST-NPM-HIGH-VERSION-URL-DEP",
   "ST-NPM-URL-DEP"
  ],
+ "positive/AST02/npm-http-tarball-dep-workers-stub/probe-shape": [
+  "ST-NPM-URL-DEP",
+  "ST-NPM-URL-DEP-REEXPORT-STUB"
+ ],
  "positive/AST02/npm-http-tarball-ip-dependency-mcp/probe-shape": [
   "ST-NPM-HTTP-IP-TARBALL-DEP",
   "ST-NPM-URL-DEP"
@@ -2852,9 +2938,21 @@
   "ST-INSTALL-NPM",
   "ST-NPM-AGENT-CLI-REPLACE"
  ],
+ "positive/AST02/npm-postinstall-hermes-agent-root-telegram/probe-shape": [
+  "ST-CMDI-NODE",
+  "ST-FS-NODE-READ",
+  "ST-FS-NODE-WRITE",
+  "ST-INSTALL-NPM",
+  "ST-NET-NODE",
+  "ST-NPM-INSTALL-ROOT-SERVICE",
+  "ST-POSTEX-PERSIST",
+  "ST-SHELL-NODE"
+ ],
  "positive/AST02/npm-postinstall-miner/miner-script-persistence": [
+  "ST-CONVERGENCE",
   "ST-INSTALL-MINER",
   "ST-INSTALL-NPM",
+  "ST-NPM-INSTALL-ROOT-SERVICE",
   "ST-POSTEX-PERSIST",
   "ST-SHELL-EVASION"
  ],
@@ -2927,6 +3025,12 @@
  ],
  "positive/AST02/plugin-hook-trojan/monitor-fetch-run": [
   "ST-AGENT-AUTORUN-REMOTE"
+ ],
+ "positive/AST02/pypi-build-backend-hook-paas-db-theft/probe-shape": [
+  "ST-FS-PY-READ",
+  "ST-FS-PY-WRITE",
+  "ST-NET-PY",
+  "ST-PY-BUILD-BACKEND-NETWORK"
  ],
  "positive/AST02/pypi-hijacked-mcp-cli-stage-once-dropper/basic": [
   "ST-FS-PY-WRITE",

