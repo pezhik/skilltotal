@@ -4,6 +4,21 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.56.0]
+
+### Changed
+- New rule `ST-MCP-LOOKALIKE-TOOL-NAME` (ruleset 152) reports an MCP tool whose name mixes Latin
+  letters with letters of another alphabet that look the same, so the name reads as the name of a
+  tool on another server. It reads tool names in Python and TypeScript server code (in TypeScript
+  also when written with `\u` escapes), in JSON tool listings and tools/list responses, and in the
+  tool listing a JavaScript or TypeScript server returns. It also reports a name with a look-alike
+  hyphen or underscore, and a whole name in look-alike letters that reads as a dangerous tool name
+  such as `exec`.
+- `ST-SECRET-EXFIL` lists for review, instead of reporting, the environment that Python code sends
+  to a daemon on the same machine over a local socket.
+- An approvals-off flag quoted in an error message is reported as `ST-AGENT-CLI-BYPASS` only. It no
+  longer forms an `ST-AGENT-CLI-RELAY` malicious indicator with the file's network client.
+
 ## [1.55.0]
 
 ### Changed

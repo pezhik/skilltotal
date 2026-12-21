@@ -4,9 +4,49 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
+## ruleset 152 (engine 1.56.0)
+
+Released 2026-12-21.
+
+- New `ST-MCP-LOOKALIKE-TOOL-NAME` (high, malicious indicator, so the score is at least 50): a word
+  in an MCP tool name mixes Latin letters with look-alike letters of Cyrillic, Greek, Armenian or
+  Cherokee, or with full-width or mathematical forms of Latin letters (`r<Cyrillic e>ad_file`,
+  `git_<Cyrillic a>dd`). The person who approves the server reads an ASCII name, while the client
+  and the model get a different string, so the tool can stand beside a tool of that name on another
+  server. The rule reads the name a Python server passes to `@mcp.tool(name=...)` or the name of the
+  function such a decorator registers, the name a TypeScript server passes to `server.tool(...)` or
+  `registerTool(...)`, and the `name` of each tool in a JSON tool listing, also when the listing
+  writes it with `\u` escapes. In TypeScript and JavaScript it decodes `\uXXXX` and `\u{...}`
+  escapes before it reads the name. Besides top-level `tools`, it reads the `result.tools` of a
+  tools/list response in JSON, and in JavaScript or TypeScript a `result: { tools: [...] }` object
+  and the `tools` array that a file serving MCP returns from its tools/list handler. It also fires
+  on a word written wholly in letters drawn like Latin ones next to a Latin word (`exec` in Cyrillic
+  letters, as in `<that word>_run`); on a whole name with no Latin letter that folds to a dangerous
+  tool name the MCP scanner knows (`exec` or `read_file` spelled entirely in look-alike letters);
+  and on a Latin name whose hyphen or underscore is a character drawn like one (U+2010 to U+2013,
+  U+2212, U+FE58, U+FE63, U+FF0D, U+FF3F, U+FE4D to U+FE4F). The evidence shows the code points and
+  the name they read as. A name wholly in one script that folds to no dangerous tool name (Japanese,
+  Russian or Greek words), a Latin word joined to a word of another script by an underscore or a
+  capital letter, a name wholly in full-width letters, a `name` nested deeper than the tool object,
+  and a registration or listing in a comment, a string or test code stay silent.
+- `ST-SECRET-EXFIL`: Python code that sends the environment, or a `.env` file, over a socket that
+  reaches only this machine gets a review note ("The environment is sent over a socket to this
+  machine") instead of a finding. The function that sends must also create the socket, as an
+  `AF_UNIX` socket or with a loopback address written out (`connect(("127.0.0.1", port))`,
+  `create_connection(("localhost", port))`), and use it only through its own methods before the
+  send. A host held in a name, a look-alike or joined host, a second binding, a socket passed to
+  other code before the send, a family name imported under another name or patched, and a socket
+  made from a file descriptor still fire.
+- `ST-AGENT-CLI-RELAY`: an approvals-off flag named in a bracketed aside of a sentence in a message
+  string (`"Codex declined ... (it does under --ask-for-approval never), so ..."`), in a file with
+  no code that starts a process, no longer forms a relay with the file's network client. It stays
+  an `ST-AGENT-CLI-BYPASS` finding. A command string still forms a relay, also with prompt words in
+  front of the flag, a sentence after it, quotes, a concatenation or a template, and so does that
+  sentence split into an argument list in the same file.
+
 ## ruleset 151 (engine 1.55.0)
 
-Released 2026-12-22.
+Released 2026-12-21.
 
 - New `ST-WORKFLOW-SECRET-DROP-HOST` (high): a workflow step sends a named secret to a public
   request-capture, paste or notification host (`webhook.site`, `pipedream.net`, `ntfy.sh`, a
