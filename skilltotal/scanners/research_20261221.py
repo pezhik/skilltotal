@@ -390,12 +390,24 @@ _COMMENT_SUBST = re.compile(
     re.MULTILINE,
 )
 # What is fetched or decoded goes to an interpreter: prose about a command does not do that.
+# ``eval`` counts where a shell takes a command, not inside a name (`skills:eval:docs`) or as
+# JavaScript's own (`eval(x)`).
+_SHELL_EVAL = r"[`(|;&]\s{0,3}(?:(?:sudo|command|builtin)\s{1,3})?eval\s{1,8}"
 _SUBST_RUN = re.compile(
-    r"[|;&]\s{0,3}(?:sudo\s{1,3})?(?:sh|bash|zsh|node|python3?)\b|\beval\b"
+    r"[|;&]\s{0,3}(?:sudo\s{1,3})?(?:sh|bash|zsh|node|python3?)\b|" + _SHELL_EVAL + r"\S"
     r"|\b(?:sh|bash|zsh)\s{1,3}-c\b|\bnc\b[^\n]{0,80}\s-\w{0,3}e"
 )
-_SUBST_FETCH = re.compile(r"\b(?:curl|wget|nc|eval|base64|powershell)\b")
-_SUBST_COMMAND = re.compile(r"\b(?:curl|wget|sh|bash|node|nc|python3?|eval|base64|powershell)\b")
+# A program's name, not a part of another one: `node:fs`, `build:sh`, `node-gyp`, `node.js`.
+_NAME_START = r"(?<![\w:.-])"
+_NAME_END = r"(?![\w:-]|\.js\b)"
+_SUBST_FETCH = re.compile(
+    _NAME_START + r"(?:curl|wget|nc|base64|powershell)" + _NAME_END
+    + "|" + _SHELL_EVAL + r"[\"'$\\]"
+)
+_SUBST_COMMAND = re.compile(
+    _NAME_START + r"(?:curl|wget|sh|bash|node|nc|python3?|base64|powershell)" + _NAME_END
+    + "|" + _SHELL_EVAL + r"\S"
+)
 
 
 def _comment_substitution(f: IndexedFile, commands: set[str]) -> list[Evidence]:
