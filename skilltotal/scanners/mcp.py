@@ -1905,9 +1905,10 @@ class McpScanner(Scanner):
             capability=Capability.MCP_TOOLS_DETECTED,
             threat_class=ThreatClass.MALICIOUS_INDICATOR,
         ),
-        # Risky, not malicious: a keyboard-layout slip spells the same name, and the tool it
-        # would pass for is on another server, outside the component (ST-LOOKALIKE-IDENTIFIER
-        # needs a twin in the same file for the same reason).
+        # A malicious indicator, unlike ST-LOOKALIKE-IDENTIFIER (which needs a twin in the same
+        # file): a tool name is what a person approves and a model picks by, so one word spelled
+        # in two alphabets has no use but passing for the ASCII name. A keyboard-layout slip
+        # turns a whole word into the other alphabet, which the rule leaves alone.
         RuleSpec(
             id="ST-MCP-LOOKALIKE-TOOL-NAME",
             category=CATEGORY,
@@ -1921,8 +1922,7 @@ class McpScanner(Scanner):
                 "full-width or mathematical forms of Latin letters. The name reads as an ASCII "
                 "name to a person who approves the server, and it is a different string to the "
                 "client and the model, so it can stand beside, or in place of, a tool of that "
-                "ASCII name on another server. A keyboard-layout slip can produce the same "
-                "spelling."
+                "ASCII name on another server."
             ),
             recommendation=(
                 "Compare the name character by character (the evidence shows its code points "
@@ -1930,7 +1930,7 @@ class McpScanner(Scanner):
                 "connect this server next to one that has a tool of the name it reads as."
             ),
             capability=Capability.MCP_TOOLS_DETECTED,
-            threat_class=ThreatClass.RISKY_CONSTRUCT,
+            threat_class=ThreatClass.MALICIOUS_INDICATOR,
         ),
     ]
 

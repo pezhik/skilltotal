@@ -67,9 +67,9 @@ def _tools_json(name: str, *, ensure_ascii: bool = False) -> str:
     return json.dumps(listing, ensure_ascii=ensure_ascii, indent=2)
 
 
-def test_the_rule_is_a_registered_high_risky_construct():
+def test_the_rule_is_a_registered_high_malicious_indicator():
     rule = next(r for r in get_rules() if r.id == RULE)
-    assert rule.threat_class is ThreatClass.RISKY_CONSTRUCT
+    assert rule.threat_class is ThreatClass.MALICIOUS_INDICATOR
     assert rule.severity.value == "high"
 
 
@@ -119,7 +119,7 @@ def test_python_decorator_name_fires_with_evidence(tmp_path):
     [ev] = _evidence(report)
     assert ev.file == "server.py" and ev.line_start == 7
     assert name in ev.snippet and "reads as 'read_file'" in ev.snippet
-    assert report.risk_score >= 20
+    assert report.risk_score >= 50  # a malicious indicator floors the score
 
 
 def test_python_function_registered_by_decorator_fires(tmp_path):
