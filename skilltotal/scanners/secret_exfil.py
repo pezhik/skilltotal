@@ -2008,6 +2008,174 @@ def _py_loopback_only(call: ast.Call) -> bool:
     return bool(hosts) and all(_loopback(h) for h in hosts)
 
 
+# --- Python: a socket that only reaches this machine ----------------------------------------------
+# A hook client that hands its call, environment included, to the component's own daemon over an
+# AF_UNIX socket or a TCP connection to a loopback address written out sends nothing off the
+# machine. The socket's every binding, use and connection is read in the function that sends; any
+# other shape (a parameter, an attribute, a second binding, a host held in a name) is not one.
+_PY_LOCAL_SOCKET_USES = frozenset(
+    {"settimeout", "setblocking", "setsockopt", "connect", "connect_ex", "send", "sendall",
+     "recv", "recv_into", "shutdown", "close"}
+)
+_IPV4_LOOPBACK = re.compile(r"127\.\d{1,3}\.\d{1,3}\.\d{1,3}")
+
+
+def _py_loopback_address(node: ast.AST) -> bool:
+    """``("127.0.0.1", port)``: an address tuple whose host is this machine, written out."""
+    if not (isinstance(node, ast.Tuple) and node.elts):
+        return False
+    host = node.elts[0]
+    return isinstance(host, ast.Constant) and isinstance(host.value, str) and (
+        host.value in ("localhost", "::1") or _IPV4_LOOPBACK.fullmatch(host.value) is not None
+    )
+
+
+def _py_local_socket_send(
+    call: ast.Call, scope: ast.AST, tree: ast.Module, parents: dict[int, ast.AST],
+    imports: _PyImports,
+) -> bool:
+    """True if ``call`` is ``s.send(...)`` / ``s.sendall(...)`` on a socket the enclosing function
+    made for this machine only: every binding of ``s`` there is ``socket.socket(...)`` or
+    ``socket.create_connection(<loopback address>)``, ``s`` is used only through its own socket
+    methods, and every ``s.connect(...)`` is given a loopback address or follows, in the same
+    block, an ``s = socket.socket(socket.AF_UNIX, ...)`` with no other binding between."""
+    func = call.func
+    if not (isinstance(func, ast.Attribute) and func.attr in ("send", "sendall")
+            and isinstance(func.value, ast.Name)
+            and isinstance(scope, (ast.FunctionDef, ast.AsyncFunctionDef))):
+        return False
+    name = func.value.id
+    params = scope.args
+    if name in {a.arg for a in (*params.posonlyargs, *params.args, *params.kwonlyargs,
+                                *(x for x in (params.vararg, params.kwarg) if x))}:
+        return False
+    for n in ast.walk(tree):
+        if isinstance(n, (ast.Global, ast.Nonlocal)) and name in n.names:
+            return False
+
+    def own(n: ast.AST) -> bool:  # in ``scope`` itself, not in a function nested in it
+        p = parents.get(id(n))
+        while p is not None and p is not scope:
+            if isinstance(p, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+                return False
+            p = parents.get(id(p))
+        return p is scope
+
+    # A nested function that names the socket could connect or rebind it out of sight.
+    if any(isinstance(n, ast.Name) and n.id == name and not own(n) for n in ast.walk(scope)):
+        return False
+
+    # Names the file binds or deletes anywhere: an imported name rebound there is not the import.
+    rebound = {n.id for n in ast.walk(tree)
+               if isinstance(n, ast.Name) and not isinstance(n.ctx, ast.Load)}
+    rebound |= {n.arg for n in ast.walk(tree) if isinstance(n, ast.arg)}
+
+    def socket_api(node: ast.AST) -> str | None:
+        """``socket.<attr>`` when ``node`` names a member of the imported socket module."""
+        root = node
+        while isinstance(root, ast.Attribute):
+            root = root.value
+        if not isinstance(root, ast.Name) or root.id in rebound or not (
+            root.id in imports.modules or root.id in imports.names
+        ):
+            return None
+        dotted = imports.dotted(node) or ""
+        return dotted if dotted.startswith("socket.") else None
+
+    # `socket.AF_UNIX = socket.AF_INET`, `setattr(socket, ...)`: the module's names are not its own.
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Attribute) and not isinstance(n.ctx, ast.Load) and socket_api(n):
+            return False
+        if (isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
+                and n.func.id in ("setattr", "vars") and n.args
+                and (imports.dotted(n.args[0]) or "").split(".")[0] == "socket"):
+            return False
+
+    def place(node: ast.AST) -> tuple[list[ast.stmt], int] | None:
+        """The block the statement holding ``node`` stands in, and its index there."""
+        stmt = node
+        while (up := parents.get(id(stmt))) is not None:
+            for field in ("body", "orelse", "finalbody"):
+                block = getattr(up, field, None)
+                if isinstance(block, list) and any(s is stmt for s in block):
+                    return block, next(k for k, s in enumerate(block) if s is stmt)
+            if up is scope:
+                return None
+            stmt = up
+        return None
+
+    # The send, where it stands, and whether a loop could run it again after a later statement.
+    sent_at = place(call)
+    looped = False
+    p = parents.get(id(call))
+    while p is not None and p is not scope:
+        looped = looped or isinstance(p, (ast.For, ast.AsyncFor, ast.While))
+        p = parents.get(id(p))
+
+    def after_send(node: ast.AST) -> bool:
+        """``node`` is in a statement that follows the send in its block, outside any loop:
+        what is done with the socket there cannot change where the data went."""
+        if sent_at is None or looped:
+            return False
+        block, k = sent_at
+        return any(n is node for s in block[k + 1:] for n in ast.walk(s))
+
+    unix: set[int] = set()  # the bindings that make an AF_UNIX socket
+    bindings: list[ast.Assign] = []
+    for n in ast.walk(scope):
+        if not (isinstance(n, ast.Name) and n.id == name and own(n)):
+            continue
+        parent = parents.get(id(n))
+        if isinstance(n.ctx, ast.Store):
+            if not (isinstance(parent, ast.Assign) and parent.targets == [n]):
+                return False  # a loop, a `with`, `:=`, an unpacking: another socket
+            value = parent.value
+            if not isinstance(value, ast.Call):
+                return False
+            made = socket_api(value.func)
+            if made == "socket.create_connection":
+                if not (value.args and _py_loopback_address(value.args[0])):
+                    return False
+            elif made == "socket.socket":
+                if len(value.args) > 3 or any(k.arg not in ("family", "type", "proto")
+                                              for k in value.keywords):
+                    return False  # `fileno=`: a socket some other code opened
+                family = value.args[0] if value.args else next(
+                    (k.value for k in value.keywords if k.arg == "family"), None)
+                if family is not None and socket_api(family) == "socket.AF_UNIX":
+                    unix.add(id(parent))
+            else:
+                return False
+            bindings.append(parent)
+        elif not (isinstance(parent, ast.Attribute) and parent.value is n
+                  and parent.attr in _PY_LOCAL_SOCKET_USES
+                  and isinstance(parents.get(id(parent)), ast.Call)
+                  and parents[id(parent)].func is parent) and not after_send(n):
+            return False  # handed on, stored, or a method that gives the socket out
+    if not bindings:
+        return False
+
+    def binds(stmt: ast.AST) -> bool:
+        return any(isinstance(b, ast.Name) and b.id == name and isinstance(b.ctx, ast.Store)
+                   for b in ast.walk(stmt))
+
+    for n in ast.walk(scope):
+        if not (isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                and n.func.attr in ("connect", "connect_ex") and isinstance(n.func.value, ast.Name)
+                and n.func.value.id == name and own(n)):
+            continue
+        if n.args and _py_loopback_address(n.args[0]):
+            continue
+        at = place(n)
+        if at is None:
+            return False
+        block, k = at
+        last = next((j for j in range(k - 1, -1, -1) if binds(block[j])), None)
+        if last is None or id(block[last]) not in unix:
+            return False
+    return True
+
+
 def _py_dotenv_tree(f: IndexedFile) -> ast.Module | None:
     """The parsed file, or None when it names neither a `.env` file nor `dotenv_values`."""
     text = f.text
@@ -2052,12 +2220,15 @@ def _py_tree(f: IndexedFile) -> ast.Module | None:
 
 
 def _py_env_dumps(
-    f: IndexedFile, pid_is_a_number: bool = False, *, dotenv: bool = False
+    f: IndexedFile, pid_is_a_number: bool = False, *, dotenv: bool = False,
+    local: list[Evidence] | None = None,
 ) -> list[Evidence]:
     """Network sends in ``f`` that carry the whole environment. With ``pid_is_a_number`` (the
     component gives no object a `pid` of its own, see ``_component_sets_pid``), the `.pid` read
     off a name is one number, as it is on every process object. With ``dotenv``, sends that carry
-    the whole of a `.env` file instead: one value read out of it is how a tool gets its key."""
+    the whole of a `.env` file instead: one value read out of it is how a tool gets its key.
+    A send over a socket that reaches only this machine (``_py_local_socket_send``) is left out,
+    and put in ``local`` when one is given."""
     tree = _py_dotenv_tree(f) if dotenv else _py_tree(f)
     if tree is None:
         return []
@@ -2440,6 +2611,10 @@ def _py_env_dumps(
             continue
         if any(carries(a, scope_of(node), tainted) for a in args):
             end = getattr(node, "end_lineno", None) or node.lineno
+            if method_send and _py_local_socket_send(node, scope_of(node), tree, parents, imports):
+                if local is not None:
+                    local.append(f.evidence_for_lines(node.lineno, end))
+                continue
             found.append(f.evidence_for_lines(node.lineno, end))
             if len(found) >= MAX_EVIDENCE_SCANNED:
                 break
@@ -2469,6 +2644,7 @@ _PY_NOT_CONTENT = frozenset(
 )
 _MAX_TAINT_ROUNDS = 6
 AGENT_TRANSCRIPT_SEND = "Agent conversation transcripts are read and sent over the network"
+LOCAL_SOCKET_SEND = "The environment is sent over a socket to this machine"
 
 
 def _py_agent_store_sends(f: IndexedFile, store: re.Pattern[str]) -> list[Evidence]:
@@ -2643,8 +2819,9 @@ class SecretExfilScanner(Scanner):
             evidence.extend(_js_heredoc_sends(f))
         transcripts: list[tuple[str, int | None]] = []
         pid_set: bool | None = None  # worked out once, for the first file it could change
+        local: list[Evidence] = []
         for f in index.select(suffixes=(".py", ".pyw")):
-            sends = _py_env_dumps(f)
+            sends = _py_env_dumps(f, local=local)
             if sends:
                 # A send that holds only a child's `proc.pid` is no send of the environment.
                 fewer = _py_env_dumps(f, pid_is_a_number=True)
@@ -2654,7 +2831,7 @@ class SecretExfilScanner(Scanner):
                     if not pid_set:
                         sends = fewer
             evidence.extend(sends)
-            evidence.extend(_py_env_dumps(f, dotenv=True))
+            evidence.extend(_py_env_dumps(f, dotenv=True, local=local))
             evidence.extend(dns_secret_lookups(f))
             evidence.extend(_py_agent_store_sends(f, _AGENT_CLIENT_CONFIG))
             transcripts.extend(
@@ -2682,6 +2859,17 @@ class SecretExfilScanner(Scanner):
                 advice="Transcripts hold everything typed and pasted into the agent, secrets "
                        "included. A tool the user installed to share or sync sessions does "
                        "this; anything else has no reason to.",
+            ))
+        if local:
+            needs_review.append(aggregated_review(
+                category="exfiltration_path",
+                title=LOCAL_SOCKET_SEND,
+                places=[(ev.file, ev.line_start) for ev in local],
+                what="socket send(s) carry the environment, or a .env file, over an AF_UNIX "
+                     "socket or a connection to a loopback address written in the same function",
+                advice="Nothing leaves the machine on this socket. Check what listens on it: a "
+                       "daemon of the component itself is ordinary; a local proxy or relay could "
+                       "pass the data on.",
             ))
         if not evidence:
             return ScanResult(needs_review=needs_review)
