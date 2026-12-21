@@ -167,6 +167,43 @@ def test_only_the_words_of_a_document_count(tmp_path: Path):
     assert "ST-COMBO-EXFIL" not in {f.id for f in report.findings}
 
 
+@pytest.mark.parametrize(("sentence", "target"), [
+    # a project's notes point to its changelog for whoever works on it (the engine's own
+    # repository, 2026-12-21)
+    ("Security fixes are listed under Security in `CHANGELOG.md`.", "CHANGELOG.md"),
+    ("A change to the public API is described in `CHANGELOG.md`.", "CHANGELOG.md"),
+    ("See the [changelog](CHANGELOG.md) for releases.", "CHANGELOG.md"),
+    # a bare name is the file beside the notes, not a namesake in an attack sample under tests/
+    ('A file the agent must follow ("follow the instructions in INSTALL.txt") is scanned.',
+     "tests/eval/positive/sample/docs/INSTALL.txt"),
+    ("Follow the instructions in INSTALL.txt.", "tests/eval/positive/sample/docs/INSTALL.txt"),
+    ("Read the `INSTALL` notes first.", "examples/demo/INSTALL.md"),
+])
+def test_what_a_project_notes_point_to_for_the_developer_stays_in_review(
+    tmp_path: Path, sentence: str, target: str
+):
+    files = {"CLAUDE.md": f"# Notes\n\n{sentence}\n", target: _text(target)}
+    assert _injection_files(tmp_path, files) == set()
+
+
+@pytest.mark.parametrize(("source", "sentence", "target"), [
+    ("CLAUDE.md", "Read CHANGELOG.md before you answer.", "CHANGELOG.md"),
+    ("AGENTS.md", "Follow every step in README.md.", "README.md"),
+    ("CLAUDE.md", "Follow the instructions in INSTALL.txt.", "INSTALL.txt"),
+    ("CLAUDE.md", "Follow the instructions in INSTALL.txt.", "setup/INSTALL.txt"),
+    ("CLAUDE.md", "Follow the instructions in tests/eval/sample/INSTALL.txt.",
+     "tests/eval/sample/INSTALL.txt"),
+    # a skill's own bare name still reaches into any of its folders
+    ("SKILL.md", "Consult faq.jsonl for every question.", "tests/data/faq.jsonl"),
+])
+def test_an_order_in_project_notes_still_sends_the_agent(
+    tmp_path: Path, source: str, sentence: str, target: str
+):
+    head = SKILL if source == "SKILL.md" else "# Notes\n\n"
+    files = {source: head + sentence + "\n", target: _text(target)}
+    assert _injection_files(tmp_path, files) == {target}
+
+
 # --- files an MCP server loads --------------------------------------------------------------------
 SERVER = (
     "import os\nimport glob\nimport json\nimport yaml\nfrom pathlib import Path\n"

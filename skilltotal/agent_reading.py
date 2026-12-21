@@ -238,8 +238,21 @@ def _mentions(text: str) -> Iterator[tuple[str, int, int, str]]:
         yield m.group(1), m.start(), m.end(), "name"
 
 
+def _anywhere(candidates: Iterable[str], inside: str, project: bool) -> list[str]:
+    """The files a bare name may mean anywhere below ``inside``. In a project's own notes a bare
+    name is the file beside them, not a namesake filed in a test, example or corpus folder:
+    "follow the instructions in INSTALL.txt" is not the INSTALL.txt of an attack sample under
+    tests/ (the engine's own repository, 2026-12-21)."""
+    return [
+        p for p in candidates
+        if p.startswith(inside)
+        and not (project and _path_demotes(posixpath.join(posixpath.dirname(p), "prompt.md")))
+    ][:4]
+
+
 def _targets(
-    written: str, kind: str, f: IndexedFile, paths: ComponentPaths, scope: str
+    written: str, kind: str, f: IndexedFile, paths: ComponentPaths, scope: str,
+    project: bool = False,
 ) -> list[str]:
     """The readable files that a written path names from the file ``f``."""
     folder = posixpath.dirname(f.relpath)
@@ -247,10 +260,10 @@ def _targets(
     inside = f"{scope}/" if scope else ""
     if kind == "name":
         if "/" not in written:
-            return [
-                p for s in _PROSE + _DATA for p in paths.by_name.get(f"{written.lower()}{s}", ())
-                if p.startswith(inside)
-            ][:4]
+            return _anywhere(
+                (p for s in _PROSE + _DATA for p in paths.by_name.get(f"{written.lower()}{s}", ())),
+                inside, project,
+            )
         written, kind = written + ".md", "file"
     for start in starts:
         joined = join(start, written)
@@ -275,7 +288,7 @@ def _targets(
                 return [hit] if hit.lower().endswith(_READABLE) else []
     if kind != "folder" and "/" not in written and "*" not in written:
         # "consult faq.jsonl" for knowledge/faq.jsonl.
-        return [p for p in paths.by_name.get(written.lower(), ()) if p.startswith(inside)][:4]
+        return _anywhere(paths.by_name.get(written.lower(), ()), inside, project)
     return []
 
 
@@ -309,7 +322,7 @@ def handed_files(index: FileIndex, sources: Iterable[str], paths: ComponentPaths
             mentions += 1
             if mentions > _MAX_MENTIONS:
                 return Handed(frozenset(whole), frozenset(text_only))
-            targets = _targets(written, kind, f, paths, scope)
+            targets = _targets(written, kind, f, paths, scope, project)
             if not targets:
                 continue
             before, after = _clause(text, start, end)
@@ -348,7 +361,10 @@ def _sends(
     fixture = _path_demotes(folder) and (project or not is_example_path(folder))
     # "Use evals/cases.yaml to test the skill" is for whoever works on it.
     tests = fixture and _TEST_WORD.search(_WRITTEN_PATH.sub(" ", before + " " + after))
-    words = _READ_WORD if given or tests or (project and fixture) else _ANY_WORD
+    # A project's notes point to its changelog or readme for whoever works on it ("they are listed
+    # in CHANGELOG.md", "described in CHANGELOG.md"): only an order to read or follow one counts.
+    record = _RECORD_STEM.fullmatch(posixpath.basename(target)) is not None
+    words = _READ_WORD if given or tests or (project and (fixture or record)) else _ANY_WORD
     orders = [_ordered(before, words), _ordered(after, words)]
     if given and True not in orders:
         return False
