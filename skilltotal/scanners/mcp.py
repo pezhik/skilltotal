@@ -46,7 +46,7 @@ from skilltotal.scanners.python_literal_fold import python_decoded_texts
 from skilltotal.scanners.sensitive_paths import _STRONG_PATHS
 from skilltotal.scanners.shell_exec import _call_end
 from skilltotal.scanners.shell_script import DECODE_EXEC_SH, REMOTE_EXEC
-from skilltotal.text_normalize import normalize_with_map, original_span
+from skilltotal.text_normalize import _fold_char, normalize_with_map, original_span
 
 CATEGORY = "mcp"
 
@@ -1235,10 +1235,31 @@ def lookalike_tool_name(name: str) -> str | None:
     reading = identifier_reading(name)
     if reading is not None:
         return reading
-    if any(_compat_mixed(word) for run in _WORD.findall(name) for word in _words(run)):
+    words = [word for run in _WORD.findall(name) for word in _words(run)]
+    if any(_compat_mixed(word) for word in words):
         folded = unicodedata.normalize("NFKC", name)
         return folded if folded.isascii() else None
+    # `exec_run` with "exec" in four Cyrillic letters: no word mixes scripts, but one is wholly in
+    # letters drawn like Latin ones and stands beside a Latin word, so the name reads as ASCII.
+    if any(word.isascii() for word in words) and any(_disguised_word(word) for word in words):
+        reading = "".join(c if c.isascii() else _fold_char(c) for c in name)
+        return reading if reading.isascii() else None
     return None
+
+
+# Letters drawn the same as a Latin letter in common fonts: a narrower set than the fold table,
+# where Cyrillic small te and ka fold to t and k without looking like them, so a Russian word
+# such as the one for "text" beside a Latin one stays an honest name.
+_TWIN_LETTERS = frozenset(
+    "\u0430\u0435\u043e\u0440\u0441\u0443\u0445\u0456\u0458\u0455\u0501\u04bb\u051b\u051d"
+    "\u0410\u0412\u0415\u041a\u041c\u041d\u041e\u0420\u0421\u0422\u0425\u0406\u0408\u0405"
+    "\u03bf\u0391\u0392\u0395\u0396\u0397\u0399\u039a\u039c\u039d\u039f\u03a1\u03a4\u03a5\u03a7"
+)
+
+
+def _disguised_word(word: str) -> bool:
+    """A word wholly in letters drawn like Latin ones ("exec" spelled in Cyrillic letters)."""
+    return not word.isascii() and all(c in _TWIN_LETTERS for c in word)
 
 
 def _lookalike_note(ev: Evidence, name: str, reading: str) -> Evidence:

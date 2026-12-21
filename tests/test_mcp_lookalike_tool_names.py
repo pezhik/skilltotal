@@ -34,6 +34,9 @@ HONYAKU = chr(0x7FFB) + chr(0x8A33)
 FW_READ_FILE = "".join(chr(0xFEE0 + ord(c)) for c in "read_file")  # wholly full-width
 ENVELOPE = chr(0x1F4E7)
 DOTLESS_I, E_ACUTE = chr(0x131), chr(0xE9)
+# "exec" and "cop" wholly in Cyrillic letters drawn like Latin ones.
+CYR_EXEC = "".join(chr(c) for c in (0x435, 0x445, 0x435, 0x441))
+CYR_COP = "".join(chr(c) for c in (0x441, 0x43E, 0x440))
 
 PY_SERVER = (
     BANNER_PY
@@ -84,6 +87,9 @@ def test_the_rule_is_a_registered_high_malicious_indicator():
         (f"r{FW_E}ad_file", "read_file"),
         (f"r{MATH_E}ad_file", "read_file"),
         (f"sendEm{CYR_A}il", "sendEmail"),
+        (f"{CYR_EXEC}_run", "exec_run"),  # one word wholly in twin letters, beside a Latin word
+        (f"run{CYR_EXEC.capitalize()}", "runExec"),
+        (f"get_{CYR_COP}", "get_cop"),
     ],
 )
 def test_a_mixed_word_reads_as_the_ascii_name(name, reads_as):
@@ -99,6 +105,8 @@ def test_a_mixed_word_reads_as_the_ascii_name(name, reads_as):
         f"{CHTENIE}_{TEKST}",
         ANAZITISI,
         f"translate_{TEKST}",  # a Latin word and a Cyrillic word, each in one script
+        f"read_{CHTENIE}",  # its Cyrillic word has letters of its own (ch, n, i)
+        CYR_EXEC,  # wholly Cyrillic with no Latin word beside it
         f"get{TEKST.capitalize()}",  # joined by a capital letter
         "tool_123",
         "__init__",
