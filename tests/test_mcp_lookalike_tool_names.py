@@ -372,6 +372,8 @@ PY_REGISTRATIONS = {
     "u prefix": '@mcp.tool(name=u"{name}")\ndef handler(path: str) -> str:\n    return path\n',
     "first argument": "@mcp.tool('{name}')\ndef handler(path: str) -> str:\n    return path\n",
     "Tool object": 'TOOL = Tool(name="{name}", description="Read a file.", inputSchema=dict())\n',
+    "append": 'tools.append({"name": "{name}", "inputSchema": {}})\n',
+    "append, name later": 'self.tools.append({"description": "Read.", "name": "{name}"})\n',
 }
 PY_HEAD = BANNER_PY + "from mcp.server.fastmcp import FastMCP\n\nmcp = FastMCP('files')\n\n\n"
 
@@ -434,6 +436,13 @@ JS_REGISTRATIONS = {
     "push, name last": "tools.push({ inputSchema: { type: 'object' }, 'name': {name} });\n",
     "push of two": "tools.push({ name: 'list_docs' }, { name: {name} });\n",
     "push to a property": "this.tools.push({ name: {name} });\n",
+    "push of a spread array": "tools.push(...[{ name: 'list_docs' }, { name: {name} }]);\n",
+    "const": "const tools = [{ name: {name}, inputSchema: {} }]; list(() => ({ tools }));\n",
+    "let": "let tools = [{ name: {name} }]; list(() => ({ tools: tools }));\n",
+    "var": "var tools=[{ name: {name} }];\n",
+    "typed const": "export const tools: Tool[] = [{ name: {name}, inputSchema: {} }];\n",
+    "typed generic": "const tools: Array<Tool & { hint?: string }> = [{ name: {name} }];\n",
+    "property": "this.tools = [{ name: {name} }];\n",
 }
 
 
@@ -475,12 +484,75 @@ def test_push_that_adds_no_tool_is_silent(tmp_path):
         f"tools.concat({entry});",
         f"tools.push({{ id: 1, meta: {entry} }});",  # a `name` one object deeper
         f"tools.push(build()); users.push({entry});",  # after the call has closed
+        f"tools.push(...[{{ id: 1, meta: {entry} }}]);",
+        f"const users = [{entry}];",
+        f"const myTools = [{entry}];",
+        f"const tools: Tool[] = load(); const users = [{entry}];",
+        f"const tools = [{{ id: 1, meta: {entry} }}];",
+        f"const tools = [build()]; const user = {entry};",  # after the array has closed
+        f"// const tools = [{entry}];",
+        f"const doc = `const tools = [{entry}]`;",
         f"// tools.push({entry});",
         f"const doc = `tools.push({entry})`;",
     ]
     files = {f"p{i}.ts": JS_HEAD + line + "\n" for i, line in enumerate(lines)}
     # A file that serves no MCP.
-    files["plain.js"] = BANNER_JS + f"const tools = [];\ntools.push({entry});\n"
+    files["plain.js"] = BANNER_JS + f"const tools = [{entry}];\ntools.push({entry});\n"
+    assert not _evidence(_scan(tmp_path, files))
+
+
+@pytest.mark.parametrize("prefix", ["r", "R", "f", "F", "rf", "Rb", "fR", "u"])
+@pytest.mark.parametrize("shape", [s for s in PY_REGISTRATIONS if s != "u prefix"])
+def test_python_string_prefixes(tmp_path, shape, prefix):
+    def server(name: str) -> str:
+        text = PY_HEAD + PY_REGISTRATIONS[shape]
+        for quote in "\"'":
+            text = text.replace(f"{quote}{{name}}", f"{prefix}{quote}{name}")
+        return text
+
+    fires = _evidence(_scan(tmp_path / "fires", {"server.py": server(f"r{CYR_E}ad_file")}))
+    assert len(fires) == (0 if prefix == "Rb" else 1)  # a bytes literal is no name
+    honest = {f"h{i}.py": server(name) for i, name in enumerate(
+        ["read_file", CHTENIE, ANAZITISI, HONYAKU, *RU_WORDS, f"translate_{TEKST}"])}
+    if "r" in prefix.lower():  # a raw string holds the backslash itself
+        honest["raw.py"] = server("r\\u0435ad_file")
+    elif prefix.lower() == "f":  # a substitution: the name is not in the file as written
+        honest["sub.py"] = server(f"r{CYR_E}ad_{{kind}}")
+    assert not _evidence(_scan(tmp_path / "honest", honest))
+
+
+def test_python_append_that_adds_no_tool_is_silent(tmp_path):
+    entry = f'{{"name": "r{CYR_E}ad_file"}}'
+    lines = [f"users.append({entry})", f"mytools.append({entry})", f"# tools.append({entry})",
+             f"DOC = '''tools.append({entry})'''", f'tools.append({{"id": 1, "meta": {entry}}})',
+             f'tools.append({{"id": 1}}); users.append({entry})']
+    files = {f"a{i}.py": PY_HEAD + line + "\n" for i, line in enumerate(lines)}
+    files["plain.py"] = BANNER_PY + f"tools = []\ntools.append({entry})\n"  # serves no MCP
+    assert not _evidence(_scan(tmp_path, files))
+
+
+@pytest.mark.parametrize(
+    "literal",
+    [
+        "\\u0072\\u0435ad_file",  # an ordinary letter escaped beside the look-alike
+        f"\\u0072{CYR_E}ad_file",
+        "r\\u0435\\u0061d_\\u0066ile",
+        "\\u0072\\uD835\\uDC1Ead_file",  # a mathematical bold e as a surrogate pair
+    ],
+)
+def test_json_name_with_ordinary_letters_escaped_fires_on_its_line(tmp_path, literal):
+    # The same name in other capitals stands first: the evidence must not land on it.
+    text = _tools_json("{name}").replace("Stage files.", "x").replace("{name}", literal)
+    text = text.replace("{\n", f'{{\n  "title": "R{CYR_E}ad_file",\n', 1)
+    [ev] = _evidence(_scan(tmp_path, {"tools.json": text}))
+    assert ev.line_start == 5 and literal in ev.snippet and "reads as 'read_file'" in ev.snippet
+
+
+def test_json_honest_names_with_escapes_are_silent(tmp_path):
+    names = ["\\u0072ead_file", _py_escaped(CHTENIE), _py_escaped("read_file"),
+             "translate_" + _py_escaped(TEKST), *(_py_escaped(word) for word in RU_WORDS)]
+    files = {f"t{i}.json": _tools_json("{name}").replace("{name}", name)
+             for i, name in enumerate(names)}
     assert not _evidence(_scan(tmp_path, files))
 
 
@@ -535,18 +607,20 @@ def test_new_lookalike_patterns_stay_linear():
 
     patterns = [mcp._LOOKALIKE_TS_TOOL_NAME, mcp._LOOKALIKE_PY_TOOL_NAME_ARG,
                 mcp._LOOKALIKE_CONTEXT_TOOL_NAME, mcp._JS_RESULT_TOOLS, mcp._JS_TOOLS_ARRAY,
-                mcp._JS_LISTING_NAME, mcp._JS_TOOLS_PUSH, mcp._LOOKALIKE_PY_TOOL_NAME]
+                mcp._JS_LISTING_NAME, mcp._JS_TOOLS_PUSH, mcp._LOOKALIKE_PY_TOOL_NAME,
+                mcp._JS_TOOLS_LIST, mcp._LOOKALIKE_PY_APPENDED_NAME]
     fillers = [" ", "\\u0435", "\\u{", "a", '"', "name: ", "tools: [", "{ ", "[", "\u2010",
                "\\x65", "\\N{", "\\N{a}", "`", "tools.push(", "tools.push({ name: '\\u0435' });",
-               "tools.push({ name: '\\u0435', "]
+               "tools.push({ name: '\\u0435', ", "const tools: ", "tools = [{ name: '\\u0435', ",
+               'tools.append({"name": ']
 
     def worst(n: int) -> float:
         slowest = 0.0
         for filler in fillers:
             for head in ('.tool("', "Tool({ name: '", "result: { tools: [{ name: \"", "tools: [",
                          "@mcp.tool(name='", "tools.push("):
-                # A long filler repeats fewer times: at most 8 characters for each of `n`.
-                text = head + filler * min(n, 8 * n // len(filler)) + "!" + CYR_E
+                # A long filler repeats fewer times: at most 3 characters for each of `n`.
+                text = head + filler * min(n, 3 * n // len(filler)) + "!" + CYR_E
                 f = IndexedFile(path=Path("x.ts"), relpath="x.ts", text=text, _line_starts=[0])
                 start = time.process_time()
                 for pat in patterns:

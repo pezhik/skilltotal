@@ -1216,19 +1216,29 @@ _PY_NAME_ESCAPE = (
 )
 _LOOKALIKE_JS_NAME = rf"(?:{_LOOKALIKE_NAME_CHAR}|{_JS_NAME_ESCAPE})+"
 _LOOKALIKE_PY_NAME = rf"(?:{_LOOKALIKE_NAME_CHAR}|{_PY_NAME_ESCAPE})+"
+# The prefix of a Python string literal. A raw one keeps its backslashes (`_code_lookalike_names`);
+# an f-string with a `{...}` in it does not match the name.
+_PY_STR_PREFIX = r"(?:[rR][fF]?|[fF][rR]?|[uU])?"
 _LOOKALIKE_TS_TOOL_NAME = re.compile(
     rf"\.(?:registerTool|tool)\s*\(\s*['\"`]({_LOOKALIKE_JS_NAME})['\"`]"
 )
 # `@mcp.tool("name")`: the first argument of FastMCP's decorator is the name.
 _LOOKALIKE_PY_TOOL_NAME = re.compile(
-    rf"\.(?:registerTool|tool)\s*\(\s*[uU]?['\"]({_LOOKALIKE_PY_NAME})['\"]"
+    rf"\.(?:registerTool|tool)\s*\(\s*{_PY_STR_PREFIX}['\"]({_LOOKALIKE_PY_NAME})['\"]"
 )
 _LOOKALIKE_PY_TOOL_NAME_ARG = re.compile(
-    rf"@(?:mcp|server|app|fastmcp)\.tool\s*\([^)]*name\s*=\s*[uU]?['\"]({_LOOKALIKE_PY_NAME})['\"]"
+    r"@(?:mcp|server|app|fastmcp)\.tool\s*\([^)]*name\s*=\s*"
+    rf"{_PY_STR_PREFIX}['\"]({_LOOKALIKE_PY_NAME})['\"]"
 )
 _LOOKALIKE_CONTEXT_TOOL_NAME = re.compile(
-    rf"\bTool\(\s*name\s*=\s*[uU]?['\"]({_LOOKALIKE_PY_NAME})['\"]|"
+    rf"\bTool\(\s*name\s*=\s*{_PY_STR_PREFIX}['\"]({_LOOKALIKE_PY_NAME})['\"]|"
     rf"\bTool\)?\(\s*\{{\s*name\s*:\s*['\"`]({_LOOKALIKE_JS_NAME})['\"`]"
+)
+# `tools.append({"name": "..."})` in a Python file that serves MCP; no brace before the name, so
+# the key is the tool's own.
+_LOOKALIKE_PY_APPENDED_NAME = re.compile(
+    r"(?<!\w)tools\.append\(\s*\{[^{}]{0,2000}?['\"]name['\"]\s*:\s*"
+    rf"{_PY_STR_PREFIX}['\"]({_LOOKALIKE_PY_NAME})['\"]"
 )
 _JS_ESCAPE_IN_NAME = re.compile(
     r"\\u\{([0-9A-Fa-f]{1,6})\}|\\u([0-9A-Fa-f]{4})|\\x([0-9A-Fa-f]{2})"
@@ -1241,12 +1251,18 @@ _JS_NAME_SUFFIXES = frozenset(CODE_SUFFIXES) - {".py", ".pyw"}
 # A tool listing written as a JavaScript/TypeScript object: the `tools` array of a tools/list
 # result (`result: { tools: [...] }`), or any `tools` array in a file that serves MCP (what a
 # `ListToolsRequestSchema` handler returns). Keys may be quoted, as in JSON pasted into code. In a
-# file that serves MCP, also the objects added to such an array by `tools.push({...})`.
+# file that serves MCP, also an array assigned to `tools` (`const tools: Tool[] = [...]`, returned
+# as `{ tools }`) and what `tools.push({...})` or `tools.push(...[...])` adds to it.
 _JS_RESULT_TOOLS = re.compile(
     r"(?<![\w$])[\"']?result[\"']?\s*:\s*\{\s*[\"']?tools[\"']?\s*:\s*\["
 )
 _JS_TOOLS_ARRAY = re.compile(r"(?<![\w$.])[\"']?tools[\"']?\s*:\s*\[")
 _JS_TOOLS_PUSH = re.compile(r"(?<![\w$])tools\s*\??\.\s*push\s*\(")
+_JS_TOOLS_LIST = re.compile(
+    r"\b(?:const|let|var)\s+tools\s*:[^=;\n]{1,200}=\s*\[|"
+    r"(?<![\w$])tools\s*=\s*\[|"
+    r"(?<![\w$])tools\s*\??\.\s*push\s*\(\s*\.\.\.\s*\["
+)
 _JS_LISTING_NAME = re.compile(
     rf"(?<![\w$])[\"']?name[\"']?\s*(:)\s*(['\"`])({_LOOKALIKE_JS_NAME})\2"
 )
@@ -2579,6 +2595,8 @@ class McpScanner(Scanner):
                         _PY_TOOL_DEF, _LOOKALIKE_PY_TOOL_NAME_ARG]
             if f.relpath in mcp_files:
                 patterns.append(_LOOKALIKE_CONTEXT_TOOL_NAME)
+                if not js:
+                    patterns.append(_LOOKALIKE_PY_APPENDED_NAME)
             spans: list[tuple[int, int, int]] = []  # (code offset, name start, name end)
             for pat in patterns:
                 for m in pat.finditer(f.text):
@@ -2589,7 +2607,9 @@ class McpScanner(Scanner):
             seen: set[str] = set()
             for code_at, start, end in spans:
                 name = f.text[start:end]
-                if "\\" in name:
+                # Before the opening quote stand the literal's prefix and `=`, `(`, `:` or a space.
+                raw = not js and "r" in f.text[start - 3 : start - 1].lower()
+                if "\\" in name and not raw:
                     name = _unescaped_name(name, js) or ""
                 if name in seen or name.isascii():
                     continue
@@ -2927,15 +2947,26 @@ def _json_lookalike_names(f: IndexedFile, data: object, sink: list[Evidence]) ->
         reading = lookalike_tool_name(name)
         if reading is None:
             continue
-        escaped = json.dumps(name)
-        ev = _evidence_for(f, json.dumps(name, ensure_ascii=False)) or _evidence_for(f, escaped)
-        if ev is None:  # escapes written with capital hex digits
-            m = re.search(re.escape(escaped), f.text, re.IGNORECASE)
+        ev = (_evidence_for(f, json.dumps(name, ensure_ascii=False))
+              or _evidence_for(f, json.dumps(name)))
+        if ev is None:  # capital hex digits, or only some of the letters written as escapes
+            m = re.search(_json_spelling(name), f.text)
             ev = f.evidence_for_span(m.start(), m.end()) if m else None
         if ev is not None:
             sink.append(_lookalike_note(ev, name, reading))
         if len(seen) >= _MAX_LOOKALIKE_NAMES_PER_FILE or len(sink) >= MAX_EVIDENCE_SCANNED:
             return
+
+
+def _json_spelling(name: str) -> str:
+    """A pattern for ``name`` as a JSON string in which any character may be a ``\\u`` escape (of
+    a long name, its first 200 characters)."""
+    chars = []
+    for c in name[:200]:
+        units = c.encode("utf-16-be", "surrogatepass").hex()
+        escape = "".join(rf"\\u{units[i : i + 4]}" for i in range(0, len(units), 4))
+        chars.append(f"(?:{re.escape(c)}|(?i:{escape}))")
+    return '"' + "".join(chars) + ('"' if len(name) <= 200 else "")
 
 
 def _unescaped_name(raw: str, js: bool) -> str | None:
@@ -2963,6 +2994,7 @@ def _js_listing_names(f: IndexedFile, serves_mcp: bool) -> Iterator[tuple[int, i
     if serves_mcp:
         listings += _JS_TOOLS_ARRAY.finditer(f.text)
         listings += _JS_TOOLS_PUSH.finditer(f.text)
+        listings += _JS_TOOLS_LIST.finditer(f.text)
     if not listings:
         return
     # The names that could pass for another: an ASCII one without an escape cannot.
