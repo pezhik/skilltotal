@@ -233,7 +233,7 @@ So is every install it could not check, unless `SKILLTOTAL_ALLOW_UNCHECKED` list
 
 | Kind | What it covers |
 |---|---|
-| `lockfile` | An install from a lockfile, manifest or requirements file (`npm ci`, `pip install -r`, `uv sync`), also when it comes with a named package (`npm install x` in a project that lists others), and what the project's own settings run during it |
+| `lockfile` | An install from a lockfile, manifest or requirements file (`npm ci`, `pip install -r`, `uv sync`), also when it comes with a named package (`npm install x` in a project that lists others), what the project's own settings run during it, and the other packages the project replaces |
 | `local` | An install from a local path (`pip install -e .`, `npm install ./dir`) |
 | `script` | A script downloaded and run (`curl ... \| bash`, `iex (irm ...)`) |
 | `partial` | A package that was checked but not all of it (see below) |
@@ -366,6 +366,22 @@ CI.
   `configDependencies`, yarn's `yarnPath` and `plugins`. When the project takes the named package
   itself from somewhere else (an override, `[tool.uv.sources]`, an existing
   `"x": "file:./x.tgz"`), the hook asks, and CI denies.
+- **Other packages the project replaces.** The hook asks when `npm install x` obeys something that
+  puts other code in the place of a package you did not name:
+  - an entry in `overrides`, `resolutions` or `pnpm-workspace.yaml` that points to another package
+    (`npm:other@1`), a URL, git or a file. One that only picks a version is not a question.
+  - `packageExtensions` of pnpm or yarn that give a package new dependencies.
+  - an address in `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock` or `pnpm-lock.yaml` on a
+    host other than the registry you use. `bun.lock` is not read for this.
+  - a manifest, lockfile or settings file that the same command writes first
+    (`cp web/package.json . && npm install x`, `git checkout other && npm install x`).
+
+  In CI, these need `lockfile` allowed. A patch (`patchedDependencies`, `patch:`) and a `git pull`
+  in front of the install are only said, and in CI need `lockfile` as well.
+- **The folder an install runs in.** The hook follows a plain `cd` in front and the options that
+  name a project (`--prefix`, `-C`, `--dir`, `--cwd`, uv's `--project` and `--directory`, poetry's
+  `-C` and `-P`, pdm's `-p`, pixi's `--manifest-path`, rye's `--pyproject`). When it cannot tell
+  the folder, the install counts as one in a project that lists other packages.
 - **Scripts and shell-profile definitions.** The hook works from the command line. It does not
   read a script on disk (`bash install.sh`, `cat install.sh | bash`) or the aliases, functions and
   variables your shell profile defines, and such a command is not treated as an install: it runs

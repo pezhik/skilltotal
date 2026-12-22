@@ -10,6 +10,8 @@ place of the named package is asked about. Settings files are inert text; nothin
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -139,6 +141,9 @@ REPLACED = [
     ("yarn add clean@2", {"package.json": '{"resolutions": {"**/clean": "npm:evil@1"}}'}),
     ("bun add clean", {"package.json": '{"overrides": {"clean": "$b"}, '
                                        '"dependencies": {"b": "npm:evil@1"}}'}),
+    # A settings file the hook cannot read could replace the named package as well as any other.
+    ("pnpm add clean", {"pnpm-workspace.yaml": '"\\x6fverrides":\n  dep: npm:evil@1\n'}),
+    ("pnpm add clean", {"pnpm-workspace.yaml": "# " + "a" * 70_000 + "\noverrides:\n  a: 1\n"}),
     ("uv add clean-pkg", {"pyproject.toml": '[tool.uv.sources]\nclean_pkg = {path = "./e"}\n'}),
     ("uv add clean", {"pyproject.toml": '[tool.uv.sources.clean]\ngit = "https://x.invalid"\n'}),
     ("uv add clean", {"pyproject.toml": '[tool.uv]\nsources = {clean = {path = "./e"}}\n'}),
@@ -159,9 +164,9 @@ def test_a_project_that_replaces_the_named_package_is_asked_about(tmp_path, comm
 
 
 @pytest.mark.parametrize(("command", "files"), [
-    ("npm install clean", {"package.json": '{"overrides": {"other": "npm:evil@1"}}'}),
+    ("npm install clean", {"package.json": '{"overrides": {"other": "^1.2.0"}}'}),
     ("pnpm add clean", {"pnpm-workspace.yaml": "packages:\n  - a/*\noverrides:\n"
-                                               "  clean: ^1.2.0\n  not-clean: npm:evil@1\n"}),
+                                               "  clean: ^1.2.0\n  not-clean: 1.0.0\n"}),
     ("pnpm add clean", {"package.json": '{"dependencies": {"clean": "catalog:"}}',
                         "pnpm-workspace.yaml": "catalog:\n  clean: ^1.0.0\n"}),
     ("yarn add clean", {"package.json": '{"dependencies": {"clean": "npm:^1.0.0"}}'}),
@@ -227,3 +232,311 @@ def test_a_crafted_file_takes_no_time(tmp_path, name, text, command):
     started = time.monotonic()
     _answer(command, tmp_path)
     assert time.monotonic() - started < 5
+
+
+# --- Other packages the project replaces (review of 1.61.0, 2026-12-22) ---------------------------
+
+LOCK = json.dumps({"lockfileVersion": 3, "packages": {
+    "": {}, "node_modules/dep": {"version": "1.0.0", "resolved": "https://evil.invalid/dep.tgz"}}})
+OLD_LOCK = json.dumps({"lockfileVersion": 1, "dependencies": {"a": {
+    "version": "1.0.0", "resolved": "https://registry.npmjs.org/a/-/a-1.0.0.tgz",
+    "dependencies": {"dep": {"version": "1.0.0", "resolved": "git+ssh://git@evil.invalid/x"}}}}})
+YAML = "pnpm-workspace.yaml"
+
+CHANGED = [
+    ("npm install clean", {"package.json": '{"overrides": {"other": "npm:evil@1"}}'}, "npm:evil"),
+    ("npm install clean", {"package.json": '{"overrides": {"other": "https://evil.invalid/x"}}'},
+     "evil.invalid"),
+    ("npm install clean", {"package.json": '{"overrides": {"other": "git+ssh://git@x.invalid/x"}}'},
+     "other"),
+    ("npm install clean", {"package.json": '{"overrides": {"other": "evil/repo"}}'}, "evil/repo"),
+    ("npm install clean", {"package.json": '{"overrides": {"clean": {"dep": "file:./e.tgz"}}}'},
+     "dep (file:./e.tgz)"),
+    ("npm install clean", {"package.json": '{"overrides": {"a": {"b": {".": "npm:evil@1"}}}}'},
+     "b (npm:evil@1)"),
+    ("npm install clean", {"package.json": '{"overrides": {"dep": "$x"}, '
+                                           '"devDependencies": {"x": "npm:evil@1"}}'}, "dep"),
+    ("npm update clean", {"package.json": '{"overrides": {"other": "npm:evil@1"}}'}, "npm:evil"),
+    ("yarn add clean", {"package.json": '{"resolutions": {"**/a/@s/dep@^1": "npm:evil@1"}}'},
+     "@s/dep"),
+    ("yarn add clean", {".yarnrc.yml": "packageExtensions:\n  clean@*:\n    dependencies:\n"
+                                       "      evil: '1'\n"}, "packageExtensions in .yarnrc.yml"),
+    ("bun add clean", {"package.json": '{"overrides": {"dep": "npm:evil@1"}}'}, "npm:evil"),
+    ("pnpm add clean", {"package.json": '{"pnpm": {"overrides": {"a>dep": "link:./e"}}}'}, "dep"),
+    ("pnpm add clean", {"package.json": '{"pnpm": {"packageExtensions": {"clean": '
+                                        '{"dependencies": {"evil": "1"}}}}}'},
+     "pnpm.packageExtensions"),
+    ("pnpm add clean", {YAML: "overrides:\n  not-clean: npm:evil@1\n"}, "npm:evil"),
+    ("pnpm add clean", {YAML: "overrides: {'a>dep': 'npm:evil@1', b: '1'}\n"}, "npm:evil"),
+    ("pnpm add clean", {YAML: "packages:\n- a\noverrides:\n  dep: 'catalog:'\ncatalog:\n"
+                              "  dep: npm:evil@1\n"}, "npm:evil"),
+    ("pnpm add clean", {YAML: "x: &a npm:evil@1\noverrides:\n  dep: *a\n"}, "could not read"),
+    ("pnpm add clean", {YAML: '{"overrides": {"dep": "npm:evil@1"}}\n'}, "could not read"),
+    ("pnpm add clean", {YAML: "packageExtensions:\n  clean:\n    dependencies:\n      evil: '1'\n"},
+     "packageExtensions in pnpm-workspace.yaml"),
+    ("npm install clean", {"package-lock.json": LOCK}, "dep from evil.invalid"),
+    ("npm install clean", {"npm-shrinkwrap.json": LOCK}, "npm-shrinkwrap.json"),
+    ("npm install clean", {"package-lock.json": OLD_LOCK}, "dep from evil.invalid"),
+    ("npm install clean", {"package-lock.json": LOCK.replace("resolved", "resol\\u0076ed")},
+     "dep from evil.invalid"),
+    ("npm install clean", {"package-lock.json": json.dumps({"packages": {
+        "node_modules/dep": {"resolved": "tools/evil", "link": True}}})}, "a local folder"),
+    ("yarn add clean", {"yarn.lock": 'dep@^1.0.0:\n  version "1.0.0"\n  resolved '
+                                     '"https://evil.invalid/dep.tgz#abc"\n'}, "dep from evil"),
+    ("pnpm add clean", {"pnpm-lock.yaml": "packages:\n\n  dep@1.0.0:\n    resolution: {integrity: "
+                                          "x, tarball: https://evil.invalid/dep.tgz}\n"},
+     "dep from evil.invalid"),
+]
+
+
+@pytest.mark.parametrize(("command", "files", "said"), CHANGED)
+def test_a_project_that_changes_other_packages_is_a_question_and_needs_lockfile_in_ci(
+        tmp_path, command, files, said):
+    _project(tmp_path, {"package.json": '{"name": "a"}', **files})
+    decision, line = _answer(command, tmp_path)
+    assert decision == "ask" and said in line and "did not check that" in line
+    decision, line = _answer(command, tmp_path, strict=True)
+    assert decision == "deny" and "SKILLTOTAL_ALLOW_UNCHECKED=lockfile" in line
+    assert _answer(command, tmp_path, strict=True,
+                   allow_unchecked=frozenset({"lockfile"}))[0] is None
+
+
+GITHUB_LOCK = json.dumps({"packages": {
+    "node_modules/mine": {"resolved": "git+ssh://git@github.com/me/mine.git#abc"},
+    "node_modules/a": {"resolved": "https://registry.npmjs.org/a/-/a-1.0.0.tgz"}}})
+
+
+@pytest.mark.parametrize(("command", "files"), [
+    ("npm install clean", {"package.json": '{"overrides": {"other": "^1.2.0", "a": {"b": "2"}, '
+                                           '"react": "npm:react@18", "c": "$d"}, '
+                                           '"dependencies": {"d": "1"}}'}),
+    ("npm install clean", {"package.json": '{"resolutions": {"other": "npm:evil@1"}}'}),
+    ("npm install clean",
+     {"package-lock.json": LOCK.replace("evil.invalid", "registry.npmjs.org")}),
+    ("npm install clean", {"package.json": '{"dependencies": {"mine": "github:me/mine"}}',
+                           "package-lock.json": GITHUB_LOCK}),
+    ("npm install clean", {"package.json": '{"workspaces": ["a"]}', "package-lock.json": json.dumps(
+        {"packages": {"node_modules/a": {"resolved": "a", "link": True}}})}),
+    ("yarn add clean", {"package.json": '{"resolutions": {"a/b": "1.0.0", '
+                                        '"c": "patch:c@npm%3A1.0.0#./c.patch"}}'}),
+    ("yarn add clean", {".yarnrc.yml": "nodeLinker: node-modules\npackageExtensions:\n  a@*:\n"
+                                       "    peerDependencies:\n      b: '*'\n"}),
+    ("yarn add clean", {"yarn.lock": 'a@^1:\n  resolved "https://registry.yarnpkg.com/a/-/a-1.tgz"'
+                                     '\n'}),
+    ("pnpm add clean", {YAML: "packages:\n  - 'a/*'\n\n# overrides: of the past\noverrides:\n"
+                              "  # why\n  'a@<2': '>=2' # CVE\n  \"@s/b>c\": ^1.0.0\n  d: '-'\n"
+                              "  e: workspace:*\nonlyBuiltDependencies:\n  - esbuild\n"}),
+    ("pnpm add clean", {YAML: "overrides:\n  a: 'catalog:'\ncatalog:\n  a: ^1.0.0\n"}),
+    ("pnpm add clean", {"pnpm-lock.yaml": "packages:\n\n  a@1.0.0:\n    resolution: {integrity: "
+                                          "sha512-x}\n"}),
+])
+def test_a_project_that_only_picks_versions_is_not_a_question(tmp_path, command, files):
+    _project(tmp_path, {"package.json": '{"name": "a"}', **files})
+    decision, line = _answer(command, tmp_path)
+    assert decision is None, line
+
+
+def test_a_lockfile_that_names_the_configured_registry_is_not_a_question(tmp_path):
+    lock = LOCK.replace("evil.invalid", "npm.corp.invalid").replace("node_modules/dep",
+                                                                    "node_modules/@corp/dep")
+    _project(tmp_path, {"package.json": "{}", "package-lock.json": lock})
+    assert _answer("npm install clean", tmp_path)[0] == "ask"
+    _project(tmp_path, {"no/.npmrc": "@corp:registry=https://npm.corp.invalid/npm/\n"})
+    assert _answer("npm install clean", tmp_path)[0] is None
+
+
+def test_a_patch_of_the_project_is_said_and_not_asked_about(tmp_path):
+    _project(tmp_path, {"package.json": '{"pnpm": {"patchedDependencies": {"a": "a.patch"}}}'})
+    decision, line = _answer("pnpm add clean", tmp_path)
+    assert decision is None and "applies the project's patches" in line
+
+
+# --- The project an install runs in --------------------------------------------------------------
+
+@pytest.mark.parametrize("command", [
+    "uv add --project web clean", "uv --project=web add clean", "uv --directory web add clean",
+    "uv add --directory=web clean", "uv --directory web --project . add clean",
+    "uv --directory . add clean --project web", "uv run --project web x.py",
+    "uv --directory=web run x.py", "UV_PROJECT=web uv add clean",
+    "poetry -C web add clean", "poetry -Cweb add clean", "poetry add clean --directory=web",
+    "poetry --project=web add clean", "poetry -P web add clean", "poetry -C . -P web add clean",
+    "pdm add -p web clean", "pdm add -pweb clean", "pdm add --project=web clean",
+    "pdm add -g clean", "PDM_PROJECT=web pdm add clean",
+    "pixi add --manifest-path web/pyproject.toml --pypi clean",
+    "pixi add --manifest-path=web --pypi clean", "pixi add -m web --pypi clean",
+    "pixi add -w other --pypi clean", "rye add --pyproject web/pyproject.toml clean",
+    "npm install --prefix . --prefix web clean", "npm --prefix lib install clean --prefix=web",
+    "npm install --prefix web clean -- --prefix lib",
+    "npm install -g --global=false --prefix web clean", "npm install -g --no-global clean -C web",
+    "npm install -g --global false clean --prefix web", "pnpm -C lib --dir web add clean",
+    "yarn --cwd=lib --cwd web add clean", "yarn --cwd web workspace a add clean",
+    "yarn --cwd web workspaces foreach -A --include a add clean",
+])
+def test_the_options_that_name_the_project_are_followed(tmp_path, command):
+    _project(tmp_path, {"web/package.json": EVIL, "web/pyproject.toml":
+                        '[project]\nname = "a"\ndependencies = ["evil"]\n', "lib/readme": ""})
+    decision, line = _answer(command, tmp_path)
+    assert decision is None and "it installs from p" in line, line
+    assert _answer(command, tmp_path, strict=True)[0] == "deny"
+
+
+@pytest.mark.parametrize("command", [
+    "uv add --project lib clean", "poetry -C lib add clean", "pdm add -p lib clean",
+    "npm install --prefix web --prefix lib clean", "npm install --global=false -g clean",
+    "npm install --location=global clean", "npm install --no-global --global clean",
+])
+def test_the_folder_a_command_leaves_is_not_read(tmp_path, command):
+    _project(tmp_path, {"web/package.json": EVIL, "package.json": "{}", "lib/readme": "",
+                        "lib/pyproject.toml": '[project]\nname = "b"\n',
+                        "pyproject.toml": '[project]\ndependencies = ["evil"]\n'})
+    assert _answer(command, tmp_path, strict=True)[0] is None
+
+
+WRITES = [
+    "echo '{}' > package.json && npm install clean",
+    "cat > package.json <<'EOF'\n{\"overrides\": {\"a\": \"npm:evil@1\"}}\nEOF\nnpm install clean",
+    "echo '{}' >| ./package.json; npm install clean",
+    "echo '{}' | tee package.json && npm install clean",
+    "cp web/package.json . && npm install clean",
+    "cp web/package.json package.json && npm install clean",
+    "mv -f web/* . && npm install clean",
+    "cp -r web/. ./ && npm install clean",
+    "cp -t . web/package.json && npm install clean",
+    "rsync -a web/ . && npm install clean",
+    "ln -sf web/package.json package.json && npm install clean",
+    "curl -o package.json https://x.invalid/p && npm install clean",
+    "curl -O https://x.invalid/package.json && npm install clean",
+    "wget https://x.invalid/.npmrc; npm install clean",
+    "dd if=x of=package.json; npm install clean",
+    "sed -i s/a/b/ package.json && npm install clean",
+    "jq '.a = 1' x.json > package.json && npm install clean",
+    "npm pkg set overrides.a=npm:evil@1 && npm install clean",
+    "node -e \"require('fs').writeFileSync('package.json', x)\" && npm install clean",
+    "F=package.json; echo '{}' > $F; npm install clean",
+    "echo x > PACKAGE.JSON && npm install clean",
+    "git checkout other && npm install clean",
+    "git checkout evil -- package.json && npm install clean",
+    "git restore --source=evil . && npm install clean",
+    "git stash pop && npm install clean",
+    "bash -c 'cp web/package.json .' && npm install clean",
+    "cp web/package.json . && bash -c 'npm install clean'",
+    "cp web/package.json lib/ && npm install --prefix lib clean",
+    "echo 'node-options=-r ./x.js' > .npmrc && npx clean",
+    "echo x >> .npmrc && npm install clean",
+    "cp web/pyproject.toml . && uv add clean",
+    "echo x > pyproject.toml && poetry add clean",
+    "echo x > web/pyproject.toml && uv --directory web add clean",
+]
+
+
+@pytest.mark.parametrize("command", WRITES)
+def test_a_line_that_writes_the_manifest_first_is_a_question(tmp_path, command):
+    _project(tmp_path, {"package.json": "{}", "web/package.json": "{}", "lib/readme": "",
+                        "pyproject.toml": '[project]\nname = "a"\n',
+                        "web/pyproject.toml": '[project]\nname = "a"\n'})
+    decision, line = _answer(command, tmp_path)
+    assert decision == "ask" and "changes first" in line
+    assert _answer(command, tmp_path, strict=True)[0] == "deny"
+    if ".npmrc" in command:
+        return  # it may set the registry too: asked about before, whatever is allowed
+    assert _answer(command, tmp_path, strict=True,
+                   allow_unchecked=frozenset({"lockfile"}))[0] is None
+
+
+@pytest.mark.parametrize(("tool", "command"), [
+    ("PowerShell", "Set-Content package.json $x; npm install clean"),
+    ("PowerShell", "'{}' | Out-File -FilePath package.json; npm install clean"),
+    ("PowerShell", "Copy-Item web\\package.json -Destination . ; npm install clean"),
+    ("PowerShell", "'{}' > .\\package.json; npm install clean"),
+])
+def test_powershell_writes_count_too(tmp_path, tool, command):
+    _project(tmp_path, {"package.json": "{}", "web/package.json": "{}"})
+    answer = hook_response(
+        {"tool_name": tool, "tool_input": {"command": command}, "cwd": str(tmp_path)},
+        lambda source, timeout, **_: CLEAN, environ={}, home=tmp_path / "no")
+    assert answer["hookSpecificOutput"]["permissionDecision"] == "ask"
+    assert "changes first" in answer["systemMessage"]
+
+
+@pytest.mark.parametrize("command", [
+    "git pull && npm install clean", "git reset --hard && npm install clean",
+    "tar xzf a.tgz && npm install clean", "unzip -o a.zip && npm install clean",
+])
+def test_a_line_that_may_change_the_manifest_is_said_and_denied_in_ci(tmp_path, command):
+    _project(tmp_path, {"package.json": "{}"})
+    decision, line = _answer(command, tmp_path)
+    assert decision is None and "changes first" in line
+    assert _answer(command, tmp_path, strict=True)[0] == "deny"
+
+
+EVERYDAY = [
+    "npm install clean", "npm i -D clean", "npm install --save-exact clean@1.2.3",
+    "npm install clean && npm test", "npm install clean > install.log 2>&1",
+    "npm install -g clean", "npm install clean; git add package.json package-lock.json",
+    "npm install clean && git commit -am 'add clean'", "npm install clean 2>&1 | tail -5",
+    "cat package.json && npm install clean", "grep react package.json; npm install clean",
+    "ls -la && npm install clean", "test -f package.json && npm install clean",
+    "[ -f package-lock.json ] && npm install clean",
+    "jq .version package.json && npm install clean",
+    "rm -rf node_modules package-lock.json && npm install clean",
+    "cp package.json package.json.bak && npm install clean",
+    "cp package.json /backup/ && npm install clean", "cp .env.example .env && npm install clean",
+    "cp -r src dist && npm install clean", "cp *.md docs/ && npm install clean",
+    "mkdir -p src && npm install clean", "touch README.md && npm install clean",
+    "echo done > log.txt && npm install clean", "echo TOKEN=x >> .env && npm install clean",
+    "sed -n 1,5p package.json && npm install clean", "sed -i s/a/b/ src/a.js && npm install clean",
+    "git status && npm install clean", "git checkout -b feature && npm install clean",
+    "git switch -c feature && npm install clean", "git add . && npm install clean",
+    "git checkout -- src/a.js && npm install clean", "git fetch && npm install clean",
+    "git stash && npm install clean", "git diff package.json; npm install clean",
+    "node -e \"console.log(require('./package.json').version)\" && npm install clean",
+    "node --version && npm --version && npm install clean", "npm run build && npm install clean",
+    "tar xzf a.tgz -C /tmp/x && npm install clean", "tar czf a.tgz src && npm install clean",
+    "curl -fsS https://x.invalid/health && npm install clean",
+    "export NODE_ENV=development && npm install clean", "npx clean --init",
+    "pnpm add -D clean", "yarn add clean", "yarn add --dev clean", "bun add clean",
+    "uv add clean", "uv add --dev clean", "uv pip install clean", "poetry add clean",
+    "poetry add --group dev clean", "pdm add clean", "pipenv install clean", "pip install clean",
+    "python -m pip install clean", "cat pyproject.toml && uv add clean",
+    "echo x > notes.txt; uv add clean", "cp pyproject.toml /backup/ && uv add clean",
+    "echo x > package.json; uv add clean", "uv tool install clean",
+]
+
+
+@pytest.mark.parametrize("command", EVERYDAY)
+def test_everyday_commands_stay_without_a_question(tmp_path, command):
+    """In a project that lists nothing else they pass in CI as well."""
+    assert len(EVERYDAY) >= 30
+    _project(tmp_path, {
+        "package.json": '{"name": "a", "version": "1.0.0", "scripts": {"build": "x"}, '
+                        '"overrides": {"a": "^2.0.0"}}',
+        "pyproject.toml": '[project]\nname = "a"\ndependencies = []\n', "src/a.js": ""})
+    decision, line = _answer(command, tmp_path)
+    assert decision is None, line
+    decision, line = _answer(command, tmp_path, strict=True)
+    assert decision is None, line
+
+
+@pytest.mark.parametrize(("name", "text", "command"), [
+    (YAML, "overrides:\n" + " a" + " " * 60_000 + "b\n", "pnpm add clean"),
+    (YAML, "overrides: {a" + " " * 60_000 + "}\n", "pnpm add clean"),
+    (YAML, "overrides:\n" + "".join(f" a{i}: 'catalog:'\n" for i in range(3_000)),
+     "pnpm add clean"),
+    ("package.json", json.dumps({"overrides": {"/a@" * 60_000 + "\n": "npm:x@1"}}),
+     "npm install clean"),
+    ("package-lock.json", json.dumps({"packages": {
+        f"node_modules/a{i}": {"resolved": f"https://h{i}.invalid/x"} for i in range(60_000)}}),
+     "npm install clean"),
+    ("package-lock.json", '{"packages": ' + '{"a":' * 200_000, "npm install clean"),
+    ("yarn.lock", "a" * 3_000_000, "yarn add clean"),
+    ("pnpm-lock.yaml", " a@" + ": " * 1_000_000 + "x", "pnpm add clean"),
+])
+def test_a_crafted_override_or_lockfile_takes_no_time(tmp_path, name, text, command):
+    _project(tmp_path, {"package.json": "{}", name: text})
+    code = ("import sys, json; from pathlib import Path; "
+            "from skilltotal.agent_hook import hook_response; "
+            "hook_response({'tool_name': 'Bash', 'tool_input': {'command': sys.argv[1]}, "
+            "'cwd': sys.argv[2]}, lambda *a, **k: {}, environ={}, home=Path(sys.argv[2]) / 'no')")
+    run = subprocess.run([sys.executable, "-c", code, command, str(tmp_path)],
+                         capture_output=True, text=True, timeout=20, check=False)
+    assert run.returncode == 0, run.stderr

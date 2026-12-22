@@ -317,8 +317,9 @@ class _Reader:
                 member = tf.extractfile(info)
                 data = member.read(cap + 1) if member is not None else b""
                 self.member(name, info.name, data, cap, depth, False)
-            # tarfile stops at a header it cannot read; `tar` skips to the next one and goes on.
-            if any(plain[tf.offset:tf.offset + tarfile.BLOCKSIZE]):
+            # tarfile stops at a header it cannot read, or at one block of zeros where the end is
+            # marked by two; `tar` skips to the next entry and goes on.
+            if any(plain[tf.offset:tf.offset + 2 * tarfile.BLOCKSIZE]):
                 self.skip("after a damaged entry of a tarball")
 
     def _listing(self) -> bool:

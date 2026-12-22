@@ -26,7 +26,12 @@ from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 
 from skilltotal import bounded_json
-from skilltotal.untrusted_path import inside_by_name, is_network_or_device
+from skilltotal.untrusted_path import (
+    inside_by_name,
+    is_network_or_device,
+    path_is_dir,
+    path_is_file,
+)
 
 # MCP server command launchers -> package ecosystem.
 _NPM_LAUNCHERS = {"npx", "npm", "pnpm", "pnpx", "bunx", "yarn"}
@@ -246,8 +251,8 @@ def _derive(server: object, config_dir: Path, plugin_root: Path | None = None, *
     if not own and is_network_or_device(command):
         return None, _NETWORK_NOTE, False
     p = _resolve(command, config_dir)
-    if p is not None and p.exists():
-        return _local_source(p, p if p.is_dir() else p.parent)
+    if p is not None and (path_is_dir(p) or path_is_file(p)):
+        return _local_source(p, p if path_is_dir(p) else p.parent)
     return None, f"unsupported launcher '{command}'", False
 
 
@@ -281,7 +286,7 @@ def _first_local_path(args: list[str], config_dir: Path) -> Path | None:
             continue
         if _path_like(tok):
             p = _resolve(tok, config_dir)
-            if p is not None and p.exists():
+            if p is not None and (path_is_dir(p) or path_is_file(p)):
                 return p
     return None
 
@@ -458,7 +463,7 @@ def _installed_plugins(plugins: Path) -> list[tuple[str, Path]] | None:
     for name, installs in entries.items():
         for install in installs if isinstance(installs, list) else [installs]:
             where = install.get("installPath") if isinstance(install, dict) else None
-            if isinstance(where, str) and where and Path(where).is_dir():
+            if isinstance(where, str) and where and path_is_dir(Path(where)):
                 found.append((str(name), Path(where)))
     return found
 
@@ -497,7 +502,7 @@ def _plugin_servers(name: str, root: Path) -> list[DiscoveredComponent]:
         named = named.replace("${CLAUDE_PLUGIN_ROOT}", ".") if isinstance(named, str) else ""
         if inside_by_name(root, root, named):  # a path to a servers file, relative to the plugin
             path = (root / named).resolve()
-            if path.is_file() and path.is_relative_to(root.resolve()):
+            if path_is_file(path) and path.is_relative_to(root.resolve()):
                 configs.append((path, _load(path)))
     for path, data in configs:
         servers = _servers_at(data, "mcpServers")

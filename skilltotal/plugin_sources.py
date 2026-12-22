@@ -26,6 +26,7 @@ from skilltotal.agent_hook import (
     _read_config,
     _shown_host,
 )
+from skilltotal.untrusted_path import path_is_dir, path_is_file
 
 _MAX_FILE = 2 * 1024 * 1024
 _RELATIVE = re.compile(r"[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*")
@@ -80,7 +81,7 @@ def _catalog(market: dict[str, Any]) -> tuple[dict[str, Any], Path] | None:
         if not isinstance(location, str) or not location:
             return None
         root = Path(location)
-        if root.is_file():
+        if path_is_file(root):
             data = _load(root)
             return (data, root.parent) if isinstance(data, dict) else None
         inner = where if isinstance(where, str) and where and kind != "directory" \
@@ -106,7 +107,7 @@ def _relative(spec: str, value: str, root: Path, catalog: dict[str, Any]) -> lis
             return [_ask(spec, "its marketplace gives a path SkillTotal could not read")]
         relative = f"{base.removeprefix('./').rstrip('/')}/{value}"
     target = _inside(root, relative.rstrip("/"))
-    if target is None or not target.is_dir():
+    if target is None or not path_is_dir(target):
         return [_ask(spec, "its marketplace gives a path outside the marketplace, or none")]
     return [Install(str(target))]
 

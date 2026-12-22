@@ -470,6 +470,7 @@ def test_a_damaged_entry_in_the_middle_of_a_tarball_is_reported(tmp_path):
     first = tar_bytes({"a.sh": HONEST_SH}, compress=False)[:1024]
     rest = tar_bytes({"b.sh": PIPE_SH}, compress=False)
     assert "damaged" in _read(tmp_path, "a.tar", first + b"\xff" * 512 + rest)[1]
+    assert "damaged" in _read(tmp_path, "b.tar", first + bytes(512) + rest)[1]  # half an end mark
 
 
 @pytest.mark.parametrize("texts", [(HONEST_SH, PIPE_SH), (PIPE_SH, HONEST_SH)])

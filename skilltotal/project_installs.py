@@ -9,7 +9,10 @@ package the command names, so it asks this module what else the project adds:
 
 * ``lists_packages``: the manifest an install without a name would read, when it lists anything;
 * ``runs_code``: what the project's settings load, as phrases for the console line;
-* ``replaced``: where the project takes a named package from instead of the registry.
+* ``replaced``: where the project takes a named package from instead of the registry;
+* ``node_changes``: the other packages it replaces or adds to (``overrides`` that name another
+  package, a URL, git or a file, and ``packageExtensions``), and ``node_pins``: the ones its
+  lockfile takes from another address.
 
 Only files of the project are read, each a regular file within the hook's size bounds, with plain
 text searches: nothing here runs or resolves anything. A file too large to read counts as listing
@@ -22,6 +25,7 @@ import re
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from skilltotal import bounded_json
 from skilltotal.agent_hook import (
@@ -215,8 +219,9 @@ def node_replaced(names: Mapping[str, bool], folders: Iterable[Path]) -> dict[st
             manifest.get("overrides"), manifest.get("resolutions"),
             manifest.get("patchedDependencies"), pnpm.get("overrides"),
             pnpm.get("patchedDependencies")) for entry in _dict(table).items()]
-        yaml = _read_config(folder / "pnpm-workspace.yaml") or ""
-        if not _YAML_REPLACES.search(yaml):
+        text = _read_config(folder / "pnpm-workspace.yaml")
+        yaml = '"\\x' if text is None else text  # too large to read is read as one it cannot
+        if not (_YAML_REPLACES.search(yaml) or _YAML_ODD.search(yaml)):
             yaml = ""
         for name, bare in names.items():
             where = (_listed_elsewhere(name, listed) if bare else None) \
@@ -258,6 +263,285 @@ def _yaml_override(name: str, text: str) -> str | None:
         if _YAML_INDIRECT.match(value) or _elsewhere(name, value):
             return f"an override in pnpm-workspace.yaml{_shown(value)}"
     return None
+
+
+# --- Other packages the project replaces ---------------------------------------------------------
+
+# The package an override's key stands for: `**/x`, `a/@s/x@^1`, `a>x`, pnpm's `x:peer`.
+_SELECTED = re.compile(r"(?:^|/)((?:@[^/@]+/)?[^/@]+)(?:@.*)?$", re.DOTALL)
+_PNPM_KIND = re.compile(r":(?:peer|prod|optional)$")
+# The project's own code: a package of the workspace, and a patch to a package that stays itself.
+_OWN = ("workspace:", "patch:")
+_ADDS = ("dependencies", "optionalDependencies")
+_YAML_ENTRY = re.compile(
+    r"""[ \t]+(?:"([^"\n]*)"|'([^'\n]*)'|([^\s"'#][^\n]{0,300}?))[ \t]{0,20}:"""
+    r"""(?:[ \t]+([^\n]*))?$""")
+_YAML_FLOW_ENTRY = re.compile(
+    r"""[{,][ \t]*(?:"([^"]*)"|'([^']*)'|([^\s"'{},:][^{},:]{0,300}?))[ \t]{0,20}:"""
+    r"""[ \t]*([^{},]*)""")
+_YAML_VALUE = re.compile(
+    r"""^[ \t]+["']?([^\s"':]{1,300})["']?[ \t]{0,20}:[ \t]*["']?([^"'\s#]+)""", re.MULTILINE)
+_MAX_NAMED = 3  # replaced packages a line names, before "and N more"
+
+
+def _overrides_of(head: str, manifest: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+    """The tables of package.json with which ``head`` replaces packages, each with its name. The
+    others' tables do nothing: npm reads no ``resolutions``, yarn no ``overrides``."""
+    names = {"npm": ("overrides",), "yarn": ("resolutions",),
+             "bun": ("overrides", "resolutions"), "pnpm": ("resolutions",)}[head]
+    tables = [(name, _dict(manifest.get(name))) for name in names]
+    if head == "pnpm":
+        tables.append(("pnpm.overrides", _dict(_dict(manifest.get("pnpm")).get("overrides"))))
+    return tables
+
+
+def _entries_of(table: dict[str, Any], parent: str = "") -> list[tuple[str, object]]:
+    """Each package of an overrides table with what replaces it, npm's nested tables included
+    (``{"a": {".": "1.0.0", "b": "npm:c@1"}}`` replaces ``b`` under ``a``)."""
+    out: list[tuple[str, object]] = []
+    for key, value in table.items():
+        name = parent if key == "." else key
+        out += _entries_of(value, name) if isinstance(value, dict) else [(name, value)]
+    return out
+
+
+def _selected(selector: str) -> str:
+    last = _PNPM_KIND.sub("", selector.rsplit(">", 1)[-1].strip())
+    match = _SELECTED.search(last)
+    return match.group(1) if match else last
+
+
+def _yaml_block(text: str, key: str) -> list[str] | None:
+    """The lines below the top-level ``key`` of a settings file, or its ``{...}`` on one line as a
+    single one; [] without the key, None when it is written in a way the hook does not read."""
+    if _YAML_ODD.search(text):
+        return None
+    lines = [line for line in text.splitlines() if line.strip() and line.lstrip()[0] != "#"]
+    named = re.compile(rf"""(?:^|[{{,\s])["']?{key}["']?[ \t]*:(?:\s|$|[{{"'])""")
+    at = [i for i, line in enumerate(lines) if named.search(line)]
+    if not at:
+        return []
+    head = re.fullmatch(rf"""["']?{key}["']?[ \t]*:[ \t]*(.*)""", lines[at[0]])
+    if len(at) > 1 or head is None:
+        return None
+    inline = re.sub(r"(?:^|\s)#.*", "", head.group(1)).strip()
+    if inline:
+        return [inline] if inline.startswith("{") and inline.endswith("}") else None
+    below = lines[at[0] + 1:]
+    end = next((i for i, line in enumerate(below) if line[0] not in " \t"), len(below))
+    return below[:end]
+
+
+def _yaml_entries(block: list[str]) -> list[tuple[str, str]] | None:
+    """(key, value) of each entry of a block of plain ``key: value`` lines; None for others."""
+    out: list[tuple[str, str]] = []
+    for line in block:
+        if line.startswith("{"):
+            found = [m.groups() for m in _YAML_FLOW_ENTRY.finditer(line)]
+            if len(found) != len([p for p in line.strip("{} ").split(",") if p.strip()]):
+                return None
+        else:
+            match = _YAML_ENTRY.fullmatch(line)
+            if match is None:
+                return None
+            found = [match.groups()]
+        for quoted, single, plain, value in found:
+            value = re.sub(r"(?:^|\s)#.*", "", value or "").strip()
+            if not value or _YAML_INDIRECT.match(value):
+                return None  # a value kept elsewhere
+            out.append((quoted or single or plain or "", value.strip("\"'")))
+    return out
+
+
+def _yaml_overrides(text: str) -> list[tuple[str, object]] | None:
+    """The overrides of a pnpm-workspace.yaml, ``catalog:`` ones as its catalogs have them."""
+    block = _yaml_block(text, "overrides")
+    entries = None if block is None else _yaml_entries(block)
+    if entries is None:
+        return None
+    if not any(value.startswith("catalog:") for _, value in entries):
+        return list(entries)
+    if any("{" in line for line in text.splitlines()):
+        return None  # a catalog on one line, or one the search below would not see
+    catalogs = [(m.group(1), m.group(2)) for m in _YAML_VALUE.finditer(text)]
+    wanted = {_selected(key) for key, value in entries if value.startswith("catalog:")}
+    return [*((key, value) for key, value in entries if not value.startswith("catalog:")),
+            *((name, value) for name, value in catalogs if name in wanted)]
+
+
+def _extends(extensions: object, peers: bool) -> bool:
+    """Whether ``packageExtensions`` add a dependency to some package. Peers count for pnpm,
+    which installs them."""
+    keys = (*_ADDS, "peerDependencies") if peers else _ADDS
+    return any(_dict(_dict(entry).get(key)) for entry in _dict(extensions).values()
+               for key in keys)
+
+
+def _yaml_extends(text: str, peers: bool) -> bool:
+    block = _yaml_block(text, "packageExtensions")
+    keys = "|".join((*_ADDS, "peerDependencies") if peers else _ADDS)
+    return block is None or any(
+        re.search(rf"""(?:^|[{{,\s])["']?(?:{keys})["']?[ \t]*:|:[ \t]*[*&!]|<<""", line)
+        for line in block)
+
+
+def node_changes(head: str, folder: Path, folders: Iterable[Path],
+                 named: Iterable[str]) -> tuple[list[str], list[str]]:
+    """What the project puts in the place of packages the command does not name, or adds to them,
+    as phrases for the console line; and the same for patches, which are the project's own code.
+    The packages in ``named`` are left out: they are asked about by name."""
+    named = set(named)
+    found: list[str] = []
+    patched: list[str] = []
+    for each in folders:
+        manifest = _dict(_manifest(each))
+        listed = [_dict(manifest.get(key)) for key in _DEPENDENCY_KEYS]
+        tables = [(f"{name} in package.json", _entries_of(table))
+                  for name, table in _overrides_of(head, manifest)]
+        patches = bool(manifest.get("patchedDependencies")) and head == "bun"
+        if head == "pnpm":
+            settings = _dict(manifest.get("pnpm"))
+            if _extends(settings.get("packageExtensions"), True):
+                found.append(_ADDED.format("pnpm.packageExtensions in package.json"))
+            patches = bool(settings.get("patchedDependencies"))
+            text = _read_config(each / "pnpm-workspace.yaml")
+            entries = _yaml_overrides(text) if text is not None else None
+            if entries is None:
+                found.append("obeys overrides in pnpm-workspace.yaml that SkillTotal could not "
+                             "read")
+            else:
+                tables.append(("overrides in pnpm-workspace.yaml", entries))
+            if text and _yaml_extends(text, True):
+                found.append(_ADDED.format("packageExtensions in pnpm-workspace.yaml"))
+            patches = patches or bool(text and _yaml_block(text, "patchedDependencies") != [])
+        for where, entries in tables:
+            replaced: dict[str, str] = {}
+            for selector, value in entries:
+                name = _selected(selector)
+                if isinstance(value, str) and value.startswith("$"):
+                    value = next((t[value[1:]] for t in listed if value[1:] in t), "")
+                if isinstance(value, str) and value.startswith(_OWN):
+                    patches = patches or value.startswith("patch:")
+                elif name not in named and _elsewhere(name, value):
+                    replaced.setdefault(name, f"{_plain(name)}{_shown(value)}")
+            if replaced:
+                found.append(f"replaces {_some(replaced.values())} through {where}")
+        if patches:
+            patched.append("applies the project's patches to packages")
+    if head == "yarn":
+        for each in _above(folder):
+            text = _read_config(each / ".yarnrc.yml")
+            if text is None or _yaml_extends(text, False):
+                found.append(_ADDED.format("packageExtensions in .yarnrc.yml"))
+    return list(dict.fromkeys(found)), list(dict.fromkeys(patched))
+
+
+_ADDED = "adds the dependencies that {} give to other packages"
+
+
+def _plain(name: str) -> str:
+    return name if _SHOWN.fullmatch(name) else "a package"
+
+
+def _some(names: Iterable[str]) -> str:
+    names = list(names)
+    more = len(names) - _MAX_NAMED
+    return ", ".join(names[:_MAX_NAMED]) + (f" and {more} more" if more > 0 else "")
+
+
+# --- Addresses in the lockfile -------------------------------------------------------------------
+
+_MAX_LOCKFILE = 32 * 1024 * 1024
+_MAX_PINS = 1000
+NPM_HOSTS = frozenset({"registry.npmjs.org", "registry.yarnpkg.com"})
+_RESOLVED = re.compile(r'"(?:resolved|tarball)"\s*:\s*"([^"]*)"')
+_LINKED = re.compile(r'"link"\s*:\s*true')
+_YARN_ENTRY = re.compile(
+    r"""^(?:"?((?:@[^/@\s"]+/)?[^@\s"]+)@|[ \t]+resolved[ \t]+"?([^\s"]+))""", re.MULTILINE)
+_PNPM_ENTRY = re.compile(
+    r"""^[ \t]+["']?/?((?:@[^/@\s"']+/)?[^/@\s"':]+)@[^\n]*:[ \t\r]*$"""
+    r"""|\btarball:[ \t]*["']?([^\s"',}]+)""", re.MULTILINE)
+_LOCKED_BY = {"npm": ("npm-shrinkwrap.json", "package-lock.json"), "yarn": ("yarn.lock",),
+              "pnpm": ("pnpm-lock.yaml",)}
+
+
+def host_of(address: str) -> str:
+    """The host of a lockfile's address, or a word for one that has none (``file:``)."""
+    try:
+        parts = urlsplit(address)
+        host = parts.hostname
+    except ValueError:
+        return "an address SkillTotal could not read"
+    if host:
+        return host.lower()
+    if parts.scheme in ("", "file", "link", "portal"):
+        return "a local file"
+    return parts.scheme.lower()
+
+
+def node_pins(head: str, folders: Iterable[Path]) -> list[tuple[Path, list[tuple[str, str]]]]:
+    """For each lockfile ``head`` obeys: the packages it takes from an address that is not the
+    public registry, with the host. One package.json itself takes from elsewhere is left out: the
+    project lists it that way. ("", "") stands for a lockfile the hook could not read."""
+    out: list[tuple[Path, list[tuple[str, str]]]] = []
+    for folder in folders:
+        for name in _LOCKED_BY.get(head, ()):
+            path = folder / name
+            if not _is_file(path):
+                continue
+            text = _read_config(path, _MAX_LOCKFILE)
+            manifest = _dict(_manifest(folder))
+            listed = [_dict(manifest.get(key)) for key in _DEPENDENCY_KEYS]
+            if text is None:
+                pins: Iterable[tuple[str, str]] = [("", "")]
+            elif head == "npm":
+                pins = _npm_pins(text, bool(manifest.get("workspaces")))
+            else:
+                pins = _text_pins(text, _YARN_ENTRY if head == "yarn" else _PNPM_ENTRY)
+            kept = [(p, h) for p, h in dict.fromkeys(pins)
+                    if not any(p in table and _elsewhere(p, table[p]) for table in listed)]
+            if kept:
+                out.append((path, kept[:_MAX_PINS]))
+            break  # npm reads a shrinkwrap file in the place of package-lock.json
+    return out
+
+
+def _text_pins(text: str, entry: re.Pattern[str]) -> Iterable[tuple[str, str]]:
+    name = ""
+    for match in entry.finditer(text):
+        if match.group(1):
+            name = match.group(1)
+        elif host_of(match.group(2)) not in NPM_HOSTS:
+            yield name, host_of(match.group(2))
+
+
+def _npm_pins(text: str, workspaces: bool) -> list[tuple[str, str]]:
+    # The usual file has no address but the registry's: seen without parsing megabytes of JSON.
+    if ("\\u" not in text and (workspaces or not _LINKED.search(text))
+            and all(host_of(url) in NPM_HOSTS for url in _RESOLVED.findall(text))):
+        return []
+    try:
+        data = _dict(bounded_json.loads(text.removeprefix("\ufeff")))
+    except ValueError:
+        return []  # npm stops at a lockfile it cannot parse
+    entries = [(path.rsplit("node_modules/", 1)[-1], entry)
+               for path, entry in _dict(data.get("packages")).items() if "node_modules/" in path]
+    if not entries:  # npm 6 and older: a tree
+        stack = [_dict(data.get("dependencies"))]
+        while stack:
+            for name, entry in stack.pop().items():
+                entries.append((name, entry))
+                stack.append(_dict(_dict(entry).get("dependencies")))
+    found: list[tuple[str, str]] = []
+    for name, entry in entries:
+        entry = _dict(entry)
+        address = entry.get("resolved")
+        if entry.get("link") is True:
+            if not workspaces:
+                found.append((name, "a local folder"))
+        elif isinstance(address, str) and host_of(address) not in NPM_HOSTS:
+            found.append((name, host_of(address)))
+    return found
 
 
 # --- Python projects -----------------------------------------------------------------------------

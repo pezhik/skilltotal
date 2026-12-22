@@ -45,6 +45,7 @@ from skilltotal.path_literals import (
     working_folders,
 )
 from skilltotal.untrusted_path import inside_by_name as _inside_by_name
+from skilltotal.untrusted_path import path_is_dir, path_is_file
 
 # A relative module a script loads with a literal specifier: require('./x'), import('./x'),
 # `import x from './x'`, `export * from './x'`, a template literal with nothing to fill in, and a
@@ -162,13 +163,13 @@ def module_file(
         # Outside the component (`../x`, or a link out of it) nothing is read, not even the
         # `package.json` of a linked folder.
         path.relative_to(base)
-    except (OSError, ValueError):
+    except (OSError, ValueError, RuntimeError):  # RuntimeError: a link that leads to itself
         return None
     candidates = [path, *(path.with_name(path.name + s) for s in suffixes)]
     if path.suffix in (".js", ".mjs", ".cjs") and ".ts" in suffixes:
         stem = path.with_suffix("")
         candidates += [stem.with_name(stem.name + s) for s in (".ts", ".tsx", ".mts", ".cts")]
-    if path.is_dir():
+    if path_is_dir(path):
         manifest = path / "package.json"
         try:
             main = (bounded_json.loads(manifest.read_text(encoding="utf-8")).get("main")
@@ -184,9 +185,9 @@ def module_file(
         try:
             resolved = candidate.resolve()
             resolved.relative_to(base)
-        except (OSError, ValueError):
+        except (OSError, ValueError, RuntimeError):
             continue  # outside the component, or not a path at all
-        if resolved.is_file():
+        if path_is_file(resolved):
             return resolved
     return None
 
@@ -383,7 +384,7 @@ def follow_skipped_references(
         if rel.startswith("..") or not skipped(rel) or rel in known:
             return
         path = base / rel
-        if path.is_file():
+        if path_is_file(path):
             consider(path.resolve())
 
     py_roots = [""] + [r for r in ("src", "lib") if (base / r).is_dir()]

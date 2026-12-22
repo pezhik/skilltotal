@@ -19,6 +19,14 @@ All notable changes to the SkillTotal engine. Format loosely follows
 - The install check now counts the other packages a project lists when you run `npm install x` in it.
   That command installs those too, and runs what the project's settings name. The check looks the
   lockfile up in OSV. In CI, the install needs `SKILLTOTAL_ALLOW_UNCHECKED=lockfile`.
+- The install check asks when a project puts something else in the place of a package you did not
+  name: an override that points to another package, a URL, git or a file, `packageExtensions`, or a
+  lockfile address outside your registry. It also asks when the same command writes the manifest
+  first. In CI, all of these need `SKILLTOTAL_ALLOW_UNCHECKED=lockfile`. An override that only picks
+  a version is no question.
+- The install check reads the project that the command names: `uv --project`, `poetry -C`, `pdm -p`,
+  `pixi --manifest-path`, the last of two `--prefix` options, and `npm install -g --global=false`.
+  It also checks what `yarn workspace <name> add x` installs, which it did not see before.
 - A script can no longer stay out of a scan by using the file name of a SkillTotal report. Reports
   are recognised by their content only.
 - The report names what the `.skilltotal.toml` of the current folder hides, whatever you scan: an
@@ -35,12 +43,16 @@ All notable changes to the SkillTotal engine. Format loosely follows
   verdict mentions the missing files.
 - Archives a component uses are read the way the usual tools unpack them. All parts of a multi-part
   gzip, bzip2 or xz file are read. When a zip holds one name twice, both entries are read. If the end
-  of an archive cannot be read, a low verdict says "Partially analyzed".
+  of an archive cannot be read, a low verdict says "Partially analyzed". So does a tar archive that
+  goes on after a damaged entry: npm installs what follows it.
 - A download no longer follows a redirect from a public registry to a private, loopback or link-local
   address. The npm, PyPI and marketplace clients follow redirects only to HTTPS, or to a registry
   mirror you configured on the same machine.
 - Three small crafted inputs no longer take minutes: a long run of carriage returns, a very deep path
   in an archive, and a very long dotted key in `.skilltotal.toml`.
+- A path that the system refuses to look up no longer ends the scan with an error: a name longer
+  than 255 bytes, or a link that leads to itself. One such `require` or `import` in a component was
+  enough on Linux and macOS with Python 3.13 or older.
 
 ### Added
 - Two detection rules (ruleset 157). One finds JavaScript that unpacks data and runs it as code. The

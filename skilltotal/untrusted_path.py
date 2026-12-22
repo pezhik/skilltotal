@@ -56,3 +56,21 @@ def inside_by_name(base: Path, start: Path, spec: str) -> bool:
     if root == ".":
         return joined != ".." and not joined.startswith("../")
     return joined == root or joined.startswith(root.rstrip("/") + "/")
+
+
+def path_is_file(path: Path) -> bool:
+    """``path.is_file()`` for a path a component spells out: False when the system refuses the
+    name, as it does one longer than 255 bytes (``Path.is_file`` raises then before Python 3.14).
+    """
+    try:
+        return path.is_file()
+    except (OSError, ValueError):
+        return False
+
+
+def path_is_dir(path: Path) -> bool:
+    """``path.is_dir()`` for a path a component spells out: see ``path_is_file``."""
+    try:
+        return path.is_dir()
+    except (OSError, ValueError):
+        return False

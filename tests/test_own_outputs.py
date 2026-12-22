@@ -11,10 +11,13 @@ looks like one but is not pure JSON or carries extra keys, is scanned as before.
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
+from skilltotal import engine
 from skilltotal.baseline import build_baseline
 from skilltotal.engine import analyze_directory
 from skilltotal.models import UNANALYZED_TITLES, Component
@@ -190,3 +193,32 @@ def test_a_workflow_that_writes_and_uploads_the_report_does_not_make_it_scanned(
     report = _scan(root)
     assert any(n.title == OWN_OUTPUTS for n in report.needs_review)
     assert not report.verdict["has_malicious_indicators"]
+
+
+def test_many_reports_of_one_name_and_many_files_that_name_it_stay_fast(tmp_path: Path):
+    """Every file was searched once for each saved report: 60 of each did not end in a minute."""
+    root = tmp_path / "component"
+    for i in range(60):
+        (root / f"d{i}").mkdir(parents=True)
+        (root / f"d{i}" / "a.json").write_text('{"version":1,"suppressed":[]}', encoding="utf-8")
+        # The second one needs the pattern itself, the first only a look at the next character.
+        (root / f"t{i}.txt").write_text("sh a.jsonx " * 190 + "sh -a -a x a.json;" * 190,
+                                        encoding="utf-8")
+    run = subprocess.run([sys.executable, "-m", "skilltotal", "scan", str(root), "--json"],
+                         capture_output=True, text=True, encoding="utf-8", timeout=60, check=False)
+    assert run.returncode == 0, run.stderr
+
+
+def test_past_the_search_budget_a_report_is_scanned_not_passed_over(monkeypatch):
+    texts = ["echo sh; ls a.json; ls b.json\n"]
+    assert engine._started_names(["a.json", "b.json"], texts) == set()
+    for limit in ("_REPORT_NAME_CHARS", "_REPORT_NAME_WORDS", "_REPORT_NAME_PLACES"):
+        with monkeypatch.context() as patch:
+            patch.setattr(engine, limit, 1)
+            assert engine._started_names(["a.json", "b.json"], texts) == {"a.json", "b.json"}
+
+
+def test_the_names_of_reports_are_told_apart():
+    texts = ["bash x/a.json\n", "sh b.jsonl; cat my-c.json\n", "source noext\n"]
+    names = ["a.json", "b.json", "c.json", "noext"]
+    assert engine._started_names(names, texts) == {"a.json", "noext"}

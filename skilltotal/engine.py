@@ -132,6 +132,7 @@ from skilltotal.scoring import compute_score, is_own_provider_read, risk_level
 from skilltotal.traits import build_trait_profile
 from skilltotal.typosquatting import TYPOSQUAT_FINDING_ID, package_name_typosquatting
 from skilltotal.untrusted_path import inside_by_name as _inside_by_name
+from skilltotal.untrusted_path import path_is_dir, path_is_file
 
 # Component types produced by fetching a PUBLISHED artifact from a package registry (collector.
 # _collect_archive). Everything else — a git clone, a local directory, an uploaded project — keeps
@@ -187,6 +188,8 @@ def add_source_notes(report: Report, ctx: SourceContext) -> None:
     this itself."""
     if ctx.lost_files:
         mark_partial(report, _lost_files_phrase(len(ctx.lost_files)))
+    if ctx.cut_short:
+        mark_partial(report, "the archive goes on after a damaged entry")
     report.needs_review.extend(source_notes(ctx))
 
 
@@ -198,6 +201,12 @@ def source_notes(ctx: SourceContext) -> list[NeedsReview]:
         notes.append(_lost_files_note(ctx.lost_files))
     if ctx.skipped_entries:
         notes.append(_skipped_entries_note(ctx.skipped_entries))
+    if ctx.cut_short:
+        notes.append(NeedsReview(
+            category="coverage", title=UNANALYZED_ARCHIVE,
+            reason="The archive holds more data after an entry that is damaged or marks its end "
+                   "too early. That data was not unpacked, so what it holds was not checked. Some "
+                   "installers, npm among them, skip such an entry and install the rest."))
     if ctx.distribution_note:
         notes.append(NeedsReview(
             category="coverage", title="One distribution of the release scanned",
@@ -976,7 +985,7 @@ def _shipped_dependency_manifests(base: Path, package: Path, data: dict) -> list
     for folder in folders[:_MAX_SHIPPED_DEPENDENCIES]:
         try:
             manifest = (folder / "package.json").resolve()
-        except (OSError, ValueError):
+        except (OSError, ValueError, RuntimeError):  # RuntimeError: a link that leads to itself
             continue
         if base in manifest.parents and is_regular_file(folder / "package.json"):
             found.append(manifest)
@@ -1591,7 +1600,7 @@ def _resolves_inside(base: Path, path: Path) -> bool:
     2026-11-21, M3)."""
     try:
         path.resolve().relative_to(base)
-    except (OSError, ValueError):
+    except (OSError, ValueError, RuntimeError):  # RuntimeError: a link that leads to itself
         return False
     return True
 
@@ -1652,7 +1661,7 @@ def _compiled_without_source(index: FileIndex) -> list[str]:
             source = (path.parent / (path.stem.split("$", 1)[0] + ".java")).as_posix()
         else:
             source = bytecode_source(relpath)
-        if not (index.root / source).is_file():
+        if not path_is_file(index.root / source):
             out.append(relpath)
     return out
 
@@ -1661,32 +1670,80 @@ def _shell_started_reports(index: FileIndex) -> set[str]:
     """Files set aside as SkillTotal's own output that a file of the component hands to a shell by
     name: ``bash x.sarif``, ``spawn("sh", ["x.sarif"])``, ``. ./x.sarif``, ``cat x.sarif | sh``,
     ``sh < x.sarif``."""
-    shell = r"\b(?:ba|da|z|k|a|fi)?sh(?:\.exe)?\b"
-    started: set[str] = set()
+    # By name, not by file: reports in many folders share one, and one search answers for all.
+    by_name: dict[str, list[str]] = {}
     for relpath in index.own_outputs:
-        name = relpath.rsplit("/", 1)[-1]
-        path = rf"""["']?(?:[^\s"'|;&<>]{{0,200}}[/\\])?{re.escape(name)}(?![\w.-])"""
-        starts = re.compile(
-            rf"""(?:{shell}["']?|(?<![\w./-])(?:source|\.)(?=[ \t]))[\s,\[]{{1,20}}"""
-            rf"""(?:["']?-\w{{1,20}}["']?[\s,\[]{{1,20}}){{0,5}}{path}"""
-            rf"""|{path}["']?[ \t]{{0,20}}\|[^\n]{{0,80}}{shell}"""
-            rf"""|{shell}[^\n|;&<]{{0,80}}<[ \t]{{0,20}}{path}""")
-        if any(_near_name(f.text, name, starts) for f in index.files):
-            started.add(relpath)
+        by_name.setdefault(relpath.rsplit("/", 1)[-1], []).append(relpath)
+    named = _started_names(by_name, [f.text for f in index.files]) if by_name else set()
+    return {relpath for name in named for relpath in by_name[name]}
+
+
+# What looking for the names of saved reports may cost, all names and files together: characters
+# searched, words compared with the names, and places read with the pattern below. Past any of
+# them every name counts as started, so its report is scanned and not passed over.
+_REPORT_NAME_CHARS = 2_000_000_000
+_REPORT_NAME_WORDS = 2_000_000
+_REPORT_NAME_PLACES = 2_000
+_NAME_GOES_ON = re.compile(r"[\w.-]")  # `a.jsonl` is not `a.json`
+_SHELL_WORD = re.compile(r"sh|source|\.[ \t]")  # a cheap look for what the pattern below needs
+_PLACES_IN_ONE_FILE = 200  # past this the answer is yes: no honest file names a report that often
+
+
+def _started_names(names: Iterable[str], texts: list[str]) -> set[str]:
+    """The ``names`` some text starts with a shell; all of them when the budget runs out.
+
+    Texts are searched for how the names end (``.json``), and what stands there is compared with
+    the names of that ending: the cost does not grow with the number of names."""
+    everything = set(names)
+    endings: dict[str, dict[int, set[str]]] = {}
+    for name in everything:
+        ending = name[max(name.rfind("."), 0):]
+        endings.setdefault(ending, {}).setdefault(len(name), set()).add(name)
+    started: set[str] = set()
+    patterns: dict[str, re.Pattern[str]] = {}
+    chars, words, places = _REPORT_NAME_CHARS, _REPORT_NAME_WORDS, _REPORT_NAME_PLACES
+    for text in texts:
+        in_text: dict[str, int] = {}
+        for ending, by_length in endings.items():
+            chars -= len(text)
+            if chars < 0:
+                return everything
+            end = text.find(ending)
+            while end >= 0:
+                end += len(ending)
+                words -= len(by_length)
+                if words < 0:
+                    return everything
+                for length, known in by_length.items():
+                    name = text[end - length:end] if end >= length else ""
+                    if name not in known or name in started or _NAME_GOES_ON.match(text, end):
+                        continue
+                    in_text[name] = in_text.get(name, 0) + 1
+                    if in_text[name] > _PLACES_IN_ONE_FILE:
+                        started.add(name)
+                        continue
+                    start = max(0, end - length - 400)
+                    if not _SHELL_WORD.search(text, start, end + 160):
+                        continue
+                    places -= 1
+                    if places < 0:
+                        return everything
+                    if name not in patterns:
+                        patterns[name] = _started_by_shell(name)
+                    if patterns[name].search(text, start, end + 160):
+                        started.add(name)
+                end = text.find(ending, end)
     return started
 
 
-def _near_name(text: str, name: str, pattern: re.Pattern[str], most: int = 200) -> bool:
-    """Whether ``pattern`` matches around one of the places ``text`` holds ``name``. Past ``most``
-    places the answer is yes: no honest file names a report that often."""
-    at = text.find(name)
-    for _ in range(most):
-        if at < 0:
-            return False
-        if pattern.search(text, max(0, at - 400), at + len(name) + 160):
-            return True
-        at = text.find(name, at + len(name))
-    return at >= 0
+def _started_by_shell(name: str) -> re.Pattern[str]:
+    shell = r"\b(?:ba|da|z|k|a|fi)?sh(?:\.exe)?\b"
+    path = rf"""["']?(?:[^\s"'|;&<>]{{0,200}}[/\\])?{re.escape(name)}(?![\w.-])"""
+    return re.compile(
+        rf"""(?:{shell}["']?|(?<![\w./-])(?:source|\.)(?=[ \t]))[\s,\[]{{1,20}}"""
+        rf"""(?:["']?-\w{{1,20}}["']?[\s,\[]{{1,20}}){{0,5}}{path}"""
+        rf"""|{path}["']?[ \t]{{0,20}}\|[^\n]{{0,80}}{shell}"""
+        rf"""|{shell}[^\n|;&<]{{0,80}}<[ \t]{{0,20}}{path}""")
 
 
 def _cached_bytecode_without_source(root: Path, relpath: str) -> bool:
@@ -1696,7 +1753,7 @@ def _cached_bytecode_without_source(root: Path, relpath: str) -> bool:
     path = PurePosixPath(relpath)
     if path.parent.name != "__pycache__" or not _inside_by_name(root, root, relpath):
         return False
-    return is_regular_file(root / relpath) and not (root / bytecode_source(relpath)).is_file()
+    return is_regular_file(root / relpath) and not path_is_file(root / bytecode_source(relpath))
 
 
 def _unread_binary_check(root: Path, index: FileIndex) -> Callable[[str], bool]:
@@ -1989,7 +2046,7 @@ def _unseen_loads(index: FileIndex, run_paths: list[str]) -> list[str]:
         if unknown or any(
             "node_modules/" in path and path.startswith(".")
             and _module_file(base, folder, path) is None
-            and not (folder / path).is_dir()
+            and not path_is_dir(folder / path)
             for path in spelled
         ):
             unseen.append(relpath)

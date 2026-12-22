@@ -49,6 +49,7 @@ from skilltotal.file_index import (
     walk_files,
 )
 from skilltotal.models import Component
+from skilltotal.untrusted_path import path_is_dir
 
 _GIT_URL_RE = re.compile(r"^(?:https?://|git@|ssh://|git://).+", re.IGNORECASE)
 _NPMJS_URL_RE = re.compile(r"^https?://(?:www\.)?npmjs\.com/package/(@?[\w.-]+(?:/[\w.-]+)?)", re.I)
@@ -219,6 +220,9 @@ class SourceContext:
     unpacked_note: str | None = None
     # Files of a repository whose names are one file on this system (see _colliding_files).
     lost_files: tuple[str, ...] = ()
+    # The archive goes on after a damaged entry, or after one block of its end mark: what follows
+    # was not unpacked.
+    cut_short: bool = False
 
     def __enter__(self) -> SourceContext:
         return self
@@ -498,6 +502,7 @@ def _collect_local_archive(path: Path, kind: str) -> SourceContext:
     except OSError as exc:
         raise _unreadable_source(path, exc) from exc
     display = neutralize_hidden(path.name)
+    cut_short: list[bool] = []
     tmp = tempfile.TemporaryDirectory(prefix=TEMP_DIR_PREFIX)
     try:
         extract_dir = Path(tmp.name) / "x"
@@ -505,7 +510,7 @@ def _collect_local_archive(path: Path, kind: str) -> SourceContext:
         if kind == "zip":
             skipped = _safe_extract_zip(data, extract_dir)
         else:  # .tar.gz / .tgz / .tar / .tar.bz2 / .tar.xz
-            skipped = _safe_extract_tar(data, extract_dir)
+            skipped = _safe_extract_tar(data, extract_dir, cut_short=cut_short)
         root = _single_root(extract_dir)
         # Files at the top of the archive (a wheel, an extension bundle) have no folder to be named
         # after: the archive's own file name stands in, never the temporary directory.
@@ -516,7 +521,7 @@ def _collect_local_archive(path: Path, kind: str) -> SourceContext:
         if version and not component.version:
             component = replace(component, version=neutralize_hidden(version))
         return SourceContext(root=root, component=component, _tempdir=tmp,
-                             skipped_entries=skipped)
+                             skipped_entries=skipped, cut_short=any(cut_short))
     except Exception:
         tmp.cleanup()
         raise
@@ -1037,7 +1042,7 @@ def _collect_remote(
         except ValueError:
             tmp.cleanup()
             raise CollectionError(f"unsafe subpath in URL: {subpath}") from None
-        if not candidate.is_dir():
+        if not path_is_dir(candidate):
             tmp.cleanup()
             raise CollectionError(
                 f"path '{subpath}' not found in repository {without_credentials(clone_url)}"
@@ -1428,7 +1433,7 @@ def _tar_stream(data: bytes) -> io.IOBase:
     return raw
 
 
-def _safe_extract_tar(data: bytes, dest: Path) -> int:
+def _safe_extract_tar(data: bytes, dest: Path, *, cut_short: list[bool] | None = None) -> int:
     """Extract the files and directories of a tar archive into ``dest``.
 
     Returns how many entries were left out: symbolic and hard links (a link can point anywhere,
@@ -1470,6 +1475,11 @@ def _safe_extract_tar(data: bytes, dest: Path) -> int:
                             "archive too large when extracted: more than "
                             f"{_mb(_MAX_EXTRACT_BYTES)} MB.", variable="SKILLTOTAL_MAX_EXTRACT_MB")
                 tf.extract(member, dest, set_attrs=False, **_TAR_FILTER)
+            if cut_short is not None:
+                # tarfile ends without a word at a header it cannot read, and at one block of zeros
+                # where the end is marked by two. npm skips either and unpacks the rest.
+                tf.fileobj.seek(tf.offset)
+                cut_short.append(any(tf.fileobj.read(2 * tarfile.BLOCKSIZE)))
     except CollectionError:
         raise
     except ImportError as exc:
@@ -1585,6 +1595,7 @@ def _collect_archive(
     project, when the artifact may not carry a manifest that says it (a wheel has none at its
     root, and an sdist folder is named ``project-1.2.3``)."""
     data = _http_get(archive_url)
+    cut_short: list[bool] = []
     tmp = tempfile.TemporaryDirectory(prefix=TEMP_DIR_PREFIX)
     try:
         extract_dir = Path(tmp.name) / "x"
@@ -1592,7 +1603,7 @@ def _collect_archive(
         if filename.lower().endswith((".whl", ".zip")) or data.startswith(_ZIP_MAGIC):
             skipped = _safe_extract_zip(data, extract_dir)
         else:  # .tgz / .tar.gz / .tar.*
-            skipped = _safe_extract_tar(data, extract_dir)
+            skipped = _safe_extract_tar(data, extract_dir, cut_short=cut_short)
         root = _single_root(extract_dir)
         component = detect_component(root, source=source)
         component = replace(
@@ -1603,7 +1614,7 @@ def _collect_archive(
             download_url=archive_url,
         )
         return SourceContext(root=root, component=component, _tempdir=tmp,
-                             skipped_entries=skipped)
+                             skipped_entries=skipped, cut_short=any(cut_short))
     except Exception:
         tmp.cleanup()
         raise

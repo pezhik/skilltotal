@@ -232,7 +232,9 @@ do:
 `poetry install` and similar name no package to scan, but a lockfile lists every package at an exact
 version, transitive ones included. `npm install x` in a project that lists other packages installs those
 too, so the lockfile is looked up there as well. OSV publishes known malicious releases under `MAL-` ids, and the
-hook asks about them in one batch.
+hook asks about them in one batch. A lockfile that takes a package from a host other than your
+registry is a question of its own (see
+[what the plugin does not check](plugin.md#what-the-plugin-does-not-check)).
 
 | Result | What happens |
 |---|---|

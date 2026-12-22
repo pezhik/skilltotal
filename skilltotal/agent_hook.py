@@ -38,6 +38,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import fnmatch
 import functools
 import json
 import math
@@ -116,6 +117,13 @@ class Install:
     # `npx skills add` also fetches the repository's submodules on the same host, which a scan
     # never does: one inside what installs is asked about.
     submodules: bool = False
+    # An unchecked part the person is asked about as well: what the project puts in the place of
+    # packages the command does not name, or a manifest the same command writes first.
+    ask: bool = False
+    # Packages a lockfile takes from other hosts, as (name, host), until npm's configuration says
+    # which of the hosts are its registry (_settle_pins); ``pinned_in`` is that lockfile's path.
+    pins: tuple[tuple[str, str], ...] = ()
+    pinned_in: str = ""
 
 
 # Text the hook could not take apart as commands, when it names an installer.
@@ -500,6 +508,17 @@ class _Context:
 
 
 @dataclass(frozen=True)
+class _Write:
+    """A file of a project that a command writes: its ``name`` ("" for any), the ``folder`` it
+    lands in (as the command names it; None when it cannot be told), and whether the person is
+    asked (``git pull`` in front of an install is only said)."""
+
+    name: str
+    folder: str | None = None
+    ask: bool = True
+
+
+@dataclass(frozen=True)
 class _Level:
     """One piece of text read as commands: the whole line, or what a substitution or a
     ``bash -c`` inside it runs, with that piece's command substitutions."""
@@ -509,6 +528,8 @@ class _Level:
     subs: tuple[str, ...] = ()
     # Where it runs, also after a plain `cd DIR` in front of the line; None when it cannot be told.
     folder: str | None = None
+    # The project files that commands in front of this one in the line write (see _writes).
+    writes: tuple[_Write, ...] = ()
 
     @functools.cached_property
     def subs_install(self) -> bool:
@@ -547,7 +568,7 @@ def _parse(text: str, shell: str, depth: int, outer: _Level) -> list[Install]:
             found.update(dict.fromkeys(_net(expansion)))
         else:
             subs.extend(inside)
-    level = _Level(outer.ctx, cwd, tuple(subs), folder)
+    level = _Level(outer.ctx, cwd, tuple(subs), folder, outer.writes)
     if shell == "powershell" and _PS_DYNAMIC.search(text):
         found.update(dict.fromkeys(_net(text)))  # `[scriptblock]::Create('npm i x')`
     if shell == "powershell":
@@ -577,6 +598,10 @@ def _parse(text: str, shell: str, depth: int, outer: _Level) -> list[Install]:
                 feed.append(output)
             found.update(dict.fromkeys(
                 _installs_in(words, shell, depth, level, feed, pattern=stage.pattern)))
+            if outer.ctx.start is not None:
+                writes = _writes(_expand_aliases(stage.words, aliases, shell), level)
+                if writes:
+                    level = replace(level, writes=(*level.writes, *writes))
             if position < len(pipeline):
                 output = _output_of(words, feed, "".join(stage.text), shell)
     return _registry_from_env(list(found), seen)
@@ -1526,8 +1551,229 @@ def _registry_from_config(found: list[Install], cwd: str | None, environ: Mappin
 # Commands that change the directory the rest of the line runs in.
 _CHDIR = frozenset({"cd", "pushd", "popd", "chdir", "set-location", "sl", "push-location",
                     "pop-location"})
-# npm's configuration from the environment can move where npx looks for the project.
-_NPM_CONFIG_ENV = re.compile(r"npm_config_", re.IGNORECASE)
+# npm's configuration from the environment can move where npx looks for the project, and these
+# variables name the project folder of a Python installer.
+_NPM_CONFIG_ENV = re.compile(
+    r"npm_config_|\b(?:UV_PROJECT|UV_WORKING_DIR(?:ECTORY)?|PDM_PROJECT|PIPENV_PIPFILE"
+    r"|PIXI_PROJECT_MANIFEST|POETRY_(?:PROJECT|DIRECTORY))\s*=", re.IGNORECASE)
+
+# The files that say what an install in a project brings in, or run code during it.
+_NODE_FILES = frozenset({
+    "package.json", "package-lock.json", "npm-shrinkwrap.json", ".npmrc", "pnpm-workspace.yaml",
+    "pnpm-lock.yaml", ".pnpmfile.cjs", ".pnpmfile.mjs", ".yarnrc", ".yarnrc.yml", "yarn.lock",
+    "bun.lock", "bun.lockb", "bunfig.toml"})
+_PY_FILES = frozenset({"pyproject.toml", "uv.toml", "uv.lock", "poetry.lock", "poetry.toml",
+                       "pdm.lock", "pdm.toml", "pipfile", "pipfile.lock", "pixi.toml",
+                       "pixi.lock"})
+_PROJECT_FILES = _NODE_FILES | _PY_FILES
+_NAMES_PROJECT_FILE = re.compile(
+    rf"(?<![\w.-])(?:{'|'.join(map(re.escape, sorted(_PROJECT_FILES, key=len, reverse=True)))})"
+    r"(?![\w-]|\.\w)", re.IGNORECASE)
+# Commands that only read the files they name, or remove them.
+_READS = frozenset({
+    "cat", "ls", "ll", "dir", "tree", "grep", "egrep", "fgrep", "rg", "ag", "ack", "head", "tail",
+    "less", "more", "bat", "wc", "test", "[", "[[", "stat", "file", "diff", "cmp", "md5sum",
+    "sha256sum", "shasum", "jq", "echo", "printf", "rm", "rmdir", "del", "remove-item", "unlink",
+    "touch", "mkdir", "sort", "uniq", "cut", "tr", "nl", "column", "export", "set", "read", "true",
+    "false", ":", "exit", "return", "which", "type", "get-content", "gc", "select-string",
+    "test-path", "get-item", "gi", "get-childitem", "gci", "write-host", "write-output",
+    "write-warning", "convertfrom-json", "skilltotal", "code", "open", "du", "realpath",
+    "dirname", "basename", "find", "sed", "yq", "awk", "node", "python", "python3", "py", *_CHDIR})
+# What makes one of those write after all: `sed -i`, `find -exec`, `node -e "...writeFile..."`.
+_READER_WRITES = {
+    "sed": re.compile(r"(?:^|\s)-[A-Za-z]*i|--in-place|(?:^|[\s;/}])w\s"),
+    "yq": re.compile(r"(?:^|\s)-[A-Za-z]*i|--inplace|--in-place"),
+    "awk": re.compile(r">|inplace|system"),
+    "find": re.compile(r"-(?:exec|ok|fprint|fls)"),
+}
+_CODE_READERS = frozenset({"node", "python", "python3", "py"})
+_CODE_ONLY = re.compile(r"-(?:e|p|pe|c|-eval|-print)")
+_CODE_WRITES = re.compile(
+    r"write|append|rename|replace|copy|move|link|exec|spawn|system|eval|run\(|stream"
+    r"|[\"'](?:r\+|[wax])", re.IGNORECASE)
+_COPIERS = frozenset({"cp", "mv", "ln", "install", "rsync", "scp", "copy", "move", "copy-item",
+                      "cpi", "move-item", "mi", "xcopy", "robocopy", "rename", "ren",
+                      "rename-item", "rni"})
+_INSTALLERS = frozenset({
+    "npm", "pnpm", "yarn", "bun", "npx", "bunx", "pnpx", "corepack", "pip", "pip3", "pipx", "uv",
+    "uvx", "poetry", "pdm", "pipenv", "rye", "pixi", "conda", "mamba", "micromamba", "volta",
+    "deno", "hatch", "tox", "nox"})
+# Git commands that put other versions of the files in the working tree: the ones that name what
+# to take, and the ones that bring the branch up to date.
+_GIT_TAKES = frozenset({"checkout", "switch", "restore", "apply", "am", "checkout-index"})
+_GIT_UPDATES = frozenset({"pull", "merge", "rebase", "reset", "cherry-pick", "revert",
+                          "read-tree"})
+_GIT_CREATES = frozenset({"-b", "-B", "-c", "-C", "--create", "--force-create", "--orphan"})
+
+
+def _writes(words: list[str], level: _Level) -> list[_Write]:
+    """The project files one simple command writes, by a redirection, a copy or any other command
+    that names one and is not known only to read it. A name the shell fills in counts when the
+    whole line names such a file."""
+    found: list[_Write] = []
+    i = 0
+    while i < len(words):
+        redirect = _REDIRECT.match(words[i])
+        i += 1
+        if redirect is None:
+            continue
+        target = words[i - 1][redirect.end():]
+        if not target and i < len(words):
+            target = _unmarked(words[i])
+            i += 1
+        if redirect.group(1) in (">", ">>", ">|", ">&", "<>"):
+            found += _write_to(target, level)
+    words = _unwrap(_redirects(words)[0])
+    if not words:
+        return found
+    head, args = _base(words[0]), words[1:]
+    if head == "git":
+        return found + _git_writes(args)
+    if head in ("npm", "pnpm") and [a for a in args if not a.startswith("-")][:1] == ["pkg"]:
+        changes = {"set", "delete", "fix"} & {a.lower() for a in args}
+        return found + ([_Write("package.json")] if changes else [])
+    if head in _INSTALLERS:
+        return found
+    if head in _COPIERS:
+        return found + _copy_writes(args, level)
+    if head in ("tar", "bsdtar", "unzip", "7z", "expand-archive"):
+        return found + _unpacked(head, args)
+    text = " ".join(args)
+    if head in _READS:
+        if head in _CODE_READERS:
+            if not any(_CODE_ONLY.fullmatch(a) for a in args) or not _CODE_WRITES.search(text):
+                return found
+        elif head not in _READER_WRITES or not _READER_WRITES[head].search(text):
+            return found
+    for arg in args:
+        value = arg.partition("=")[2] or arg
+        if _last_part(value) in _PROJECT_FILES:
+            found.append(_Write(_last_part(value), _parent(value)))
+        else:
+            found += [_Write(m.group().lower()) for m in _NAMES_PROJECT_FILE.finditer(arg)]
+    return found
+
+
+def _last_part(path: str) -> str:
+    return path.replace("\\", "/").rsplit("/", 1)[-1].lower()
+
+
+def _parent(path: str) -> str | None:
+    """The folder of ``path`` as text: ``.`` for a bare name or a URL (what it is saved under),
+    None when the shell fills it in."""
+    path = path.replace("\\", "/")
+    if "://" in path:
+        return "."
+    folder = path.rpartition("/")[0] if "/" in path else "."
+    return None if _filled(folder) else folder or "/"
+
+
+def _filled(path: str) -> bool:
+    return bool(_COMPUTED.search(path)) or _globbed(path) or path.startswith("~")
+
+
+def _matching(pattern: str) -> set[str]:
+    """The project files a word with a glob in its name could stand for."""
+    return {name for name in _PROJECT_FILES
+            if fnmatch.fnmatchcase(name, _last_part(pattern))} if len(pattern) < 200 else set()
+
+
+def _write_to(target: str, level: _Level) -> list[_Write]:
+    name = _last_part(target)
+    if name in _PROJECT_FILES:
+        return [_Write(name, _parent(target))]
+    if _COMPUTED.search(target):
+        return [_Write("")] if _NAMES_PROJECT_FILE.search(level.ctx.root) else []
+    if _globbed(name):
+        return [_Write(match, _parent(target)) for match in _matching(name)]
+    return []
+
+
+def _copy_writes(args: list[str], level: _Level) -> list[_Write]:
+    """``cp a/package.json .``, ``mv x package.json``, ``cp -r template/. web``: what lands under
+    the name of a project file, and where."""
+    target = _last_value(args, {"-t", "--target-directory", "-destination", "-Destination",
+                                "-NewName", "-newname"})
+    names = [a for a in args if not a.startswith("-")]
+    if target is None:
+        if len(names) < 2:
+            return []
+        target, names = names[-1], names[:-1]
+    if _last_part(target) in _PROJECT_FILES or _globbed(target) or _COMPUTED.search(target):
+        return _write_to(target, level)
+    if "." in _last_part(target).lstrip(".") and not target.endswith(("/", "\\")):
+        return []  # another file: `cp package.json package.json.bak`
+    found: list[_Write] = []
+    for source in names:
+        last = _last_part(source)
+        if last in _PROJECT_FILES:
+            found.append(_Write(last, target))
+        elif last in ("", "."):  # `cp -r template/. web`, `rsync -a template/ web`
+            found.append(_Write("", target))
+        elif _COMPUTED.search(source):
+            found += [_Write("", target)] if _NAMES_PROJECT_FILE.search(level.ctx.root) else []
+        elif _globbed(last):
+            found += [_Write(name, target) for name in _matching(last)]
+    return found
+
+
+def _unpacked(head: str, args: list[str]) -> list[_Write]:
+    """An archive unpacked over the project: said, since only its listing could tell more."""
+    first = args[0] if args else ""
+    if head in ("tar", "bsdtar"):
+        if not ("--extract" in args or any(
+                "x" in a and not a.startswith("--") for a in args if a == first or a[:1] == "-")):
+            return []
+        folder = _last_value(args, {"-C", "--directory"})
+    elif head == "7z":
+        if first.lower() not in ("x", "e"):
+            return []
+        folder = next((a[2:] for a in args if a.startswith("-o")), None)
+    elif head == "unzip":
+        if any(re.fullmatch(r"-[lvtzp]+", a) for a in args):
+            return []
+        folder = _last_value(args, {"-d"})
+    else:
+        folder = _last_value(args, {"-DestinationPath", "-destinationpath"})
+    return [_Write("", folder or ".", ask=False)]
+
+
+def _git_writes(args: list[str]) -> list[_Write]:
+    sub, rest = _subcommand(args, _GIT_VALUE_FLAGS)
+    if sub == "stash" and {"pop", "apply"} & {*rest[:1]}:
+        return [_Write("")]
+    if sub in _GIT_UPDATES:
+        keeps = sub == "reset" and not {"--hard", "--merge", "--keep"} & {*rest}
+        return [] if keeps else [_Write("", ask=False)]
+    if sub not in _GIT_TAKES:
+        return []
+    paths = rest[rest.index("--") + 1:] if "--" in rest else []
+    if paths and all("." in _last_part(p).lstrip(".") and not _filled(p)
+                     and _last_part(p) not in _PROJECT_FILES for p in paths):
+        return []  # `git checkout -- src/a.js`: other files
+    if sub in ("checkout", "switch") and _GIT_CREATES & {*rest} and len(
+            [a for a in rest if not a.startswith("-")]) < 2:
+        return []  # a new branch from here leaves the files as they are
+    if sub == "restore" and "--staged" in rest and "--worktree" not in rest:
+        return []
+    return [_Write("")]
+
+
+def _written(level: _Level, files: frozenset[str], here: Path) -> list[Install]:
+    """What an install in ``here`` obeys of the ``files`` that the same line writes first: the
+    hook reads them as they were before the line ran."""
+    found: list[Install] = []
+    for write in level.writes:
+        if write.name and write.name not in files:
+            continue
+        if write.folder is not None and level.folder is not None and not _filled(write.folder):
+            base = os.path.normcase(os.path.normpath(os.path.join(level.folder, write.folder)))
+            if base not in [os.path.normcase(str(each)) for each in (here, *here.parents)]:
+                continue
+        what = write.name or "project files"
+        found += _project_code([f"obeys {what} that the same command changes first"],
+                               ask=write.ask)
+    return list(dict.fromkeys(found))
 
 
 def _moves(pipelines: list[list[_Stage]], text: str) -> bool:
@@ -3418,6 +3664,14 @@ def _node_manager(head: str, rest: list[str], shell: str, depth: int,
         rest = [*rest, "--global"]
     if _filled_in(sub or ""):
         return [_NOT_READ]  # `npm $C x`, PowerShell's `npm @args`: filled in when the line runs
+    before = rest[:len(rest) - len(args) - 1]  # options in front of the subcommand
+    if head == "yarn" and sub == "workspace" and args:
+        # `yarn workspace web add x`: the command, run in that member of the workspace.
+        return _node_manager(head, [*before, *args[1:]], shell, depth, level)
+    if head == "yarn" and sub == "workspaces" and args[:1] == ["foreach"]:
+        start = 1 + _command_start(args[1:], _YARN_FOREACH_VALUE_FLAGS)
+        return (_node_manager(head, [*before, *args[start:]], shell, depth, level)
+                if args[start:] else [])
     registry = _npm_source(rest, head)
     if head == "pnpm" and sub == "exec":
         return _launched(args, shell, depth, level)  # runs a command; fetches nothing itself
@@ -3457,15 +3711,62 @@ def _node_manager(head: str, rest: list[str], shell: str, depth: int,
     return []
 
 
+_YARN_FOREACH_VALUE_FLAGS = {"--from", "--include", "--exclude", "-j", "--jobs"}
 # Options that name the project folder of an npm-family installer: npm's --prefix is the folder
 # itself, the others change to it first.
 _NODE_FOLDER_FLAGS = ("--prefix", "-C", "--dir", "--cwd")
 
 
-def _project_code(phrases: list[str]) -> list[Install]:
-    """What a project's own settings run or add during an install: said, and in CI allowed with the
-    project's packages (``lockfile``), since an install that names none obeys them as well."""
-    return [Install(None, unchecked=LOCKFILE, does=does) for does in phrases]
+def _project_code(phrases: list[str], ask: bool = False) -> list[Install]:
+    """What a project's own settings run or add during an install: said (or asked about, with
+    ``ask``), and in CI allowed with the project's packages (``lockfile``), since an install that
+    names none obeys them as well."""
+    return [Install(None, unchecked=LOCKFILE, does=does, ask=ask) for does in phrases]
+
+
+def _settle_pins(installs: list[Install], environ: Mapping[str, str] | None,
+                 home: Path | None) -> list[Install]:
+    """Each lockfile's packages from other hosts, less those at the registry npm is configured to
+    use for them: a company's lockfile names its own mirror."""
+    out: list[Install] = []
+    for item in installs:
+        if not item.pins:
+            out.append(item)
+            continue
+        from skilltotal.project_installs import NPM_HOSTS, _plain, _some, host_of
+
+        path = Path(item.pinned_in)
+        stacks = _npm_stacks(path.parent, environ, home) if environ is not None else []
+        tools = {host_of(value) for name in _NODE_TOOL_REGISTRY_ENV
+                 if (value := _env_get(environ or {}, name))}
+        hosts: dict[str, set[str]] = {}
+        left: dict[str, list[str]] = {}
+        for name, host in item.pins:
+            if not host:
+                left.setdefault("", [])
+                continue
+            scope = name.split("/", 1)[0].lower() if name.startswith("@") else ""
+            if scope not in hosts:
+                hosts[scope] = NPM_HOSTS | tools
+                for layers in stacks:
+                    decided = (_npm_decide(f"{scope}:registry", layers) if scope else None) \
+                        or _npm_decide("registry", layers)
+                    if decided and decided[0]:
+                        hosts[scope] = hosts[scope] | {host_of(decided[0])}
+            if host not in hosts[scope]:
+                left.setdefault(host, []).append(_plain(name))
+        does = [f"installs {_some(names)} from {_plain_host(host)}, where {path.name} points"
+                for host, names in left.items() if host]
+        if "" in left:
+            does.append(f"obeys a {path.name} too large for SkillTotal to read")
+        if len(does) > 3:
+            does = [*does[:3], f"does the same for {len(does) - 3} more addresses"]
+        out += _project_code(does, ask=True)
+    return out
+
+
+def _plain_host(host: str) -> str:
+    return host if re.fullmatch(r"[A-Za-z0-9 .:_-]{1,100}", host) else "another address"
 
 
 def _with_node_project(head: str, rest: list[str], args: list[str], found: list[Install],
@@ -3477,12 +3778,7 @@ def _with_node_project(head: str, rest: list[str], args: list[str], found: list[
     from skilltotal import project_installs as project
 
     specs = _npm_positionals(args, head)
-    folder = level.folder
-    moved = _flag_value(rest, set(_NODE_FOLDER_FLAGS))
-    if moved is not None:
-        folder = (str(Path(folder) / moved)
-                  if folder and moved and not _COMPUTED.search(moved)
-                  and not is_network_or_device(moved) else None)
+    folder = _moved_to(level, _last_value(rest, set(_NODE_FOLDER_FLAGS))).folder
     known = folder is not None and Path(folder).is_absolute()
     here = Path(folder) if known and folder else Path(level.ctx.start)
     key = (head, str(here), known, tuple(specs))
@@ -3496,8 +3792,14 @@ def _with_node_project(head: str, rest: list[str], args: list[str], found: list[
         extra += _project_code(project.node_runs_code(head, here, folders))
         replaced = project.node_replaced(
             {_npm_bare(spec): _npm_bare(spec) == spec for spec in specs}, folders)
+        changes, patches = project.node_changes(head, here, folders, replaced)
+        extra += _project_code(changes, ask=True) + _project_code(patches)
+        extra += [Install(None, unchecked=LOCKFILE, ask=True, pins=tuple(pins),
+                          pinned_in=str(path))
+                  for path, pins in project.node_pins(head, folders)]
         level.ctx.added[key] = extra, replaced
     extra, replaced = level.ctx.added[key]
+    extra = [*extra, *_written(level, _NODE_FILES, here)]
     out: list[Install] = []
     for item in found:
         source = item.source or ""
@@ -3522,7 +3824,7 @@ def _with_npmrc(found: list[Install], level: _Level) -> list[Install]:
     key = ("npx", str(here))
     if key not in level.ctx.added:
         level.ctx.added[key] = _project_code(project.npmrc_code(_npm_prefixes(here)))
-    return [*found, *level.ctx.added[key]]
+    return [*found, *level.ctx.added[key], *_written(level, frozenset({".npmrc"}), here)]
 
 
 def _with_py_project(found: list[Install], args: list[str], level: _Level,
@@ -3550,7 +3852,28 @@ def _with_py_project(found: list[Install], args: list[str], level: _Level,
         elif manifest is not None and project.py_lists_packages(manifest):
             out += _lockfile(manifest.name)
         level.ctx.added[key] = out
-    return list(level.ctx.added[key])
+    return [*level.ctx.added[key], *_written(level, _PY_FILES, here)]
+
+
+def _moved_to(level: _Level, value: str | None, file: bool = False) -> _Level:
+    """``level`` as an installer sees it when an option names its project folder (or, with
+    ``file``, maybe a manifest in it): None changes nothing, and a folder the hook cannot tell is
+    an unknown one."""
+    if value is None:
+        return level
+    folder: str | None = None
+    if value and not _filled(value) and not is_network_or_device(value) and (
+            level.folder or os.path.isabs(value)):
+        path = Path(level.folder or "", value)
+        folder = str(path.parent if file and path.suffix.lower() == ".toml" else path)
+    # os.path.normpath: `web/..` is the folder itself, and its parents are searched.
+    folder = os.path.normpath(folder) if folder else None
+    if folder == level.folder:
+        return level
+    writes = tuple(replace(w, folder=os.path.join(level.folder, w.folder)
+                           if level.folder and w.folder is not None and not _filled(w.folder)
+                           else None) for w in level.writes)
+    return replace(level, cwd=folder, folder=folder, writes=writes)
 
 
 def _package_options(args: list[str]) -> list[str]:
@@ -3565,11 +3888,18 @@ def _package_options(args: list[str]) -> list[str]:
 
 
 def _npm_global(args: list[str]) -> bool:
-    """Whether npm is told to install globally: ``-g``, ``--global``, ``--location=global``."""
-    return any(
-        arg in ("-g", "--global", "--location=global")
-        or (arg == "--location" and args[i + 1:i + 2] == ["global"])
-        for i, arg in enumerate(args))
+    """Whether npm is told to install globally: ``-g``, ``--global``, ``--location=global``. Of
+    two that disagree (``-g --global=false``, ``-g --no-global``) the last one holds."""
+    told = False
+    for i, arg in enumerate(args):
+        if arg == "--":
+            break
+        name, eq, value = arg.partition("=")
+        if name in ("-g", "--global"):
+            told = (value if eq else (args[i + 1:i + 2] or [""])[0]).lower() != "false"
+        elif name == "--no-global":
+            told = False
+    return told or _last_value(args, {"--location"}) == "global"
 
 
 # Options with which an installer prints its help or its version and installs nothing. To the npm
@@ -3870,6 +4200,27 @@ def _flag_value(args: list[str], flags: set[str]) -> str | None:
     return None
 
 
+def _last_value(args: list[str], flags: set[str], glued: bool = False) -> str | None:
+    """The value of the last of ``flags`` among ``args`` ("" when it has none), which is the one
+    an installer obeys; None without any. ``glued``: a short one may hold its value (``-Cweb``)."""
+    found: str | None = None
+    skip = False
+    for i, arg in enumerate(args):
+        if skip:
+            skip = False
+            continue
+        if arg == "--":
+            break
+        name, eq, value = arg.partition("=")
+        if arg in flags:
+            found, skip = (args[i + 1] if i + 1 < len(args) else ""), True
+        elif eq and name in flags:
+            found = value
+        elif glued and arg[:2] in flags and not arg.startswith("--"):
+            found = arg[2:]
+    return found
+
+
 # The public registries the scan itself reads, named explicitly (`-i https://pypi.org/simple`).
 _PUBLIC_SOURCES = frozenset({
     "https://registry.npmjs.org", "https://registry.yarnpkg.com",
@@ -4057,8 +4408,12 @@ def _uv(rest: list[str], shell: str, depth: int, level: _Level) -> list[Install]
     sub, args = _subcommand(rest, _UV_VALUE_FLAGS)
     if _filled_in(sub or ""):
         return [_NOT_READ]
+    start = _command_start(args, _UV_VALUE_FLAGS) if sub == "run" else len(args)
+    own = rest[:len(rest) - len(args) + start]  # what follows `uv run cmd` is the command's
+    level = _moved_to(level, _last_value(own, {"--directory"}))  # uv changes to it first
+    project = _moved_to(level, _last_value(own, {"--project"}))
     if sub == "add":
-        return _with_py_project(_pip_install(args, "uv", index), args, level,
+        return _with_py_project(_pip_install(args, "uv", index), args, project,
                                 ("pyproject.toml",), _UV_ADD_ALONE, uv=True)
     if sub == "sync":  # what the project (and uv.lock) lists
         return [] if _help(args, _PY_HELP) else _lockfile("pyproject.toml")
@@ -4084,11 +4439,10 @@ def _uv(rest: list[str], shell: str, depth: int, level: _Level) -> list[Install]
     if sub == "run":
         # `uv run --with pkg script.py` installs pkg, and the command it runs can install too. In
         # a project, uv first installs what the project lists (unless told not to sync).
-        start = _command_start(args, _UV_VALUE_FLAGS)
         found = _with_values(args, index) + _installs_in(args[start:], shell, depth + 1, level)
         options = args[:start]
         if (not _help(options, _PY_HELP) and "--no-sync" not in options
-                and "--no-project" not in options and _in_project(level, "pyproject.toml")):
+                and "--no-project" not in options and _in_project(project, "pyproject.toml")):
             found = _lockfile("pyproject.toml") + found
         return found
     return []
@@ -4255,15 +4609,16 @@ def _rye(rest: list[str], shell: str, depth: int, level: _Level) -> list[Install
     found = [item for spec in specs for item in _py_spec(spec, index)]
     if sub == "install":  # a tool of its own, outside the project
         return found
+    level = _moved_to(level, _last_value(rest, {"--pyproject"}), file=True)
     return _with_py_project(found, args, level, ("pyproject.toml",), _PY_ADD_ALONE)
 
 
 # pixi: `add` puts conda packages in the project (PyPI ones with `--pypi`), `global install` and
 # `exec` fetch conda packages, `install` installs what the project lists, `run` starts a task or
 # a command.
-_PIXI_VALUE_FLAGS = {"--manifest-path", "--feature", "-f", "--platform", "-p", "--environment",
-                     "-e", "--channel", "-c", "--git", "--branch", "--tag", "--rev", "--subdir",
-                     "--spec", "-s"}
+_PIXI_VALUE_FLAGS = {"--manifest-path", "-m", "--workspace", "-w", "--feature", "-f",
+                     "--platform", "-p", "--environment", "-e", "--channel", "-c", "--git",
+                     "--branch", "--tag", "--rev", "--subdir", "--spec", "-s"}
 
 
 def _pixi(rest: list[str], shell: str, depth: int, level: _Level) -> list[Install]:
@@ -4295,6 +4650,9 @@ def _pixi(rest: list[str], shell: str, depth: int, level: _Level) -> list[Instal
                  for spec in specs]
     if not in_project:
         return found
+    level = _moved_to(level, _last_value(rest, {"--manifest-path", "-m"}, glued=True), file=True)
+    if _last_value(rest, {"--workspace", "-w"}, glued=True) is not None:
+        level = _moved_to(level, "")  # a workspace by its registered name: the folder is unknown
     return _with_py_project(found, args, level, ("pixi.toml", "pyproject.toml"), _PY_ADD_ALONE)
 
 
@@ -4650,6 +5008,14 @@ def _pyproject(head: str, rest: list[str], shell: str, depth: int,
         return [] if _help(args, _PY_HELP) else _lockfile("pyproject.toml")
     index = _py_source(args, "pip") or _flag_value(args, {"--source", "--pypi-mirror"})
     specs = _positionals(args, _PYPROJECT_VALUE_FLAGS)
+    if head == "poetry":
+        level = _moved_to(level, _last_value(rest, {"-C", "--directory"}, glued=True))
+        level = _moved_to(level, _last_value(rest, {"-P", "--project"}, glued=True))
+    elif head == "pdm":
+        moved = _last_value(rest, {"-p", "--project"}, glued=True)
+        if moved is None and {"-g", "--global"} & {*rest}:
+            moved = ""  # pdm's global project: a folder of its own configuration
+        level = _moved_to(level, moved)
     if sub == "update":
         # `poetry update requests` updates requests to its latest release: that one is checked.
         # With none named, everything the project lists; `--dry-run`, `--lock` (poetry),
@@ -4952,6 +5318,7 @@ def hook_response(
     if environ is not None:
         installs = _resolve_plugins(installs, environ, home)
         installs = _registry_from_config(installs, cwd, environ, home, command)
+    installs = _settle_pins(installs, environ, home)
 
     denied: list[str] = []
     asked: list[str] = []
@@ -4961,13 +5328,17 @@ def hook_response(
     late: list[str] = []
     skipped: list[str] = []
     unchecked: list[Install] = []
+    changed: list[Install] = []  # what the project puts in the place of other packages
     partial: list[str] = []  # clean packages the scan could not read all of
     deadline = time.monotonic() + budget_s
     checked = 0
     from_registry = False  # an asked install came from a configured registry or index
     for item in installs:
         if item.unchecked:
-            unchecked.append(item)
+            if item.ask and not strict:
+                changed.append(item)
+            else:
+                unchecked.append(item)
             continue
         if item.source is None:
             if item.registry and strict and REGISTRY in allow_unchecked:
@@ -5075,6 +5446,9 @@ def hook_response(
         osv_listed = found.hit_lines()
         osv_line = found.line()
         osv_gap = strict and deny_osv_gap and found.incomplete
+
+    if changed:
+        asked.append(f"This install also {_does(changed)}. SkillTotal did not check that.")
 
     # What was not checked is the person's call, never a silent pass: otherwise a package padded
     # until its scan times out, or named sixth, would walk past the guard.

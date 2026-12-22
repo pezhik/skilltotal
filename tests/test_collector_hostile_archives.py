@@ -22,6 +22,7 @@ from skilltotal import collector
 from skilltotal.cli import EXIT_ERROR, main
 from skilltotal.collector import CollectionError, collect
 from skilltotal.engine import analyze, analyze_directory
+from skilltotal.models import UNANALYZED_ARCHIVE
 
 
 def _tar(members: list[tuple[tarfile.TarInfo, bytes | None]], compress: str = "gz") -> bytes:
@@ -290,3 +291,38 @@ def test_an_archive_with_one_top_folder_keeps_the_folder_name(tmp_path):
 def test_a_single_file_is_named_after_itself_not_the_temp_dir(tmp_path):
     with collect(_write(tmp_path, "evil.py", b"import os\n")) as ctx:
         assert ctx.component.name == "evil.py"
+
+
+def _tar_with(middle: bytes, *, compress: bool = True) -> bytes:
+    """a.txt, then ``middle``, then late.js, as a tar."""
+    def part(name: str, text: bytes) -> bytes:
+        out = io.BytesIO()
+        with tarfile.open(fileobj=out, mode="w") as tf:
+            info = tarfile.TarInfo(f"package/{name}")
+            info.size = len(text)
+            tf.addfile(info, io.BytesIO(text))
+        return out.getvalue()[:1024]  # one header, one block of data
+
+    whole = part("a.txt", b"hello") + middle + part("late.js", b"eval(x)") + bytes(1024)
+    return gzip.compress(whole) if compress else whole
+
+
+@pytest.mark.parametrize("compress", [True, False])
+@pytest.mark.parametrize("middle", [b"x" * 512, bytes(512)], ids=["damaged", "early end mark"])
+def test_a_tar_that_goes_on_after_a_damaged_entry_is_partly_analyzed(tmp_path, middle, compress):
+    # npm skips such an entry and installs what follows; tarfile stops there and says nothing.
+    path = tmp_path / ("c.tgz" if compress else "c.tar")
+    path.write_bytes(_tar_with(middle, compress=compress))
+    report = analyze(str(path))
+    assert report.verdict["headline"].startswith("Partially analyzed")
+    note = next(n for n in report.needs_review if n.title == UNANALYZED_ARCHIVE)
+    assert "damaged" in note.reason
+    assert report.risk_score == 0
+
+
+def test_an_ordinary_tar_has_no_such_note(tmp_path):
+    path = tmp_path / "c.tgz"
+    path.write_bytes(_tar_with(b""))
+    report = analyze(str(path))
+    assert not [n for n in report.needs_review if n.title == UNANALYZED_ARCHIVE]
+    assert not report.verdict["headline"].startswith("Partially")
