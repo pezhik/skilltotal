@@ -11,7 +11,7 @@ amount, so pick by where the finding blocks you.
 | Accept one occurrence in your own code | An [inline marker](#inline-marker): `# skilltotal:ignore[ST-ID]` | `scan` of a local folder | One line | No |
 | Adopt the scanner on a repository that already has findings | A [baseline](#baseline): `--write-baseline`, then `--baseline` or `baseline =` in the config | `scan` | Every finding that exists today, by fingerprint | Yes, with a warning on every run |
 | Show a rule's findings but never fail the gate on them | [`[policy]`](#policy-and-ignore) `"ST-ID" = "warn"` | `scan` | One rule, everywhere | Yes (it stays in the report and the score) |
-| Drop a rule entirely | [`ignore`](#policy-and-ignore), or `[policy]` `"ST-ID" = "ignore"` | `scan`, `diff` | One rule, everywhere | Yes, silently: avoid it for these |
+| Drop a rule entirely | [`ignore`](#policy-and-ignore), or `[policy]` `"ST-ID" = "ignore"` | `scan`, `diff` | One rule, everywhere | Yes: avoid it for these. The report names it only when the config lies inside the scanned folder |
 | Stop a scheduled check of installed components, or a `guard`, from blocking on a reviewed component | An [accept file](#accept-file): `--accept FILE` | `guard`, `guard --installed`, `inventory` | One component at one exact version, by fingerprint | Yes, with a warning on every run |
 | Let an install through the Claude Code plugin | [Not possible](#the-claude-code-plugin) | | | |
 
@@ -190,5 +190,7 @@ branch protection, so loosening them needs a review:
 /skilltotal-accept.json       @your-org/security
 ```
 
-Review new `skilltotal:ignore` markers like any other code. When you scan code you do not control
-from its own root, pass `--no-config` (Action: `config: none`).
+Review new `skilltotal:ignore` markers like any other code. When you scan somebody else's repository
+from its own root, pass `--no-config` (Action: `config: none`): its `.skilltotal.toml` is applied
+otherwise. The report names what a config inside the scanned folder hides
+([details](configuration.md#a-config-inside-the-scanned-folder)), but the gate does not count it.

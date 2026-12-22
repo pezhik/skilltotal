@@ -260,6 +260,24 @@ def test_the_summary_and_the_comment_name_the_applied_config(tmp_path):
     assert "**Config:**" not in (tmp_path / "skilltotal-comment.md").read_text(encoding="utf-8")
 
 
+def test_the_summary_and_the_log_name_what_the_config_hides(tmp_path):
+    ws = _workspace(tmp_path)
+    (ws / ".skilltotal.toml").write_text('exclude = ["fx-high/*"]\n', encoding="utf-8")
+    outputs, log = _run(ws, tmp_path)
+    assert outputs["gate-exit"] == "0"  # the gate stays the applied config's
+    assert "Hidden by the config: 1 finding(s), not counted in the score or the gate" in log
+    for name in ("step_summary.md", "skilltotal-comment.md"):
+        text = (tmp_path / name).read_text(encoding="utf-8")
+        assert "**Hidden by the config:** 1 finding(s)" in text
+        assert "- ` ST-DESERIALIZE-PY ` (high) ` fx-high/app.py:2 `" in text
+        assert "No significant risks" not in text and "🟢" not in text
+    # A config that hides nothing leaves the summary as it was.
+    (ws / ".skilltotal.toml").write_text('fail_on = "critical"\n', encoding="utf-8")
+    (tmp_path / "step_summary.md").unlink()
+    _run(ws, tmp_path)
+    assert "Hidden" not in (tmp_path / "step_summary.md").read_text(encoding="utf-8")
+
+
 def test_an_issue_reference_in_escaped_text_is_not_a_link(tmp_path):
     ws = _workspace(tmp_path)
     _run(ws, tmp_path, source="fx-high", config="missing#12 GH-7.toml")

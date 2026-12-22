@@ -165,6 +165,51 @@
             "fail_on_score": { "type": "integer", "minimum": 0, "maximum": 100 },
             "baseline": { "type": "string" }
           }
+        },
+        "config_hidden": {
+          "type": "object",
+          "description": "Added in 1.13. Present only when a .skilltotal.toml that scan found by itself inside the scanned folder keeps findings out of the report: what it hides. The score, the level, the findings and the exit codes are those of the applied config; the verdict headline names a hidden malicious indicator or a hidden risk of medium severity or above.",
+          "required": ["config", "findings", "capabilities", "malicious_indicators", "excluded_files", "unchecked_files", "complete", "rules"],
+          "additionalProperties": false,
+          "properties": {
+            "config": { "type": "string" },
+            "findings": { "type": "integer", "minimum": 0 },
+            "capabilities": { "type": "integer", "minimum": 0 },
+            "malicious_indicators": { "type": "integer", "minimum": 0 },
+            "highest_severity": { "$ref": "#/$defs/severity" },
+            "excluded_files": { "type": "integer", "minimum": 0 },
+            "unchecked_files": { "type": "integer", "minimum": 0 },
+            "complete": { "type": "boolean" },
+            "rules": {
+              "type": "array",
+              "maxItems": 20,
+              "items": {
+                "type": "object",
+                "required": ["id", "title", "severity", "threat_class", "hidden_by", "occurrences", "evidence"],
+                "additionalProperties": false,
+                "properties": {
+                  "id": { "type": "string" },
+                  "title": { "type": "string" },
+                  "severity": { "$ref": "#/$defs/severity" },
+                  "threat_class": {
+                    "type": "string",
+                    "enum": ["malicious_indicator", "risky_construct", "exposure", "capability"]
+                  },
+                  "hidden_by": {
+                    "type": "array",
+                    "items": { "type": "string", "enum": ["exclude", "ignore", "policy", "baseline"] }
+                  },
+                  "occurrences": { "type": "integer", "minimum": 1 },
+                  "evidence": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 5,
+                    "items": { "$ref": "#/$defs/evidence" }
+                  }
+                }
+              }
+            }
+          }
         }
       },
       "required": ["skilltotal_version", "schema_version", "ruleset_version"],

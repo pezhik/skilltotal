@@ -157,14 +157,17 @@ skilltotal scan ./services/agent --sarif --output agent.sarif --sarif-uri-prefix
 | `--exclude GLOB` | Skip matching paths (repeatable; added to the config's `exclude`) |
 | `--staged` | Scan what the next commit will contain (git's index), not the working tree; untracked and ignored files are left out. The pre-commit hook uses it |
 | `--config FILE` | Read this `.skilltotal.toml` instead of the one in the current directory |
-| `--no-config` | Ignore any `.skilltotal.toml` |
+| `--no-config` | Ignore any `.skilltotal.toml`. Use it to scan somebody else's repository from its own folder |
 | `--baseline FILE` | Drop the findings this baseline lists before scoring ([baseline](accepting-findings.md#baseline)) |
 | `--write-baseline FILE` | Write a baseline of the current findings and exit 0, with no gate applied |
 | `--provenance` | For `npm:` and `pypi:` sources, also read registry metadata and add *recently published*, *deprecated / yanked*, *no recent releases* and *no repository link* to `needs_review`. These never change the score or the verdict |
 
 `--json` and `--sarif` exclude each other, and so do `--config` and `--no-config`. A
 `.skilltotal.toml` in the current directory is applied unless you pass `--no-config`, and the
-report names it ([Configuration](configuration.md#project-config)). Inline
+report names it ([Configuration](configuration.md#project-config)). In somebody else's repository
+that file is theirs: pass `--no-config`. When a config found this way lies inside the scanned
+folder, the report says which findings it hides
+([details](configuration.md#a-config-inside-the-scanned-folder)). Inline
 `skilltotal:ignore[ST-ID]` markers count when the source is a local folder
 ([Accepting findings](accepting-findings.md#inline-marker)).
 

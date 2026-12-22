@@ -371,7 +371,9 @@ only, never for a malicious indicator), record it in a baseline, or, for `guard`
 sweeps of installed components, list it in an accept file (`--accept FILE`: one component at one
 exact version, with a reason). [Accepting findings](https://github.com/pezhik/skilltotal/blob/main/docs/accepting-findings.md)
 compares them. In CI the scanned repository's own config and markers apply, so put
-`.skilltotal.toml` and the baseline under CODEOWNERS with branch protection.
+`.skilltotal.toml` and the baseline under CODEOWNERS with branch protection. To scan somebody
+else's repository from its own folder, pass `--no-config`: its `.skilltotal.toml` is applied
+otherwise, and the report then names the findings it hides.
 
 ## Network access
 

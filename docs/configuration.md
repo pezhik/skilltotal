@@ -55,6 +55,36 @@ The GitHub Action and the pre-commit hook run `scan`, so they read every key.
 > other code. When you scan code you don't control from its own root, pass `--no-config` (Action:
 > `config: none`).
 
+### A config inside the scanned folder
+
+`skilltotal scan .` applies the `.skilltotal.toml` of the folder you are in. In your own repository
+that is the point. In somebody else's it is a file the component's author wrote, and it can hide
+what you are looking for.
+
+> **Scanning somebody else's repository? Pass `--no-config`.**
+> `cd their-repo && skilltotal scan . --no-config`, or scan it from a folder of your own:
+> `skilltotal scan path/to/their-repo`. In the GitHub Action, set `config: none`.
+
+SkillTotal cannot tell the two cases apart, so the config is applied either way, with the same
+score, gates and exit codes. When it was found in the current directory (not named with
+`--config`) and lies inside the scanned folder, the report also says what it hides through
+`exclude`, `ignore`, `[policy]` `ignore` and `baseline`:
+
+- A `Hidden by .skilltotal.toml` section lists the hidden rules with their file and line. Hidden
+  capabilities are only counted.
+- When a malicious indicator or a risk of medium severity or above is hidden, the verdict line says
+  so, with the count and the highest level, instead of "No significant risks found".
+- JSON has the same in `metadata.config_hidden`, SARIF in the run's `properties.config_hidden`, and
+  stderr gets a warning with either format. The GitHub Action adds it to the log and the job summary.
+- A config that hides nothing adds nothing to the report.
+
+To find this out, the excluded files are read once, up to 2,000 files and 2 MB of text (entry
+points and agent instructions first). When there is more, the report and the verdict line say how
+many files were not checked. The scan then takes about as long as one that excludes nothing, or up
+to twice as long as before in a small folder. A config with only gates, `warn` or `block` costs no
+extra time, and one that ignores rules or names a baseline costs little.
+`diff` does the same for a side that contains the config, and warns on stderr.
+
 ## Inline suppression
 
 A `skilltotal:ignore[ST-ID]` comment on a finding's line, or on the line above it, accepts that

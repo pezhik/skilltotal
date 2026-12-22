@@ -833,6 +833,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
     from skilltotal.baseline import build_baseline, load_baseline
     from skilltotal.collector import CollectionError, classify_source
     from skilltotal.config import ConfigError
+    from skilltotal.config_hides import FirstScan, add_to_report, find_hidden, hiding_of
     from skilltotal.engine import analyze
     from skilltotal.report import render_json, render_summary_text, render_text
     from skilltotal.sarif import render_sarif
@@ -853,6 +854,9 @@ def _cmd_scan(args: argparse.Namespace) -> int:
                   file=sys.stderr)
             return EXIT_ERROR
 
+    # A config found in the current folder may be the scanned component's own: what it hides is
+    # worked out after the scan and said in the report. One named with --config is the person's.
+    hiding = None
     baseline_path = args.baseline or config.baseline_path()
     suppress: set[str] = set()
     if baseline_path:
@@ -869,7 +873,10 @@ def _cmd_scan(args: argparse.Namespace) -> int:
                   f"{_diagnostic(str(exc))}", file=sys.stderr)
             return EXIT_ERROR
 
-    exclude = [*config.exclude, *args.exclude, *_own_report(args.source, args.output)]
+    if not args.config:
+        hiding = hiding_of(config, args.source, () if args.baseline else suppress)
+    own_exclude = [*args.exclude, *_own_report(args.source, args.output)]
+    exclude = [*config.exclude, *own_exclude]
     # A large package takes minutes (thousands of files): on a terminal, say what is happening so
     # the wait does not read as a hang. Never in a pipe or a CI log.
     progress = _ProgressLine(sys.stderr) if sys.stderr.isatty() else None
@@ -888,7 +895,16 @@ def _cmd_scan(args: argparse.Namespace) -> int:
             report = analyze(
                 target, suppress=suppress, ignore_rules=config.ignored_rules(), exclude=exclude,
                 inline_ignores=markers_apply, progress=progress,
+                scan_cache=(first := FirstScan()) if hiding else None,
             )
+            if hiding:
+                hidden = find_hidden(
+                    Path(target), report, hiding, first, exclude=own_exclude,
+                    suppress=suppress if args.baseline else None,
+                    inline_ignores=markers_apply, progress=progress,
+                )
+                if hidden:
+                    add_to_report(report, hidden)
             report.component.source = args.source  # not the snapshot's temporary path
     except StagedError as exc:
         print(f"error: --staged: {_diagnostic(str(exc))}", file=sys.stderr)
@@ -934,6 +950,10 @@ def _cmd_scan(args: argparse.Namespace) -> int:
             print(f"warning: baseline {_one_line(str(baseline_path))} hides malicious "
                   f"indicator(s) {', '.join(silenced)}; the verdict and the gate do not see them",
                   file=sys.stderr)
+
+    if args.output or args.json or args.sarif:
+        # The text report says it in full; a structured one is read by a program, so the log does.
+        _warn_config_hides(report.metadata.get("config_hidden"))
 
     if args.provenance:
         # Provenance is deliberately a CLI-layer add-on: the engine stays component-only,
@@ -1033,6 +1053,16 @@ def _cmd_scan(args: argparse.Namespace) -> int:
     return EXIT_FAIL_ON_HIGH if failures else EXIT_OK
 
 
+def _warn_config_hides(hidden: dict | None) -> None:
+    """Name on stderr what a config inside the scanned folder keeps out of the report."""
+    from skilltotal.config_hides import describe, is_notable
+
+    if hidden and is_notable(hidden):
+        rules = ", ".join(r["id"] for r in hidden["rules"] if r["threat_class"] != "capability")
+        print(f"warning: {_one_line(describe(hidden))}" + (f": {rules}" if rules else ""),
+              file=sys.stderr)
+
+
 class _Gate(NamedTuple):
     level: str | None
     level_label: str
@@ -1095,7 +1125,6 @@ def _cmd_diff(args: argparse.Namespace) -> int:
     except ConfigError as exc:  # a gate that would silently be off
         print(f"error: {_diagnostic(str(exc))}", file=sys.stderr)
         return EXIT_ERROR
-    exclude = [*config.exclude, *args.exclude]
     problem = _output_problem(args.output) if args.output else ""
     if problem:  # known before two scans, not after them
         print(f"error: cannot write the diff report to {_one_line(args.output)}: {problem}",
@@ -1103,8 +1132,8 @@ def _cmd_diff(args: argparse.Namespace) -> int:
         return EXIT_ERROR
 
     try:
-        old_report, old_saved = _resolve_diff_side(args.old, config, exclude)
-        new_report, new_saved = _resolve_diff_side(args.new, config, exclude)
+        old_report, old_saved = _resolve_diff_side(args.old, config, args)
+        new_report, new_saved = _resolve_diff_side(args.new, config, args)
     except CollectionError as exc:
         print(f"error: {_diagnostic(str(exc))}", file=sys.stderr)
         return EXIT_ERROR
@@ -1115,6 +1144,9 @@ def _cmd_diff(args: argparse.Namespace) -> int:
     diff = diff_reports(old_report, new_report)
     if config.path is not None:
         print(f"config applied: {_one_line(config.describe())}", file=sys.stderr)
+    for saved, report in ((old_saved, old_report), (new_saved, new_report)):
+        if not saved:
+            _warn_config_hides(report["metadata"].get("config_hidden"))
     # A saved report is taken as it says: whoever wrote the file wrote its findings. The gate
     # below compares what the file claims, so the log says that no scan stands behind it.
     for side, source, saved in (("old", args.old, old_saved), ("new", args.new, new_saved)):
@@ -1173,9 +1205,10 @@ def _new_risk(diff, level: str) -> list[dict]:
     return tripping
 
 
-def _resolve_diff_side(source: str, config: Config, exclude: list[str]) -> tuple[dict, bool]:
+def _resolve_diff_side(source: str, config: Config, args: argparse.Namespace) -> tuple[dict, bool]:
     """Resolve one diff side: a saved JSON report is loaded, anything else is scanned. Returns
     the report and whether it was a saved one."""
+    from skilltotal.config_hides import FirstScan, add_to_report, find_hidden, hiding_of
     from skilltotal.engine import analyze
 
     path = Path(source)
@@ -1185,7 +1218,14 @@ def _resolve_diff_side(source: str, config: Config, exclude: list[str]) -> tuple
             return data, True
         # A .json file that is not a saved report (e.g. a bare package.json) is scanned
         # like any other single-file source.
-    report = analyze(source, ignore_rules=config.ignored_rules(), exclude=exclude)
+    hiding = None if args.config else hiding_of(config, source)
+    first = FirstScan() if hiding else None
+    report = analyze(source, ignore_rules=config.ignored_rules(),
+                     exclude=[*config.exclude, *args.exclude], scan_cache=first)
+    if hiding and first:
+        hidden = find_hidden(Path(source), report, hiding, first, exclude=args.exclude)
+        if hidden:
+            add_to_report(report, hidden)
     return report.to_dict(), False
 
 

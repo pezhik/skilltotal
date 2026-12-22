@@ -84,7 +84,9 @@ How it behaves:
 - **Job summary.** Each run writes one: the applied `.skilltotal.toml` and what it sets, the
   verdict, the risk score and the gate result, the gate lines that tripped, a table of risk findings
   (severity, rule, file:line and title; up to 20, then a count), the capabilities, and how many
-  findings a baseline or inline marker suppressed. The pull request comment says the same in
+  findings a baseline or inline marker suppressed. When the applied config lies inside `source`,
+  it also lists the findings that config hides; the gate does not count them
+  ([details](configuration.md#a-config-inside-the-scanned-folder)). The pull request comment says the same in
   short. A pull request that changes the applied config gets a warning when the base branch is
   fetched (`fetch-depth: 0`).
 - **The log lists the findings.** It prints a count of risk findings and, separately, capability

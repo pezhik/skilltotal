@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import re
 
+from skilltotal.config_hides import is_notable
 from skilltotal.diff import DiffReport
 from skilltotal.file_index import neutralize_hidden
 from skilltotal.guard import GuardDecision
@@ -63,6 +64,8 @@ def render_text(report: Report, *, markers_apply: bool = True) -> str:
     are honored for this source (only a local folder): the hint on how to accept a false positive
     must not point a person at a marker that would do nothing."""
     lines = _header_lines(report)
+
+    lines.extend(_config_hidden_lines(report.metadata.get("config_hidden")))
 
     # Capabilities
     if report.capabilities:
@@ -126,6 +129,42 @@ def render_text(report: Report, *, markers_apply: bool = True) -> str:
     return _terminal_safe("\n".join(lines).rstrip() + "\n")
 
 
+def _config_hidden_lines(hidden: dict | None) -> list[str]:
+    """The findings a config inside the scanned folder keeps out of the report. Capabilities are
+    counted, not listed: they are no risk, so they must not make an ordinary config look like one.
+    """
+    if not hidden:
+        return []
+    config = one_line(str(hidden["config"]))
+    capabilities = hidden["capabilities"]
+    listed = [r for r in hidden["rules"] if r["threat_class"] != ThreatClass.CAPABILITY.value]
+    if not listed and hidden["complete"]:
+        return [f"Hidden by {config}: {capabilities} capability finding(s), not scored "
+                "(--no-config shows them).", ""]
+    lines = [f"Hidden by {config} ({hidden['findings']}), not counted in the score or the gates:"]
+    for r in listed:
+        label = _CLASS_LABEL.get(r["threat_class"], "")
+        by = f"  (by {', '.join(r['hidden_by'])})" if r["hidden_by"] else ""
+        lines.append(f"{_INDENT}[{r['severity'].upper()}{label}] {r['id']}  {r['title']}{by}")
+        places = [f"{one_line(e['file'])}:{e['line_start']}"
+                  for e in r["evidence"][:_TEXT_EVIDENCE_SHOWN]]
+        more = r["occurrences"] - len(places)
+        lines.append(f"{_INDENT*2}{', '.join(places)}" + (f" and {more} more" if more > 0 else ""))
+    if hidden["findings"] > len(listed):
+        lines.append(f"{_INDENT}... and {hidden['findings'] - len(listed)} more rule(s)")
+    if capabilities:
+        lines.append(f"{_INDENT}and {capabilities} capability finding(s), not scored")
+    if hidden["unchecked_files"]:
+        lines.append(f"{_INDENT}{hidden['unchecked_files']} of {hidden['excluded_files']} excluded "
+                     "file(s) were not checked: past the limit for excluded files, or the check "
+                     "failed")
+    elif not hidden["complete"]:
+        lines.append(f"{_INDENT}The check for what it hides failed, so this list may be incomplete")
+    lines.append(f"{_INDENT}If this is not your own repository, scan it with --no-config.")
+    lines.append("")
+    return lines
+
+
 def render_summary_text(report: Report, output: str) -> str:
     """The console summary of a scan whose full report went to the file ``output``: the header
     and verdict, the counts, and where the rest is."""
@@ -186,7 +225,11 @@ def _header_lines(report: Report) -> list[str]:
         # below read "low", and nothing else on the page would say why.
         note = f", among them malicious indicator(s) {', '.join(silenced)}" if silenced else ""
         lines.append(f"Baseline  : {hidden} finding occurrence(s) suppressed by {by}{note}")
-    lines.append(f"Risk      : {report.risk_level.value.upper()}  (score {report.risk_score}/100)")
+    config_hidden = report.metadata.get("config_hidden")
+    partial = (f", without what {one_line(str(config_hidden['config']))} hides"
+               if config_hidden and is_notable(config_hidden) else "")
+    lines.append(f"Risk      : {report.risk_level.value.upper()}  "
+                 f"(score {report.risk_score}/100{partial})")
     lines.append("")
     lines.append(report.summary)
     lines.append("")

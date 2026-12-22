@@ -178,6 +178,7 @@ Low-confidence or un-evidenced signals. **Never affects the score.**
 | `baseline_suppressed_count` | integer | Optional; present only when a baseline was applied: how many of the `suppressed_count` occurrences the baseline removed. The rest were inline markers (added in 1.9) |
 | `baseline_suppressed_malicious` | array of string | Optional; present only when the baseline removed evidence of a malicious-indicator rule: those rule ids, sorted. The verdict and the gates no longer see them; the text report names them on its `Baseline` line and the CLI warns on stderr (added in 1.10) |
 | `config_applied` | object | Optional; present only when `scan` applied a `.skilltotal.toml`: `path`, and the number of `exclude` globs, `ignore` rule ids and `policy` entries it set, plus `fail_on` / `fail_on_score` when it sets them (added in 1.8), and `baseline`, the path as the config writes it (added in 1.9) |
+| `config_hidden` | object | Optional; present only when a `.skilltotal.toml` that `scan` found by itself inside the scanned folder keeps findings out of the report: `config` (its path), `findings` and `capabilities` (rules with hidden evidence, risk and capability), `malicious_indicators` (how many of `findings` are one), `highest_severity` (only with `findings`), `excluded_files`, `unchecked_files` (excluded files the check left out) and `complete` (`false` when there are some), and `rules`: at most 20, each with `id`, `title`, `severity`, `threat_class`, `hidden_by` (`exclude`, `ignore`, `policy`, `baseline`; empty for a combination whose inputs are hidden), `occurrences` and up to 5 `evidence` objects. A hidden malicious indicator, a hidden risk of medium severity or above, or an incomplete check is also named in `verdict.headline`. Score, level, `findings[]` and exit codes are those of the applied config (added in 1.13) |
 
 ### Invariants (guaranteed by the engine)
 
@@ -208,7 +209,9 @@ A malicious indicator keeps its own severity's level, so a medium one (such as
 `relationships`. A location's `uri` is the evidence path, percent-encoded as a relative URI
 reference. `--sarif-uri-prefix PATH` puts the scanned folder in front of it (paths relative to
 the repository root, for Code Scanning), and `--sarif-category NAME` sets
-`runs[0].automationDetails.id` to `NAME/`.
+`runs[0].automationDetails.id` to `NAME/`. When a config inside the scanned folder hides findings,
+`runs[0].properties.config_hidden` holds the same object as the JSON report's
+`metadata.config_hidden`; the hidden findings are not results, so they raise no alert.
 
 ## Diff (JSON)
 
@@ -216,7 +219,7 @@ the repository root, for Code Scanning), and `--sarif-category NAME` sets
 
 | Field | Type | Notes |
 |-------|------|-------|
-| `old`, `new` | object | Each side: `component` (`name`, `version`, `type`, `source`), `risk_score`, `risk_level`, `verdict_level`, `engine_version`, `ruleset_version` |
+| `old`, `new` | object | Each side: `component` (`name`, `version`, `type`, `source`), `risk_score`, `risk_level`, `verdict_level`, `engine_version`, `ruleset_version`, and `config_hidden` (as in a report's `metadata`) when a config inside that side's folder hid findings |
 | `risk_score_delta` | integer | New score minus old score |
 | `verdict_changed` | boolean | `true` when the verdict level differs |
 | `new_findings` | array | Findings whose rule fires only in the new version, as full finding objects, most severe first |

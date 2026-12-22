@@ -18,7 +18,7 @@ import os
 import re
 import stat
 import tokenize
-from collections.abc import Callable, Container, Iterable, Iterator, Sequence
+from collections.abc import Callable, Collection, Container, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -3030,13 +3030,15 @@ class FileIndex:
         always_index: Iterable[str] = (),
         keep_minified: Iterable[str] = (),
         keep_max_bytes: int = MAX_FILE_BYTES,
+        unread: Collection[str] = frozenset(),
     ) -> FileIndex:
         """Walk ``root`` once and load its text files.
 
         ``always_index`` names files (relative POSIX paths) indexed even when minified: the
         scripts a package runs at install time are the attack surface itself, whatever their
         shape, so they are never set aside as a bundle. ``keep_minified`` files are read up to
-        ``keep_max_bytes`` instead of ``MAX_FILE_BYTES``.
+        ``keep_max_bytes`` instead of ``MAX_FILE_BYTES``. ``unread`` names files left out one by
+        one, by exact path (``exclude`` holds globs).
         """
         root = Path(root).resolve()
         files: list[IndexedFile] = []
@@ -3064,6 +3066,8 @@ class FileIndex:
 
         for path in cls._walk(root, excludes, skip_build_output=skip_build_output,
                               links=links, unreadable=unreadable, skipped=skipped):
+            if unread and path.relative_to(root).as_posix() in unread:
+                continue
             stats["total_seen"] += 1
             try:
                 size = path.stat().st_size
@@ -3129,7 +3133,7 @@ class FileIndex:
 
         # A file npm runs at install is read even inside a folder the walk sets aside (`vendor/`, a
         # bundled `node_modules/`): it runs on every install, whatever it is filed under.
-        for relpath in sorted(always - {f.relpath for f in files}):
+        for relpath in sorted(always - {f.relpath for f in files} - frozenset(unread)):
             if excludes and _matches_any(relpath, excludes):
                 continue
             path = root / relpath

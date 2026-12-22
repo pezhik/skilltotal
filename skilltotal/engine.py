@@ -12,7 +12,7 @@ import ast
 import os
 import posixpath
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
@@ -32,6 +32,7 @@ from skilltotal.baseline import apply_suppressions
 from skilltotal.capabilities import extract_capabilities
 from skilltotal.collector import SourceContext, collect, vscode_extension_package
 from skilltotal.combinations import post_classification, pre_classification
+from skilltotal.config_hides import FirstScan
 from skilltotal.file_index import (
     _DATA_CORPUS_SEGMENTS,
     BINARY_SNIFF_BYTES,
@@ -140,7 +141,7 @@ def analyze(
     inline_ignores: bool = False,
     progress: Callable[[str], None] | None = None,
     suppressed_out: dict[str, str] | None = None,
-    scan_cache: ScanCache | None = None,
+    scan_cache: ScanCache | FirstScan | None = None,
 ) -> Report:
     """Resolve ``source`` (path or URL), analyze it, and return a Report."""
     with collect(source) as ctx:
@@ -194,7 +195,8 @@ def analyze_directory(
     inline_ignores: bool = False,
     progress: Callable[[str], None] | None = None,
     suppressed_out: dict[str, str] | None = None,
-    scan_cache: ScanCache | None = None,
+    scan_cache: ScanCache | FirstScan | None = None,
+    unread: Collection[str] = frozenset(),
 ) -> Report:
     """Analyze an already-local component directory. Pure: no stdout, no exit.
 
@@ -209,6 +211,7 @@ def analyze_directory(
     so a caller can show that a long scan is moving; the engine itself never prints.
     ``scan_cache``, if given, replays each scanner whose code and input are unchanged since it
     last scanned the same files (skilltotal.scan_cache); the report is the same either way.
+    ``unread`` names single files to leave out, by exact relative path (skilltotal.config_hides).
     """
     if progress is not None:
         progress("Reading files")
@@ -231,6 +234,7 @@ def analyze_directory(
         return FileIndex.build(
             Path(root), exclude=exclude, skip_build_output=not published,
             always_index=install_scripts, keep_minified=keep, keep_max_bytes=entry_cap,
+            unread=unread,
         )
 
     index = build_index(entry_points)

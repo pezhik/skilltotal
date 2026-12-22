@@ -333,6 +333,19 @@ runs:
                     print('      ' + safe(ev.get('file', '')) + (':' + str(ev['line_start']) if ev.get('line_start') else ''))
                 if len(evidence) > 10:
                     print('      ... and %d more location(s), all of them in the SARIF and JSON reports' % (len(evidence) - 10))
+        # Findings that the scanned repository's own .skilltotal.toml keeps out of the report.
+        hidden = ((report or {}).get('metadata') or {}).get('config_hidden') or {}
+        hidden_risk = [r for r in hidden.get('rules') or [] if r.get('threat_class') != 'capability']
+        hidden_notable = bool(hidden) and (
+            not hidden.get('complete') or bool(hidden.get('malicious_indicators'))
+            or hidden.get('highest_severity') in ('medium', 'high', 'critical'))
+        if hidden_risk:
+            print('Hidden by the config: %d finding(s), not counted in the score or the gate' % hidden.get('findings', 0))
+            for r in hidden_risk:
+                label = ' (malicious indicator)' if r.get('threat_class') == 'malicious_indicator' else ''
+                print('  ' + safe(r.get('severity', '').upper()) + label + ' ' + safe(r.get('id', '')) + ' ' + safe(r.get('title', '')))
+                for ev in r.get('evidence') or []:
+                    print('      ' + safe(ev.get('file', '')) + (':' + str(ev['line_start']) if ev.get('line_start') else ''))
         with open(annotations_path, 'a', encoding='utf-8') as f:
             for line in gate_lines:
                 f.write('::error::SkillTotal gate: ' + safe(line).replace('%', '%25') + '\n')
@@ -349,7 +362,7 @@ runs:
         score = (report or {}).get('risk_score')
         # Malicious indicators outrank the score: a dropper can score 20/100 (low).
         icon = '🔴' if verdict.get('has_malicious_indicators') is True else {
-            'critical': '🔴', 'high': '🟠', 'medium': '🟡', 'low': '🟢'}.get(level, '⚪')
+            'critical': '🔴', 'high': '🟠', 'medium': '🟡', 'low': '⚪' if hidden_notable else '🟢'}.get(level, '⚪')
         gate = {'0': 'passed', '2': '**failed**', '1': '**could not run**'}.get(gate_exit, '**did not finish**')
         server, repo, run = (os.environ.get(k, '') for k in ('GITHUB_SERVER_URL', 'GITHUB_REPOSITORY', 'GITHUB_RUN_ID'))
         run_url = '%s/%s/actions/runs/%s' % (server, repo, run) if server and repo and run else ''
@@ -391,6 +404,15 @@ runs:
                     blocks.append('\n'.join(table))
                     if len(risk) > rows:
                         blocks.append('_…and %d more risk finding(s), with every location, in the log of this run._' % (len(risk) - rows))
+                if hidden_risk:
+                    shown = []
+                    for r in hidden_risk[:rows]:
+                        ev = (r.get('evidence') or [{}])[0]
+                        where = safe(ev.get('file', '')) + (':' + str(ev['line_start']) if ev.get('line_start') else '')
+                        what = 'malicious indicator' if r.get('threat_class') == 'malicious_indicator' else r.get('severity', '')
+                        shown.append('- %s (%s) %s' % (code(r.get('id', ''), cell=False), md(what), code(where, cell=False)))
+                    blocks.append('**Hidden by the config:** %d finding(s), not counted in the score or the gate' % hidden.get('findings', 0))
+                    blocks.append('\n'.join(shown))
                 caps = list((report.get('capabilities') or {}).keys())
                 blocks.append('**Capabilities:** ' + ', '.join(md(c) for c in caps) if caps else '_No notable capabilities detected._')
                 suppressed = (report.get('metadata') or {}).get('suppressed_count') or 0

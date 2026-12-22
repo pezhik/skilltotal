@@ -95,6 +95,9 @@ def _sarif_doc(report: Report, uri_prefix: str = "", category: str = "") -> dict
                     "risk_score": report.risk_score,
                     "risk_level": report.risk_level.value,
                     "component": report.component.to_dict(),
+                    # What a config inside the scanned folder keeps out of `results`.
+                    **({"config_hidden": report.metadata["config_hidden"]}
+                       if report.metadata.get("config_hidden") else {}),
                 },
             }
         ],

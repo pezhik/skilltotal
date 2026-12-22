@@ -205,6 +205,8 @@ def _side_summary(report: dict[str, Any]) -> dict[str, Any]:
         "verdict_level": (report.get("verdict") or {}).get("level"),
         "engine_version": metadata.get("skilltotal_version"),
         "ruleset_version": metadata.get("ruleset_version"),
+        # Only when a config inside that side's folder kept findings out of its report.
+        **({"config_hidden": metadata["config_hidden"]} if metadata.get("config_hidden") else {}),
     }
 
 
