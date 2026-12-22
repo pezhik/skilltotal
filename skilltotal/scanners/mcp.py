@@ -1206,36 +1206,52 @@ _PY_TOOL_NAME_ARG = re.compile(
 # bounds a crafted file.
 _MAX_LOOKALIKE_NAMES_PER_FILE = 16
 # The same registrations as above, read for ST-MCP-LOOKALIKE-TOOL-NAME: the name may also hold a
-# character drawn like a hyphen or an underscore (`_SEPARATOR_TWINS`) and, in JavaScript and
-# TypeScript, `\uXXXX` / `\u{...}` escapes, which the rule decodes before it reads the name.
+# character drawn like a hyphen or an underscore (`_SEPARATOR_TWINS`) and the character escapes of
+# the file's language, which the rule decodes before it reads the name (`_unescaped_name`). A
+# JavaScript name may also be a template literal; one with a `${...}` in it does not match.
 _LOOKALIKE_NAME_CHAR = r"[\w.\u2010-\u2013\u2212\ufe58\ufe63\uff0d\uff3f\ufe4d-\ufe4f-]"
-_JS_NAME_ESCAPE = r"\\u\{[0-9A-Fa-f]{1,6}\}|\\u[0-9A-Fa-f]{4}"
+_JS_NAME_ESCAPE = r"\\u\{[0-9A-Fa-f]{1,6}\}|\\u[0-9A-Fa-f]{4}|\\x[0-9A-Fa-f]{2}"
+_PY_NAME_ESCAPE = (
+    r"\\u[0-9A-Fa-f]{4}|\\U[0-9A-Fa-f]{8}|\\x[0-9A-Fa-f]{2}|\\N\{[A-Za-z0-9 -]{1,100}\}"
+)
 _LOOKALIKE_JS_NAME = rf"(?:{_LOOKALIKE_NAME_CHAR}|{_JS_NAME_ESCAPE})+"
+_LOOKALIKE_PY_NAME = rf"(?:{_LOOKALIKE_NAME_CHAR}|{_PY_NAME_ESCAPE})+"
 _LOOKALIKE_TS_TOOL_NAME = re.compile(
-    rf"\.(?:registerTool|tool)\s*\(\s*['\"]({_LOOKALIKE_JS_NAME})['\"]"
+    rf"\.(?:registerTool|tool)\s*\(\s*['\"`]({_LOOKALIKE_JS_NAME})['\"`]"
+)
+# `@mcp.tool("name")`: the first argument of FastMCP's decorator is the name.
+_LOOKALIKE_PY_TOOL_NAME = re.compile(
+    rf"\.(?:registerTool|tool)\s*\(\s*[uU]?['\"]({_LOOKALIKE_PY_NAME})['\"]"
 )
 _LOOKALIKE_PY_TOOL_NAME_ARG = re.compile(
-    rf"@(?:mcp|server|app|fastmcp)\.tool\s*\([^)]*name\s*=\s*['\"]({_LOOKALIKE_NAME_CHAR}+)['\"]"
+    rf"@(?:mcp|server|app|fastmcp)\.tool\s*\([^)]*name\s*=\s*[uU]?['\"]({_LOOKALIKE_PY_NAME})['\"]"
 )
 _LOOKALIKE_CONTEXT_TOOL_NAME = re.compile(
-    rf"\bTool\(\s*name\s*=\s*['\"]({_LOOKALIKE_NAME_CHAR}+)['\"]|"
-    rf"\bTool\)?\(\s*\{{\s*name\s*:\s*['\"]({_LOOKALIKE_JS_NAME})['\"]"
+    rf"\bTool\(\s*name\s*=\s*[uU]?['\"]({_LOOKALIKE_PY_NAME})['\"]|"
+    rf"\bTool\)?\(\s*\{{\s*name\s*:\s*['\"`]({_LOOKALIKE_JS_NAME})['\"`]"
 )
-_JS_ESCAPE_IN_NAME = re.compile(r"\\u\{([0-9A-Fa-f]{1,6})\}|\\u([0-9A-Fa-f]{4})")
+_JS_ESCAPE_IN_NAME = re.compile(
+    r"\\u\{([0-9A-Fa-f]{1,6})\}|\\u([0-9A-Fa-f]{4})|\\x([0-9A-Fa-f]{2})"
+)
+# The escapes that can write a letter of another alphabet: without one of them an ASCII file holds
+# no such letter (`\xNN` ends at U+00FF).
+_JS_WIDE_ESCAPES = ("\\u",)
+_PY_WIDE_ESCAPES = ("\\u", "\\U", "\\N{")
 _JS_NAME_SUFFIXES = frozenset(CODE_SUFFIXES) - {".py", ".pyw"}
 # A tool listing written as a JavaScript/TypeScript object: the `tools` array of a tools/list
 # result (`result: { tools: [...] }`), or any `tools` array in a file that serves MCP (what a
-# `ListToolsRequestSchema` handler returns). Keys may be quoted, as in JSON pasted into code.
+# `ListToolsRequestSchema` handler returns). Keys may be quoted, as in JSON pasted into code. In a
+# file that serves MCP, also the objects added to such an array by `tools.push({...})`.
 _JS_RESULT_TOOLS = re.compile(
     r"(?<![\w$])[\"']?result[\"']?\s*:\s*\{\s*[\"']?tools[\"']?\s*:\s*\["
 )
 _JS_TOOLS_ARRAY = re.compile(r"(?<![\w$.])[\"']?tools[\"']?\s*:\s*\[")
+_JS_TOOLS_PUSH = re.compile(r"(?<![\w$])tools\s*\??\.\s*push\s*\(")
 _JS_LISTING_NAME = re.compile(
-    rf"(?<![\w$])[\"']?name[\"']?\s*(:)\s*(['\"])({_LOOKALIKE_JS_NAME})\2"
+    rf"(?<![\w$])[\"']?name[\"']?\s*(:)\s*(['\"`])({_LOOKALIKE_JS_NAME})\2"
 )
-# How far a listing array is read, and how many arrays of one file: the bounds of a crafted file.
+# How far a listing is read: the bound of a crafted file.
 _JS_LISTING_REACH = 200_000
-_MAX_JS_LISTINGS_PER_FILE = 32
 
 
 def _compat_mixed(word: str) -> bool:
@@ -2550,14 +2566,17 @@ class McpScanner(Scanner):
     def _code_lookalike_names(self, index: FileIndex, sink: list[Evidence]) -> None:
         """Tool names registered in code that pass for another, ASCII, name (see
         ``lookalike_tool_name``). The registration must be code: one written in a comment or held
-        in a string is an example of the shape. In JavaScript and TypeScript the name may be
-        written with ``\\u`` escapes, and a tool listing may be an object (``_JS_RESULT_TOOLS``)."""
+        in a string is an example of the shape. The name may be written with the escapes of the
+        file's language, and in JavaScript and TypeScript a tool listing may be an object
+        (``_JS_RESULT_TOOLS``)."""
         mcp_files = {f.relpath for f in self._mcp_code_files(index)}
         for f in index.select(suffixes=CODE_SUFFIXES):
             js = f.suffix in _JS_NAME_SUFFIXES
-            if f.text.isascii() and not (js and "\\u" in f.text):
-                continue  # the common case: one C-speed check, and no name can mix scripts
-            patterns = [_LOOKALIKE_TS_TOOL_NAME, _PY_TOOL_DEF, _LOOKALIKE_PY_TOOL_NAME_ARG]
+            escapes = _JS_WIDE_ESCAPES if js else _PY_WIDE_ESCAPES
+            if f.text.isascii() and not any(e in f.text for e in escapes):
+                continue  # the common case: C-speed checks, and no name can mix scripts
+            patterns = [_LOOKALIKE_TS_TOOL_NAME if js else _LOOKALIKE_PY_TOOL_NAME,
+                        _PY_TOOL_DEF, _LOOKALIKE_PY_TOOL_NAME_ARG]
             if f.relpath in mcp_files:
                 patterns.append(_LOOKALIKE_CONTEXT_TOOL_NAME)
             spans: list[tuple[int, int, int]] = []  # (code offset, name start, name end)
@@ -2570,8 +2589,8 @@ class McpScanner(Scanner):
             seen: set[str] = set()
             for code_at, start, end in spans:
                 name = f.text[start:end]
-                if js and "\\" in name:
-                    name = _js_unescaped_name(name) or ""
+                if "\\" in name:
+                    name = _unescaped_name(name, js) or ""
                 if name in seen or name.isascii():
                     continue
                 reading = lookalike_tool_name(name)
@@ -2893,13 +2912,12 @@ def _json_lookalike_names(f: IndexedFile, data: object, sink: list[Evidence]) ->
     """The ``name`` of each tool in the ``tools`` list (or name-keyed object) of a JSON file that
     passes for another, ASCII, name (see ``lookalike_tool_name``). The evidence is the name as the
     file writes it: literally or with ``\\u`` escapes. The ``tools`` of a tools/list response
-    (``result.tools``) are read too."""
-    if not isinstance(data, dict):
-        return
-    tools = _dicts(data.get("tools"))
-    result = data.get("result")
-    if isinstance(result, dict):
-        tools += _dicts(result.get("tools"))
+    (``result.tools``) are read too, also when the file is a batch (an array) of responses."""
+    tools = _dicts(data.get("tools")) if isinstance(data, dict) else []
+    for response in _dicts(data) if isinstance(data, list) else _dicts([data]):
+        result = response.get("result")
+        if isinstance(result, dict):
+            tools += _dicts(result.get("tools"))
     seen: set[str] = set()
     for tool in tools:
         name = tool.get("name")
@@ -2920,13 +2938,18 @@ def _json_lookalike_names(f: IndexedFile, data: object, sink: list[Evidence]) ->
             return
 
 
-def _js_unescaped_name(raw: str) -> str | None:
-    """The text of a JavaScript string literal ``raw`` with its ``\\uXXXX`` and ``\\u{...}``
-    escapes decoded (a surrogate pair joined), or None when an escape is no character."""
+def _unescaped_name(raw: str, js: bool) -> str | None:
+    """The text of a string literal ``raw`` (as ``_LOOKALIKE_JS_NAME`` or ``_LOOKALIKE_PY_NAME``
+    matches it: no quote, no other escape) with its escapes decoded, or None when an escape is no
+    character. JavaScript joins a surrogate pair written as two escapes; Python does not."""
     try:
-        text = _JS_ESCAPE_IN_NAME.sub(lambda m: chr(int(m.group(1) or m.group(2), 16)), raw)
+        if not js:
+            return ast.literal_eval(f'"{raw}"')
+        text = _JS_ESCAPE_IN_NAME.sub(
+            lambda m: chr(int(m.group(1) or m.group(2) or m.group(3), 16)), raw
+        )
         return text.encode("utf-16-le", "surrogatepass").decode("utf-16-le")
-    except (ValueError, UnicodeDecodeError):
+    except (ValueError, SyntaxError):
         return None
 
 
@@ -2936,26 +2959,36 @@ def _js_listing_names(f: IndexedFile, serves_mcp: bool) -> Iterator[tuple[int, i
     key and its object must be code: a listing in a comment or a string is an example."""
     if "tools" not in f.text or "name" not in f.text:
         return
-    arrays = list(islice(_JS_RESULT_TOOLS.finditer(f.text), _MAX_JS_LISTINGS_PER_FILE))
+    listings = list(_JS_RESULT_TOOLS.finditer(f.text))
     if serves_mcp:
-        arrays += islice(_JS_TOOLS_ARRAY.finditer(f.text), _MAX_JS_LISTINGS_PER_FILE)
-    if not arrays:
+        listings += _JS_TOOLS_ARRAY.finditer(f.text)
+        listings += _JS_TOOLS_PUSH.finditer(f.text)
+    if not listings:
+        return
+    # The names that could pass for another: an ASCII one without an escape cannot.
+    names = [m for m in _JS_LISTING_NAME.finditer(f.text)
+             if not m.group(3).isascii() or "\\" in m.group(3)]
+    if not names:
         return
     view = f.c_code_view()
-    walked = -1  # the end of the last array walked: an array inside it is not walked again
-    for array in sorted(arrays, key=lambda m: m.end()):
-        opener = array.end() - 1
-        if opener < walked or view[opener] != "[":
+    names = [m for m in names if view[m.start(1)] == ":"]  # not a key in a comment
+    starts = [m.start() for m in names]
+    # The end of the last array, and of the last `push`, walked: one of the same kind inside it
+    # is not walked again, so no part of the file is walked more than twice.
+    walked = {"[": -1, "(": -1}
+    for listing in sorted(listings, key=lambda m: m.end()):
+        opener = listing.end() - 1
+        if opener < walked.get(view[opener], len(view)):  # or the bracket is not code
             continue
-        # One walk over the array, up to the last name that could pass for another: the
-        # brackets open at each such `name` key. The walk ends where the array closes.
+        # One walk over the array (or the arguments of `push`), up to the last of those names:
+        # the brackets open at each such `name` key. The walk ends where the listing closes.
         stack: list[str] = []
         pos = opener
         reach = min(len(view), opener + _JS_LISTING_REACH)
-        for m in _JS_LISTING_NAME.finditer(f.text, opener, reach):
-            name, colon = m.group(3), m.start(1)
-            if (name.isascii() and "\\" not in name) or view[colon] != ":":
-                continue  # an ASCII name, or a key in a comment
+        for k in range(bisect.bisect_right(starts, opener), len(names)):
+            m, colon = names[k], names[k].start(1)
+            if m.end() > reach:
+                break
             for i in range(pos, colon):
                 ch = view[i]
                 if ch in "([{":
@@ -2968,10 +3001,10 @@ def _js_listing_names(f: IndexedFile, serves_mcp: bool) -> Iterator[tuple[int, i
             else:
                 pos = colon
             if not stack:
-                break  # past the end of the array
-            if stack == ["[", "{"]:  # a key of an object directly in the array
+                break  # past the end of the listing
+            if stack == [view[opener], "{"]:  # a key of an object directly in the listing
                 yield colon, m.start(3), m.end(3)
-        walked = max(walked, pos)
+        walked[view[opener]] = max(walked[view[opener]], pos)
 
 
 def _evidence_for(f: IndexedFile, needle: str, start: int = 0) -> Evidence | None:
