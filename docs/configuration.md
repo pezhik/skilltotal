@@ -66,9 +66,10 @@ what you are looking for.
 > no config: `skilltotal scan path/to/their-repo`. In the GitHub Action, set `config: none`.
 
 SkillTotal cannot tell the two cases apart, so the config is applied either way, with the same
-score, gates and exit codes. When it was found in the current directory (not named with
-`--config`) and lies in the scanned folder, inside it or above it, the report also says what it hides through
-`exclude`, `ignore`, `[policy]` `ignore` and `baseline`:
+score, gates and exit codes. The report also says what the config hides through `exclude`,
+`ignore`, `[policy]` `ignore` and `baseline`. It does so when SkillTotal found the config in the
+current directory (you did not name it with `--config`) and the config's folder is the scanned
+folder, a folder inside it or a folder above it:
 
 - A `Hidden by .skilltotal.toml` section lists the hidden rules with their file and line. Hidden
   capabilities are only counted.
@@ -80,10 +81,10 @@ score, gates and exit codes. When it was found in the current directory (not nam
 
 To find this out, the excluded files are read once, up to 2,000 files and 2 MB of text (entry
 points and agent instructions first). When there is more, the report and the verdict line say how
-many files were not checked. The scan then takes about as long as one that excludes nothing, or up
-to twice as long as before in a small folder. A config with only gates, `warn` or `block` costs no
-extra time, and one that ignores rules or names a baseline costs little.
-`diff` does the same for a side that contains the config, and warns on stderr.
+many files were not checked. With this check, a scan takes about as long as one that excludes
+nothing. In a small folder it can take up to twice as long as without the check. A config with
+only gates, `warn` or `block` costs no extra time, and one that ignores rules or names a baseline
+costs little. `diff` does the same for a side that contains the config, and warns on stderr.
 
 ## Inline suppression
 

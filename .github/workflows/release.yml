@@ -145,9 +145,9 @@ jobs:
   # The exact files publish uploads, installed into a fresh virtual environment on Linux and
   # Windows, on the oldest and the newest supported Python, from the wheel and from the sdist, and
   # driven by the customer journeys through the installed console script
-  # (tests/journeys/conftest.py). macOS gets one job (newest Python, wheel): its runners were short
-  # often enough to hold releases for hours, and the release gate has already run the CI journeys
-  # on macOS for the same commit.
+  # (tests/journeys/conftest.py). macOS has no job here: its
+  # runners were short often enough to hold releases for hours after the tag was out (2026-12-22),
+  # and the release gate has already run the CI journeys on macOS, from a wheel, on this commit.
   smoke:
     needs: [build, check]
     strategy:
@@ -156,10 +156,6 @@ jobs:
         os: [ubuntu-latest, windows-latest]
         python-version: ["3.10", "3.14"]
         dist: [wheel, sdist]
-        include:
-          - os: macos-latest
-            python-version: "3.14"
-            dist: wheel
     runs-on: ${{ matrix.os }}
     defaults:
       run:

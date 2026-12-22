@@ -911,6 +911,14 @@ def test_new_lookalike_patterns_stay_linear():
                "const a = '\\u0435'; x = { name: a }; ", "f(): ", "f() {", "=> ",
                "const a = '\\u0435'; s.tool(a, b); "]
 
+    def cost(f: IndexedFile) -> float:
+        start = time.process_time()
+        for pat in patterns:
+            for _ in pat.finditer(f.text):
+                pass
+        list(mcp._js_listing_names(f, True))
+        return time.process_time() - start
+
     def worst(n: int) -> float:
         slowest = 0.0
         for filler in fillers:
@@ -919,14 +927,13 @@ def test_new_lookalike_patterns_stay_linear():
                 # A long filler repeats fewer times: at most 3 characters for each of `n`.
                 text = head + filler * min(n, 3 * n // len(filler)) + "!" + CYR_E
                 f = IndexedFile(path=Path("x.ts"), relpath="x.ts", text=text, _line_starts=[0])
-                start = time.process_time()
-                for pat in patterns:
-                    for _ in pat.finditer(text):
-                        pass
-                list(mcp._js_listing_names(f, True))
-                slowest = max(slowest, time.process_time() - start)
+                # A new worst is measured again: one pause of a busy CI machine is no slow pattern.
+                took = cost(f)
+                if took > slowest:
+                    slowest = max(slowest, min(took, cost(f), cost(f)))
         return slowest
 
     small, large = worst(3_000), worst(24_000)
     assert large < 1.0, f"{large:.2f}s on crafted input"
-    assert large < max(small, 0.002) * 25, f"{small:.4f}s -> {large:.4f}s"
+    # 0.016 s is one step of the Windows CPU clock: a shorter time reads as zero there.
+    assert large < max(small, 0.016) * 25, f"{small:.4f}s -> {large:.4f}s"

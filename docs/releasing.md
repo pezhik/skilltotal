@@ -40,8 +40,9 @@ needs to migrate code when `REPORT_SCHEMA_VERSION` (major) advances.
    (`git tag -s -m vX.Y.Z vX.Y.Z`) and push it. `release.yml` builds the release and publishes
    it through OIDC from the `pypi` and `npm` environments, which accept only `v*` tags. Before
    it publishes, it waits for a finished `ci.yml` run on the tagged commit with every required
-   job green, and installs the built wheel and sdist into fresh environments on Linux, Windows
-   and macOS (Python 3.10 and 3.14) to run the user journeys against them.
+   job green, and installs the built wheel and sdist into fresh environments on Linux and
+   Windows (Python 3.10 and 3.14) to run the user journeys against them. The journeys on macOS run in
+   that `ci.yml` run.
 
 ## Release cadence and guarantees
 

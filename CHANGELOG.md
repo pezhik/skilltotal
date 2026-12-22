@@ -4,6 +4,31 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.60.0]
+
+### Security
+- A component can no longer hide findings from you in silence. `skilltotal scan .` applies the
+  `.skilltotal.toml` of the current folder. In somebody else's repository, that file is theirs. It
+  could exclude a malicious file, and the verdict read "No significant risks found". The report now
+  lists what such a config hides, with file and line. When it hides a malicious indicator or a risk
+  of medium severity or above, the verdict says so. The score, the gates and the exit codes still
+  follow the config, so a gate can still pass. When you scan somebody else's repository, use
+  `--no-config`. In the GitHub Action, set `config: none`. JSON reports the same facts in
+  `metadata.config_hidden` (report schema 1.13), and SARIF in the run's properties.
+
+### Added
+- `plugin-directory/`: the Claude Code plugin in the form the Claude plugin directory can read. Its
+  hook script is short, and the CLI prints every answer. It uses the hosted MCP server, which needs
+  a sign-in. Install only one of the two plugins.
+- `skilltotal hook claude-code --plugin DIR` names the folder of the plugin that runs the hook. The
+  answer then says when the CLI is older than that plugin. An empty event is an error, so it cannot
+  pass silently.
+
+### Changed
+- `ST-MCP-LOOKALIKE-TOOL-NAME` (ruleset 156) finds a server's tools in more places. These include
+  lists returned by a handler or a function, and lists wrapped in a call such as `Object.freeze`. It
+  also finds tools held in their own variable and names held in a constant.
+
 ## [1.59.0]
 
 ### Added

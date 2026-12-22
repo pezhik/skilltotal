@@ -4,6 +4,17 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
+## ruleset 156 (engine 1.60.0)
+
+Released 2026-12-22.
+
+- `ST-MCP-LOOKALIKE-TOOL-NAME` now finds a server's tools by what they are bound to. In Python, it
+  reads lists assigned to `tools` or returned from a `list_tools` handler. In JavaScript and
+  TypeScript, it reads lists under another name, returned by a function or wrapped in a call such as
+  `Object.freeze`. It also finds tools held in their own variable, type annotations that span lines,
+  and entries with a nested object before the name. It finds names held in a constant or written
+  with octal escapes.
+
 ## ruleset 155 (engine 1.59.0)
 
 Released 2026-12-22.
