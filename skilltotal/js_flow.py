@@ -4,8 +4,9 @@ Reads the code view (comments, regexes and string contents blanked, same offsets
 brackets, and resolves each name to the scope that declares it, so a bundle's hundred one-letter
 ``t`` stay a hundred variables. ``Flow.follow`` then spreads a mark from the expressions the caller
 names as sources through assignments, destructuring, returns, arguments, callbacks and promises,
-until nothing changes. Over-approximate inside one expression, exact about scopes. Every step is
-bounded, and a file past the bounds is read as far as they go. Parsing only: nothing is run.
+until nothing changes. Over-approximate inside one expression, exact about scopes. All the work on
+a file comes out of one budget in proportion to its size, so nothing written in it makes the
+reading quadratic. Parsing only: nothing is run.
 """
 
 from __future__ import annotations
@@ -24,6 +25,7 @@ _BRACKET = re.compile(r"[()\[\]{}]")
 _CLOSES = {")": "(", "]": "[", "}": "{"}
 _WORD = re.compile(r"[A-Za-z_$][\w$]*")
 _NAME = r"[A-Za-z_$][\w$]*"
+_INK = re.compile(r"\S")
 _STOP = re.compile(r"[()\[\]{},;\n]")
 _ASSIGN = re.compile(r"(?<![=!<>*/%&^-])(?:\?\?|\|\||\+)?=(?![=>])")
 _TARGET = re.compile(rf"({_NAME}(?:\s{{0,8}}\.\s{{0,8}}{_NAME}){{0,6}})\s{{0,40}}$")
@@ -55,10 +57,16 @@ _MAX_MARKED = 400
 _MAX_FACTS = 60_000
 # How far out of nested brackets, or back over a name's declarations, one lookup goes.
 _MAX_CLIMB = 400
-# Characters read in all to find where expressions end: a chain of a hundred thousand `a = a = `
-# would otherwise be read to its end from each of them.
-_MAX_READ = 60_000_000
 _MAX_CALLS = 5_000
+# The work one file may cost: a unit is about one step of a loop, or this many characters handed
+# to a regex or a string method. Real bundles stay under half of it (measured).
+_WORK_BASE = 500_000
+_WORK_PER_CHAR = 30
+_CHARS_PER_UNIT = 32
+
+
+class WorkLimit(Exception):
+    """The budget of a file ran out: it is built so that following it takes far too long."""
 
 
 @dataclass
@@ -82,7 +90,8 @@ class Flow:
     def __post_init__(self) -> None:
         self.end = len(self.view)
         self._whole: Span = (0, self.end)
-        self._read = 0
+        self.left = _WORK_BASE + _WORK_PER_CHAR * self.end
+        self.exhausted = False
         self._hot: set[str] = set()
         self._pair_brackets()
         words = list(_WORD.finditer(self.view))
@@ -99,6 +108,13 @@ class Flow:
         self._returning: dict[Variable, int] = {}
         self._returning_methods: dict[str, int] = {}
         self._sources: list[int] = []
+
+    def spend(self, steps: int = 1, chars: int = 0) -> None:
+        """Take work out of the budget, before it is done."""
+        self.left -= steps + chars // _CHARS_PER_UNIT
+        if self.left < 0:
+            self.exhausted = True
+            raise WorkLimit
 
     # --- structure -------------------------------------------------------------------------------
     def _pair_brackets(self) -> None:
@@ -137,6 +153,7 @@ class Flow:
         for _ in range(_MAX_CLIMB):
             if opened < 0:
                 return
+            self.spend(4)
             if self.closer[opened] >= at:
                 yield opened
             opened = self._parent[opened]
@@ -151,6 +168,7 @@ class Flow:
         best: _Function | None = None
         k = bisect.bisect_right(self._body_starts, at) - 1
         for i in range(k, max(-1, k - _MAX_CLIMB), -1):
+            self.spend(4)
             f = self.functions[i]
             if f.body[0] <= at < f.body[1]:
                 best = f
@@ -161,12 +179,10 @@ class Flow:
         """Where the expression starting at ``start`` ends: a comma, a semicolon, the bracket
         around it, or a line end no operator carries over."""
         view, stop = self.view, self.end if stop is None else stop
-        if self._read > _MAX_READ:
-            return start
         at = start
         while True:
             m = _STOP.search(view, at, stop)
-            self._read += (stop if m is None else m.start()) - at
+            self.spend(1, (stop if m is None else m.start()) - at)
             if m is None:
                 return stop
             ch = m.group()
@@ -197,19 +213,22 @@ class Flow:
                     stop += 1  # a line end or a stray `;` inside the brackets
                     continue
                 break
-            if self.view[at:stop].strip():
+            if _INK.search(self.view, at, stop):
                 out.append((at, stop))
             at = stop + 1
         return out
 
     def _pattern_names(self, start: int, end: int) -> list[str]:
-        names = []
+        names: list[str] = []
         for k in range(bisect.bisect_left(self._word_starts, start),
                        bisect.bisect_left(self._word_starts, end)):
+            if len(names) >= 64:
+                break
+            self.spend()
             at, word = self._word_starts[k], self._words[k]
             if self.view[at + len(word):at + len(word) + 20].lstrip()[:1] != ":":
                 names.append(word)
-        return names[:64]
+        return names
 
     def _find_functions(self) -> None:
         view, found = self.view, []
@@ -266,6 +285,7 @@ class Flow:
     def _params(self, opened: int) -> list[list[str]]:
         out = []
         for start, end in self.arguments(opened):
+            self.spend(1, end - start)
             default = self.view.find("=", start, end)
             out.append(self._pattern_names(start, end if default < 0 else default))
         return out
@@ -335,6 +355,7 @@ class Flow:
         # Scopes nest, so the last one that starts before ``at`` and is still open is innermost.
         k = bisect.bisect_right(scopes, (at, self.end + 1)) - 1
         for i in range(k, max(-1, k - _MAX_CLIMB), -1):
+            self.spend(3)
             if scopes[i][1] >= at:
                 return name, scopes[i]
         return name, self._whole
@@ -388,10 +409,18 @@ class Flow:
 
     # --- the flow --------------------------------------------------------------------------------
     def follow(self, sources: Iterable[int]) -> None:
-        """Mark what holds a value made at one of ``sources`` (offsets), as far as it travels."""
+        """Mark what holds a value made at one of ``sources`` (offsets), as far as it travels, or as
+        far as the budget goes (``exhausted``)."""
         self._sources = sorted(sources)
         if not self._sources:
             return
+        try:
+            self._spread()
+        except WorkLimit:
+            self.left = _WORK_BASE  # to look at what runs, with what is marked so far
+        self._hot = self._hot_names()
+
+    def _spread(self) -> None:
         calls = [(m.start(1), m.group(1), m.end() - 1) for m in _METHOD.finditer(self.view)
                  if m.group(1) not in _NOT_METHODS]
         members = [(m.start(1), m.group(1), m.end() - 1) for m in re.finditer(
@@ -406,7 +435,6 @@ class Flow:
             self._round(calls, members)
             if self._size() == before or self._size() > _MAX_MARKED:
                 break
-        self._hot = self._hot_names()
 
     def _hot_names(self) -> set[str]:
         """The words that may read a marked value: any other word needs no lookup."""
@@ -421,6 +449,7 @@ class Flow:
     def function_given(self, start: int, end: int) -> str:
         """The name of the function around ``start`` when a parameter of it is read in
         ``start``..``end``, else ""."""
+        self.spend(1, 8 * (end - start))
         words = set(_WORD.findall(self.view, start, end))
         f = self._function_around(start)
         while f is not None:
@@ -436,6 +465,7 @@ class Flow:
     def _round(
         self, calls: list[tuple[int, str, int]], members: list[tuple[int, str, int]]
     ) -> None:
+        self.spend(len(self._assignments) + len(self._returns) + len(calls) + len(members))
         for variables, path, value in self._assignments:
             if path and path in self._members or variables and all(
                     v in self.marked for v in variables):
@@ -474,6 +504,7 @@ class Flow:
                 self._hand_to_callbacks(opened, origin)
         for m in _FOR_OF.finditer(self.view):
             close = self.closer.get(self.view.find("(", m.start()), self.end)
+            self.spend(1, 8 * (close - m.end()))
             of = _OF.search(self.view, m.end(), close)
             if of is not None and (origin := self.made_in(of.end(), close)) is not None:
                 for name in self._pattern_names(m.end(), of.start()):
@@ -494,7 +525,8 @@ class Flow:
 
     def _hand_to_callbacks(self, opened: int, origin: int, *, skip_first: bool = False) -> None:
         for start, end in self.arguments(opened):
-            at = start + len(self.view[start:end]) - len(self.view[start:end].lstrip())
+            ink = _INK.search(self.view, start, end)
+            at = ink.start() if ink is not None else end
             for f in self._functions_from(at):
                 params = f.params[1:] if skip_first and len(f.params) > 1 else f.params
                 for names in params:
@@ -509,6 +541,7 @@ class Flow:
         """Where the chain a member access at ``dot`` is made on starts."""
         at = dot
         for _ in range(64):
+            self.spend(4)
             before = self.view[max(0, at - 200):at].rstrip()
             if not before:
                 return at
@@ -536,6 +569,7 @@ class Flow:
         view = self.view
         k = bisect.bisect_left(self._sources, start)
         while k < len(self._sources) and self._sources[k] < end:
+            self.spend()
             if not self._in_nested_body(self._sources[k], start) and not (
                     skip and skip(self._sources[k])):
                 return self._sources[k]
@@ -545,8 +579,10 @@ class Flow:
         for k in range(bisect.bisect_left(self._word_starts, start),
                        bisect.bisect_left(self._word_starts, end)):
             word, at = self._words[k], self._word_starts[k]
+            self.spend()
             if word not in self._hot:
                 continue
+            self.spend(8)
             after = view[at + len(word):at + len(word) + 12].lstrip()[:1]
             member = view[max(0, at - 8):at].rstrip()[-1:] == "."
             origin: int | None = None

@@ -23,16 +23,24 @@ import re
 from collections.abc import Callable, Iterable, Iterator, Sequence
 
 from skilltotal.file_index import FileIndex, IndexedFile
-from skilltotal.js_flow import Flow
-from skilltotal.js_paths import path_written_at
+from skilltotal.js_flow import Flow, WorkLimit
+from skilltotal.js_paths import Constants, path_written_at
 from skilltotal.loaded_code import loads_written_out
-from skilltotal.models import Capability, Evidence, Severity, ThreatClass
+from skilltotal.models import (
+    UNFOLLOWED_CODE,
+    Capability,
+    Evidence,
+    NeedsReview,
+    Severity,
+    ThreatClass,
+)
 from skilltotal.scanners.base import (
     MAX_EVIDENCE_SCANNED,
     RuleSpec,
     Scanner,
     ScanResult,
     _finding_from_rule,
+    aggregated_review,
 )
 
 R_UNPACK_EXEC = "ST-OBF-UNPACK-EXEC"
@@ -101,13 +109,15 @@ def _spelled_out(f: IndexedFile) -> tuple[IndexedFile, Sequence[int] | None]:
                        _line_starts=FileIndex._compute_line_starts(plain)), idx
 
 
+_HOLDS_WORD = re.compile(
+    r"(?<![\w$.])([A-Za-z_$][\w$]{0,60})\s{0,8}=\s{0,8}([\"'`])([\w$]{1,60})\2")
+
+
 def _constants(f: IndexedFile, view: str, words: frozenset[str]) -> Iterator[int]:
     """Offsets of `[NAME](` where NAME holds one of ``words``: `const m = "eval"; g[m](x)`."""
-    for m in _COMPUTED.finditer(view):
-        held = re.search(
-            rf"(?<![\w$.]){re.escape(m.group(1))}\s{{0,8}}=\s{{0,8}}([\"'`])([\w$]{{1,60}})\1",
-            f.text)
-        if held is not None and held.group(2) in words:
+    names = {m.group(1) for m in _HOLDS_WORD.finditer(f.text) if m.group(3) in words}
+    for m in _COMPUTED.finditer(view) if names else ():
+        if m.group(1) in names:
             yield m.start()
 
 
@@ -124,6 +134,7 @@ class _Reading:
         other files that return what they unpacked."""
         self.file, self.source, self.idx = f, source, idx
         self.view = f.c_code_view()
+        self.constants = Constants(f.text)
         self.flow = Flow(self.view)
         self.unpacks = [
             m.start() for m in _UNPACK_WORD.finditer(self.view)
@@ -142,12 +153,22 @@ class _Reading:
 
     def unpacked_evidence(self) -> list[Evidence]:
         places: dict[int, None] = {}
-        for origin, run in self.run_unpacked():
-            places[origin] = places[run] = None
+        try:
+            for origin, run in self.run_unpacked():
+                places[origin] = places[run] = None
+        except WorkLimit:
+            pass  # what was found stays; the flow remembers that it did not get to the end
         return [self.evidence(at) for at in places]
 
     def handed_to(self, names: set[str]) -> Iterator[tuple[int, int]]:
         """``(unpacking, call)`` for each call of one of ``names`` given unpacked data."""
+        try:
+            yield from self._handed_to(names)
+        except WorkLimit:
+            return
+
+    def _handed_to(self, names: set[str]) -> Iterator[tuple[int, int]]:
+        self.flow.spend(1, len(self.view))
         for m in re.finditer(r"(?<![\w$])([A-Za-z_$][\w$]*)\s*\(", self.view):
             if m.group(1) in names and self._is_call(m.end() - 1):
                 for span in self.flow.arguments(m.end() - 1):
@@ -198,6 +219,7 @@ class _Reading:
 
     def _quoted_for_code(self, start: int, end: int) -> Callable[[int], bool] | None:
         """Skips data written into code as a JSON literal: it is a value there, not code."""
+        self.flow.spend(1, end - start)
         spans = [
             (m.start(), self.flow.closer.get(m.end() - 1, end))
             for m in _STRINGIFIED.finditer(self.view, start, end)
@@ -223,6 +245,7 @@ class _Reading:
             start, end = arguments[0]
             if m.group("fn"):
                 start, end = arguments[-1]
+            flow.spend(1, end - start)
             if m.group("load") and "data:" not in self.file.text[start:end]:
                 continue
             origin = self._made(start, end)
@@ -263,11 +286,17 @@ class _Reading:
                     break
 
     def _is_own_file(self, start: int, end: int) -> bool:
-        path = path_written_at(self.file.text, start, end, self.file.name)
+        path = path_written_at(self.file.text, start, end, self.file.name, self.constants)
         return path is not None and posixpath.normpath(path) == self.file.name
 
     def rewrites_itself(self) -> tuple[int, int, int] | None:
         """``(decode, run, rewrite)`` offsets when the file does all three."""
+        try:
+            return self._rewrites_itself()
+        except WorkLimit:
+            return None
+
+    def _rewrites_itself(self) -> tuple[int, int, int] | None:
         if not (_OWN_FILE_GATE.search(self.view) and _REPLACE_GATE.search(self.view)):
             return None
         decode = min(self.unpacks, default=-1)
@@ -333,6 +362,7 @@ class UnpackedCodeScanner(Scanner):
     def scan(self, index: FileIndex) -> ScanResult:
         unpacked: list[Evidence] = []
         rewritten: list[Evidence] = []
+        unfinished: dict[str, None] = {}
         readings: list[_Reading] = []
         others: list[IndexedFile] = []
         for f in index.select(suffixes=_SUFFIXES):
@@ -350,7 +380,10 @@ class UnpackedCodeScanner(Scanner):
             runs = _RUN_GATE.search(plain.text) or _COMPUTED.search(plain.text)
             if not runs and not (_EXPORTS.search(f.text) and _UNPACK_WORD.search(plain.text)):
                 continue
-            reading = _Reading(plain, f, idx)
+            reading = _reading(plain, f, idx)
+            if reading is None:
+                unfinished[f.relpath] = None
+                continue
             if reading.unpacks:
                 readings.append(reading)
                 unpacked += reading.unpacked_evidence()
@@ -358,12 +391,40 @@ class UnpackedCodeScanner(Scanner):
                 places = reading.rewrites_itself()
                 if places is not None:
                     rewritten += [reading.evidence(at) for at in dict.fromkeys(places)]
+            if reading.flow.exhausted:
+                unfinished[f.relpath] = None
         if readings and not unpacked:
-            unpacked = _across_files(readings, others)
-        return ScanResult(findings=[
-            _finding_from_rule(rule, _distinct(found)[:MAX_EVIDENCE_SCANNED])
-            for rule, found in zip(self.rules, (unpacked, rewritten), strict=True) if found
-        ])
+            unpacked, more = _across_files(readings, others)
+            unfinished.update(dict.fromkeys(more))
+        return ScanResult(
+            findings=[
+                _finding_from_rule(rule, _distinct(found)[:MAX_EVIDENCE_SCANNED])
+                for rule, found in zip(self.rules, (unpacked, rewritten), strict=True) if found
+            ],
+            needs_review=[_unfinished_note(list(unfinished))] if unfinished else [],
+        )
+
+
+def _unfinished_note(files: list[str]) -> NeedsReview:
+    return aggregated_review(
+        category="coverage",
+        title=UNFOLLOWED_CODE,
+        places=[(path, None) for path in files],
+        what="JavaScript file(s) unpack or decode data and are written so that following their "
+             "values to the end takes too long, so the check for unpacked code that is run "
+             "covered only a part of them",
+        advice="Read them, or treat the component as unverified.",
+    )
+
+
+def _reading(
+    plain: IndexedFile, f: IndexedFile, idx: Sequence[int] | None, unpackers: Iterable[str] = ()
+) -> _Reading | None:
+    """The file read, or None when its structure alone is past the bound on work."""
+    try:
+        return _Reading(plain, f, idx, unpackers)
+    except WorkLimit:
+        return None
 
 
 # The two halves in two files: one exports the function that unpacks, or the one that runs its
@@ -376,7 +437,7 @@ _RENAMED = re.compile(
 _MODULE = re.compile(
     r"""\b(?:from|import|require)\s*\(?\s*(["'`])([^"'`\n]{1,300})\1""")
 _MIN_SHARED_NAME = 4
-_MAX_LINKED_FILES = 40
+_MAX_LINKED_FILES = 200
 
 
 def _exported(text: str, names: set[str]) -> set[str]:
@@ -397,68 +458,105 @@ def _module_name(path: str) -> str:
     return parts[-2] if stem == "index" and len(parts) > 1 else stem
 
 
-def _imports_file(f: IndexedFile, other: IndexedFile) -> bool:
-    """Whether ``f`` imports a module called what ``other`` is, or the package it belongs to. The
-    same function name in two unrelated files links nothing."""
-    names = {_module_name(other.relpath)}
-    _, bundled, inside = other.relpath.rpartition("node_modules/")
+def _called(f: IndexedFile) -> set[str]:
+    """The words another file imports ``f`` by: its own name, and the package it belongs to."""
+    names = {_module_name(f.relpath)}
+    _, bundled, inside = f.relpath.rpartition("node_modules/")
     if bundled:
         parts = inside.split("/")
         names.add(parts[1 if inside.startswith("@") and len(parts) > 1 else 0])
-    return any(_module_name(m.group(2)) in names for m in _MODULE.finditer(loads_written_out(f)))
+    return names
 
 
-def _across_files(readings: list[_Reading], files: list[IndexedFile]) -> list[Evidence]:
-    """Evidence when what one file unpacks is run in another."""
+def _imported(f: IndexedFile) -> set[str]:
+    """The names of the modules ``f`` imports. A function called the same in a file it does not
+    import links nothing."""
+    return {_module_name(m.group(2)) for m in _MODULE.finditer(loads_written_out(f))}
+
+
+def _across_files(
+    readings: list[_Reading], files: list[IndexedFile]
+) -> tuple[list[Evidence], list[str]]:
+    """Evidence when what one file unpacks is run in another, and the files not read to the end."""
     found: list[Evidence] = []
+    unfinished: list[str] = []
     known = {r.file.relpath: r for r in readings}
     makers: dict[str, _Reading] = {}
     for reading in readings:
         for name in _exported(reading.file.text, reading.flow.returns_it()):
             makers.setdefault(name, reading)
+    # The readings by the names their files import, to look a runner's file up in.
+    importers: dict[str, list[_Reading]] = {}
+    for reading in readings:
+        for name in _imported(reading.source):
+            importers.setdefault(name, []).append(reading)
     linked = 0
     for f in files:
-        if linked >= _MAX_LINKED_FILES:
-            break
         if not _RUN_GATE.search(f.text) or not (
                 _IMPORTS.search(f.text) or _EXPORTS.search(f.text)):
             continue
-        used = [
-            n for n, maker in makers.items()
-            if n in f.text and maker.file.relpath != f.relpath and _imports_file(f, maker.source)
-        ] if _IMPORTS.search(f.text) else []
+        used: list[str] = []
+        if makers and _IMPORTS.search(f.text):
+            imported = _imported(f)
+            used = [
+                n for n in {*_WORD.findall(f.text)} & makers.keys()
+                if makers[n].file.relpath != f.relpath
+                and not imported.isdisjoint(_called(makers[n].source))
+            ]
+        callers = [
+            r for r in {id(r): r for n in _called(f) for r in importers.get(n, ())}.values()
+            if r.file.relpath != f.relpath
+        ] if _VM_WORD.search(f.text) else []
+        if not used and not callers:
+            continue
+        linked += 1
+        if linked > _MAX_LINKED_FILES:
+            unfinished.append(f.relpath)
+            continue
         if used:
-            linked += 1
             plain, idx = _spelled_out(f)
-            reading = _Reading(plain, f, idx, used)
-            evidence = reading.unpacked_evidence()
+            linked_reading = _reading(plain, f, idx, sorted(used))
+            evidence = linked_reading.unpacked_evidence() if linked_reading is not None else []
             if evidence:
-                maker = next(makers[n] for n in used)
+                maker = makers[min(used)]
                 found += [maker.evidence(maker.unpacks[0]), *evidence]
-        runners = _runner_names(known.get(f.relpath), f) if _VM_WORD.search(f.text) else set()
-        for reading in readings if runners else ():
-            if reading.file.relpath == f.relpath or not _imports_file(reading.source, f):
+            if linked_reading is None or linked_reading.flow.exhausted:
+                unfinished.append(f.relpath)
+        if callers:
+            runners = _runner_names(known.get(f.relpath), f)
+            if runners is None:
+                unfinished.append(f.relpath)
                 continue
-            for origin, call in reading.handed_to(runners):
-                found += [reading.evidence(origin), reading.evidence(call)]
-    return found
+            for reading in callers if runners else ():
+                for origin, call in reading.handed_to(runners):
+                    found += [reading.evidence(origin), reading.evidence(call)]
+                if reading.flow.exhausted:
+                    unfinished.append(reading.source.relpath)
+    return found, unfinished
 
 
+_WORD = re.compile(r"[A-Za-z_$][\w$]*")
 _VM_WORD = re.compile(rf"{_RUNNER}|_compile\b|\bScript\b|SourceTextModule")
 
 
-def _runner_names(reading: _Reading | None, f: IndexedFile) -> set[str]:
-    """The functions ``f`` exports that run one of their parameters as code through ``vm``."""
+def _runner_names(reading: _Reading | None, f: IndexedFile) -> set[str] | None:
+    """The functions ``f`` exports that run one of their parameters as code through ``vm``; None
+    when the file could not be read to the end."""
     if reading is None:
         plain, idx = _spelled_out(f)
-        reading = _Reading(plain, f, idx)
+        reading = _reading(plain, f, idx)
+        if reading is None:
+            return None
     names = set()
-    for m in _RUN_CALL.finditer(reading.view):
-        if m.group("fn") or m.group("eval") or m.group("load"):
-            continue
-        arguments = reading.flow.arguments(m.end() - 1)
-        if arguments:
-            names.add(reading.flow.function_given(*arguments[0]))
+    try:
+        for m in _RUN_CALL.finditer(reading.view):
+            if m.group("fn") or m.group("eval") or m.group("load"):
+                continue
+            arguments = reading.flow.arguments(m.end() - 1)
+            if arguments:
+                names.add(reading.flow.function_given(*arguments[0]))
+    except WorkLimit:
+        return None
     return _exported(f.text, names - {""})
 
 

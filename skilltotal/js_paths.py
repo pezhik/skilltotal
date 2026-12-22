@@ -23,6 +23,7 @@ _SAME = re.compile(
     r"\s{0,8}\.\s{0,8}(?:(?:href|pathname)(?![\w$])"
     r"|(?:toString|trim|normalize|valueOf)\s{0,8}\(\s{0,8}(?:[\"'][\w-]{1,10}[\"']\s{0,8})?\))")
 _JOINS_LIST = re.compile(r"\s{0,8}\.\s{0,8}join\s{0,8}\(")
+_PREFIX = re.compile(r"(?:new|await)(?![\w$.])")
 _JOINS = frozenset({"join", "resolve"})
 _GIVES_BACK = frozenset({"fileURLToPath", "pathToFileURL", "String", "decodeURI", "encodeURI",
                          "decodeURIComponent", "realpathSync", "normalize", "require.resolve"})
@@ -31,26 +32,60 @@ _OWN_FILES = frozenset({"__filename", "import.meta.filename", "import.meta.url",
                         "module.filename"})
 _MAX_DEPTH = 12
 _MAX_STEPS = 400
-# Constants looked up per file: each lookup reads the file once.
-_MAX_NAMES = 100
+# Steps for all the expressions of one file together.
+_MAX_FILE_STEPS = 200_000
+# `NAME = value` and `KEY: value`, to look a constant up in.
+_ASSIGNED = re.compile(
+    r"(?<![\w$.])([A-Za-z_$][\w$]{0,100})\s{0,8}(?::\s{0,8}string\s{0,8})?=(?![=>])")
+_KEYED = re.compile(r"(?<![\w$.])[\"']?([A-Za-z_$][\w$]{0,100})[\"']?\s{0,8}:(?!:)")
+
+
+class Constants:
+    """What the names of one file hold. The file is read once for all of them."""
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+        self.known: dict[str, str | None] = {}
+        self.steps = 0
+        self._places: dict[re.Pattern[str], dict[str, int]] = {}
+
+    @property
+    def spent(self) -> bool:
+        """Whether the bound on work was reached: names past it were not looked up."""
+        return self.steps > _MAX_FILE_STEPS
+
+    def place(self, name: str) -> int | None:
+        """Where the value of ``name`` is written, when it is given one exactly once."""
+        pattern = _KEYED if "." in name else _ASSIGNED
+        if pattern not in self._places:
+            places: dict[str, int] = {}
+            for m in pattern.finditer(self.text):
+                places[m.group(1)] = -1 if m.group(1) in places else m.end()
+            self._places[pattern] = places
+        at = self._places[pattern].get(name.rsplit(".", 1)[-1], -1)
+        return None if at < 0 else at
 
 
 class _Reader:
-    def __init__(self, text: str, own_name: str, held: dict[str, str | None]) -> None:
-        self.text, self.own, self.held = text, own_name, held
+    def __init__(self, text: str, own_name: str, constants: Constants) -> None:
+        self.text, self.own, self.constants = text, own_name, constants
         self.steps = 0
 
     def skip(self, at: int) -> int:
         m = _SPACE.match(self.text, at)
         return m.end() if m else at
 
+    def step(self) -> bool:
+        self.steps += 1
+        self.constants.steps += 1
+        return self.steps <= _MAX_STEPS and not self.constants.spent
+
     def value(self, at: int, depth: int = 0) -> tuple[str | None, int]:
         """The value of the expression at ``at`` and where it ends."""
-        self.steps += 1
-        if depth > _MAX_DEPTH or self.steps > _MAX_STEPS:
+        if depth > _MAX_DEPTH or not self.step():
             return None, at
         total, at = self.term(self.skip(at), depth)
-        while True:
+        while self.step():
             next_at = self.skip(at)
             if self.text[next_at:next_at + 1] != "+" or self.text[next_at + 1:next_at + 2] == "+":
                 return total, at
@@ -58,6 +93,7 @@ class _Reader:
             total = None if total is None or part is None else total + part
             if total is None:
                 return None, at
+        return None, at
 
     def term(self, at: int, depth: int) -> tuple[str | None, int]:
         value, end = self._term(at, depth)
@@ -65,11 +101,17 @@ class _Reader:
             same = _SAME.match(self.text, end)
             if same is None:
                 break
+            if not self.step():
+                return None, end
             end = same.end()
         return value, end
 
     def _term(self, at: int, depth: int) -> tuple[str | None, int]:
         text = self.text
+        while (word := _PREFIX.match(text, at)) is not None:
+            if not self.step():
+                return None, at
+            at = self.skip(word.end())
         ch = text[at:at + 1]
         if ch in ("'", '"') and ch:
             m = _STRING.match(text, at)
@@ -93,8 +135,6 @@ class _Reader:
         if m is None:
             return None, at
         name = re.sub(r"[\s?]+", "", m.group())
-        if name in ("new", "await"):
-            return self._term(self.skip(m.end()), depth + 1)
         opened = self.skip(m.end())
         if text[opened:opened + 1] == "(":
             return self.call(name, opened + 1, depth)
@@ -179,25 +219,18 @@ class _Reader:
     def named(self, name: str, depth: int) -> str | None:
         """What a constant holds: a name given a value exactly once in the file, or a property
         (`CONFIG.pkg`) whose key is written exactly once."""
-        if name in self.held:
-            return self.held[name]
-        if len(self.held) >= _MAX_NAMES:
+        known = self.constants.known
+        if name in known:
+            return known[name]
+        known[name] = None  # a name defined through itself has no value
+        at = self.constants.place(name)
+        if at is None:
             return None
-        self.held[name] = None  # a name defined through itself has no value
-        last = name.rsplit(".", 1)[-1]
-        pattern = (
-            rf"(?<![\w$.])[\"']?{re.escape(last)}[\"']?\s{{0,8}}:(?!:)" if "." in name else
-            rf"(?<![\w$.]){re.escape(name)}\s{{0,8}}(?::\s{{0,8}}string\s{{0,8}})?=(?![=>])"
-        )
-        found = re.finditer(pattern, self.text)
-        first = next(found, None)
-        if first is None or next(found, None) is not None:
-            return None
-        value, end = self.value(first.end(), depth + 1)
+        value, end = self.value(at, depth + 1)
         after = self.text[end:end + 40].lstrip(" \t")[:1]
         # Only a whole value counts: `"./a" || other` is not "./a".
-        self.held[name] = value if after in ("", ",", ";", ")", "}", "]", "\r", "\n", "/") else None
-        return self.held[name]
+        known[name] = value if after in ("", ",", ";", ")", "}", "]", "\r", "\n", "/") else None
+        return known[name]
 
 
 def _kept_relative(path: str, first: str) -> str:
@@ -219,18 +252,20 @@ def _unescaped(text: str) -> str:
 
 
 def written_path(
-    text: str, at: int, own_name: str = "index.js", held: dict[str, str | None] | None = None
+    text: str, at: int, own_name: str = "index.js", constants: Constants | None = None
 ) -> tuple[str | None, int]:
     """The path the expression starting at ``at`` spells out (None when it does not), and where
-    the reading stopped. ``held`` keeps the constants already read, for a caller that asks often
-    about one file."""
-    value, end = _Reader(text, own_name, {} if held is None else held).value(at)
+    the reading stopped. ``constants`` keeps what is known of the names of the file, for a caller
+    that asks more than once about it."""
+    value, end = _Reader(text, own_name, constants or Constants(text)).value(at)
     if value is not None and (len(value) > 400 or "\n" in value or "\x00" in value):
         value = None
     return value, end
 
 
-def path_written_at(text: str, start: int, end: int, own_name: str) -> str | None:
+def path_written_at(
+    text: str, start: int, end: int, own_name: str, constants: Constants | None = None
+) -> str | None:
     """The path that the whole of ``text[start:end]`` spells out, or None."""
-    value, stop = written_path(text, start, own_name)
+    value, stop = written_path(text, start, own_name, constants)
     return value if value is not None and not text[stop:end].strip() else None

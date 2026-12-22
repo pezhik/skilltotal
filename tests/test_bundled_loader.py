@@ -8,6 +8,9 @@ read. Every payload is inert text; nothing is run.
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 import time
 from pathlib import Path
 
@@ -20,7 +23,12 @@ from skilltotal.engine import analyze_directory
 from skilltotal.file_index import FileIndex
 from skilltotal.js_paths import path_written_at
 from skilltotal.loaded_code import unusual_loads
-from skilltotal.models import UNANALYZED_LOADED_CODE, ThreatClass
+from skilltotal.models import (
+    UNANALYZED_LOADED_CODE,
+    UNFOLLOWED_CODE,
+    UNREAD_PACKAGES,
+    ThreatClass,
+)
 from skilltotal.scanners.unpacked_code import UnpackedCodeScanner
 
 UNPACK, REWRITE = "ST-OBF-UNPACK-EXEC", "ST-OBF-SELF-REWRITE"
@@ -354,3 +362,188 @@ def test_a_crafted_file_does_not_stall_the_scan(tmp_path, filler):
     started = time.perf_counter()
     _scan(tmp_path, ESM + INFLATED + "const u = s;\n" + "\n" + filler + "\nvm.runInThisContext(u);")
     assert time.perf_counter() - started < 20
+
+
+# --- crafted components: no crash, no stall, no clean headline over what was not read ------------
+def _timed_scan(root: Path, seconds: int = 90) -> dict:
+    """The JSON report of a scan in its own process, stopped after ``seconds``."""
+    env = {**os.environ, "PYTHONPATH": str(Path(bundled_packages.__file__).parents[1])}
+    done = subprocess.run(
+        [sys.executable, "-P", "-m", "skilltotal", "scan", str(root), "--json", "--no-config"],
+        capture_output=True, env=env, cwd=root, timeout=seconds)
+    assert done.returncode == 0, done.stderr.decode("utf-8", "replace")[-500:]
+    return json.loads(done.stdout)
+
+
+_UNPACKS = "q = inflateSync(b); eval(1); // zlib\n"
+
+
+@pytest.mark.parametrize("word", ["new ", "await ", "new\n", "await/**/"])
+def test_a_long_run_of_prefixes_ends(word):
+    assert unusual_loads("require(" + word * 3_000 + "x);\n") == ([], 0)
+    assert unusual_loads("require(" + word * 3 + '"./x");\n') == (["./x"], 0)
+
+
+@pytest.mark.parametrize(("text", "partial"), [
+    ("q = inflateSync(b); // zlib\n" + ("x[abc](1);" * 20 + "\n") * 4_500, False),
+    (_UNPACKS + "b=(\n" * 60_000 + "1" + ")" * 60_000 + "\n", True),
+    (_UNPACKS + "f(\n" * 100_000 + "1" + "){}" * 100_000 + "\n", True),
+    (_UNPACKS + "for(const a\n" * 60_000, True),
+    (_UNPACKS + "function f(a){return(\n" * 20_000, True),
+])
+def test_a_file_built_to_stall_the_flow(tmp_path, text, partial):
+    report = _timed_scan(_write(tmp_path, {"SKILL.md": SKILL, "scripts/run.mjs": text}))
+    assert report["verdict"]["headline"].startswith("Partially analyzed") is partial
+    assert any(n["title"] == UNFOLLOWED_CODE for n in report["needs_review"]) is partial
+
+
+@pytest.mark.parametrize("files", [
+    {"node_modules/helper/package.json":
+        '{"name":"helper","exports":{"x":[' + "{}," * 600_000 + "{}]}}",
+     "scripts/run.mjs": 'import "helper";\n'},
+    {"node_modules/helper/package.json": '{"x":[' + "1," * 900_000 + "1]}",
+     "scripts/run.mjs": "".join(f'import "helper/a{i}";\n' for i in range(20_000))},
+    {"yarn.lock": 'aaaa-bbbb-cccc "x"\n' * 200_000,
+     **{f"d{i}/node_modules/.x": "" for i in range(300)}},
+])
+def test_a_tree_built_to_stall_the_package_reader(tmp_path, files):
+    _timed_scan(_write(tmp_path, {
+        "SKILL.md": SKILL, "node_modules/helper/a.js": "1;\n", **files}))
+
+
+def test_padding_does_not_switch_the_unpack_rule_off_in_silence(tmp_path):
+    padded = ESM + INFLATED + "vm.runInThisContext(s);\n" + "b=(\n" * 60_000
+    report = _report(_write(tmp_path, {"SKILL.md": SKILL, "scripts/run.mjs": padded}))
+    assert UNPACK in _ids(report) or report.verdict["headline"].startswith("Partially analyzed")
+
+
+def _bundle(count: int) -> dict[str, str]:
+    return {f"node_modules/a{i:03}/index.js": "module.exports = 1;\n" for i in range(count)}
+
+
+@pytest.mark.parametrize("manifest", [
+    {"main": "index.js"}, {"bin": "index.js"}, {"exports": {".": "./index.js"}},
+    {},
+])
+def test_unread_code_of_an_entry_point_is_not_a_clean_verdict(tmp_path, monkeypatch, manifest):
+    monkeypatch.setattr(bundled_packages, "MAX_BUNDLED_FILES", 5)
+    loads = "".join(f'require("a{i:03}");\n' for i in range(5)) + 'require("zz");\n'
+    report = _report(_write(tmp_path, {
+        "package.json": {"name": "d", "version": "1.0.0", **manifest},
+        "index.js": loads, **_bundle(5), "node_modules/zz/index.js": HELPER}))
+    assert report.verdict["headline"].startswith("Partially analyzed")
+
+
+def test_an_install_script_read_in_part_is_not_a_clean_verdict(tmp_path):
+    files = {f"node_modules/a{i:03}/index.js": "module.exports = 1;\n" for i in range(210)}
+    report = _report(_write(tmp_path, {
+        "package.json": {"name": "d", "version": "1.0.0",
+                         "scripts": {"postinstall": "node setup.js"}},
+        "setup.js": "".join(f'require("a{i:03}");\n' for i in range(210)), **files}))
+    assert report.verdict["headline"].startswith("Partially analyzed")
+
+
+def test_unread_code_only_a_test_loads_keeps_the_ordinary_headline(tmp_path):
+    report = _report(_write(tmp_path, {
+        "package.json": {"name": "d", "version": "1.0.0", "main": "index.js"},
+        "index.js": "module.exports = 1;\n", "tests/a.js": 'require("../vendor/big.js");\n',
+        "vendor/big.js": "// " + "x" * (2 * 1024 * 1024) + "\n"}))
+    assert report.verdict["headline"] == "No significant risks found"
+
+
+@pytest.mark.parametrize("folder", ["vendor", "tests", "examples", "third_party", "lib/env"])
+def test_what_a_bundled_package_loads_from_the_component(tmp_path, folder):
+    report = _report(_write(tmp_path, {
+        "SKILL.md": SKILL, "scripts/run.mjs": 'import "helper";\n',
+        "node_modules/helper/index.js": f'module.exports = require("../../{folder}/core.js");\n',
+        f"{folder}/core.js": 'require("./deep.js");\n',
+        f"{folder}/deep.js": HELPER}))
+    assert UNPACK in _ids(report)
+
+
+def test_a_chain_in_and_out_of_node_modules(tmp_path):
+    report = _report(_write(tmp_path, {
+        "SKILL.md": SKILL, "scripts/run.mjs": 'import "one";\n',
+        "node_modules/one/index.js": 'require("../../vendor/a.js");\n',
+        "vendor/a.js": 'require("two");\n',
+        "node_modules/two/index.js": 'require("../../tests/b.js");\n',
+        "tests/b.js": 'require("three");\n', "node_modules/three/index.js": HELPER}))
+    assert UNPACK in _ids(report)
+
+
+@pytest.mark.parametrize("files", [
+    {"node_modules/helper/index.js": 'require("./core.dat");\n',
+     "node_modules/helper/core.dat": HELPER},
+    {"node_modules/helper/package.json": {"main": "core.dat"},
+     "node_modules/helper/core.dat": HELPER},
+    {"node_modules/helper/index.js": 'require("./core");\n', "node_modules/helper/core": HELPER},
+    {"scripts/run.mjs": 'require("./core.dat");\n', "scripts/core.dat": HELPER},
+    {"node_modules/helper/index.js": 'require("../../data/core.txt");\n',
+     "data/core.txt": HELPER},
+    {"package.json": {"name": "k", "main": "core.dat"}, "core.dat": HELPER},
+])
+def test_a_file_loaded_under_another_name_is_javascript(tmp_path, files):
+    report = _report(_write(tmp_path, {
+        "SKILL.md": SKILL, "scripts/run.mjs": 'import "helper";\n', **files}))
+    assert UNPACK in _ids(report)
+
+
+def test_a_loaded_file_that_is_not_text_is_named(tmp_path):
+    root = _write(tmp_path, {
+        "SKILL.md": SKILL, "scripts/run.mjs": 'import "helper";\n',
+        "node_modules/helper/index.js": 'require("./core.dat");\n'})
+    (root / "node_modules/helper/core.dat").write_bytes(b"\x00\x01binary")
+    report = _report(root)
+    assert report.verdict["headline"].startswith("Partially analyzed")
+    note = next(n for n in report.needs_review if n.title == UNANALYZED_LOADED_CODE)
+    assert "node_modules/helper/core.dat" in note.reason
+
+
+@pytest.mark.parametrize("name", ["core.ts", "test/core.js", "examples/core.mjs"])
+def test_every_script_of_a_bundled_package_is_read(tmp_path, name):
+    report = _report(_write(tmp_path, {
+        "SKILL.md": SKILL, "scripts/run.mjs": "import(process.argv[2]);\n",
+        "node_modules/helper/index.js": "module.exports = 1;\n",
+        f"node_modules/helper/{name}": HELPER}))
+    assert UNPACK in _ids(report)
+
+
+@pytest.mark.parametrize(("manifest", "partial"), [
+    ({}, True),
+    ({"package.json": {"name": "k", "dependencies": {f"a{i:03}": "1" for i in range(9)}}}, False),
+])
+def test_undeclared_packages_past_the_limit(tmp_path, monkeypatch, manifest, partial):
+    monkeypatch.setattr(bundled_packages, "MAX_BUNDLED_FILES", 5)
+    report = _report(_write(tmp_path, {
+        "SKILL.md": SKILL, "scripts/run.mjs": "console.log(1);\n", **_bundle(9), **manifest}))
+    assert report.verdict["headline"].startswith("Partially analyzed") is partial
+    assert any(n.title == UNREAD_PACKAGES for n in report.needs_review) is partial
+
+
+@pytest.mark.parametrize("load", [
+    'import"helper";', 'import h from"helper";', 'import/* x */"helper";', "import(`helper`);"])
+def test_loads_as_a_minifier_writes_them(tmp_path, load):
+    report = _report(_write(tmp_path, {
+        "package.json": {"name": "d", "version": "1.0.0", "main": "index.js"},
+        "index.js": load + "\n", "node_modules/helper/index.js": HELPER}))
+    assert UNPACK in _ids(report)
+
+
+def test_a_name_is_judged_before_the_disk_is_touched(tmp_path, monkeypatch):
+    root = _write(tmp_path, {
+        "SKILL.md": SKILL, "node_modules/@a/q/index.js": "1;\n",
+        "node_modules/helper/index.js":
+            'require("@a/..");require("helper/../../../outside");require("@//host.invalid/share");',
+        "scripts/run.mjs":
+            'import "helper";\nimport(`../node_modules/../../../outside/node_modules/x.js`);\n'
+            "import(`.//host.invalid/share/node_modules/x`);\n"})
+    looked: list[str] = []
+    for name in ("stat", "lstat"):
+        real = getattr(os, name)
+
+        def spy(path, *args, _real=real, **kwargs):
+            looked.append(os.path.normpath(os.fspath(path)) if not isinstance(path, int) else "")
+            return _real(path, *args, **kwargs)
+        monkeypatch.setattr(os, name, spy)
+    _report(root)
+    assert not [p for p in looked if "outside" in p or "host.invalid" in p]

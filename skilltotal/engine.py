@@ -100,6 +100,8 @@ from skilltotal.models import (
     UNANALYZED_ARCHIVE,
     UNANALYZED_INSTALL_SCRIPT,
     UNANALYZED_LOADED_CODE,
+    UNFOLLOWED_CODE,
+    UNREAD_PACKAGES,
     Component,
     Evidence,
     Finding,
@@ -300,7 +302,8 @@ def analyze_directory(
     bundled = component.type in _BUNDLED_ENTRY_POINT_TYPES
     entry_cap = MAX_ENTRY_POINT_BYTES if bundled else MAX_DECLARED_ENTRY_POINT_BYTES
     package = vscode_extension_package(Path(root)) if component.type == "vscode_extension" else None
-    entry_points = _entry_point_files(Path(root), package) | _python_entry_point_files(Path(root))
+    modules = _entry_point_files(Path(root), package)
+    entry_points = modules | _python_entry_point_files(Path(root))
 
     def build_index(keep: set[str]) -> FileIndex:
         # Padding an entry point past MAX_FILE_BYTES hid it like padding it into a minified shape:
@@ -341,15 +344,35 @@ def analyze_directory(
     # Code the component loads by a path it spells out from a folder the walk passed over (its own
     # `lib/env/`, `src/vendor/`, ...) is read too: it runs whatever folder it is filed under.
     before_follow = len(index.files)
+    idle: set[str] = set()
     index, unloaded = follow_skipped_references(
-        index, [*_env_loaded_paths(index), *run_paths, *read_paths]
+        index, [*_env_loaded_paths(index), *run_paths, *read_paths],
+        run=entry_points | install_scripts.keys(), idle=idle,
     )
     if len(index.files) > before_follow:
         # A script the instructions start from a folder the walk passed over (`.tox/`, `vendor/`).
         entry_points |= {*run_paths, *read_paths} & {f.relpath for f in index.files}
     # What it loads by a package name from its own `node_modules`, and in a skill, a plugin or an
     # MCP server the packages committed there: read apart, for malicious indicators only.
-    packages = bundled_code(index, every_package=_is_agent_component(component, index))
+    # What those packages load from the rest of the component runs with them, from `vendor/` or
+    # `tests/` too: it is read like the component's own code, and what it loads in turn.
+    agent = _is_agent_component(component, index)
+    running = entry_points | install_scripts.keys()
+    packages = bundled_code(index, every_package=agent, run=running, loaded=modules)
+    for _ in range(_MAX_LOAD_ROUNDS):
+        size = len(index.files)
+        if packages.outside <= running:
+            break
+        running |= packages.outside
+        index, more = follow_skipped_references(
+            index, sorted(packages.outside), run=running, idle=idle)
+        unloaded = [*unloaded, *more]
+        packages = bundled_code(
+            index, every_package=agent, run=running, loaded=modules | packages.outside)
+        if len(index.files) == size:
+            break
+    from_bundled = frozenset(packages.outside)
+    unloaded = [*unloaded, *(from_bundled - {f.relpath for f in index.files})]
     # An archive the component unpacks, imports from or hands to the agent holds files it runs or
     # reads all the same: its text members are read (in memory, within limits) like any file.
     index, archives_read, archive_gaps = _with_archive_members(
@@ -463,13 +486,23 @@ def analyze_directory(
     unloaded = sorted({*unloaded, *packages.unread})
     if unloaded:
         needs_review.append(_unloaded_note(unloaded))
-    unseen = _unseen_loads(index, run_paths)
+    if packages.undeclared_unread:
+        needs_review.append(aggregated_review(
+            category="coverage",
+            title=UNREAD_PACKAGES,
+            places=[(p, None) for p in packages.undeclared_unread],
+            what="package(s) committed in node_modules, which no manifest or lockfile of the "
+                 "component declares, hold code past the limits of the scan",
+            advice="Nothing says where they come from, and their code was not all checked. "
+                   "Read them, or install them from the registry instead.",
+        ))
+    unseen = _unseen_loads(index, [*run_paths, *launched])
     if unseen:
         needs_review.append(NeedsReview(
             category="coverage",
             title=UNANALYZED_LOADED_CODE,
             reason=(
-                "The component's instructions tell the agent to run a script that loads code from "
+                "The component's instructions or settings start a script that loads code from "
                 "node_modules, and that code is not among the files or its path is known only "
                 f"when the script runs: {', '.join(unseen[:5])}. What it does was not checked."
             ),
@@ -564,7 +597,9 @@ def analyze_directory(
         findings.extend(result.findings)
         needs_review.extend(result.needs_review)
         regex_only.update(result.regex_only_files)
-    findings = _with_bundled_findings(findings, _scan_bundled(index, packages.files))
+    from_packages, package_notes = _scan_bundled(index, packages.files)
+    findings = _with_bundled_findings(findings, from_packages)
+    needs_review.extend(package_notes)
 
     before = {f.id: len(f.evidence) for f in findings}
     findings, suppressed_count = apply_suppressions(findings, suppress or set(), suppressed_out)
@@ -624,6 +659,7 @@ def analyze_directory(
     # Fixtures were left out when the bundled packages were chosen, and only malicious indicators
     # were kept, so the folder a package files its code in (`lib/test-utils/`) excuses nothing.
     held_files |= {f.relpath for f in packages.files}
+    held_files |= from_bundled | _loaded_by(index, from_bundled, paths)
     # A package's own ``__init__.py`` runs when the package is imported, so what it imports by a
     # relative or package-name path runs on import too, even from an examples/ or tests/ folder.
     held_files |= _loaded_by(index, _package_init_files(index), paths)
@@ -751,7 +787,9 @@ def analyze_directory(
         verdict=_verdict(
             findings, level, unanalyzed, nothing_read=not index.files, skipped_code=skipped_code,
             compiled=len(compiled), prebuilt=prebuilt, archives=len(archive_gaps),
-            unread_run=unseen or (unloaded if _starts_code(index, run_paths) else []),
+            gaps=_loading_gaps(
+                needs_review, bool(unseen or set(unloaded) - idle), packages.undeclared_unread,
+                bool(install_limits)),
         ),
         capabilities=capabilities,
         traits=traits,
@@ -2023,17 +2061,21 @@ _BUNDLED_SCANNERS = [s for s in SCANNERS if any(r.id in _BUNDLED_RULE_IDS for r 
 _PAIRED_IN_FILE = "ST-OBF-DECRYPT-EXEC"
 
 
-def _scan_bundled(index: FileIndex, files: list[IndexedFile]) -> list[Finding]:
+def _scan_bundled(
+    index: FileIndex, files: list[IndexedFile]
+) -> tuple[list[Finding], list[NeedsReview]]:
     """The malicious indicators in ``files``, code of packages the component bundles. What else
     the rules find there (a parser reads files, a client uses the network) is not the component's
-    own behavior and is dropped, notes included."""
+    own behavior and is dropped, notes included, except one that a file was not read to the end."""
     if not files:
-        return []
+        return [], []
     own = FileIndex(index.root, files, {"indexed": len(files)})
     names = {f.relpath for f in files}
     found: list[Finding] = []
+    notes: list[NeedsReview] = []
     regex_only: set[str] = set()
     for result in run_scanners(own, _BUNDLED_SCANNERS):
+        notes += [n for n in result.needs_review if n.title == UNFOLLOWED_CODE]
         regex_only.update(result.regex_only_files)
         for finding in result.findings:
             evidence = [e for e in finding.evidence if e.file in names]
@@ -2042,7 +2084,28 @@ def _scan_bundled(index: FileIndex, files: list[IndexedFile]) -> list[Finding]:
                 evidence = [e for e in evidence if e.file not in bundles]
             if finding.id in _BUNDLED_RULE_IDS and evidence:
                 found.append(_finding_with_evidence(finding, evidence))
-    return _split_code_context_evidence(found, own, regex_only)[0]
+    return _split_code_context_evidence(found, own, regex_only)[0], notes
+
+
+# How often what bundled code loads from the rest of the component is followed again.
+_MAX_LOAD_ROUNDS = 4
+
+
+def _loading_gaps(
+    notes: list[NeedsReview], unread: bool, undeclared: list[str], install_limits: bool
+) -> list[str]:
+    """What a low verdict says about code that runs, or may run, and was not read."""
+    gaps = ["code that runs at install was read in part"] if install_limits else []
+    if unread:
+        gaps.append("code loaded by the component's scripts was not read")
+    if undeclared:
+        gaps.append(
+            f"{len(undeclared)} bundled package{'s' if len(undeclared) != 1 else ''} that no "
+            "manifest declares not read in full")
+    if any(n.title == UNFOLLOWED_CODE and not (n.file and _is_fixture_file(n.file))
+           for n in notes):
+        gaps.append("JavaScript that takes too long to follow was read in part")
+    return gaps
 
 
 def _with_bundled_findings(findings: list[Finding], bundled: list[Finding]) -> list[Finding]:
@@ -2056,14 +2119,9 @@ def _with_bundled_findings(findings: list[Finding], bundled: list[Finding]) -> l
     return [*out, *extra.values()]
 
 
-def _starts_code(index: FileIndex, run_paths: list[str]) -> bool:
-    """Whether a script the component's instructions tell the agent to run is among its files."""
-    wanted = set(run_paths)
-    return any(f.relpath in wanted for f in index.files)
-
-
 def _unseen_loads(index: FileIndex, run_paths: list[str]) -> list[str]:
-    """The scripts the instructions tell the agent to run (and what those load) that load code
+    """The files the instructions tell the agent to run and those an MCP manifest or an agent
+    setting starts (and what those load) that load code
     from ``node_modules`` by a path that leads to no file of the component, or that only the
     running script knows. A dependency loaded by its plain name is installed separately, which is
     ordinary; a path into ``node_modules`` says the package is expected to be here."""
@@ -2082,7 +2140,7 @@ def _unseen_loads(index: FileIndex, run_paths: list[str]) -> list[str]:
         if unknown or any(
             "node_modules/" in path and path.startswith(".")
             and _module_file(base, folder, path) is None
-            and not path_is_dir(folder / path)
+            and not (_inside_by_name(base, folder, path) and path_is_dir(folder / path))
             for path in spelled
         ):
             unseen.append(relpath)
@@ -2119,7 +2177,8 @@ def _bundled_phrase(packages: BundledCode) -> str:
     if not packages.files:
         return "Packages it loads by name (a bundled dependency) were not. "
     shown = (
-        f"{packages.packages_read} of {packages.packages} bundled package(s) in full, "
+        f"all the JavaScript of {packages.packages_read} out of {packages.packages} bundled "
+        "package(s), "
         if packages.packages else ""
     )
     return (
@@ -2323,7 +2382,7 @@ def _verdict(
     compiled: int = 0,
     prebuilt: list[dict] | None = None,
     archives: int = 0,
-    unread_run: list[str] | None = None,
+    gaps: list[str] | None = None,
 ) -> dict:
     """Plain-language top-line answer, mapped to the two real user fears:
 
@@ -2376,16 +2435,13 @@ def _verdict(
     # The project's own image, pulled ready-made rather than built from these files: what runs is
     # that image, and nothing in it was read.
     own_images = [a["ref"] for a in prebuilt or [] if a["kind"] == "image" and a["own_name"]]
-    unread = unanalyzed or skipped_code or compiled or own_images or archives or unread_run
+    unread = unanalyzed or skipped_code or compiled or own_images or archives or gaps
     if unread and vlevel == "low":
         # Never a reassuring headline over code nothing read: the level and score stay as they
         # are (unread code is not evidence of risk), only the wording stops implying "checked".
         # That covers code in a language no scanner reads for behavior, code files that were
         # not read at all (too large, or a minified bundle), and bytecode shipped without source.
-        parts = []
-        if unread_run:
-            # The instructions have the agent run a script, and part of what it runs is unknown.
-            parts.append("code loaded by the component's scripts was not read")
+        parts = list(gaps or [])
         if own_images:
             shown = ", ".join(own_images[:2]) + (" and others" if len(own_images) > 2 else "")
             parts.append(

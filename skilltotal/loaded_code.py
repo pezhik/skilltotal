@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import posixpath
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Collection, Iterable, Iterator
 from itertools import islice
 from pathlib import Path
 
@@ -29,10 +29,12 @@ from skilltotal.file_index import (
     FileIndex,
     IndexedFile,
     _matches_any,
+    is_data_corpus_path,
+    is_example_path,
     is_regular_file,
     is_test_path,
 )
-from skilltotal.js_paths import written_path
+from skilltotal.js_paths import Constants, written_path
 from skilltotal.path_literals import (
     LOAD_CALLS,
     START_CALLS,
@@ -51,13 +53,14 @@ from skilltotal.untrusted_path import path_is_dir, path_is_file
 # `import x from './x'`, `export * from './x'`, a template literal with nothing to fill in, and a
 # bundler's note before the specifier (`import(/* webpackIgnore: true */ './x')`).
 RELATIVE_MODULE = re.compile(
-    r"""(?:\b(?:require|import)\s*\(\s*(?:/\*[^*\n]{0,200}\*/\s*)?|\bfrom\s*|\bimport\s+)"""
+    r"""\b(?:(?:require|import)\s*\(|from|import)\s*(?:/\*[^*\n]{0,200}\*/\s*)?"""
     r"""(["'`])(\.{1,2}(?:/[^"'`\n]{0,200})?)\1"""
 )
 # The same shapes with a bare name (`require("helper")`, `import x from "@s/pkg/sub"`): a
 # dependency, read only when the package bundles it in its own node_modules.
 BARE_MODULE = re.compile(
-    r"""(?:\brequire\s*\(\s*|\bimport\s*\(\s*|\bfrom\s*|\bimport\s+)(["'])([A-Za-z0-9@_][^"'\s:]{0,200})\1"""
+    r"""\b(?:(?:require|import)\s*\(|from|import)\s*(?:/\*[^*\n]{0,200}\*/\s*)?"""
+    r"""(["'`])([A-Za-z0-9@_][^"'`$\s:]{0,200})\1"""
 )
 # A module path that is not one plain literal: spliced (`require("./src/ve" + "ndor/run")`), built
 # on the script's own folder (`require(path.join(__dirname, "x"))`, `import(new URL("../x.js",
@@ -76,9 +79,8 @@ _REQUIRE_MADE = re.compile(
 _BUILT_PATH = re.compile(r"(?<![\w$])(?:new\s{1,8}URL|join|resolve)\s{0,8}\(")
 # How many unusual loads (and names) of a file are read: each costs a little, and a bundle holds
 # thousands of `require(e)`.
-_MAX_UNUSUAL_LOADS = 400
-_MAX_LOAD_NAMES = 40
-_MAX_BUILT_PATHS = 100
+_MAX_UNUSUAL_LOADS = 20_000
+_MAX_BUILT_PATHS = 1_000
 _LOAD_NAME = re.compile(r"([A-Za-z_$][\w$]{0,100})\s{0,8}\)")
 
 
@@ -87,35 +89,35 @@ def unusual_loads(text: str, own_name: str = "index.js") -> tuple[list[str], int
     many of its loads that lead into ``node_modules`` spell a path only the program knows."""
     found: dict[str, None] = {}
     names: set[str] = set()
-    held: dict[str, str | None] = {}
-    starts = [m.end() for m in islice(_UNUSUAL_LOAD.finditer(text), _MAX_UNUSUAL_LOADS)]
+    constants = Constants(text)
+    starts = [m.end() for m in islice(_UNUSUAL_LOAD.finditer(text), _MAX_UNUSUAL_LOADS + 1)]
     made = [m.group(1) for m in islice(_REQUIRE_MADE.finditer(text), 4)] if (
         "createRequire" in text) else []
     for name in {*made} - {"require"}:
         starts += [
             m.end() for m in islice(
                 re.finditer(rf"(?<![\w$.]){re.escape(name)}\s{{0,8}}\(\s{{0,8}}", text),
-                _MAX_LOAD_NAMES)
+                _MAX_UNUSUAL_LOADS + 1)
         ]
     unknown = 0
-    for at in starts:
+    for at in starts[:_MAX_UNUSUAL_LOADS]:
         named = _LOAD_NAME.match(text, at)
         if named is not None:
             if named.group(1) in names:
                 continue
-            if len(names) >= _MAX_LOAD_NAMES:
-                continue
             names.add(named.group(1))
-        path, _ = written_path(text, at, own_name, held)
+        path, _ = written_path(text, at, own_name, constants)
         if path:
             found[path] = None
         elif "node_modules" in text[at:at + 200]:
             unknown += 1
     if "node_modules" in text:
         for m in islice(_BUILT_PATH.finditer(text), _MAX_BUILT_PATHS):
-            path, _ = written_path(text, m.start(), own_name, held)
+            path, _ = written_path(text, m.start(), own_name, constants)
             if path and path.startswith(".") and "node_modules/" in path:
                 found[path] = None
+        if constants.spent or len(starts) > _MAX_UNUSUAL_LOADS:
+            unknown += 1  # the loads past the bound were not looked at
     return [p for p in found if '"' not in p and "\\" not in p], unknown
 
 
@@ -143,7 +145,7 @@ LOADING_SUFFIXES = frozenset({".js", ".cjs", ".mjs", ""})
 MODULE_SUFFIXES = (".js", ".cjs", ".mjs", ".json")
 # TypeScript sources resolve the same specifiers to `.ts` files (and `./x.js` written in a `.ts`
 # file names the `x.ts` it is compiled from).
-_TS_MODULE_SUFFIXES = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".cjs", ".mjs", ".json")
+TS_MODULE_SUFFIXES = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".cjs", ".mjs", ".json")
 _JS_LIKE = frozenset({".js", ".cjs", ".mjs", ".jsx", ".ts", ".tsx", ".mts", ".cts"})
 _PY = frozenset({".py", ".pyw"})
 # What a component loads is a handful of files; this only bounds a pathological import graph.
@@ -320,9 +322,14 @@ def _python_targets(f: IndexedFile, roots: list[str]) -> list[str]:
     return out
 
 
+def _is_fixture(relpath: str) -> bool:
+    return is_test_path(relpath) or is_example_path(relpath) or is_data_corpus_path(relpath)
+
+
 # --- the follower ---------------------------------------------------------------------------------
 def follow_skipped_references(
-    index: FileIndex, also: Iterable[str] = ()
+    index: FileIndex, also: Iterable[str] = (), *, run: Collection[str] = (),
+    idle: set[str] | None = None,
 ) -> tuple[FileIndex, list[str]]:
     """``index`` with the files the component loads from skipped folders added, and the loaded
     files in skipped folders that were not read: a native binary (an addon Node loads), too large,
@@ -330,6 +337,9 @@ def follow_skipped_references(
 
     ``also`` names more relative paths that are loaded (the file an ``env`` block of agent
     configuration preloads); each is read like an entry point when it lies in a skipped folder.
+
+    ``idle``, if given, receives those of the unread files that only tests, examples and the like
+    load. ``run`` names files that are not such, wherever they are filed (entry points).
 
     A loaded file that is minified joins the index's minified list (it is reported as a bundle not
     analyzed).
@@ -396,12 +406,11 @@ def follow_skipped_references(
     for rel in also:
         if _inside_by_name(base, base, rel):
             consider_relpath(rel)
-    queue.extend(f for f in index.files if f.suffix in _JS_LIKE or f.suffix in _PY)
-    while queue:
-        f = queue.pop()
+
+    def follow(f: IndexedFile) -> None:
         if f.suffix in _JS_LIKE:
             folder = posixpath.dirname(f.relpath)
-            suffixes = MODULE_SUFFIXES if f.suffix in LOADING_SUFFIXES else _TS_MODULE_SUFFIXES
+            suffixes = MODULE_SUFFIXES if f.suffix in LOADING_SUFFIXES else TS_MODULE_SUFFIXES
             for m in RELATIVE_MODULE.finditer(loads_written_out(f)):
                 spec = m.group(2)
                 joined = posixpath.normpath(posixpath.join(folder, spec)) if folder else (
@@ -416,6 +425,20 @@ def follow_skipped_references(
                 consider_relpath(rel)
                 for init in package_inits(rel):
                     consider_relpath(init)
+
+    # What the component's own code loads, transitively, before what its tests and examples do.
+    code = [f for f in index.files if f.suffix in _JS_LIKE or f.suffix in _PY]
+    fixtures = [f for f in code if f.relpath not in run and _is_fixture(f.relpath)]
+    left_out = {f.relpath for f in fixtures}
+    queue.extend(f for f in code if f.relpath not in left_out)
+    while queue:
+        follow(queue.pop())
+    by_code = len(unread)
+    queue.extend(fixtures)
+    while queue:
+        follow(queue.pop())
+    if idle is not None:
+        idle.update(unread[by_code:])
     if not extra and not minified:
         return index, sorted(unread)
     return index.with_files(extra, minified), sorted(unread)
@@ -475,7 +498,7 @@ def _loads(
 ) -> Iterator[str]:
     """The read files ``f`` itself loads or starts (see ``loaded_by``)."""
     if f.suffix in _JS_LIKE:
-        suffixes = MODULE_SUFFIXES if f.suffix in LOADING_SUFFIXES else _TS_MODULE_SUFFIXES
+        suffixes = MODULE_SUFFIXES if f.suffix in LOADING_SUFFIXES else TS_MODULE_SUFFIXES
         folder = posixpath.dirname(f.relpath)
         # The paths spelled another way follow the file's own text, so they have no place in it.
         for m in RELATIVE_MODULE.finditer(loads_written_out(f)):
@@ -652,7 +675,7 @@ def _entry_points(base: Path, py_roots: list[str]) -> list[Path | str]:
             for value in values:
                 if isinstance(value, str) and value and "*" not in value:
                     spec = value if value.startswith(".") else f"./{value}"
-                    found.append(module_file(base, base, spec, _TS_MODULE_SUFFIXES))
+                    found.append(module_file(base, base, spec, TS_MODULE_SUFFIXES))
     for name in ("pyproject.toml", "setup.cfg", "setup.py"):
         path = base / name
         if not is_regular_file(path):

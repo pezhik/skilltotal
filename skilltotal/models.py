@@ -189,6 +189,15 @@ NOTHING_READ = "Nothing in this component could be read"
 # nothing in it was checked.
 UNANALYZED_LOADED_CODE = "Code loaded from a skipped folder not analyzed"
 
+# The needs_review title for JavaScript built so that following its values takes far too long: the
+# rules for code that is unpacked and run looked at a part of it. A low verdict says so, since
+# padding a file must not switch a rule off in silence.
+UNFOLLOWED_CODE = "Code not followed to the end"
+
+# The needs_review title for packages committed in an agent component's node_modules that no
+# manifest or lockfile declares, with code past the limits of the scan. Nothing vouches for them.
+UNREAD_PACKAGES = "Bundled packages not read in full"
+
 # The needs_review title naming the folders the walk passed over (dependencies, vendored code,
 # virtual environments, a repository's build output). Informational: such folders are expected in
 # a working tree, and code the component loads from them was read.
@@ -239,6 +248,8 @@ UNANALYZED_TITLES = frozenset({
     "Unparseable potential MCP manifest",
     "Deeply nested JSON partly analyzed",
     UNANALYZED_LOADED_CODE,
+    UNFOLLOWED_CODE,
+    UNREAD_PACKAGES,
     "Started file not analyzed",
     "MCP server bundle not analyzed",
     "Frontmatter partly analyzed",
