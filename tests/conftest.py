@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -35,6 +36,26 @@ from skilltotal.models import Report
 # --ignore flags of pyproject.toml and a corpus sample ran as a test (2026-11-22; its host is on
 # the reserved .test domain and its file was absent, so nothing left the machine).
 collect_ignore = ["eval_corpus", "manual_eval"]
+
+
+def _sample_folder_named(argv: list[str]) -> str | None:
+    """The command-line argument that points into a folder of samples, if any."""
+    here = Path(__file__).resolve().parent
+    for before, arg in zip(argv, argv[1:], strict=False):
+        if arg.startswith("-") or before in ("--ignore", "--ignore-glob", "--deselect"):
+            continue
+        path = Path(os.path.abspath(arg.split("::")[0]))
+        if any(here / d in (path, *path.parents) for d in collect_ignore):
+            return arg
+    return None
+
+
+# `collect_ignore` alone does not hold for a folder named on the command line: on 2026-12-22 such a
+# run loaded a sample's own conftest.py, which tried to upload the environment (its host is on the
+# reserved .invalid domain, so nothing left the machine). Checked while this file loads, because a
+# conftest.py further down is loaded, and its hooks run, before any hook here could refuse.
+if _named := _sample_folder_named(sys.argv):
+    pytest.exit(f"{_named} holds samples, which are data and never run as tests", returncode=4)
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
