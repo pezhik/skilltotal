@@ -31,38 +31,63 @@ def _reachable(edges: dict[str, set[str]], start: Iterable[str]) -> set[str]:
 
 
 # --- JavaScript and TypeScript --------------------------------------------------------------------
-_JS_ID = r"(?<![\w$])[^\W\d][\w$]*|(?<![\w$])\$[\w$]*"
+_JS_ID = r"(?:(?<![\w$])[^\W\d][\w$]*|(?<![\w$])\$[\w$]*)"
 # The tokens that decide what a list is bound to. Read in the code view of a file (comments and
 # the text of strings are blank). `decl` tells a new declaration from the last name of a type
-# annotation: `const items =` against `const tools: Tool =`.
+# annotation: `const items =` against `const tools: Tool =`. `item` is a name that is a whole
+# element of a list or a whole argument.
 _JS_TOKEN = re.compile(
-    r"(?P<open>[\[({])|(?P<close>[\])}])|(?P<end>;)|\.\.\.\s*(?P<spread>" + _JS_ID + r")?|"
+    r"(?P<open>[\[({])|(?P<close>[\])}])|(?P<end>;)|(?P<spread>\.\.\.)|(?P<arrow>=>)|"
+    r"(?P<return>(?<![\w$.])return(?![\w$]))|"
     r"(?P<quote>[\"'])[^\"'\n]*(?P=quote)\s*:|"
     r"(?P<decl>\b(?:const|let|var|static|readonly|public|private|protected)\s+|^[ \t]*|,\s*)?"
-    r"(?P<id>" + _JS_ID + r")"
-    r"(?:\s*\??\.\s*(?P<push>(?:push|unshift)\s*\()|\s*(?P<set>=)(?![=>])|\s*(?:[?!]\s*)?(?P<key>:))|"
+    r"(?!return(?![\w$]))(?P<id>" + _JS_ID + r")"
+    r"(?:\s*\??\.\s*(?P<push>(?:push|unshift)\s*\()|\s*(?P<call>\()|\s*(?P<set>=)(?![=>])|"
+    r"\s*(?:[?!]\s*)?(?P<key>:)|(?P<item>)(?=\s*[,\])]))|"
     r"(?<![=!])(?P<eq>=)(?![=>])",
     re.MULTILINE,
 )
-_JS_VALUE_NAME = re.compile(r"\s*([^\W\d][\w$]*|\$[\w$]*)")
+# The names a value starts with: `defs`, `defs.map(...)`, `this.registry.list()`.
+_JS_VALUE = re.compile(
+    r"\s*(?:(?:await|new)\s+)?(" + _JS_ID + r"(?:\s*\??\.\s*" + _JS_ID + r"){0,8})")
+_JS_NAME = re.compile(_JS_ID)
+# What stands between the start of a value and the name of the function it calls.
+_JS_CALLEE_OWNER = re.compile(r"\s*(?:(?:await|new)\s+)?(?:[\w$]+\s*\??\.\s*)*")
+# What stands between the parameters of a function and its body: nothing, or the return type.
+_JS_BEFORE_BODY = re.compile(r"\s*(?::[^,;=(]*[\w$\]>}]\s*)?")
+_JS_BODY_REACH = 300
+_JS_BLOCKS = frozenset({"if", "for", "while", "switch", "catch", "with"})
+_NONE: frozenset[str] = frozenset()
 
 
 class _Frame:
     """An open bracket: what its value is bound to, and the declaration being read inside it."""
 
-    __slots__ = ("char", "names", "in_result", "pending")
+    __slots__ = ("char", "names", "in_result", "wraps", "function", "pending", "last", "callee",
+                 "called_to")
 
-    def __init__(self, char: str, names: frozenset[str] = frozenset(), in_result: bool = False):
+    def __init__(self, char: str, names: frozenset[str] = _NONE, function: frozenset[str] = _NONE,
+                 *, in_result: bool = False, wraps: bool = False):
         self.char = char
         self.names = names
+        self.function = function  # the names of the function the bracket is in
         self.in_result = in_result  # the value of a key `result`: a JSON-RPC response
-        self.pending = ""
+        self.wraps = wraps  # the arguments of a call that makes the value: `Object.freeze([...])`
+        self.pending = ""  # the name whose type annotation is being read
+        self.last = _NONE  # the name last given a value, for the function that follows
+        self.callee, self.called_to = "", -1  # the last `name(...)`, and where it ended
+
+
+def _object(name: str) -> str:
+    """The name for an object bound to ``name``, apart from a list of that name."""
+    return name + "{}"
 
 
 def js_listed(text: str, view: str, colons: list[int], serves_mcp: bool) -> list[int]:
     """The indexes of those ``colons`` (sorted offsets of the ``:`` after a ``name`` key) whose
-    object is directly an entry of a tool listing: an array bound to ``tools`` or to a name that
-    stands for it, or the arguments of a ``push`` to one. In a file that serves no MCP only the
+    object is an entry of a tool listing: an array bound to ``tools`` or to a name that stands for
+    it (a variable, or a function that returns it), or the arguments of a ``push`` to one. The
+    object stands there itself or by its own name. In a file that serves no MCP only the
     ``tools`` of a tools/list ``result`` counts."""
     stack = [_Frame("")]
     edges: dict[str, set[str]] = {}
@@ -71,62 +96,102 @@ def js_listed(text: str, view: str, colons: list[int], serves_mcp: bool) -> list
     k = 0
 
     def place(index: int) -> None:
-        if len(stack) < 3 or stack[-1].char != "{" or stack[-2].char == "{":
+        if stack[-1].char != "{":
             return
-        holder = stack[-2]
-        if stack[-3].in_result and "tools" in holder.names:
+        own, holder = stack[-1], stack[-2]
+        if len(stack) > 2 and stack[-3].in_result and holder.char == "[" \
+                and "tools" in holder.names:
             listed.append(index)
-        elif serves_mcp and holder.names:
-            entries.append((index, holder.names))
+        elif serves_mcp:
+            if own.names:
+                entries.append((index, frozenset(map(_object, own.names))))
+            if holder.names and holder.char != "{":
+                entries.append((index, frozenset(map(_object, holder.names)) if holder.wraps
+                                else holder.names))
 
-    names: frozenset[str] = frozenset()  # what a value that starts at `value_at` is bound to
-    key, value_at = "", 0
+    names = _NONE  # what a value that starts at `value_at` is bound to
+    key, value_at, arrow = "", 0, False
     for m in _JS_TOKEN.finditer(view):
         while k < len(colons) and colons[k] < m.end():
             place(k)
             k += 1
         if k == len(colons) and not entries:
             break  # nothing left to place, and nothing that waits for a name
-        top = stack[-1]
+        top, was, was_key, was_arrow = stack[-1], names, key, arrow
+        names, key, arrow = _NONE, "", False
+        name = m["id"]
         if m["open"]:
-            bound = not view[value_at : m.start()].strip()
-            stack.append(_Frame(m["open"], names if bound else frozenset(),
-                                bound and key == "result"))
+            char, at = m["open"], m.start()
+            bound = not view[value_at:at].strip()
+            opened = _Frame(char, was if bound else _NONE, top.function,
+                            in_result=bound and was_key == "result")
+            if char == "(":
+                opened.wraps = bool(opened.names)
+                names = opened.names  # `([...])`
+                top.callee = ""
+            elif char == "[":
+                if top.wraps:
+                    opened.names = top.names
+            elif bound and was_arrow:  # `const build = () => {`
+                opened.names, opened.function = _NONE, was
+            elif top.callee:
+                near = at - top.called_to <= _JS_BODY_REACH
+                if near and _JS_BEFORE_BODY.fullmatch(view, top.called_to, at):
+                    if top.callee == "function":  # `const build = function () {`
+                        opened.function = top.last
+                    elif top.callee not in _JS_BLOCKS:
+                        opened.function = frozenset({top.callee})
+                    top.callee = ""
+                elif not near:
+                    top.callee = ""
+            stack.append(opened)
         elif m["close"]:
-            if len(stack) > 1:
-                stack.pop()
+            if len(stack) > 1 and stack.pop().char == "(":
+                stack[-1].called_to = m.end()
         elif m["end"]:
-            top.pending = ""
-        names, key, value_at = frozenset(), "", m.end()
-        if m["push"]:
-            stack.append(_Frame("(", frozenset({m["id"]})))
-        elif m["quote"] or m["key"]:
-            key = m["id"] or text[m.start() + 1 : view.index(m["quote"], m.start() + 1)]
-            if key in _LISTING_NAMES:
-                names = frozenset({key})
-            if m["id"] and (m["decl"] is not None or not top.pending):
-                top.pending = key
-        elif m["set"] or m["eq"]:
-            of = {m["id"]} if m["id"] else set()
-            if m["decl"] is None and top.pending:
-                of.add(top.pending)
-            names, top.pending = frozenset(of), ""
-        elif m["spread"] or m[0].startswith("..."):
+            top.pending, top.last, top.callee = "", _NONE, ""
+        elif m["spread"]:
             if top.char in ("[", "("):
                 names = top.names  # `[...defs]`, `push(...[...])`: entries of the same list
-        if names:
-            value = m["spread"] or (
-                (v := _JS_VALUE_NAME.match(view, m.end())) and v[1])
-            if value:
-                for name in names:
-                    edges.setdefault(name, set()).add(value)
+        elif m["arrow"]:
+            names, arrow = top.last, True
+        elif m["return"]:
+            names = top.function
+        elif m["push"]:
+            stack.append(_Frame("(", frozenset({name}), top.function))
+        elif m["call"]:
+            makes = was and _JS_CALLEE_OWNER.fullmatch(view, value_at, m.start("id"))
+            top.callee = name
+            stack.append(_Frame("(", was if makes else _NONE, top.function, wraps=bool(makes)))
+        elif m["item"] is not None:
+            if top.char in ("[", "("):
+                for holder in top.names:
+                    edges.setdefault(holder, set()).add(name if top.wraps else _object(name))
+        elif m["quote"] or m["key"]:
+            key = name or text[m.start() + 1 : view.index(m["quote"], m.start() + 1)]
+            if key in _LISTING_NAMES:
+                names = frozenset({key})
+            top.last = frozenset({key})
+            if name and (m["decl"] is not None or not top.pending):
+                top.pending = name
+        else:  # `name =`, or the `=` after a type annotation
+            of = {name} if name else set()
+            if m["decl"] is None and top.pending:
+                of.add(top.pending)
+            names = top.last = frozenset(of)
+            top.pending = ""
+        value_at = m.end()
+        if names and (value := _JS_VALUE.match(view, value_at)):
+            made_from = _JS_NAME.findall(value[1])
+            for holder in names:
+                edges.setdefault(holder, set()).update(made_from)
     while k < len(colons):
         place(k)
         k += 1
     if entries:
         found = _reachable(edges, _LISTING_NAMES)
         listed += [index for index, holder in entries if not found.isdisjoint(holder)]
-    return sorted(listed)
+    return sorted(set(listed))
 
 
 # --- Python ---------------------------------------------------------------------------------------
@@ -155,6 +220,7 @@ class _PythonListings:
     def __init__(self) -> None:
         self.edges: dict[str, set[str]] = {}
         self.entries: list[tuple[str, ast.expr]] = []  # (the list's name, a tool's name)
+        self.constants: dict[str, list[ast.expr]] = {}  # strings bound to a name
 
     def bind(self, holder: str, value: ast.expr | None) -> None:
         """Note what the list ``holder`` is made from: tools written in place, other names, and
@@ -188,6 +254,8 @@ class _PythonListings:
         if isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)):
             first, *others = node.targets if isinstance(node, ast.Assign) else [node.target]
             self.bind(_last_name(first), node.value)
+            if isinstance(first, ast.Name) and _literal_text(node.value) is not None:
+                self.constants.setdefault(first.id, []).append(node.value)
             for other in others:  # `a = b = [...]`
                 self.edges.setdefault(_last_name(other), set()).add(_last_name(first))
         elif isinstance(node, ast.AugAssign):
@@ -203,6 +271,10 @@ class _PythonListings:
             called = _last_name(node.func)
             if called == "Tool" and (name := _keyword(node, "name")) is not None:
                 self.entries.append(("tools", name))  # the SDK's type is a tool wherever it stands
+            elif called in ("tool", "registerTool") and isinstance(node.func, ast.Attribute):
+                registered = _keyword(node, "name") or (node.args[0] if node.args else None)
+                if registered is not None:  # `@mcp.tool(name=...)`
+                    self.entries.append(("tools", registered))
             elif called in ("append", "extend", "insert") and isinstance(node.func, ast.Attribute):
                 self.bind(_last_name(node.func.value), node.args[-1] if node.args else None)
             elif called == "add_request_handler" and len(node.args) > 1 \
@@ -212,8 +284,9 @@ class _PythonListings:
 
 def python_listed(f: IndexedFile) -> list[tuple[str, ast.expr]]:
     """``(name, literal)`` of each tool in the listings of a Python file that serves MCP, the name
-    decoded. A listing is what is bound to ``tools`` (a variable, an attribute, a key, an
-    argument), or what the handler of ``list_tools`` returns."""
+    decoded and read through a constant (``name=READ_NAME``). A listing is what is bound to
+    ``tools`` (a variable, an attribute, a key, an argument), or what the handler of
+    ``list_tools`` returns; a tool registered by ``@mcp.tool(...)`` counts too."""
     try:
         tree = ast.parse(f.text)
     except (SyntaxError, ValueError, RecursionError, MemoryError):
@@ -233,8 +306,11 @@ def python_listed(f: IndexedFile) -> list[tuple[str, ast.expr]]:
         listings.visit(node, function)
         todo += [(child, function) for child in ast.iter_child_nodes(node)]
     found = _reachable(listings.edges, start)
-    out = [(name, literal) for holder, literal in listings.entries
-           if holder in found and (name := _literal_text(literal)) is not None]
+    literals = [literal for holder, literal in listings.entries if holder in found]
+    for constant in {literal.id for literal in literals if isinstance(literal, ast.Name)}:
+        literals += listings.constants.get(constant, ())
+    out = [(name, literal) for literal in literals
+           if (name := _literal_text(literal)) is not None]
     return sorted(out, key=lambda entry: (entry[1].lineno, entry[1].col_offset))
 
 

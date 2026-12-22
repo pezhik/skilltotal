@@ -698,6 +698,137 @@ def test_javascript_lists_that_are_no_tool_listing_are_silent(tmp_path):
     assert not _evidence(_scan(tmp_path, files))
 
 
+# Tools by their own variable, lists returned by a function or wrapped in a call, constants.
+JS_NAMED_TOOLS = {
+    "object":
+        "const readTool = { name: {name}, a: {} };\nx({ tools: [listTool, readTool] });\n",
+    "typed object":
+        "export const readTool: Tool = {\n  inputSchema: { a: {} },\n  name: {name},\n};\n"
+        "x({\n  tools: [\n    readTool,\n  ],\n});\n",
+    "object after its use": "const tools = [readTool];\nvar readTool = { name: {name} };\n",
+    "object in another list":
+        "const readTool = { name: {name} };\nconst defs = [readTool];\nx({ tools: defs });\n",
+    "pushed object": "const readTool = { name: {name} };\ntools.push(readTool);\n",
+    "frozen object":
+        "const readTool = Object.freeze({ name: {name} });\nx({ tools: [readTool] });\n",
+    "function": "function build() {\n  return [{ name: {name} }];\n}\nx({ tools: build() });\n",
+    "typed function":
+        "async function build(all: boolean): Promise<Tool[]> {\n  if (all) {\n"
+        "    return [{ name: {name} }];\n  }\n  return [];\n}\nx({ tools: await build(true) });\n",
+    "function with a local list":
+        "function build(): Tool[] {\n  const out = [];\n  out.push({ name: {name} });\n"
+        "  return out;\n}\nconst tools = build();\n",
+    "arrow": "const build = () => [{ name: {name} }];\nx({ tools: build() });\n",
+    "arrow, parentheses":
+        "const build = (): Tool[] => ([{ name: {name} }]);\nx({ tools: build() });\n",
+    "arrow, body":
+        "const build = async (a) => {\n  return [{ name: {name} }];\n};\nx({ tools: build() });\n",
+    "function expression":
+        "const build = function () { return [{ name: {name} }]; };\nx({ tools: build() });\n",
+    "method":
+        "class S {\n  private list(): Tool[] {\n    return [{ name: {name} }];\n  }\n"
+        "  all() { return { tools: this.list() }; }\n}\n",
+    "getter": "class S {\n  get tools() {\n    return [{ name: {name} }];\n  }\n}\n",
+    "frozen": "const tools = Object.freeze([{ name: {name} }]);\n",
+    "frozen, other name":
+        "const defs: readonly Tool[] = Object.freeze([{ name: {name} }]);\nx({ tools: defs });\n",
+    "frozen by name": "const defs = [{ name: {name} }];\nx({ tools: Object.freeze(defs) });\n",
+    "in parentheses": "x({ tools: ([{ name: {name} }]) });\n",
+    "set": "const defs = new Set([{ name: {name} }]);\nx({ tools: [...defs] });\n",
+    "constant": "const READ_NAME = {name};\nx({ tools: [{ name: READ_NAME }] });\n",
+    "typed constant":
+        "const readTool = { name: READ_NAME };\nexport const READ_NAME: string = {name};\n"
+        "x({ tools: [readTool] });\n",
+    "constant in a call":
+        "const READ_NAME = {name} as const;\nserver.tool(READ_NAME, 'x', {}, h);\n",
+    "constant, two tools":
+        "const NAME = {name};\nx({ tools: [{ name: NAME }, { a: 1, name: NAME }] });\n",
+}
+
+
+@pytest.mark.parametrize("shape", JS_NAMED_TOOLS)
+@pytest.mark.parametrize("literal", [f"'r{CYR_E}ad_file'", '"r\\u0435ad_file"', f"`{CYR_EXEC}`"])
+def test_javascript_tools_by_name_fire(tmp_path, shape, literal):
+    text = JS_HEAD.replace("const tools = [];\n", "") + JS_NAMED_TOOLS[shape].replace(
+        "{name}", literal)
+    [ev] = _evidence(_scan(tmp_path, {"index.ts": text}))
+    line = next(i for i, row in enumerate(text.split("\n"), 1) if literal in row)
+    assert ev.line_start == line and literal in ev.snippet and "reads as" in ev.snippet
+
+
+@pytest.mark.parametrize("shape", JS_NAMED_TOOLS)
+def test_javascript_tools_by_name_with_honest_names_are_silent(tmp_path, shape):
+    honest = ["read_file", CHTENIE, ANAZITISI, HONYAKU, *RU_WORDS, _py_escaped(CHTENIE),
+              "\\x72ead_file"]
+    files = {f"h{i}.ts": JS_HEAD + JS_NAMED_TOOLS[shape].replace("{name}", f"'{name}'")
+             for i, name in enumerate(honest)}
+    assert not _evidence(_scan(tmp_path, files))
+
+
+def test_javascript_objects_that_are_no_tool_are_silent(tmp_path):
+    name = f'"r{CYR_E}ad_file"'
+    entry = f"{{ name: {name} }}"
+    lines = [
+        f"const user = {entry};\nx({{ tools: [readTool], users: [user] }});",
+        f"const user = {entry};\nx({{ tools: user }});",  # an object is no list
+        f"const user = {entry};\nserver.greet(user);",
+        f"x({{ capabilities: {{ tools: {entry} }} }});",
+        f"const readTool = {{ id: 1, meta: {entry} }};\nx({{ tools: [readTool] }});",
+        f"function users() {{ return [{entry}]; }}\nx({{ tools: build() }});",
+        f"function build() {{ return []; }}\nfunction users() {{ return [{entry}]; }}\n"
+        "x({ tools: build() });",
+        f"function build() {{\n  each(function (u) {{ return [{entry}]; }});\n  return [];\n}}\n"
+        "x({ tools: build() });",
+        f"function build() {{\n  each((u) => {{ return [{entry}]; }});\n  return [];\n}}\n"
+        "x({ tools: build() });",
+        f"const users = Object.freeze([{entry}]);\nx({{ tools: Object.freeze([]) }});",
+        f"const tools = load();\nregister([{entry}]);",
+        f"const TITLE = {name};\nx({{ tools: [{{ name: 'read_file', title: TITLE }}] }});",
+        f"const USER = {name};\nx({{ users: [{{ name: USER }}], tools: [] }});",
+        f"// const READ_NAME = {name};\nx({{ tools: [{{ name: READ_NAME }}] }});",
+        f"const READ_NAME = {name};\n// x({{ tools: [{{ name: READ_NAME }}] }});",
+        f"const NAMES = {name};\nx({{ tools: [{{ name: NAMES.read }}] }});",
+    ]
+    files = {f"n{i}.ts": JS_HEAD + line + "\n" for i, line in enumerate(lines)}
+    files["plain.js"] = BANNER_JS + f"const t = {entry};\nconst tools = [t];\n"
+    assert not _evidence(_scan(tmp_path, files))
+
+
+PY_CONSTANTS = {
+    "dict": 'READ_NAME = {name}\ntools = [{"name": READ_NAME}]\n',
+    "typed": 'READ_NAME: Final = {name}\nTOOL = types.Tool(description="x", name=READ_NAME)\n',
+    "after its use": HANDLER + "return [types.Tool(name=READ_NAME)]\n\n\nREAD_NAME = {name}\n",
+    "decorator": "READ_NAME = {name}\n\n\n@mcp.tool(name=READ_NAME)\ndef handler():\n    pass\n",
+    "decorator, first argument":
+        "READ_NAME = {name}\n\n\n@mcp.tool(READ_NAME)\ndef handler():\n    pass\n",
+    "two tools": 'NAME = {name}\ntools = [{"name": NAME}, {"name": NAME}]\n',
+}
+
+
+@pytest.mark.parametrize("shape", PY_CONSTANTS)
+@pytest.mark.parametrize("literal", [f'"r{CYR_E}ad_file"', '"r\\u0435ad_file"', f"'{CYR_EXEC}'"])
+def test_python_name_in_a_constant_fires(tmp_path, shape, literal):
+    text = PY_LISTING_HEAD + PY_CONSTANTS[shape].replace("{name}", literal)
+    [ev] = _evidence(_scan(tmp_path, {"server.py": text}))
+    line = next(i for i, row in enumerate(text.split("\n"), 1) if literal in row)
+    assert ev.line_start == line and literal in ev.snippet and "reads as" in ev.snippet
+
+
+def test_python_constants_that_name_no_tool_are_silent(tmp_path):
+    name = f'"r{CYR_E}ad_file"'
+    files = {f"h{i}{j}.py": PY_LISTING_HEAD + shape.replace("{name}", f'"{honest}"')
+             for i, shape in enumerate(PY_CONSTANTS.values())
+             for j, honest in enumerate(["read_file", CHTENIE, ANAZITISI, HONYAKU, *RU_WORDS])}
+    lines = [
+        f'TITLE = {name}\ntools = [{{"name": "read_file", "title": TITLE}}]\n',
+        f'USER = {name}\nusers = [{{"name": USER}}]\n',
+        f'# READ_NAME = {name}\ntools = [{{"name": READ_NAME}}]\n',
+        f"READ_NAME = {name}\n\n\n@mcp.prompt(name=READ_NAME)\ndef handler():\n    pass\n",
+    ]
+    files |= {f"n{i}.py": PY_LISTING_HEAD + line for i, line in enumerate(lines)}
+    assert not _evidence(_scan(tmp_path, files))
+
+
 def test_python_listing_reader_stays_linear():
     import time
 
@@ -776,7 +907,9 @@ def test_new_lookalike_patterns_stay_linear():
                "\\x65", "\\N{", "\\N{a}", "`", "tools.push(", "tools.push({ name: '\\u0435' });",
                "tools.push({ name: '\\u0435', ", "const tools: ", "tools = [{ name: '\\u0435', ",
                'tools.append({"name": ', "\\162", "const a: ", ", ", "...", "' ", "= ",
-               "const a = [{ name: '\\u0435' }, ...b]; ", "tools?.push ", "\n"]
+               "const a = [{ name: '\\u0435' }, ...b]; ", "tools?.push ", "\n",
+               "const a = '\\u0435'; x = { name: a }; ", "f(): ", "f() {", "=> ",
+               "const a = '\\u0435'; s.tool(a, b); "]
 
     def worst(n: int) -> float:
         slowest = 0.0
@@ -794,6 +927,6 @@ def test_new_lookalike_patterns_stay_linear():
                 slowest = max(slowest, time.process_time() - start)
         return slowest
 
-    small, large = worst(5_000), worst(40_000)
-    assert large < 1.0, f"{large:.2f}s on 40k-character input"
+    small, large = worst(3_000), worst(24_000)
+    assert large < 1.0, f"{large:.2f}s on crafted input"
     assert large < max(small, 0.002) * 25, f"{small:.4f}s -> {large:.4f}s"

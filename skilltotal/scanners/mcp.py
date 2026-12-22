@@ -1259,6 +1259,19 @@ _JS_LISTING_NAME = re.compile(
 )
 
 
+# A name held in a constant: `const READ_NAME = "..."`, then `name: READ_NAME` in an object or
+# `server.tool(READ_NAME, ...)`.
+_JS_CONSTANT = r"([^\W\d][\w$]*|\$[\w$]*)(?![\w$]|\s*[.(\[])"
+_JS_NAME_CONSTANT = re.compile(
+    r"\b(?:const|let|var)\s+([^\W\d][\w$]*|\$[\w$]*)\s*(?::\s*string\s*)?=\s*"
+    rf"(['\"`])({_LOOKALIKE_JS_NAME})\2(?!\s*\+)"
+)
+_JS_NAME_BY_CONSTANT = re.compile(rf"(?<![\w$])[\"']?name[\"']?\s*(:)\s*{_JS_CONSTANT}")
+_JS_CALL_BY_CONSTANT = re.compile(
+    rf"(?:\.(?:registerTool|tool)\s*\(\s*|\bTool\)?\(\s*\{{\s*name\s*:\s*){_JS_CONSTANT}"
+)
+
+
 def _compat_mixed(word: str) -> bool:
     """Whether ``word`` mixes ASCII letters with full-width or mathematical forms of Latin
     letters (``r`` + full-width ``e`` + ``ad``)."""
@@ -2986,19 +2999,42 @@ def _code_lookalikes(
 
 
 def _js_listing_names(f: IndexedFile, serves_mcp: bool) -> Iterator[tuple[int, int, int]]:
-    """``(key offset, name start, name end)`` of the ``name`` of each entry of a tool listing in
+    """``(code offset, name start, name end)`` of the ``name`` of each entry of a tool listing in
     JavaScript or TypeScript (see ``js_listed``) that could pass for another: an ASCII name without
-    an escape cannot. The listing must be code: one in a comment or a string is an example."""
+    an escape cannot. The listing must be code: one in a comment or a string is an example. A name
+    held in a constant of the file is given where the constant is written."""
     if not (serves_mcp or "result" in f.text):
         return
-    names = [m for m in _JS_LISTING_NAME.finditer(f.text)
-             if not m.group(3).isascii() or "\\" in m.group(3)]
-    if not names:
+
+    def suspect(name: str) -> bool:
+        return not name.isascii() or "\\" in name
+
+    named = [(m.start(1), [m.span(3)]) for m in _JS_LISTING_NAME.finditer(f.text)
+             if suspect(m[3])]
+    constants: dict[str, list[tuple[int, int]]] = {}
+    given: set[int] = set()  # a constant used by many tools is given once
+    for m in _JS_NAME_CONSTANT.finditer(f.text):
+        if suspect(m[3]) and _in_code(f, m.start()):
+            constants.setdefault(m[1], []).append(m.span(3))
+    if constants:
+        named += [(m.start(1), constants[m[2]]) for m in _JS_NAME_BY_CONSTANT.finditer(f.text)
+                  if m[2] in constants]
+        if serves_mcp:
+            for m in _JS_CALL_BY_CONSTANT.finditer(f.text):
+                spans = constants.get(m[1], [])
+                if spans and id(spans) not in given and _in_code(f, m.start()):
+                    given.add(id(spans))
+                    yield from ((m.start(), start, end) for start, end in spans)
+    if not named:
         return
     view = f.c_code_view()
-    names = [m for m in names if view[m.start(1)] == ":"]  # not a key in a comment
-    for k in js_listed(f.text, view, [m.start(1) for m in names], serves_mcp):
-        yield names[k].start(1), names[k].start(3), names[k].end(3)
+    named = sorted(n for n in named if view[n[0]] == ":")  # not a key in a comment
+    for k in js_listed(f.text, view, [colon for colon, _ in named], serves_mcp):
+        colon, spans = named[k]
+        if id(spans) not in given:
+            given.add(id(spans))
+            for start, end in spans:
+                yield colon, start, end
 
 
 def _evidence_for(f: IndexedFile, needle: str, start: int = 0) -> Evidence | None:
