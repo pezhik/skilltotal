@@ -1891,12 +1891,31 @@ BYTECODE_SUFFIXES = frozenset({".pyc", ".pyo", ".class"})
 # literal deep in the file -- and with the file, every finding in it, including the MCP surface.
 _BINARY_SNIFF_BYTES = 8000
 # Code whose interpreter runs the file even with a NUL byte in it: Node reads a NUL inside a
-# comment or a string, Python's `site` runs the import lines of a .pth file whatever else it holds,
-# and a shell skips NULs. For these a NUL does not make the file binary: it is read as a space, so a
-# stray byte cannot buy a clean report, and every line stays where it was.
-_NUL_TOLERANT_SUFFIXES = frozenset(
-    {".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".pth", ".sh", ".bash"}
-)
+# comment or a string, Python's `site` runs the import lines of a .pth file whatever else it holds
+# (and Python before 3.12 a module whose comment holds one), PowerShell, cmd and Windows Script Host
+# run the rest of the file. For these a NUL does not make the file binary: it is read as a space, so
+# a stray byte cannot buy a clean report, and every line stays where it was.
+_NUL_TOLERANT_SUFFIXES = frozenset({
+    ".js", ".mjs", ".cjs", ".ts", ".mts", ".cts", ".jsx", ".tsx", ".pth", ".py", ".pyw",
+    ".ps1", ".psm1", ".psd1", ".bat", ".cmd", ".vbs", ".vbe", ".wsf", ".wsh", ".hta", ".jse",
+    ".rb", ".php", ".pl", ".pm", ".lua", ".applescript",
+})
+# A shell drops a NUL where it stands (`cu<NUL>rl` runs curl), and a model reads the words around
+# one as if it were not there: in these files, and in one with no suffix, it is taken out.
+_SHELL_SUFFIXES = frozenset({".sh", ".bash", ".zsh", ".ksh", ".command"})
+_NOTE_SUFFIXES = frozenset({".md", ".mdc", ".mdx", ".markdown", ".txt", ".rst"})
+_NUL_DROPPED_SUFFIXES = _SHELL_SUFFIXES | _NOTE_SUFFIXES | {""}
+# Data whose parser refuses a NUL (such a file configures nothing), and compiled code: binary.
+_NUL_REFUSED_SUFFIXES = BYTECODE_SUFFIXES | {
+    ".json", ".jsonc", ".json5", ".yaml", ".yml", ".toml",
+    ".exe", ".dll", ".so", ".dylib", ".node", ".wasm",
+}
+# How a compiled program starts (ELF, PE, WebAssembly, Mach-O): one named like a note is no note.
+_COMPILED_MAGIC = (b"\x7fELF", b"MZ", b"\x00asm", b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe")
+# Control bytes no text holds (all but tab, line ends, form feed and ESC). NUL is counted apart.
+_CONTROL_BYTES = bytes([*range(0x01, 0x09), 0x0B, *range(0x0E, 0x1B), *range(0x1C, 0x20), 0x7F])
+# Where a tar archive says it is one: its headers are ASCII padded with NULs, text otherwise.
+_TAR_MAGIC = slice(257, 262)
 
 
 # Byte-order marks of the wide Unicode encodings, longest first (a UTF-32 LE mark starts with the
@@ -1934,15 +1953,59 @@ def _one_line_end(text: str) -> str:
     return _CR_LINE_END.sub("\n", text) if "\r" in text else text
 
 
+def _unmarked_utf16(head: bytes) -> str | None:
+    """The UTF-16 encoding of a text saved without a byte-order mark, or None.
+
+    Windows Script Host runs such a script all the same. In code every second byte is a NUL; what
+    tells text from other data shaped so (sound samples, tables of numbers) is that it holds no
+    control characters.
+    """
+    head = head[: len(head) // 2 * 2]
+    if len(head) < 8:
+        return None
+    pairs = len(head) // 2
+    for high, encoding in ((head[1::2], "utf-16-le"), (head[0::2], "utf-16-be")):
+        if high.count(0) * 2 < pairs:
+            continue
+        text = head.decode(encoding, errors="replace").encode("utf-8", errors="replace")
+        if b"\x00" not in text and len(text.translate(None, _CONTROL_BYTES)) == len(text):
+            return encoding
+    return None
+
+
+def _is_text_with_nuls(head: bytes) -> bool:
+    """Whether ``head`` is text but for its NUL bytes: valid UTF-8 with no other control byte. For a
+    file whose name says nothing (a script with no suffix, or under another one)."""
+    if head[_TAR_MAGIC] == b"ustar":
+        return False
+    rest = head.replace(b"\x00", b"")
+    if not rest.strip() or len(rest.translate(None, _CONTROL_BYTES)) != len(rest):
+        return False
+    try:
+        # The head may end inside a character: only what comes before its end has to be valid.
+        codecs.getincrementaldecoder("utf-8")().decode(rest)
+    except UnicodeDecodeError:
+        return False
+    return True
+
+
 def _sniffed_text(name: str, raw: bytes) -> str | None:
     """The file's text, or None when the sniff says it is binary. CRLF line ends read as LF."""
     for bom, encoding in _WIDE_BOMS:
         if raw.startswith(bom):
             return _one_line_end(raw.decode(encoding, errors="replace"))
-    if b"\x00" in raw[:_BINARY_SNIFF_BYTES]:
-        if Path(name).suffix.lower() not in _NUL_TOLERANT_SUFFIXES:
-            return None
-        raw = raw.replace(b"\x00", b" ")
+    if b"\x00" in raw:
+        suffix = Path(name).suffix.lower()
+        head = raw[:_BINARY_SNIFF_BYTES]
+        if b"\x00" in head:
+            unmarked = _unmarked_utf16(head)
+            if unmarked:
+                return _one_line_end(raw.decode(unmarked, errors="replace"))
+            known = suffix in _NUL_TOLERANT_SUFFIXES or suffix in _SHELL_SUFFIXES or (
+                suffix in _NOTE_SUFFIXES and not head.startswith(_COMPILED_MAGIC))
+            if not known and (suffix in _NUL_REFUSED_SUFFIXES or not _is_text_with_nuls(head)):
+                return None
+        raw = raw.replace(b"\x00", b"" if suffix in _NUL_DROPPED_SUFFIXES else b" ")
     return _one_line_end(raw.decode("utf-8", errors="replace"))
 
 # Maximum characters kept in an evidence snippet (protects against minified one-liners).

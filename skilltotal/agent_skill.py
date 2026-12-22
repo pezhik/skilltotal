@@ -56,6 +56,7 @@ def parse_skill_frontmatter(text: str) -> dict | None:
     the key is absent (no claim) or a list of tool names when present. Returns ``None`` if there
     is no frontmatter block.
     """
+    text = text.removeprefix("\ufeff")  # the index strips the mark; other callers may not
     if not text.startswith("---"):
         return None
     m = re.match(r"---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|$)", text, re.DOTALL)

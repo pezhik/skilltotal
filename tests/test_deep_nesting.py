@@ -168,11 +168,13 @@ def test_deep_python_source_is_unparseable_not_a_crash(tmp_path, label):
         assert "deep.py" in notes[0].reason
 
 
-def test_a_nul_byte_in_python_source_is_unparseable_not_a_crash(tmp_path):
-    # Past the binary sniff window, so the file is indexed; Python 3.11's parser raises ValueError.
-    (tmp_path / "x.py").write_bytes(("x = 1\n" * 2000).encode() + b'y = "\x00"\n')
+def test_a_nul_byte_in_python_source_does_not_stop_the_analysis(tmp_path):
+    # The parser of a Python that refuses a NUL raises ValueError; the index reads it as a space.
+    (tmp_path / "x.py").write_bytes(
+        ("x = 1\n" * 2000).encode() + b'y = "\x00"\nimport os\nos.system("id")\n')
     report = _report(tmp_path)
-    assert any(n.title == "Unparseable Python file" for n in report.needs_review)
+    assert not any(n.title == "Unparseable Python file" for n in report.needs_review)
+    assert "ST-SHELL-PY" in {f.id for f in report.findings}
 
 
 # --- manifests read by the engine --------------------------------------------------------------
