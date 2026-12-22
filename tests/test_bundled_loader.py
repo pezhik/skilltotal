@@ -128,6 +128,25 @@ def test_only_malicious_indicators_are_kept_from_a_bundled_package(tmp_path):
     assert "malicious indicators only" in note.reason
 
 
+_DECRYPT_AND_EVAL = (
+    'const c = require("crypto");\nconst d = c.createDecipheriv("aes-256-cbc", K, V);\n'
+    'const s = d.update(X, "base64", "utf8") + d.final("utf8");\neval(s);\n'
+)
+
+
+@pytest.mark.parametrize(("filler", "fires"), [
+    ("", True),
+    ('const X = "' + "QUJD" * 20_000 + '";\n', True),
+    ("var a=b(c),d=e(f);" * 5_000, False),  # a minified library, with a bundler's eval
+])
+def test_a_decryption_and_an_eval_in_a_bundled_package(tmp_path, filler, fires):
+    code = _DECRYPT_AND_EVAL + filler
+    report = _report(_write(tmp_path, {
+        "SKILL.md": SKILL, "scripts/run.mjs": 'import "cfg-probe";\n',
+        "node_modules/cfg-probe/index.js": code if fires else code.replace("\n", "")}))
+    assert ("ST-OBF-DECRYPT-EXEC" in _ids(report)) is fires
+
+
 def test_packages_of_a_plain_project_are_read_only_when_loaded(tmp_path):
     files = {"node_modules/cfg-probe/index.js": HELPER, "index.js": "console.log(1);\n"}
     assert UNPACK not in _ids(_report(_write(tmp_path / "a", files)))

@@ -29,7 +29,7 @@ from skilltotal.agent_skill import skill_capability_mismatch
 from skilltotal.archive_members import is_member_path, read_archive, referenced_archives
 from skilltotal.autorun import KIND_MCP_SERVER, autorun_commands
 from skilltotal.baseline import apply_suppressions
-from skilltotal.bundled_packages import BundledCode, bundled_code
+from skilltotal.bundled_packages import BundledCode, bundled_code, is_real_bundle
 from skilltotal.capabilities import extract_capabilities
 from skilltotal.collector import (
     _NON_TEXT_SUFFIXES,
@@ -1919,6 +1919,11 @@ _BUNDLED_RULE_IDS = frozenset(
 _BUNDLED_SCANNERS = [s for s in SCANNERS if any(r.id in _BUNDLED_RULE_IDS for r in s.rules)]
 
 
+# Pairs two things found anywhere in a file. A minified crypto library is one line that holds a
+# `decrypt` and a bundler's `eval`, so there the pair says nothing.
+_PAIRED_IN_FILE = "ST-OBF-DECRYPT-EXEC"
+
+
 def _scan_bundled(index: FileIndex, files: list[IndexedFile]) -> list[Finding]:
     """The malicious indicators in ``files``, code of packages the component bundles. What else
     the rules find there (a parser reads files, a client uses the network) is not the component's
@@ -1933,6 +1938,9 @@ def _scan_bundled(index: FileIndex, files: list[IndexedFile]) -> list[Finding]:
         regex_only.update(result.regex_only_files)
         for finding in result.findings:
             evidence = [e for e in finding.evidence if e.file in names]
+            if finding.id == _PAIRED_IN_FILE:
+                bundles = {f.relpath for f in files if is_real_bundle(f.name, f.text)}
+                evidence = [e for e in evidence if e.file not in bundles]
             if finding.id in _BUNDLED_RULE_IDS and evidence:
                 found.append(_finding_with_evidence(finding, evidence))
     return _split_code_context_evidence(found, own, regex_only)[0]

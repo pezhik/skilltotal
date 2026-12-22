@@ -95,6 +95,11 @@ def carries_blob(name: str, text: str) -> bool:
     return _is_minified(name, text) and not _is_minified(name, _BLOB.sub("", text))
 
 
+def is_real_bundle(name: str, text: str) -> bool:
+    """True for a minified library bundle: long lines of code, not one long literal."""
+    return _is_minified(name, text) and not carries_blob(name, text)
+
+
 def _is_fixture(relpath: str) -> bool:
     return is_test_path(relpath) or is_example_path(relpath) or is_data_corpus_path(relpath)
 
