@@ -135,6 +135,14 @@ def _runs_as_code(name: str) -> bool:
     return not name.endswith((".json", *_DECLARATIONS))
 
 
+def _split_name(spec: str) -> tuple[str, str]:
+    """The package ``spec`` names and the path in it. Node joins the text to ``node_modules`` as a
+    path, so ``@a//b`` and ``gone/../@a/b`` load ``@a/b``."""
+    parts = posixpath.normpath(spec).split("/")
+    k = 2 if parts[0].startswith("@") else 1
+    return "/".join(parts[:k]), "/".join(parts[k:])
+
+
 class _Reader:
     def __init__(self, index: FileIndex, folders: Iterable[str] = ()) -> None:
         # The packages there are, so that an import of any other name looks nothing up on disk.
@@ -188,7 +196,7 @@ class _Reader:
     def package_file(self, f: IndexedFile, folder: Path, spec: str) -> Path | None:
         """The file ``import spec`` loads from a ``node_modules`` inside the component, through the
         package's ``exports`` when its ``main`` does not lead to one."""
-        name = "/".join(spec.split("/")[: 2 if spec.startswith("@") else 1])
+        name, inner = _split_name(spec)
         # A package may hold a `node_modules` of its own, which is not in ``names``.
         if name not in self.names and f"{name}.js" not in self.names and (
                 _FOLDER not in f.relpath.split("/")):
@@ -207,7 +215,6 @@ class _Reader:
             found = self.lookup(modules, spec, MODULE_SUFFIXES)
             if found is not None:
                 return found
-        inner = spec[len(name):].strip("/")
         for modules in places:
             if not inside_by_name(self.base, modules, name):
                 return None
@@ -254,7 +261,7 @@ class _Reader:
                         TS_MODULE_SUFFIXES if f.suffix in _TYPESCRIPT else MODULE_SUFFIXES), queue)
 
     def past_bound(self, path: str, spec: str) -> None:
-        name = "/".join(spec.split("/")[: 2 if spec.startswith("@") else 1])
+        name, _ = _split_name(spec)
         if name in self.names or f"{name}.js" in self.names:
             self.out.unread.append(path)
 

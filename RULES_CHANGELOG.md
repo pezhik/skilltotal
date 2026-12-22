@@ -11,7 +11,8 @@ Released 2026-12-22.
 - New `ST-OBF-UNPACK-EXEC` (high, malicious indicator): JavaScript or TypeScript that decompresses
   data and runs the result as code. It knows zlib inflate, gunzip, brotli and `DecompressionStream`.
   Code can run through `vm.runInThisContext`, `runInNewContext`, `new vm.Script`, `compileFunction`,
-  `Module._compile`, `Function`, `eval` or a `data:` import. The rule follows the value through
+  `Module._compile`, `Function`, `eval`, a `Worker` started with `eval: true` or a `data:` import.
+  An import of a long base64 `data:` module written in the file counts too. The rule follows the value through
   variables, `JSON.parse`, destructuring, returned values, callbacks and renamed or bracketed
   functions. It also follows it between two files of the component when one imports the other's
   function. The rule stays silent on unpacking a table or a WebAssembly module, on unpacked data
@@ -22,10 +23,15 @@ Released 2026-12-22.
   the packages its scripts load by name, and what those load. In a skill, a plugin or an MCP server,
   it also covers the other packages committed there. Packages that a script names, and packages that
   no manifest or lockfile declares, come first. The limit is 300 files or 4 MiB. What else these
-  packages can do is not reported and does not change the score.
-- When a skill tells the agent to run a script and code that script loads could not be read, a low
-  verdict reads "Partially analyzed" and the report has a coverage note. Such code is missing, too
-  large, or its path is known only at run time.
+  packages can do is not reported and does not change the score. Files that these packages load from
+  the rest of the component, such as `vendor/` or `tests/`, are read as code that runs. A loaded file
+  with an unknown suffix (`core.dat`) is read as JavaScript, as Node does.
+- When code the component loads could not be read, a low verdict reads "Partially analyzed" and the
+  report has a coverage note. Such code is missing, too large, past the limit, or its path is known
+  only at run time. Code that only tests or examples load does not change the verdict.
+- A low verdict also reads "Partially analyzed" when an agent component has packages past the limit
+  that no manifest or lockfile declares, and when a JavaScript file takes too long to follow to the
+  end.
 - More module paths are followed like literal ones, also when they are given to a worker or a child
   process. These are paths put together from constants, a template literal, `path.join`, an array
   `join`, `new URL(..., import.meta.url)` or a `createRequire` function.

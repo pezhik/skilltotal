@@ -123,10 +123,14 @@ name and that nothing in the repository builds. This wording does not change the
   This covers the packages its scripts load by name and, in a skill, a plugin or an MCP server,
   the other packages committed there: those no manifest or lockfile declares first, up to 300 files
   or 4 MiB. What else these packages can do (network, files, shell) is not reported. The
-  `Folders not analyzed` note says how much was read. A loaded file that cannot be read (a native
-  addon, a file over 2 MiB, one you excluded with `--exclude`) gets a `needs_review` note, and
-  when the component's instructions tell the agent to run its scripts, a low verdict reads
-  `Partially analyzed - code loaded by the component's scripts was not read`.
+  `Folders not analyzed` note says how much was read. A loaded file that was not read (a native
+  addon, a file over 2 MiB, one past the limit, one you excluded with `--exclude`) gets a
+  `needs_review` note, and a low verdict reads `Partially analyzed`, unless only tests or examples
+  load the file. A low verdict also reads that way when packages past the limit are in no manifest
+  or lockfile.
+- **JavaScript written to take very long to follow is read in part.** The check for unpacked code
+  has a work limit per file. A file that reaches it gets a `Code not followed to the end` note, and
+  a low verdict reads `Partially analyzed`.
 - **Dependencies are not scanned.** A scan covers the component's own files, not what it installs.
 - **Code that is not in the files is not analyzed:** code fetched or generated at run time, and
   binaries or compiled artifacts (counted in `metadata.files_skipped_binary`).

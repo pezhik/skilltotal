@@ -29,6 +29,8 @@ from skilltotal.models import (
     UNANALYZED_INSTALL_SCRIPT,
     UNANALYZED_LOADED_CODE,
     UNANALYZED_TITLES,
+    UNFOLLOWED_CODE,
+    UNREAD_PACKAGES,
     Component,
 )
 
@@ -150,11 +152,12 @@ def test_every_title_in_the_set_is_one_the_engine_writes():
     # Titles defined as constants in models.py are written through the constant's name.
     constants = {UNANALYZED_INSTALL_SCRIPT, NOTHING_READ, UNANALYZED_LOADED_CODE,
                  COMPILED_WITHOUT_SOURCE, UNANALYZED_ARCHIVE, LOST_FILES,
-                 SUBMODULES_NOT_FETCHED, LFS_NOT_FETCHED}
+                 SUBMODULES_NOT_FETCHED, LFS_NOT_FETCHED, UNFOLLOWED_CODE, UNREAD_PACKAGES}
     for title in UNANALYZED_TITLES - constants:
         assert title in written, title
     users = [p for p in package.rglob("*.py") if p.name != "models.py"]
-    assert any("UNANALYZED_LOADED_CODE" in p.read_text(encoding="utf-8") for p in users)
+    for name in ("UNANALYZED_LOADED_CODE", "UNFOLLOWED_CODE", "UNREAD_PACKAGES"):
+        assert any(f"title={name}" in p.read_text(encoding="utf-8") for p in users), name
 
 
 def test_the_action_input_is_wired_like_fail_on():

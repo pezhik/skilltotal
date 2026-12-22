@@ -21,6 +21,7 @@ from __future__ import annotations
 import posixpath
 import re
 from collections.abc import Callable, Iterable, Iterator, Sequence
+from itertools import islice
 
 from skilltotal.file_index import FileIndex, IndexedFile
 from skilltotal.js_flow import Flow, WorkLimit
@@ -62,14 +63,22 @@ _UNPACKER = "|".join(sorted(_UNPACKERS, key=len, reverse=True))
 _RUNNER = "|".join(_VM_RUNNERS)
 
 _GATE = re.compile(r"zlib|flate|[Uu]nzip|ompress")
-_RUN_GATE = re.compile(rf"{_RUNNER}|\bScript\b|SourceTextModule|_compile\b|\bFunction\b|\beval\b"
+_RUN_GATE = re.compile(rf"{_RUNNER}|\bScript\b|\bWorker\b"
+                       rf"|SourceTextModule|_compile\b|\bFunction\b|\beval\b"
                        r"|\bimport\s*\(")
 _UNPACK_WORD = re.compile(rf"(?<![\w$])(?:{_UNPACKER})(?![\w$])")
 # A call that runs its first argument as code. `Function` runs its last one.
 _RUN_CALL = re.compile(
     rf"(?<![\w$])(?:(?:{_RUNNER}|_compile)|(?P<new>new\s+(?:[\w$]+\s*\.\s*)*(?:Script|SourceTextModule))"
+    r"|(?P<worker>new\s+(?:[\w$]+\s*\.\s*)*Worker)"
     r"|(?P<fn>Function)|(?P<eval>eval)(?:\s*\))?|(?P<load>import))\s*(?:\?\.\s*)?\("
 )
+# `new Worker(code, { eval: true })` runs its first argument; without the option it is a path.
+_EVAL_OPTION = re.compile(r"(?<![\w$])eval\s{0,8}:\s{0,8}(?:true|!\s{0,8}0|1)(?![\w$])")
+# `import("data:text/javascript;base64," + BLOB)`: the runtime decodes the blob, so no call does.
+_DATA_MODULE = re.compile(
+    r"data:(?:text|application)/(?:java|ecma)script[^\"'`\n]{0,40};base64,", re.IGNORECASE)
+_LONG_BASE64 = re.compile(r"\s{0,40}[\"'`]?[A-Za-z0-9+/=_-]{200}")
 _GLOBAL_OWNER = re.compile(r"(?:^|[^\w$.])(?:globalThis|global|window|self)\s*\??\.\s*$")
 # One of the runners named without being called: bound to another name, or handed to a function.
 _RUN_WORD = re.compile(rf"(?<![\w$])(?:{_RUNNER}|_compile|Script|SourceTextModule|eval)(?![\w$])")
@@ -248,7 +257,12 @@ class _Reading:
             flow.spend(1, end - start)
             if m.group("load") and "data:" not in self.file.text[start:end]:
                 continue
+            if m.group("worker") and not (
+                    len(arguments) > 1 and _EVAL_OPTION.search(view, *arguments[1])):
+                continue
             origin = self._made(start, end)
+            if origin is None and m.group("load"):
+                origin = self._written_out(start, end)
             if origin is not None:
                 yield origin, m.start()
         for at in [*self._alias_calls(_RUN_WORD),
@@ -284,6 +298,20 @@ class _Reading:
                 if origin is not None:
                     yield origin, m.start()
                     break
+
+    def _written_out(self, start: int, end: int) -> int | None:
+        """Where the long base64 text of a `data:` module spelled in ``start``..``end`` is."""
+        text = self.file.text
+        data = _DATA_MODULE.search(text, start, end)
+        if data is None:
+            return None
+        if _LONG_BASE64.match(text, data.end()):
+            return data.start()
+        for word in islice(_WORD.finditer(text, data.end(), end), 20):
+            at = self.constants.place(word.group())
+            if at is not None and _LONG_BASE64.match(text, at):
+                return at
+        return None
 
     def _is_own_file(self, start: int, end: int) -> bool:
         path = path_written_at(self.file.text, start, end, self.file.name, self.constants)
@@ -331,7 +359,8 @@ class UnpackedCodeScanner(Scanner):
             description=(
                 "The file decompresses data (zlib inflate, gunzip, brotli) and runs the result as "
                 "code (vm.runInThisContext, new vm.Script, Module._compile, Function, eval, a "
-                "data: import). What runs cannot be read in the file."
+                "worker given code, a data: import), or imports a data: module written as base64. "
+                "What runs cannot be read in the file."
             ),
             recommendation=(
                 "Unpack the blob offline and read it before trusting this component. Code that "
@@ -370,12 +399,13 @@ class UnpackedCodeScanner(Scanner):
             itself = (_OWN_FILE_GATE.search(f.text) is not None
                       and _REPLACE_GATE.search(f.text) is not None)
             others.append(f)
-            if not (packed or itself and _BASE64.search(f.text)):
+            inlined = "data:" in f.text and _DATA_MODULE.search(f.text) is not None
+            if not (packed or inlined or itself and _BASE64.search(f.text)):
                 continue
             if f.name.endswith((".d.ts", ".d.mts", ".d.cts")):
                 continue  # declarations hold no code
             plain, idx = _spelled_out(f)
-            if not itself and not _UNPACK_WORD.search(plain.text):
+            if not itself and not inlined and not _UNPACK_WORD.search(plain.text):
                 continue
             runs = _RUN_GATE.search(plain.text) or _COMPUTED.search(plain.text)
             if not runs and not (_EXPORTS.search(f.text) and _UNPACK_WORD.search(plain.text)):
@@ -386,6 +416,7 @@ class UnpackedCodeScanner(Scanner):
                 continue
             if reading.unpacks:
                 readings.append(reading)
+            if reading.unpacks or inlined:
                 unpacked += reading.unpacked_evidence()
             if itself:
                 places = reading.rewrites_itself()
@@ -550,7 +581,7 @@ def _runner_names(reading: _Reading | None, f: IndexedFile) -> set[str] | None:
     names = set()
     try:
         for m in _RUN_CALL.finditer(reading.view):
-            if m.group("fn") or m.group("eval") or m.group("load"):
+            if m.group("fn") or m.group("eval") or m.group("load") or m.group("worker"):
                 continue
             arguments = reading.flow.arguments(m.end() - 1)
             if arguments:

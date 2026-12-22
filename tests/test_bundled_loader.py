@@ -223,6 +223,11 @@ def test_a_run_order_alone_scores_nothing(tmp_path):
     ESM + INFLATED + 'new Function("require", s)(1);',
     ESM + INFLATED + 'await import("data:text/javascript," + encodeURIComponent(s));',
     ESM + INFLATED + "vm.runInThisContext.call(vm, s);",
+    ESM + INFLATED + "new Worker(s, { eval: true });",
+    ESM + INFLATED + "new threads.Worker(s, {workerData: 1, eval:!0});",
+    'const X = "' + "QUJD" * 80 + '";\nawait import("data:text/javascript;base64," + X);',
+    'const X = "' + "QUJD" * 80 + '";\nawait import(`data:text/javascript;base64,${X}`);',
+    'await import("data:text/javascript;base64,' + "QUJD" * 80 + '");',
     ESM + 'const { a, b } = JSON.parse(zlib.inflateSync(Buffer.from(X, "base64")).toString());\n'
           "vm.runInThisContext(a)(b);",
     ESM + 'const load = (b) => zlib.gunzipSync(Buffer.from(b, "base64")).toString();\n'
@@ -286,6 +291,13 @@ def test_the_same_name_in_unrelated_files_links_nothing(tmp_path):
     # The same short name in two scopes is two variables.
     ESM + 'function a(e) { const t = zlib.inflateSync(e); return t.length; }\n'
           "function b(t) { return new Function(t); }\nexport { a, b };",
+    # A worker given a path, and one given its own readable code.
+    ESM + INFLATED + "new Worker(s);",
+    ESM + INFLATED + 'new Worker("postMessage(1)", { eval: true });\nexport { s };',
+    # A build tool imports what it just compiled, and a picture is not a module.
+    "const url = Buffer.from(code).toString('base64');\n"
+    "await import(`data:text/javascript;base64,${url}`);",
+    'const X = "' + "QUJD" * 80 + '";\nimg.src = "data:image/png;base64," + X;',
     # An enum's member called Script is not `vm.Script`.
     "const s = zlib.inflateRawSync(b).toString();\n"
     "add(s, types.resourceTypes.Script);\nexport { s };",
@@ -529,8 +541,21 @@ def test_loads_as_a_minifier_writes_them(tmp_path, load):
     assert UNPACK in _ids(report)
 
 
+@pytest.mark.parametrize(("spec", "folder"), [
+    ("@//host.invalid", "@/host.invalid"), ("@a//b", "@a/b"), ("@a/./b", "@a/b"),
+    ("gone/../helper", "helper"), ("@a/../helper", "helper"),
+])
+def test_a_package_name_is_a_path_to_node(tmp_path, spec, folder):
+    report = _report(_write(tmp_path, {
+        "package.json": {"name": "d", "version": "1.0.0", "main": "index.js"},
+        "index.js": f'require("{spec}");\n', f"node_modules/{folder}/index.js": HELPER}))
+    assert UNPACK in _ids(report)
+
+
 def test_a_name_is_judged_before_the_disk_is_touched(tmp_path, monkeypatch):
-    root = _write(tmp_path, {
+    # `node_modules/@//host.invalid/share` is a folder of the component to every system. The same
+    # text on its own is a share, and `outside` is out of the component.
+    root = _write(tmp_path / "kit", {
         "SKILL.md": SKILL, "node_modules/@a/q/index.js": "1;\n",
         "node_modules/helper/index.js":
             'require("@a/..");require("helper/../../../outside");require("@//host.invalid/share");',
@@ -538,12 +563,22 @@ def test_a_name_is_judged_before_the_disk_is_touched(tmp_path, monkeypatch):
             'import "helper";\nimport(`../node_modules/../../../outside/node_modules/x.js`);\n'
             "import(`.//host.invalid/share/node_modules/x`);\n"})
     looked: list[str] = []
-    for name in ("stat", "lstat"):
-        real = getattr(os, name)
 
-        def spy(path, *args, _real=real, **kwargs):
-            looked.append(os.path.normpath(os.fspath(path)) if not isinstance(path, int) else "")
-            return _real(path, *args, **kwargs)
-        monkeypatch.setattr(os, name, spy)
+    def spy_on(module, name):
+        real = getattr(module, name)
+
+        def spy(path, *args, **kwargs):
+            if not isinstance(path, int):
+                looked.append(os.path.normpath(os.fsdecode(path)))
+            return real(path, *args, **kwargs)
+        monkeypatch.setattr(module, name, spy)
+
+    for name in ("stat", "lstat", "scandir", "readlink"):
+        spy_on(os, name)
+    for name in ("isdir", "isfile", "exists", "islink", "realpath"):  # no os.stat on Windows
+        spy_on(os.path, name)
     _report(root)
-    assert not [p for p in looked if "outside" in p or "host.invalid" in p]
+    inside = str(root) + os.sep
+    assert any(p.startswith(inside) for p in looked)
+    assert not [p for p in looked
+                if ("outside" in p or "host.invalid" in p) and not p.startswith(inside)]
