@@ -450,10 +450,12 @@ def test_a_crafted_file_does_not_stall_the_scan(tmp_path, filler):
 # --- crafted components: no crash, no stall, no clean headline over what was not read ------------
 def _timed_scan(root: Path, seconds: int = 90) -> dict:
     """The JSON report of a scan in its own process, stopped after ``seconds``."""
-    env = {**os.environ, "PYTHONPATH": str(Path(bundled_packages.__file__).parents[1])}
+    engine = str(Path(bundled_packages.__file__).parents[1])
+    # Started from the engine's folder: `-m` puts the current one first on the path, and Python 3.10
+    # has no `-P` to stop that.
     done = subprocess.run(
-        [sys.executable, "-P", "-m", "skilltotal", "scan", str(root), "--json", "--no-config"],
-        capture_output=True, env=env, cwd=root, timeout=seconds)
+        [sys.executable, "-m", "skilltotal", "scan", str(root), "--json", "--no-config"],
+        capture_output=True, env={**os.environ, "PYTHONPATH": engine}, cwd=engine, timeout=seconds)
     assert done.returncode == 0, done.stderr.decode("utf-8", "replace")[-500:]
     return json.loads(done.stdout)
 
