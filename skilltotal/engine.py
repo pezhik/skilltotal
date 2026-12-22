@@ -173,20 +173,26 @@ def analyze(
         )
         if then is not None:
             then(ctx.root, report)
-        if ctx.lost_files:
-            mark_partial(report, _lost_files_phrase(len(ctx.lost_files)))
         if ctx.note:
             report.needs_review.append(
                 NeedsReview(category="source", title="Scan target normalized", reason=ctx.note)
             )
-        report.needs_review.extend(source_notes(ctx))
+        add_source_notes(report, ctx)
         return report
+
+
+def add_source_notes(report: Report, ctx: SourceContext) -> None:
+    """Say in the report how ``ctx`` was collected, and in its verdict when files were lost on the
+    way. For a caller that runs ``analyze_directory`` on a ``collect`` of its own; ``analyze`` does
+    this itself."""
+    if ctx.lost_files:
+        mark_partial(report, _lost_files_phrase(len(ctx.lost_files)))
+    report.needs_review.extend(source_notes(ctx))
 
 
 def source_notes(ctx: SourceContext) -> list[NeedsReview]:
     """What a report must say about how ``ctx`` was collected: entries left out, what of a release
-    was scanned and what was not read. For a caller that runs ``analyze_directory`` on a
-    ``collect`` of its own; ``analyze`` adds these itself."""
+    was scanned and what was not read. ``add_source_notes`` adds them to a report."""
     notes: list[NeedsReview] = []
     if ctx.lost_files:
         notes.append(_lost_files_note(ctx.lost_files))

@@ -4,6 +4,65 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.61.0]
+
+### Security
+- A `skilltotal` or `json.py` in the checked folder could run instead of the tool. This happened when
+  `PYTHONPATH` was set to `.` or to a list with an empty element. The Claude Code plugin's hooks, the
+  npm runner and the GitHub Action now start the CLI without the Python path variables they inherit.
+  If you or an MCP client start `skilltotal` directly, keep such a `PYTHONPATH` out of the
+  environment.
+- A network share named in a scanned file, a project's `.mcp.json` or a `.skilltotal.toml` is no
+  longer looked up, and neither is a device. On Windows, such a look connected to the host and could
+  offer it your credentials. This applies to a scan, `inventory`, the session check and the install
+  check.
+- The install check now counts the other packages a project lists when you run `npm install x` in it.
+  That command installs those too, and runs what the project's settings name. The check looks the
+  lockfile up in OSV. In CI, the install needs `SKILLTOTAL_ALLOW_UNCHECKED=lockfile`.
+- A script can no longer stay out of a scan by using the file name of a SkillTotal report. Reports
+  are recognised by their content only.
+- The report names what the `.skilltotal.toml` of the current folder hides, whatever you scan: an
+  archive, a single file, a package or a folder elsewhere. The score, the gates and the exit codes
+  still follow the config.
+- The report notes project settings that turn the install check off or change it.
+- A file named like a dependency folder (`vendored-setup.sh`, `vendor`, `node_modules`) is now read.
+  Earlier versions skipped it and did not say so.
+- Code under `.git`, `.hg`, `.svn` or a cache folder is read when the component points at it. The
+  report names such a folder when it holds a file its tool would not put there.
+- The report names files that are missing from the scanned copy because their names differ only in
+  letter case, such as `Setup.sh` and `setup.sh` on Windows and macOS. This covers cloned
+  repositories and `scan --staged`. The report also names staged files whose object is missing. A low
+  verdict mentions the missing files.
+- Archives a component uses are read the way the usual tools unpack them. All parts of a multi-part
+  gzip, bzip2 or xz file are read. When a zip holds one name twice, both entries are read. If the end
+  of an archive cannot be read, a low verdict says "Partially analyzed".
+- A download no longer follows a redirect from a public registry to a private, loopback or link-local
+  address. The npm, PyPI and marketplace clients follow redirects only to HTTPS, or to a registry
+  mirror you configured on the same machine.
+- Three small crafted inputs no longer take minutes: a long run of carriage returns, a very deep path
+  in an archive, and a very long dotted key in `.skilltotal.toml`.
+
+### Added
+- Two detection rules (ruleset 157). One finds JavaScript that unpacks data and runs it as code. The
+  other finds a module that decodes and runs embedded code, then replaces or deletes its own file.
+  See `RULES_CHANGELOG.md`.
+- Packages committed in the `node_modules` of a skill, a plugin or an MCP server are now read for
+  malicious indicators.
+- The report names Git submodules and Git LFS files that were not fetched. They fail the gate with
+  `--fail-on-unanalyzed`. So do files missing from the scanned copy.
+
+### Changed
+- `baseline` in `.skilltotal.toml` cannot name a network share or a device: the scan stops with exit
+  code 1. Pass such a path with `--baseline`.
+- A `.skilltotal.toml` over 256 KB (16 KB on Python 3.10) is an error.
+- `inventory` scans one script instead of its whole folder when that folder is your home folder or a
+  disk's root.
+
+### Fixed
+- A baseline that is nested too deeply or holds no list of fingerprints gives an error and exit code
+  1 instead of a traceback.
+- `scan --staged` does the same for a repository whose `core.worktree` points elsewhere.
+
 ## [1.60.0]
 
 ### Security
@@ -40,8 +99,8 @@ All notable changes to the SkillTotal engine. Format loosely follows
 
 ### Security
 - A scan started inside the component (`cd repo && skilltotal scan .`) could run the component's own
-  code. Affected: 0.66.0 to 1.57.0, on every system. The GitHub Action was not affected. Update the
-  CLI. Components of 200 files or more, or over 4 MB, are scanned in worker processes. Python looked
+  code. Affected: 0.66.0 to 1.57.0, on every system. The GitHub Action was
+  affected only when its `version` input named one of these versions. Update the CLI. Components of 200 files or more, or over 4 MB, are scanned in worker processes. Python looked
   for the workers' modules in the current folder first, so a `multiprocessing.py` in that folder ran.
   Workers no longer import from the current folder. Python 3.10 has no switch for this, so on 3.10
   the scan runs in one process.

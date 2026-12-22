@@ -4,6 +4,34 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
+## ruleset 157 (engine 1.61.0)
+
+Released 2026-12-22.
+
+- New `ST-OBF-UNPACK-EXEC` (high, malicious indicator): JavaScript or TypeScript that decompresses
+  data and runs the result as code. It knows zlib inflate, gunzip, brotli and `DecompressionStream`.
+  Code can run through `vm.runInThisContext`, `runInNewContext`, `new vm.Script`, `compileFunction`,
+  `Module._compile`, `Function`, `eval` or a `data:` import. The rule follows the value through
+  variables, `JSON.parse`, destructuring, returned values, callbacks and renamed or bracketed
+  functions. It also follows it between two files of the component when one imports the other's
+  function. The rule stays silent on unpacking a table or a WebAssembly module, on unpacked data
+  passed as the context of a `vm` call, and on a bundler that evaluates files from disk.
+- New `ST-OBF-SELF-REWRITE` (high, malicious indicator): a module that decodes embedded data, runs
+  code through `vm`, `eval` or `Function`, and overwrites, replaces or deletes its own file.
+- Packages in the component's own `node_modules` are now read for malicious indicators. This covers
+  the packages its scripts load by name, and what those load. In a skill, a plugin or an MCP server,
+  it also covers the other packages committed there. Packages that a script names, and packages that
+  no manifest or lockfile declares, come first. The limit is 300 files or 4 MiB. What else these
+  packages can do is not reported and does not change the score.
+- When a skill tells the agent to run a script and code that script loads could not be read, a low
+  verdict reads "Partially analyzed" and the report has a coverage note. Such code is missing, too
+  large, or its path is known only at run time.
+- More module paths are followed like literal ones, also when they are given to a worker or a child
+  process. These are paths put together from constants, a template literal, `path.join`, an array
+  `join`, `new URL(..., import.meta.url)` or a `createRequire` function.
+- A file that looks minified only because of one long encoded literal is now read for malicious
+  indicators.
+
 ## ruleset 156 (engine 1.60.0)
 
 Released 2026-12-22.

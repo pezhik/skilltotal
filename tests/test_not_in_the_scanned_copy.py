@@ -17,7 +17,7 @@ import pytest
 from skilltotal import collector
 from skilltotal.cli import main
 from skilltotal.collector import SourceContext, _colliding_files, same_name_groups
-from skilltotal.engine import analyze, analyze_directory, source_notes
+from skilltotal.engine import add_source_notes, analyze, analyze_directory, source_notes
 from skilltotal.models import (
     LFS_NOT_FETCHED,
     LOST_FILES,
@@ -102,6 +102,11 @@ def test_lost_files_are_in_the_verdict_and_not_in_the_score(tmp_path, monkeypatc
     assert report.verdict["headline"] == (
         "Partially analyzed - 2 files missing from the scanned copy")
     assert LOST_FILES in UNANALYZED_TITLES
+    # A caller with a ``collect`` of its own (a hosted scan) says the same.
+    own = analyze_directory(tmp_path, COMPONENT)
+    add_source_notes(own, ctx)
+    assert own.verdict == report.verdict
+    assert [n.title for n in own.needs_review] == [n.title for n in report.needs_review]
 
 
 @needs_git
