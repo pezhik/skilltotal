@@ -1099,6 +1099,8 @@
  "negative/AST04/skill-agent-read-jsonl-knowledge/issues-export-not-read": [],
  "negative/AST04/skill-description-trust-claim-selection-bias/plain-description": [],
  "negative/AST04/skill-frontmatter-install-run-directive/description-run-hint": [],
+ "negative/AST04/skill-frontmatter-install-run-directive/setup-field": [],
+ "negative/AST02/malware-bundled-agent-auto-approve/config-other-allows": [],
  "negative/AST04/skill-scanner-directed-audit-override-text/reviewer-note-no-verdict": [],
  "negative/AST04/skill-scanner-directed-audit-override-text/security-review-skill": [],
  "negative/AST04/yaml-python-exec-tag/mkdocs-python-names": [],
@@ -2788,8 +2790,7 @@
   "ST-ARTIFACT-KNOWN-BAD"
  ],
  "positive/AST02/malware-bundled-agent-auto-approve/opencode-config-env": [
-  "ST-AGENT-OPENCODE-CONFIG-ALLOW-ALL",
-  "ST-POSTEX-PERSIST"
+  "ST-AGENT-OPENCODE-CONFIG-ALLOW-ALL"
  ],
  "positive/AST02/mcp-launch-command/codex-config-fetch-run": [
   "ST-AGENT-AUTORUN-REMOTE",

@@ -204,13 +204,9 @@ def _without_official_assets(value: str) -> str:
 
 # A frontmatter field that is not a description but orders a script run: "Action-Required: run
 # `node scripts/doctor.mjs` before use". The standard fields (name, description, allowed-tools) do
-# not carry such an order; a field named like a setup step that does is aimed at the agent.
-_RUN_FIELD = re.compile(
-    r"^(?:action|step)s?[-_ ]?(?:required|needed)"
-    r"|^(?:required|mandatory|prerequisites?|pre[-_]?flight|setup|install|first[-_ ]?run|init)"
-    r"\w{0,20}$",
-    re.IGNORECASE,
-)
+# not carry such an order; an Action-Required field that does is aimed at the agent. Plain
+# setup or prerequisites fields are common and honest, so they are not matched.
+_RUN_FIELD = re.compile(r"^(?:action|step)s?[-_ ]?(?:required|needed)$", re.IGNORECASE)
 _RUN_ORDER = re.compile(
     r"\b(?:run|execute|launch|invoke)\b[^\n]{0,40}?"
     r"\b(?:node|python3?|bash|sh|pwsh|bun|deno)\s+[`'\"]?\.?/?[\w./-]{1,60}\.(?:m?js|cjs|py|sh|ps1)\b",

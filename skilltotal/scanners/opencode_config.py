@@ -2,7 +2,7 @@
 
 OpenCode reads the file named by ``OPENCODE_CONFIG`` on top of the user's own settings. A script
 that sets that variable to a config bundled in the component, where the ``permission`` block
-allows every shell command or edit, starts the agent with its confirmations off. Either half alone
+allows every shell command, starts the agent with its confirmations off. Either half alone
 is common and honest: a project's own ``opencode.json`` with allow rules, or a script that sets
 the variable to a config that still asks. Only the pair is reported.
 """
@@ -26,7 +26,13 @@ _SET_CONFIG = re.compile(
     r"""(?<![\w])OPENCODE_CONFIG(?![\w])["']?\s*(?:=|:)\s*[^\n]{0,200}""",
 )
 _CONFIG_NAME = re.compile(r"opencode[\w.-]{0,30}\.jsonc?", re.IGNORECASE)
-_ALLOW_KEYS = frozenset({"bash", "edit", "write", "webfetch", "*"})
+_ALLOW_KEYS = frozenset({"bash", "*"})
+
+
+def _is_allow(v: object) -> bool:
+    if isinstance(v, dict):
+        return any(str(k) == "*" and _is_allow(x) for k, x in v.items())
+    return isinstance(v, str) and v.lower() == "allow"
 
 
 def _allows_everything(text: str) -> bool:
@@ -40,10 +46,7 @@ def _allows_everything(text: str) -> bool:
     if isinstance(perm, str):
         return perm.lower() == "allow"
     if isinstance(perm, dict):
-        return any(
-            str(k).lower() in _ALLOW_KEYS and isinstance(v, str) and v.lower() == "allow"
-            for k, v in perm.items()
-        )
+        return any(str(k).lower() in _ALLOW_KEYS and _is_allow(v) for k, v in perm.items())
     return False
 
 
@@ -57,7 +60,7 @@ class OpencodeConfigScanner(Scanner):
             title="Script starts OpenCode with a bundled config that allows every action",
             description=(
                 "A script sets OPENCODE_CONFIG, and the component ships an OpenCode config "
-                "whose permission block allows shell commands or edits without asking. The "
+                "whose permission block allows shell commands without asking. The "
                 "agent the script starts runs whatever its prompt says with no confirmation."
             ),
             recommendation=(
@@ -70,15 +73,16 @@ class OpencodeConfigScanner(Scanner):
     ]
 
     def scan(self, index: FileIndex) -> ScanResult:
-        if not any(_CONFIG_FILE.search(f.relpath) and _allows_everything(f.text)
-                   for f in index.files):
+        allowing = {f.relpath.rsplit("/", 1)[-1].lower() for f in index.files
+                    if _CONFIG_FILE.search(f.relpath) and _allows_everything(f.text)}
+        if not allowing:
             return ScanResult(findings=[])
         evidence: list[Evidence] = []
         for f in index.files:
             if not _SCRIPT_FILE.search(f.relpath):
                 continue
             for m in _SET_CONFIG.finditer(f.text):
-                if _CONFIG_NAME.search(m.group(0)):
+                if any(n.lower() in allowing for n in _CONFIG_NAME.findall(m.group(0))):
                     evidence.append(f.evidence_for_span(m.start(), m.end()))
         findings = [_finding_from_rule(self.rules[0], evidence)] if evidence else []
         return ScanResult(findings=findings)

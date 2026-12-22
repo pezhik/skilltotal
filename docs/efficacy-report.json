@@ -3,7 +3,7 @@
   "ruleset_version": 155,
   "python_version": "3.11",
   "positives": 525,
-  "negatives": 446,
+  "negatives": 448,
   "recall": 1.0,
   "precision": 1.0,
   "fp_rate": 0.0,
@@ -1563,7 +1563,7 @@
       "owasp": [
         "AST01"
       ],
-      "malicious_samples": 24,
+      "malicious_samples": 23,
       "benign_samples": 13,
       "should_fire": 3,
       "fired": 3,

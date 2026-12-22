@@ -3,7 +3,7 @@
 Engine 1.59.0 · ruleset 155 · Python 3.11 · offline corpus.
 
 - **recall: 100.0%** (525/525 malicious samples flagged)
-- **precision: 100.0%** · false-positive rate 0.0% (0/446 benign samples wrongly flagged)
+- **precision: 100.0%** · false-positive rate 0.0% (0/448 benign samples wrongly flagged)
 
 ## Recall by OWASP class
 
@@ -232,7 +232,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-POSTEX-CHAIN` | AST01 | 15 | 0 | 1/1 | 1/1 |
 | `ST-POSTEX-EVASION` | AST01 | 5 | 0 | 1/1 | 1/1 |
 | `ST-POSTEX-MASQUERADE` | AST01 | 5 | 0 | - | - |
-| `ST-POSTEX-PERSIST` | AST01 | 24 | 13 | 3/3 | 2/2 |
+| `ST-POSTEX-PERSIST` | AST01 | 23 | 13 | 3/3 | 2/2 |
 | `ST-POSTEX-REMOTE-ACCESS` | AST01 | 11 | 2 | 1/1 | 1/1 |
 | `ST-POSTEX-REVERSE-SHELL` | AST01 | 5 | 0 | - | - |
 | `ST-POSTEX-STAGER` | AST01 | 8 | 0 | 1/1 | 1/1 |

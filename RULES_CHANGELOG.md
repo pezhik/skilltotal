@@ -9,13 +9,14 @@ re-scan to pick up newer findings. See `docs/contributing-rules.md` for the proc
 Released 2026-12-22.
 
 - New `ST-SKILL-FRONTMATTER-RUN-DIRECTIVE` (high, malicious indicator): a field of a skill's
-  frontmatter other than its description, named like a setup step (`Action-Required`, `Prerequisites`,
-  `Setup`), tells the agent to run a script of the skill (`run node scripts/doctor.mjs`). A
-  description that mentions a script, or a field without a run order, stays silent.
+  frontmatter other than its description, named `Action-Required` (or `Steps-Needed`), tells the agent to run a script of the skill (`run node scripts/doctor.mjs`). A
+  description that mentions a script, a field without a run order, or an ordinary `setup` or
+  `prerequisites` field, stays silent.
 - New `ST-AGENT-OPENCODE-CONFIG-ALLOW-ALL` (high, malicious indicator): a script sets
   `OPENCODE_CONFIG` to an OpenCode config the component ships, and that config allows shell commands
-  or edits without asking. A project config with allow rules and no such script, or a script that
-  points at a config that still asks, stays silent.
+  (`bash`, or `*`, or the whole `permission` block) without asking. A project config with allow
+  rules and no such script, a config that allows only other tools, or a script that points at a
+  config that still asks while another bundled config allows, stays silent.
 
 ## ruleset 154 (engine 1.58.0)
 
