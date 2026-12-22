@@ -134,8 +134,8 @@ name and that nothing in the repository builds. This wording does not change the
 - **JavaScript written to take very long to follow is read in part.** The check for unpacked code
   has a work limit per file and one for the whole scan. A file that reaches one gets a
   `Code not followed to the end` note, and a low verdict reads `Partially analyzed`.
-- **Unpacked data is followed through a few functions only.** Past about four calls between the
-  unpacking and the run, the value is dropped, and the report does not say so.
+- **Unpacked data is followed through a limited number of functions.** Past that the value is
+  dropped, and the report does not say so.
 - **Dependencies are not scanned.** A scan covers the component's own files, not what it installs.
 - **Code that is not in the files is not analyzed:** code fetched or generated at run time, and
   binaries or compiled artifacts (counted in `metadata.files_skipped_binary`).
