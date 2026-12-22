@@ -90,7 +90,7 @@ def test_each_way_of_hiding_a_malicious_indicator_is_said(repo, capsys, way):
     rule = next(r for r in hidden["rules"] if r["id"] == MALICIOUS)
     assert rule["hidden_by"] == [way]
     assert (rule["evidence"][0]["file"], rule["evidence"][0]["line_start"]) == ("index.js", 1)
-    assert "warning: .skilltotal.toml inside the scanned folder hides" in err and MALICIOUS in err
+    assert "warning: .skilltotal.toml of the current folder hides" in err and MALICIOUS in err
 
     _code, out, err = _scan(capsys, "--sarif")
     run = json.loads(out)["runs"][0]
@@ -188,11 +188,22 @@ def test_no_config_and_an_explicit_config_behave_as_before(repo, capsys):
     assert "Hidden" not in out and "hides" not in err
 
 
-def test_a_config_outside_the_scanned_folder_is_the_persons_own(repo, capsys):
-    _write(repo, "theirs/index.js", DROPPER)
+def test_a_config_above_the_scanned_folder_counts(repo, capsys):
+    """`cd their-repo && skilltotal scan skills/x` applies their config as well."""
+    _write(repo, "skills/x/index.js", DROPPER)
     _config(repo, HIDING["exclude"])
     capsys.readouterr()
-    main(["scan", "theirs", "--json"])
+    main(["scan", "skills/x", "--json"])
+    report = json.loads(capsys.readouterr().out)
+    assert report["metadata"]["config_hidden"]["malicious_indicators"] == 1
+    assert "a malicious indicator" in report["verdict"]["headline"]
+
+
+def test_a_config_elsewhere_is_the_persons_own(repo, capsys):
+    _write(repo, "../theirs/index.js", DROPPER)
+    _config(repo, HIDING["exclude"])
+    capsys.readouterr()
+    main(["scan", "../theirs", "--json"])
     assert "config_hidden" not in json.loads(capsys.readouterr().out)["metadata"]
 
 
@@ -368,7 +379,7 @@ def test_diff_warns_about_the_side_that_holds_the_config(repo, capsys, tmp_path)
     assert code == 0  # as before: the config's excludes apply
     assert diff["new"]["config_hidden"]["malicious_indicators"] == 1
     assert "config_hidden" not in diff["old"]
-    assert "warning: .skilltotal.toml inside the scanned folder hides" in done.err
+    assert "warning: .skilltotal.toml of the current folder hides" in done.err
     assert main(["diff", str(old), ".", "--no-config", "--fail-on-new", "high"]) == 2
 
 

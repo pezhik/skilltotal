@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://www.skilltotal.ai/schemas/report-1.12.json",
+  "$id": "https://www.skilltotal.ai/schemas/report-1.13.json",
   "title": "SkillTotal Report",
-  "description": "Machine-readable contract for skilltotal.models.Report.to_dict(). Report schema version 1.12 (1.11 + metadata.mcp_tools); each field notes the version that added it. Consumers (e.g. the web app) should validate against this; a breaking change here corresponds to a major engine version bump.",
+  "description": "Machine-readable contract for skilltotal.models.Report.to_dict(). Report schema version 1.13 (1.12 + metadata.config_hidden); each field notes the version that added it. Consumers (e.g. the web app) should validate against this; a breaking change here corresponds to a major engine version bump.",
   "type": "object",
   "required": [
     "component",
@@ -168,7 +168,7 @@
         },
         "config_hidden": {
           "type": "object",
-          "description": "Added in 1.13. Present only when a .skilltotal.toml that scan found by itself inside the scanned folder keeps findings out of the report: what it hides. The score, the level, the findings and the exit codes are those of the applied config; the verdict headline names a hidden malicious indicator or a hidden risk of medium severity or above.",
+          "description": "Added in 1.13. Present only when a .skilltotal.toml that scan found by itself in or above the scanned folder keeps findings out of the report: what it hides. The score, the level, the findings and the exit codes are those of the applied config; the verdict headline names a hidden malicious indicator or a hidden risk of medium severity or above.",
           "required": ["config", "findings", "capabilities", "malicious_indicators", "excluded_files", "unchecked_files", "complete", "rules"],
           "additionalProperties": false,
           "properties": {

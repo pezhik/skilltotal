@@ -165,9 +165,9 @@ skilltotal scan ./services/agent --sarif --output agent.sarif --sarif-uri-prefix
 `--json` and `--sarif` exclude each other, and so do `--config` and `--no-config`. A
 `.skilltotal.toml` in the current directory is applied unless you pass `--no-config`, and the
 report names it ([Configuration](configuration.md#project-config)). In somebody else's repository
-that file is theirs: pass `--no-config`. When a config found this way lies inside the scanned
-folder, the report says which findings it hides
-([details](configuration.md#a-config-inside-the-scanned-folder)). Inline
+that file is theirs: pass `--no-config`. When a config found this way lies in or above the
+scanned folder, the report says which findings it hides
+([details](configuration.md#a-config-that-comes-with-the-component)). Inline
 `skilltotal:ignore[ST-ID]` markers count when the source is a local folder
 ([Accepting findings](accepting-findings.md#inline-marker)).
 

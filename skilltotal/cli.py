@@ -1054,7 +1054,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
 
 
 def _warn_config_hides(hidden: dict | None) -> None:
-    """Name on stderr what a config inside the scanned folder keeps out of the report."""
+    """Name on stderr what a config in or above the scanned folder keeps out of the report."""
     from skilltotal.config_hides import describe, is_notable
 
     if hidden and is_notable(hidden):

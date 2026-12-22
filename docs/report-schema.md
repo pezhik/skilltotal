@@ -23,7 +23,7 @@ It is the stable, machine-readable contract for any consumer: CI scripts, dashbo
 that imports the engine and returns `Report.to_dict()`.
 
 > **Formal contract:** [`report.schema.json`](report.schema.json) (JSON Schema, report
-> schema version **1.12**) is the machine-readable source of truth. Consumers should validate
+> schema version **1.13**) is the machine-readable source of truth. Consumers should validate
 > against it. `tests/test_report_schema.py` guards it: any change to the report shape that is
 > not reflected in the schema fails CI, forcing a deliberate `REPORT_SCHEMA_VERSION` bump.
 > See [releasing.md](releasing.md) for version-bump rules.
@@ -178,7 +178,7 @@ Low-confidence or un-evidenced signals. **Never affects the score.**
 | `baseline_suppressed_count` | integer | Optional; present only when a baseline was applied: how many of the `suppressed_count` occurrences the baseline removed. The rest were inline markers (added in 1.9) |
 | `baseline_suppressed_malicious` | array of string | Optional; present only when the baseline removed evidence of a malicious-indicator rule: those rule ids, sorted. The verdict and the gates no longer see them; the text report names them on its `Baseline` line and the CLI warns on stderr (added in 1.10) |
 | `config_applied` | object | Optional; present only when `scan` applied a `.skilltotal.toml`: `path`, and the number of `exclude` globs, `ignore` rule ids and `policy` entries it set, plus `fail_on` / `fail_on_score` when it sets them (added in 1.8), and `baseline`, the path as the config writes it (added in 1.9) |
-| `config_hidden` | object | Optional; present only when a `.skilltotal.toml` that `scan` found by itself inside the scanned folder keeps findings out of the report: `config` (its path), `findings` and `capabilities` (rules with hidden evidence, risk and capability), `malicious_indicators` (how many of `findings` are one), `highest_severity` (only with `findings`), `excluded_files`, `unchecked_files` (excluded files the check left out) and `complete` (`false` when there are some), and `rules`: at most 20, each with `id`, `title`, `severity`, `threat_class`, `hidden_by` (`exclude`, `ignore`, `policy`, `baseline`; empty for a combination whose inputs are hidden), `occurrences` and up to 5 `evidence` objects. A hidden malicious indicator, a hidden risk of medium severity or above, or an incomplete check is also named in `verdict.headline`. Score, level, `findings[]` and exit codes are those of the applied config (added in 1.13) |
+| `config_hidden` | object | Optional; present only when a `.skilltotal.toml` that `scan` found by itself in or above the scanned folder keeps findings out of the report: `config` (its path), `findings` and `capabilities` (rules with hidden evidence, risk and capability), `malicious_indicators` (how many of `findings` are one), `highest_severity` (only with `findings`), `excluded_files`, `unchecked_files` (excluded files the check left out) and `complete` (`false` when there are some), and `rules`: at most 20, each with `id`, `title`, `severity`, `threat_class`, `hidden_by` (`exclude`, `ignore`, `policy`, `baseline`; empty for a combination whose inputs are hidden), `occurrences` and up to 5 `evidence` objects. A hidden malicious indicator, a hidden risk of medium severity or above, or an incomplete check is also named in `verdict.headline`. Score, level, `findings[]` and exit codes are those of the applied config (added in 1.13) |
 
 ### Invariants (guaranteed by the engine)
 
@@ -209,7 +209,7 @@ A malicious indicator keeps its own severity's level, so a medium one (such as
 `relationships`. A location's `uri` is the evidence path, percent-encoded as a relative URI
 reference. `--sarif-uri-prefix PATH` puts the scanned folder in front of it (paths relative to
 the repository root, for Code Scanning), and `--sarif-category NAME` sets
-`runs[0].automationDetails.id` to `NAME/`. When a config inside the scanned folder hides findings,
+`runs[0].automationDetails.id` to `NAME/`. When a config in or above the scanned folder hides findings,
 `runs[0].properties.config_hidden` holds the same object as the JSON report's
 `metadata.config_hidden`; the hidden findings are not results, so they raise no alert.
 

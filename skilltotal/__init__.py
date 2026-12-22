@@ -42,7 +42,7 @@ def __getattr__(name: str) -> object:
 #   consumer knows when re-scanning old reports may surface new findings.
 __version__ = "1.59.0"
 ENGINE_VERSION = __version__
-REPORT_SCHEMA_VERSION = "1.12"
+REPORT_SCHEMA_VERSION = "1.13"
 RULESET_VERSION = 155
 # RULESET_DATE: the day ruleset RULESET_VERSION was first released (ISO, UTC). Change it with
 #   every RULESET_VERSION bump, together with the "Released" line of the RULES_CHANGELOG.md

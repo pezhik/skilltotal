@@ -1,4 +1,4 @@
-"""What a ``.skilltotal.toml`` found inside the scanned folder keeps out of the report.
+"""What a ``.skilltotal.toml`` found in or above the scanned folder keeps out of the report.
 
 ``skilltotal scan .`` applies the config of the current folder. In a person's own repository that
 file is theirs: it may exclude test samples, ignore a rule or name a baseline. In a component
@@ -77,10 +77,10 @@ class Hiding:
 
 
 def hiding_of(config: Config, source: str, baseline: Iterable[str] = ()) -> Hiding | None:
-    """What ``config`` can hide when it lies inside the folder ``source``; None when it lies
-    elsewhere (then it is not the scanned component's own) or hides nothing. ``baseline``: the
+    """What ``config`` can hide when it lies in or above the folder ``source``; None when it lies
+    elsewhere (then it is not the scanned repository's own) or hides nothing. ``baseline``: the
     fingerprints of the baseline the config names, when that one is applied."""
-    if config.path is None or not _lies_inside(Path(config.path), source):
+    if config.path is None or not _same_tree(Path(config.path), source):
         return None
     hiding = Hiding(
         path=str(config.path), exclude=tuple(config.exclude), ignore=frozenset(config.ignore),
@@ -90,14 +90,17 @@ def hiding_of(config: Config, source: str, baseline: Iterable[str] = ()) -> Hidi
     return hiding or None
 
 
-def _lies_inside(config: Path, source: str) -> bool:
+def _same_tree(config: Path, source: str) -> bool:
+    """Whether the config's folder is the scanned one, inside it or above it. Above counts:
+    ``cd their-repo && skilltotal scan skills/x`` applies their config too."""
     try:
         root = Path(source).expanduser().resolve()
         # The folder the config is found in: the file itself may be a link to anywhere.
         folder = config.parent.resolve()
     except (OSError, RuntimeError):
         return False
-    return root.is_dir() and (folder == root or root in folder.parents)
+    return root.is_dir() and (
+        folder == root or root in folder.parents or folder in root.parents)
 
 
 @dataclass
@@ -396,7 +399,7 @@ def describe(hidden: dict[str, Any]) -> str:
         parts.append("changes the result in a way that could not be checked")
     if not parts:
         parts.append(f"hides {hidden['capabilities']} capability finding(s), not scored")
-    return (f"{hidden['config']} inside the scanned folder {' and '.join(parts)} "
+    return (f"{hidden['config']} of the current folder {' and '.join(parts)} "
             "(--no-config shows the full result)")
 
 

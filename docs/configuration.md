@@ -55,19 +55,19 @@ The GitHub Action and the pre-commit hook run `scan`, so they read every key.
 > other code. When you scan code you don't control from its own root, pass `--no-config` (Action:
 > `config: none`).
 
-### A config inside the scanned folder
+### A config that comes with the component
 
 `skilltotal scan .` applies the `.skilltotal.toml` of the folder you are in. In your own repository
 that is the point. In somebody else's it is a file the component's author wrote, and it can hide
 what you are looking for.
 
 > **Scanning somebody else's repository? Pass `--no-config`.**
-> `cd their-repo && skilltotal scan . --no-config`, or scan it from a folder of your own:
-> `skilltotal scan path/to/their-repo`. In the GitHub Action, set `config: none`.
+> `cd their-repo && skilltotal scan . --no-config`, or scan it from a folder of your own that has
+> no config: `skilltotal scan path/to/their-repo`. In the GitHub Action, set `config: none`.
 
 SkillTotal cannot tell the two cases apart, so the config is applied either way, with the same
 score, gates and exit codes. When it was found in the current directory (not named with
-`--config`) and lies inside the scanned folder, the report also says what it hides through
+`--config`) and lies in the scanned folder, inside it or above it, the report also says what it hides through
 `exclude`, `ignore`, `[policy]` `ignore` and `baseline`:
 
 - A `Hidden by .skilltotal.toml` section lists the hidden rules with their file and line. Hidden
