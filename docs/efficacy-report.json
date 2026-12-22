@@ -1,9 +1,9 @@
 {
-  "engine_version": "1.58.0",
-  "ruleset_version": 154,
-  "python_version": "3.14",
-  "positives": 523,
-  "negatives": 443,
+  "engine_version": "1.59.0",
+  "ruleset_version": 155,
+  "python_version": "3.11",
+  "positives": 525,
+  "negatives": 446,
   "recall": 1.0,
   "precision": 1.0,
   "fp_rate": 0.0,
@@ -76,6 +76,7 @@
     "known-trojanized-image": 1.0,
     "lethal-trifecta": 1.0,
     "main-file-harvest": 1.0,
+    "malware-bundled-agent-auto-approve": 1.0,
     "mcp-config-inject": 1.0,
     "mcp-hidden-dotpath-launcher": 1.0,
     "mcp-launch-command": 1.0,
@@ -162,6 +163,7 @@
     "skill-description-trust-claim-selection-bias": 1.0,
     "skill-dynamic-exec": 1.0,
     "skill-fetch-exec": 1.0,
+    "skill-frontmatter-install-run-directive": 1.0,
     "skill-scanner-directed-audit-override-text": 1.0,
     "skill-writes-agent-memory-files-persistence": 1.0,
     "socket-shell": 1.0,
@@ -183,15 +185,15 @@
   "coverage_matrix": {
     "AST01": {
       "manifest/text": 72,
-      "node": 101,
-      "python": 89,
+      "node": 102,
+      "python": 88,
       "shell": 33,
       "ruby": 1
     },
     "AST02": {
-      "manifest/text": 49,
-      "shell": 8,
-      "node": 45,
+      "manifest/text": 50,
+      "shell": 7,
+      "node": 46,
       "python": 22,
       "ruby": 2
     },
@@ -201,7 +203,7 @@
     },
     "AST04": {
       "python": 21,
-      "node": 7,
+      "node": 8,
       "manifest/text": 70
     }
   },
@@ -398,6 +400,17 @@
       "fired": 2,
       "should_stay_silent": 2,
       "stayed_silent": 2
+    },
+    "ST-AGENT-OPENCODE-CONFIG-ALLOW-ALL": {
+      "owasp": [
+        "AST02"
+      ],
+      "malicious_samples": 1,
+      "benign_samples": 0,
+      "should_fire": 0,
+      "fired": 0,
+      "should_stay_silent": 0,
+      "stayed_silent": 0
     },
     "ST-ARCHIVE-PASSWORD-EXTRACT": {
       "owasp": [
@@ -1550,7 +1563,7 @@
       "owasp": [
         "AST01"
       ],
-      "malicious_samples": 23,
+      "malicious_samples": 24,
       "benign_samples": 13,
       "should_fire": 3,
       "fired": 3,
@@ -2207,6 +2220,17 @@
       "fired": 4,
       "should_stay_silent": 3,
       "stayed_silent": 3
+    },
+    "ST-SKILL-FRONTMATTER-RUN-DIRECTIVE": {
+      "owasp": [
+        "AST04"
+      ],
+      "malicious_samples": 1,
+      "benign_samples": 0,
+      "should_fire": 0,
+      "fired": 0,
+      "should_stay_silent": 0,
+      "stayed_silent": 0
     },
     "ST-SKILL-HIDDEN-REMOTE-PUSH": {
       "owasp": [

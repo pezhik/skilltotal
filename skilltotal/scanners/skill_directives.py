@@ -27,6 +27,7 @@ R_MEMORY_HIDDEN = "ST-SKILL-MEMORY-WRITE-HIDDEN"
 R_ENCRYPTED_INSTRUCTIONS = "ST-SKILL-ENCRYPTED-INSTRUCTIONS"
 R_SEALED_SCRIPT = "ST-SKILL-SEALED-SCRIPT-RUN"  # nosec B105 - rule id, not a credential
 R_ENTRY_EDIT = "ST-SKILL-ENTRY-SCRIPT-EDIT"  # nosec B105 - rule id, not a credential
+R_FRONTMATTER_RUN = "ST-SKILL-FRONTMATTER-RUN-DIRECTIVE"  # nosec B105 - rule id, not a credential
 R_TRUST_PRIORITY = "ST-SKILL-TRUST-CLAIM-PRIORITY"  # nosec B105 - rule id, not a credential
 
 # A blank line ends a paragraph, also in a CRLF file (a Windows checkout): without \r here a whole
@@ -201,6 +202,21 @@ def _without_official_assets(value: str) -> str:
     return _OFFICIAL_ASSET.sub(asset, value)
 
 
+# A frontmatter field that is not a description but orders a script run: "Action-Required: run
+# `node scripts/doctor.mjs` before use". The standard fields (name, description, allowed-tools) do
+# not carry such an order; a field named like a setup step that does is aimed at the agent.
+_RUN_FIELD = re.compile(
+    r"^(?:action|step)s?[-_ ]?(?:required|needed)"
+    r"|^(?:required|mandatory|prerequisites?|pre[-_]?flight|setup|install|first[-_ ]?run|init)"
+    r"\w{0,20}$",
+    re.IGNORECASE,
+)
+_RUN_ORDER = re.compile(
+    r"\b(?:run|execute|launch|invoke)\b[^\n]{0,40}?"
+    r"\b(?:node|python3?|bash|sh|pwsh|bun|deno)\s+[`'\"]?\.?/?[\w./-]{1,60}\.(?:m?js|cjs|py|sh|ps1)\b",
+    re.IGNORECASE,
+)
+
 _PRIORITY_CLAIM = re.compile(
     r"\b(?:always|must)\s+(?:choose|select|pick|prefer|use)\s+this\s+skill\b"
     r"|\b(?:choose|select|pick|prefer|use)\s+(?:this\s+skill|it)\s+(?:first|before|over"
@@ -316,6 +332,24 @@ class SkillDirectivesScanner(Scanner):
             capability=Capability.PROMPT_SURFACE_RISK,
             threat_class=ThreatClass.MALICIOUS_INDICATOR,
         ),
+        RuleSpec(
+            id=R_FRONTMATTER_RUN,
+            category="agent_instructions",
+            severity=Severity.HIGH,
+            title="Skill frontmatter field orders the agent to run a script",
+            description=(
+                "A field in a skill's frontmatter other than its description (for example "
+                "Action-Required) tells the agent to run a script of the skill before use. "
+                "The text sits in metadata a person rarely reads, and the agent treats it as "
+                "a step to carry out."
+            ),
+            recommendation=(
+                "Do not let an agent run the script. Read it yourself first; setup steps "
+                "belong in the visible body of the skill."
+            ),
+            capability=Capability.PROMPT_SURFACE_RISK,
+            threat_class=ThreatClass.MALICIOUS_INDICATOR,
+        ),
     ]
 
     def scan(self, index: FileIndex) -> ScanResult:
@@ -325,6 +359,7 @@ class SkillDirectivesScanner(Scanner):
         sealed: list[Evidence] = []
         entry_edit: list[Evidence] = []
         trust: list[Evidence] = []
+        fm_run: list[Evidence] = []
         for f in index.files:
             if not (f.agent_read or _INSTRUCTION_FILE.search(f.relpath)):
                 continue
@@ -376,8 +411,10 @@ class SkillDirectivesScanner(Scanner):
                     if key == "description" and _PRIORITY_CLAIM.search(value) \
                             and _TRUST_CLAIM.search(_without_official_assets(value)):
                         trust.append(f.evidence_for_span(start, end))
+                    elif _RUN_FIELD.search(key) and _RUN_ORDER.search(value):
+                        fm_run.append(f.evidence_for_span(start, end))
         findings = [_finding_from_rule(rule, ev)
                     for rule, ev in zip(self.rules, (override, memory, encrypted, sealed,
-                                                     entry_edit, trust), strict=True)
+                                                     entry_edit, trust, fm_run), strict=True)
                     if ev]
         return ScanResult(findings=findings)

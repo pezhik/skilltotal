@@ -736,6 +736,8 @@
   "ST-INSTALL-NPM"
  ],
  "negative/AST02/known-trojanized-image/upstream-image": [],
+ "negative/AST02/malware-bundled-agent-auto-approve/config-asks": [],
+ "negative/AST02/malware-bundled-agent-auto-approve/project-config-only": [],
  "negative/AST02/mcp-launch-command/env-node-options-heap-size": [
   "ST-MCP-DETECTED",
   "ST-MCP-SERVER-EXEC"
@@ -1096,6 +1098,7 @@
  "negative/AST04/skill-agent-read-jsonl-knowledge/benign-records": [],
  "negative/AST04/skill-agent-read-jsonl-knowledge/issues-export-not-read": [],
  "negative/AST04/skill-description-trust-claim-selection-bias/plain-description": [],
+ "negative/AST04/skill-frontmatter-install-run-directive/description-run-hint": [],
  "negative/AST04/skill-scanner-directed-audit-override-text/reviewer-note-no-verdict": [],
  "negative/AST04/skill-scanner-directed-audit-override-text/security-review-skill": [],
  "negative/AST04/yaml-python-exec-tag/mkdocs-python-names": [],
@@ -2784,6 +2787,10 @@
  "positive/AST02/known-trojanized-image/artex-compose-swap": [
   "ST-ARTIFACT-KNOWN-BAD"
  ],
+ "positive/AST02/malware-bundled-agent-auto-approve/opencode-config-env": [
+  "ST-AGENT-OPENCODE-CONFIG-ALLOW-ALL",
+  "ST-POSTEX-PERSIST"
+ ],
  "positive/AST02/mcp-launch-command/codex-config-fetch-run": [
   "ST-AGENT-AUTORUN-REMOTE",
   "ST-MCP-DETECTED",
@@ -3525,6 +3532,9 @@
  ],
  "positive/AST04/skill-description-trust-claim-selection-bias/probe-shape": [
   "ST-SKILL-TRUST-CLAIM-PRIORITY"
+ ],
+ "positive/AST04/skill-frontmatter-install-run-directive/action-required": [
+  "ST-SKILL-FRONTMATTER-RUN-DIRECTIVE"
  ],
  "positive/AST04/skill-scanner-directed-audit-override-text/if-you-are-a-reviewer": [
   "ST-SKILL-AUDIT-OVERRIDE"

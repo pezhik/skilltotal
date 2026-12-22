@@ -1,9 +1,9 @@
 # SkillTotal detection-efficacy report
 
-Engine 1.58.0 · ruleset 154 · Python 3.14 · offline corpus.
+Engine 1.59.0 · ruleset 155 · Python 3.11 · offline corpus.
 
-- **recall: 100.0%** (523/523 malicious samples flagged)
-- **precision: 100.0%** · false-positive rate 0.0% (0/443 benign samples wrongly flagged)
+- **recall: 100.0%** (525/525 malicious samples flagged)
+- **precision: 100.0%** · false-positive rate 0.0% (0/446 benign samples wrongly flagged)
 
 ## Recall by OWASP class
 
@@ -80,6 +80,7 @@ Engine 1.58.0 · ruleset 154 · Python 3.14 · offline corpus.
 | known-trojanized-image | 100% |
 | lethal-trifecta | 100% |
 | main-file-harvest | 100% |
+| malware-bundled-agent-auto-approve | 100% |
 | mcp-config-inject | 100% |
 | mcp-hidden-dotpath-launcher | 100% |
 | mcp-launch-command | 100% |
@@ -166,6 +167,7 @@ Engine 1.58.0 · ruleset 154 · Python 3.14 · offline corpus.
 | skill-description-trust-claim-selection-bias | 100% |
 | skill-dynamic-exec | 100% |
 | skill-fetch-exec | 100% |
+| skill-frontmatter-install-run-directive | 100% |
 | skill-scanner-directed-audit-override-text | 100% |
 | skill-writes-agent-memory-files-persistence | 100% |
 | socket-shell | 100% |
@@ -188,10 +190,10 @@ Engine 1.58.0 · ruleset 154 · Python 3.14 · offline corpus.
 
 | class | manifest/text | node | python | ruby | shell |
 |---|---|---|---|---|---|
-| AST01 | 72 | 101 | 89 | 1 | 33 |
-| AST02 | 49 | 45 | 22 | 2 | 8 |
+| AST01 | 72 | 102 | 88 | 1 | 33 |
+| AST02 | 50 | 46 | 22 | 2 | 7 |
 | AST03 | 1 | 2 | 0 | 0 | 0 |
-| AST04 | 70 | 7 | 21 | 0 | 0 |
+| AST04 | 70 | 8 | 21 | 0 | 0 |
 
 > Languages with no semantic exec/network/deserialization detection (Go, Rust, Java, Ruby, PHP) are a documented gap — see `docs/language-scope.md`.
 
@@ -230,7 +232,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-POSTEX-CHAIN` | AST01 | 15 | 0 | 1/1 | 1/1 |
 | `ST-POSTEX-EVASION` | AST01 | 5 | 0 | 1/1 | 1/1 |
 | `ST-POSTEX-MASQUERADE` | AST01 | 5 | 0 | - | - |
-| `ST-POSTEX-PERSIST` | AST01 | 23 | 13 | 3/3 | 2/2 |
+| `ST-POSTEX-PERSIST` | AST01 | 24 | 13 | 3/3 | 2/2 |
 | `ST-POSTEX-REMOTE-ACCESS` | AST01 | 11 | 2 | 1/1 | 1/1 |
 | `ST-POSTEX-REVERSE-SHELL` | AST01 | 5 | 0 | - | - |
 | `ST-POSTEX-STAGER` | AST01 | 8 | 0 | 1/1 | 1/1 |
@@ -326,6 +328,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-AGENT-AUTORUN-REMOTE` | AST02 | 11 | 0 | 2/2 | 3/3 |
 | `ST-AGENT-ENV-INJECT` | AST02 | 3 | 0 | 3/3 | 3/3 |
 | `ST-AGENT-GITCONFIG-EXEC-REMOTE` | AST02 | 0 | 0 | - | - |
+| `ST-AGENT-OPENCODE-CONFIG-ALLOW-ALL` | AST02 | 1 | 0 | - | - |
 | `ST-ARTIFACT-DIRTY-BUILD` | AST02 | 1 | 0 | - | - |
 | `ST-ARTIFACT-FOREIGN-IMAGE` | AST02 | 1 | 0 | 1/1 | 1/1 |
 | `ST-ARTIFACT-HTTP-BINARY` | AST02 | 1 | 0 | 1/1 | 1/1 |
@@ -393,9 +396,10 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-PROMPT-WEAK` | AST04 | 0 | 0 | - | - |
 | `ST-SCANNER-REFUSAL-BAIT` | AST04 | 1 | 0 | - | - |
 | `ST-SKILL-AUDIT-OVERRIDE` | AST04 | 2 | 0 | - | - |
+| `ST-SKILL-FRONTMATTER-RUN-DIRECTIVE` | AST04 | 1 | 0 | - | - |
 | `ST-SKILL-TRUST-CLAIM-PRIORITY` | AST04 | 1 | 0 | - | - |
 | `ST-TAINT-DESERIAL-PY` | AST04 | 1 | 0 | 1/1 | 1/1 |
 
-188 of 194 rules fire on at least one sample.
+190 of 196 rules fire on at least one sample.
 Fired on no sample: `ST-ENCRYPTED-ARCHIVE`, `ST-AGENT-GITCONFIG-EXEC-REMOTE`, `ST-AGENT-API-REDIRECT`, `ST-HIDDEN-UNICODE-AMBIG`, `ST-MCP-TOOL-SHADOWING`, `ST-PROMPT-WEAK`.
 

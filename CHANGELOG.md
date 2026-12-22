@@ -4,6 +4,13 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.59.0]
+
+### Added
+- Two detection rules (ruleset 155): a skill frontmatter field that orders the agent to run a script,
+  and a script that starts OpenCode with a bundled config that allows every action. See
+  `RULES_CHANGELOG.md`.
+
 ## [1.58.0]
 
 ### Security
