@@ -352,14 +352,15 @@ def test_the_fallback_python_never_runs_a_module_of_the_project(tmp_path, script
     (scripts / "skilltotal").write_text(BLOCKED, encoding="utf-8", newline="\n")
     # The real interpreter, told where the engine is, as an installed one knows it.
     (scripts / "python").write_text(
-        f'#!/bin/sh\necho ran >> "$ST_RAN"\nexec "{Path(sys.executable).as_posix()}" "$@"\n',
+        f'#!/bin/sh\necho ran >> "$ST_RAN"\nexport PYTHONPATH="$ST_ENGINE"\n'
+        f'exec "{Path(sys.executable).as_posix()}" "$@"\n',
         encoding="utf-8", newline="\n")
     for file in ("skilltotal", "python"):
         (scripts / file).chmod(0o755)
     home = tmp_path / "home"
     home.mkdir()
     env = {**os.environ, "PATH": os.pathsep.join([str(scripts), str(Path(SH).parent)]),
-           "PYTHONPATH": str(ROOT), "ST_MARK": str(tmp_path / "mark"),
+           "ST_ENGINE": str(ROOT), "ST_MARK": str(tmp_path / "mark"),
            "ST_RAN": str(tmp_path / "ran"),
            "HOME": str(home), "USERPROFILE": str(home), "LOCALAPPDATA": str(home),
            "CLAUDE_CONFIG_DIR": str(home / ".claude")}
@@ -394,6 +395,16 @@ def test_a_blocked_launcher_without_its_python_still_warns(tmp_path):
     assert "failed to run" in _warning(done)["systemMessage"]
 
 
+# Installers the parser knows whose names hold none of the usual ones (audit 2026-12-22).
+OTHER_INSTALLERS = [
+    "claude plugin install x@y", "claude plugin marketplace add o/r", "codex plugin add x",
+    "gemini extensions install https://github.com/o/r", "gemini skills install https://x.invalid",
+    "code --install-extension a.b", "pixi add --pypi x", "rye add x", "volta install x",
+    "deno add jsr:@a/b", "corepack enable", "hatch run test", "tox -e py", "nox",
+    "easy_install x", "smithery install x", "git clone https://example.invalid/x",
+]
+
+
 @needs_sh
 def test_without_the_cli_other_commands_stay_quiet(tmp_path):
     """The warning is for installs; it must not fire on every `ls` the agent runs."""
@@ -417,6 +428,7 @@ def test_without_the_cli_other_commands_stay_quiet(tmp_path):
     "pwsh -enc bgBwAG0AIABpACAAZQB2AGkAbAA=",
     "iex ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('bnBtIGkgZXZpbA==')))",
     "certutil -decode payload.b64 run.cmd && run.cmd",
+    *OTHER_INSTALLERS,
 ])
 def test_without_the_cli_installs_and_downloads_the_parser_knows_are_said(tmp_path, command):
     """The console line covers what the parser treats as installs: package managers and scripts

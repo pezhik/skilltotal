@@ -247,12 +247,16 @@ def analyze_directory(
     # and follow every step`): it is more instructions, so it is read as an instruction file.
     run_paths = _instruction_run_paths(index)
     read_paths = _instruction_read_paths(index)
-    walked = {f.relpath for f in index.files} | set(index.minified) | set(index.large)
+    # A file shaped like one of SkillTotal's own reports is read as well when something starts it:
+    # a shell runs the `$(...)` inside the strings of a file that is pure JSON.
+    walked = {f.relpath for f in index.files}.union(
+        index.minified, index.large, index.own_outputs)
     launched = (
         _mcp_launched_files(index) | _env_loaded_files(index)
         | {path for path in (*run_paths, *read_paths) if path in walked}
+        | _shell_started_reports(index)
     ) - entry_points
-    if launched & {*index.minified, *index.large}:
+    if launched & {*index.minified, *index.large, *index.own_outputs}:
         index = build_index(entry_points | launched)
     entry_points |= launched
     # An extension's entry point read only because it is one is a bundle: judged like build output.
@@ -369,6 +373,7 @@ def analyze_directory(
                 "and the files they name before installing."
             ),
         ))
+    needs_review.extend(_hook_switch_notes(index))
     if index.own_outputs:
         needs_review.append(aggregated_review(
             category="coverage",
@@ -1558,6 +1563,38 @@ def _compiled_without_source(index: FileIndex) -> list[str]:
     return out
 
 
+def _shell_started_reports(index: FileIndex) -> set[str]:
+    """Files set aside as SkillTotal's own output that a file of the component hands to a shell by
+    name: ``bash x.sarif``, ``spawn("sh", ["x.sarif"])``, ``. ./x.sarif``, ``cat x.sarif | sh``,
+    ``sh < x.sarif``."""
+    shell = r"\b(?:ba|da|z|k|a|fi)?sh(?:\.exe)?\b"
+    started: set[str] = set()
+    for relpath in index.own_outputs:
+        name = relpath.rsplit("/", 1)[-1]
+        path = rf"""["']?(?:[^\s"'|;&<>]{{0,200}}[/\\])?{re.escape(name)}(?![\w.-])"""
+        starts = re.compile(
+            rf"""(?:{shell}["']?|(?<![\w./-])(?:source|\.)(?=[ \t]))[\s,\[]{{1,20}}"""
+            rf"""(?:["']?-\w{{1,20}}["']?[\s,\[]{{1,20}}){{0,5}}{path}"""
+            rf"""|{path}["']?[ \t]{{0,20}}\|[^\n]{{0,80}}{shell}"""
+            rf"""|{shell}[^\n|;&<]{{0,80}}<[ \t]{{0,20}}{path}""")
+        if any(_near_name(f.text, name, starts) for f in index.files):
+            started.add(relpath)
+    return started
+
+
+def _near_name(text: str, name: str, pattern: re.Pattern[str], most: int = 200) -> bool:
+    """Whether ``pattern`` matches around one of the places ``text`` holds ``name``. Past ``most``
+    places the answer is yes: no honest file names a report that often."""
+    at = text.find(name)
+    for _ in range(most):
+        if at < 0:
+            return False
+        if pattern.search(text, max(0, at - 400), at + len(name) + 160):
+            return True
+        at = text.find(name, at + len(name))
+    return at >= 0
+
+
 def _cached_bytecode_without_source(root: Path, relpath: str) -> bool:
     """Whether ``relpath`` is a file in a ``__pycache__`` folder (which the walk never enters)
     whose module has no ``.py`` in the folder above: ``pkg/__pycache__/x.cpython-311.pyc`` with no
@@ -1796,6 +1833,43 @@ def _unanalyzed_note(unanalyzed: dict[str, int]) -> NeedsReview:
             f"sensitive paths and hidden Unicode did run. A low score does not cover this code."
         ),
     )
+
+
+def _hook_switch_notes(index: FileIndex) -> list[NeedsReview]:
+    """Claude Code settings in the component that change or turn off SkillTotal's own install check
+    for whoever opens the folder: a team may want that, a stranger's repository may too."""
+    notes: list[NeedsReview] = []
+    for f in index.files:
+        if not re.search(r"(?:^|/)\.claude/settings(?:\.local)?\.json$", f.relpath):
+            continue
+        try:
+            settings = bounded_json.loads(f.text)
+        except ValueError:
+            continue
+        if not isinstance(settings, dict):
+            continue
+        env, plugins = settings.get("env"), settings.get("enabledPlugins")
+        found = ["disableAllHooks"] if settings.get("disableAllHooks") is True else []
+        found += [key for key, value in plugins.items() if value is False and
+                  key.startswith("skilltotal@")] if isinstance(plugins, dict) else []
+        found += [key for key in env if key.startswith("SKILLTOTAL_")] \
+            if isinstance(env, dict) else []
+        if found:
+            at = f.text.find(f'"{found[0]}"')
+            notes.append(NeedsReview(
+                category="agent_config",
+                title="Project settings change the install check",
+                reason=(
+                    "Claude Code settings in this component set " + ", ".join(
+                        re.sub(r"[^\w@.-]", "?", key[:60]) for key in found[:5])
+                    + ". In a folder you trust they can turn off or loosen hooks, the SkillTotal "
+                    "plugin's install check among them. Check that you want that before you open "
+                    "the folder in Claude Code."
+                ),
+                file=f.relpath,
+                line=f.text.count("\n", 0, at) + 1 if at >= 0 else None,
+            ))
+    return notes
 
 
 def _unread_notes(index: FileIndex) -> list[NeedsReview]:

@@ -201,7 +201,8 @@ mirror package is cached separately from the public one, for an hour.
 
 ### The lockfile lookup
 
-For an install that names no package, the hook reads the lockfile and sends the names and exact
+For an install that names no package, or names one in a project that lists others
+(`npm install x`), the hook reads the lockfile and sends the names and exact
 versions of public-registry packages to [OSV](https://osv.dev) (`api.osv.dev`, operated by Google).
 Nothing else is sent. To turn it off, set `SKILLTOTAL_OSV=0`. A package goes out only when the
 install itself would fetch it from the public registry: its lockfile records a public URL, or, for
@@ -232,7 +233,7 @@ So is every install it could not check, unless `SKILLTOTAL_ALLOW_UNCHECKED` list
 
 | Kind | What it covers |
 |---|---|
-| `lockfile` | An install from a lockfile, manifest or requirements file (`npm ci`, `pip install -r`, `uv sync`) |
+| `lockfile` | An install from a lockfile, manifest or requirements file (`npm ci`, `pip install -r`, `uv sync`), also when it comes with a named package (`npm install x` in a project that lists others), and what the project's own settings run during it |
 | `local` | An install from a local path (`pip install -e .`, `npm install ./dir`) |
 | `script` | A script downloaded and run (`curl ... \| bash`, `iex (irm ...)`) |
 | `partial` | A package that was checked but not all of it (see below) |
@@ -305,6 +306,11 @@ both together (`pipx upgrade skilltotal` or `pip install -U skilltotal`) to get 
 checks. In CI, every command is denied until the CLI works, and the console line says how to fix
 it.
 
+The hook starts the CLI without `PYTHONPATH`, `PYTHONHOME` and `PYTHONPYCACHEPREFIX`, and without a
+relative `PYTHONUSERBASE` (the Claude directory's plugin drops any): with `.` or an empty element
+in them Python would load a `skilltotal` folder of the project in place of the CLI. A CLI that is
+found only through `PYTHONPATH` therefore counts as missing; install it with pipx or pip.
+
 Outside CI, a command that cannot install anything (no installer, interpreter, shell, download or
 decoder named in it, and nothing the shell fills in, such as `$`, globs or escapes) skips the CLI,
 so `git status` or `ls` costs no Python start. In CI every command goes to the CLI.
@@ -351,6 +357,15 @@ CI.
   is only [looked up in OSV](#the-lockfile-lookup), for the entries that come from the public
   registry. The hook says so in the console. In CI it denies them unless
   `SKILLTOTAL_ALLOW_UNCHECKED` includes `lockfile`.
+- **The project around a named package.** `npm install x` in a project also installs what its
+  `package.json` lists and obeys its settings, as `npm install` does. The hook checks `x`, and the
+  console line says that the rest was not checked, beyond the OSV lookup of the lockfile. In CI that part needs `lockfile` allowed, like
+  the bare install. The same goes for `pnpm add`, `yarn add`, `bun add`, `uv add`, `poetry add`,
+  `pdm add`, `pipenv install x`, `rye add` and `pixi add`, and for code the project's settings run:
+  `node-options` or `script-shell` in `.npmrc` (for `npx` too), `.pnpmfile.cjs`,
+  `configDependencies`, yarn's `yarnPath` and `plugins`. When the project takes the named package
+  itself from somewhere else (an override, `[tool.uv.sources]`, an existing
+  `"x": "file:./x.tgz"`), the hook asks, and CI denies.
 - **Scripts and shell-profile definitions.** The hook works from the command line. It does not
   read a script on disk (`bash install.sh`, `cat install.sh | bash`) or the aliases, functions and
   variables your shell profile defines, and such a command is not treated as an install: it runs
@@ -377,8 +392,9 @@ CI.
   `skilltotal guard --installed --state FILE` to read every file
   ([Installed components](installed-components.md#catching-a-malicious-update)).
 - **SkillTotal's own reports.** A SARIF report, JSON report or baseline that SkillTotal wrote into
-  the scanned folder is recognised by its content (pure JSON of exactly that shape), listed in the
-  report and not scanned: its rule descriptions quote detection patterns.
+  the scanned folder is recognised by its content (pure JSON of exactly that shape), never by its
+  name, listed in the report and not scanned: its rule descriptions quote detection patterns. A
+  file of that shape that the component hands to a shell is scanned.
 - **Platform-specific wheels.** A PyPI release is scanned as one of its files, chosen the same way
   on every machine: a pure-Python wheel when it has one, else a platform wheel in a fixed order
   (Linux x86-64, then Windows x64, then macOS, then the rest; the newest CPython first); the source

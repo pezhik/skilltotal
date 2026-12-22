@@ -115,6 +115,18 @@ test("a skilltotal/ or json.py planted in the current directory is never what ru
   }
 });
 
+test("Python variables that can point at the current directory are not passed on", () => {
+  const { noPythonPath } = require("../lib/runner");
+  const given = {
+    PATH: "/bin", PYTHONPATH: ".", PYTHONHOME: ".", PYTHONPYCACHEPREFIX: "x",
+    PYTHONUSERBASE: "base", PYTHONUTF8: "1",
+  };
+  assert.deepEqual(noPythonPath({ ...given }), { PATH: "/bin", PYTHONUTF8: "1" });
+  for (const base of ["/opt/base", "D:\\base"]) {
+    assert.deepEqual(noPythonPath({ PYTHONUSERBASE: base }), { PYTHONUSERBASE: base });
+  }
+});
+
 test("with nothing to run the engine, it exits 127 and says how to install one", () => {
   // An empty PATH hides uvx, pipx and every Python; node itself is started by absolute path.
   const env = { ...process.env, PATH: "", Path: "" };

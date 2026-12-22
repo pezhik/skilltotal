@@ -183,7 +183,8 @@ def _is_codeless_source_map(filename: str, text: str) -> bool:
 _OWN_OUTPUT_HINTS = ('"SkillTotal"', '"skilltotal_version"', '"suppressed"')
 _OWN_OUTPUT_PEEK = 4096
 _SARIF_KEYS = frozenset({"$schema", "version", "runs"})
-_SARIF_RUN_KEYS = frozenset({"tool", "taxonomies", "results", "properties"})
+_SARIF_RUN_KEYS = frozenset(
+    {"automationDetails", "tool", "taxonomies", "results", "properties"})
 _REPORT_KEYS = frozenset({
     "component", "risk_score", "risk_level", "summary", "verdict", "capabilities", "traits",
     "findings", "needs_review", "metadata",
@@ -3110,7 +3111,7 @@ class FileIndex:
                 )
                 continue
             relpath = path.relative_to(root).as_posix()
-            if relpath not in always and is_skilltotal_output(text):
+            if relpath not in always and relpath not in keep and is_skilltotal_output(text):
                 stats["skipped_own_output"] += 1
                 own_outputs.append(relpath)
                 continue

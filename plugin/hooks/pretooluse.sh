@@ -19,6 +19,13 @@
 # may have missed what newer releases read (an encoded or computed install): that is said, and in
 # CI denied.
 
+# Python puts PYTHONPATH in front of its own library and of the installed CLI, and reads `.` or an
+# empty element in it as the current folder, which here is the project: a `skilltotal` or `json`
+# folder in it would run in place of the CLI. A relative PYTHONHOME, PYTHONUSERBASE or
+# PYTHONPYCACHEPREFIX does the same.
+unset PYTHONPATH PYTHONHOME PYTHONPYCACHEPREFIX
+case ${PYTHONUSERBASE:-} in /*|?:*) ;; *) unset PYTHONUSERBASE ;; esac
+
 # The hook protocol this wrapper needs (skilltotal.cli.HOOK_PROTOCOL; a test keeps the two equal):
 # a CLI that speaks an older one, or knows no --protocol at all, fails on it.
 PROTOCOL=2
@@ -94,6 +101,11 @@ looks_like_install() {
     *npm*|*npx*|*pnpm*|*yarn*|*bun*|*pip*|*uv*|*python*|*"py "*|*mcp*) return 0 ;;
     *poetry*|*pdm*|*conda*|*mamba*|*curl*|*wget*|*irm*|*iwr*|*iex*|*invoke-*) return 0 ;;
     *downloadstring*|*downloadfile*|*webclient*) return 0 ;;
+    *corepack*|*"rye "*|*pixi*|*volta*|*easy_install*|*deno*|*hatch*|*tox*|*nox*) return 0 ;;
+    # Agent plugins, skills and extensions, and a repository.
+    *" plugin"*install*|*" plugin"*marketplace*|*" plugin"*" add"*|*" plugin"*" update"*) return 0 ;;
+    *" extension"*install*|*install-extension*|*" skill"*install*|*" skill"*" add"*) return 0 ;;
+    *smithery*|*"git "*clone*) return 0 ;;
     # A command decoded and run: `... | base64 -d | sh`, FromBase64String, `certutil -decode`,
     # `powershell -EncodedCommand ...` (any prefix of it, down to `-e`).
     *base64*|*certutil*|*powershell*" -e"*|*pwsh*" -e"*|*powershell*" /e"*|*pwsh*" /e"*) return 0 ;;

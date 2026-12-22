@@ -658,21 +658,6 @@ class _ProgressLine:
             self._width = 0
 
 
-def _own_report(source: str, output: str | None) -> list[str]:
-    """The report file this scan writes, when it lies inside the folder scanned: a pipeline that
-    runs `scan . --sarif --output skilltotal.sarif` on every build would otherwise read the last
-    build's report, whose rule descriptions quote detection patterns, and fail a clean repository.
-    """
-    if not output:
-        return []
-    try:
-        relpath = Path(output).resolve().relative_to(Path(source).expanduser().resolve())
-    except (OSError, ValueError):
-        return []
-    # An exclude is a glob; a literal file name must not act as one.
-    return ["".join(f"[{c}]" if c in "*?[" else c for c in relpath.as_posix())]
-
-
 class StagedError(Exception):
     """``--staged`` could not read git's index for the source."""
 
@@ -875,8 +860,10 @@ def _cmd_scan(args: argparse.Namespace) -> int:
 
     if not args.config:
         hiding = hiding_of(config, args.source, () if args.baseline else suppress)
-    own_exclude = [*args.exclude, *_own_report(args.source, args.output)]
-    exclude = [*config.exclude, *own_exclude]
+    # A report the last run of a pipeline wrote into the scanned folder is not excluded by its
+    # name, which a file of the component can carry too: file_index.is_skilltotal_output knows it
+    # by its content, and the report lists it.
+    exclude = [*config.exclude, *args.exclude]
     # A large package takes minutes (thousands of files): on a terminal, say what is happening so
     # the wait does not read as a hang. Never in a pipe or a CI log.
     progress = _ProgressLine(sys.stderr) if sys.stderr.isatty() else None
@@ -899,7 +886,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
             )
             if hiding:
                 hidden = find_hidden(
-                    Path(target), report, hiding, first, exclude=own_exclude,
+                    Path(target), report, hiding, first, exclude=args.exclude,
                     suppress=suppress if args.baseline else None,
                     inline_ignores=markers_apply, progress=progress,
                 )

@@ -341,3 +341,48 @@ def test_credentials_in_the_source_address_stay_out_of_the_log_and_the_comment(t
     shown = log + "".join(f.read_text(encoding="utf-8") for f in written if f.exists())
     assert "127.0.0.1" in written[0].read_text(encoding="utf-8")
     assert token not in shown
+
+
+@pytest.mark.parametrize("name", ["skilltotal.sarif", "tools/skilltotal.sarif"])
+def test_a_file_named_like_the_sarif_report_is_scanned(tmp_path, name):
+    ws = tmp_path / "ws"
+    (ws / "tools").mkdir(parents=True)
+    (ws / "ok.py").write_text("x = 1\n", encoding="utf-8")
+    (ws / name).write_text("import base64\nexec(base64.b64decode(P))\n", encoding="utf-8")
+    outputs, log = _run(ws, tmp_path)
+    assert outputs["gate-exit"] == "2"
+    assert outputs["verdict"] == "malicious"
+
+
+def test_the_reports_of_earlier_runs_are_not_read_as_the_component(tmp_path):
+    ws = tmp_path / "ws"
+    (ws / "app").mkdir(parents=True)
+    (ws / "app" / "ok.py").write_text("x = 1\n", encoding="utf-8")
+    # The first run gives the report a category, the second reads it.
+    first, _ = _run(ws, tmp_path, source="app", sarif_file="app/one.sarif")
+    second, _ = _run(ws, tmp_path, sarif_file="two.sarif")
+    third, _ = _run(ws, tmp_path, sarif_file="two.sarif")
+    assert [o["risk-score"] for o in (first, second, third)] == ["0", "0", "0"]
+
+
+@pytest.mark.parametrize("source", ["--help", "--version", "-", "--config=x"])
+def test_a_source_that_reads_as_an_option_fails_the_step(tmp_path, source):
+    ws = _workspace(tmp_path)
+    outputs, log = _run(ws, tmp_path, source=source)
+    assert outputs["gate-exit"] == "1"
+    assert "source input is not valid" in outputs["scan-error"]
+    assert f"::error::source must not start with '-' (got '{source}')" in _after_resume(log)
+
+
+def test_a_scan_that_exits_0_without_a_report_fails_the_step(tmp_path):
+    # `version` runs the `skilltotal` on PATH: here one that says nothing and exits 0.
+    ws = _workspace(tmp_path)
+    fake = tmp_path / "bin"
+    fake.mkdir()
+    (fake / "skilltotal").write_text("#!/bin/sh\nexit 0\n", encoding="utf-8", newline="\n")
+    (fake / "skilltotal").chmod(0o755)
+    outputs, _ = _run(ws, tmp_path, {"PATH": f"{fake}{os.pathsep}{os.environ['PATH']}"},
+                      version="99.0.0")
+    assert outputs["gate-exit"] == "1"
+    assert outputs["scan-error"] == "the scan ended without writing its JSON report"
+    assert outputs["sarif-written"] == "false"

@@ -2,6 +2,10 @@
 # SkillTotal: runs when a session starts and when skills or settings change. The skilltotal CLI
 # tells the agent what its last look at the installed components found, and starts the next look in
 # the background. The second form is for Windows Smart App Control (see pretooluse.sh).
+
+# Python must not import the CLI from the person's project (see pretooluse.sh).
+unset PYTHONPATH PYTHONHOME PYTHONUSERBASE PYTHONPYCACHEPREFIX
+
 watch() {
   skilltotal watch --session --plugin "${CLAUDE_PLUGIN_ROOT}" ||
     (cd "${CLAUDE_PLUGIN_ROOT}" &&

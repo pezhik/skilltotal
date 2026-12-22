@@ -86,7 +86,10 @@ runs:
       shell: bash
       env:
         INPUT_VERSION: ${{ inputs.version }}
-      run: python -P -m pip install --upgrade "skilltotal==$INPUT_VERSION"
+      run: |
+        # A `PYTHONPATH: .` of the job would run a `pip` planted in the repository (see Scan).
+        unset PYTHONPATH PYTHONHOME PYTHONUSERBASE PYTHONPYCACHEPREFIX
+        python -P -m pip install --upgrade "skilltotal==$INPUT_VERSION"
 
     - name: Scan
       id: scan
@@ -104,6 +107,9 @@ runs:
         INPUT_SARIF_CATEGORY: ${{ inputs.sarif-category }}
       run: |
         set -o pipefail
+        # A job can set `PYTHONPATH: .`: Python would then import `skilltotal` or `json` from the
+        # repository being scanned, `-P` or not.
+        unset PYTHONPATH PYTHONHOME PYTHONUSERBASE PYTHONPYCACHEPREFIX
         # Workflow commands are off for the whole step until the findings are printed. The log
         # carries text from the scanned files (snippets, file names) and from the inputs, which a
         # workflow can fill with untrusted text (a branch name, an issue title): the runner reads
@@ -141,6 +147,10 @@ runs:
           cat "$ANNOTATIONS"
           exit 0
         }
+        # The CLI would read a source such as `--help` as an option, not as what to scan.
+        case "$INPUT_SOURCE" in
+          -*) stop_early "source must not start with '-' (got '$(command_data "$INPUT_SOURCE")'); write a path as ./-name" source ;;
+        esac
         # With no version pinned, run the engine that ships with this action's ref: it has no
         # runtime dependencies, so a tag or SHA pin of the action pins the scanner code too,
         # and nothing is downloaded from PyPI. `-P` keeps the working directory -- the repository
@@ -183,17 +193,11 @@ runs:
           GLOB="${GLOB%"${GLOB##*[![:space:]]}"}"
           if [ -n "$GLOB" ]; then BASE+=(--exclude "$GLOB"); fi
         done < <(printf '%s\n' "$INPUT_EXCLUDE" | tr ',' '\n')
-        # The action's own reports are not part of the component. The SARIF file is written into
-        # the workspace (the upload step reads it there), and with `source: .` that is inside the
-        # tree being scanned: the second scan read the first one's rule descriptions (detection
-        # patterns quoted as text) and failed a clean repository. So the SARIF file is excluded
-        # from both scans, and the JSON report the gate reads is written outside the workspace.
-        # An exclude matches paths inside the scanned folder, so the SARIF path is given relative
-        # to `source` (`source: repo` with `sarif-file: repo/skilltotal.sarif` is `skilltotal.sarif`),
-        # with glob characters escaped. `-I`, as everywhere here: the working directory is the
-        # repository being scanned, and an `os.py` planted there must not be imported.
-        SARIF_EXCLUDE="$(python -I -c 'import os, sys; rel = os.path.relpath(os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2])).replace(os.sep, "/"); print("".join("[" + c + "]" if c in "*?[" else c for c in rel))' "$INPUT_SARIF_FILE" "$INPUT_SOURCE")"
-        BASE+=(--exclude "$SARIF_EXCLUDE")
+        # The SARIF file is written into the workspace (the upload step reads it there), which with
+        # `source: .` is inside the tree being scanned. It is not excluded by its name: the
+        # repository can hold code in a file of that name. The engine knows its own reports by
+        # their content, does not read them as part of the component and lists them in the report.
+        # The JSON report the gate reads is written outside the workspace.
         echo "report-json=$REPORT_JSON" >> "$GITHUB_OUTPUT"
         echo "comment-file=$COMMENT_MD" >> "$GITHUB_OUTPUT"
         # The first error line a run printed, as one line safe to put in a workflow command.
@@ -267,14 +271,20 @@ runs:
           "$SCAN_LOG.raw" > "$SCAN_LOG" || cp "$SCAN_LOG.raw" "$SCAN_LOG"
         rm -f -- "$SCAN_LOG.raw"
         cat "$SCAN_LOG" >&2
-        if [ "$GATE_EXIT" = 1 ]; then
-          echo "scan-error=$(first_error "$SCAN_LOG")" >> "$GITHUB_OUTPUT"
-        fi
 
         # Parse risk via stdlib in one process (never pipe python -> python on any host); `-I` so a
         # `json.py` in the scanned repository is not imported in place of the stdlib.
         SCORE=$(python -I -c "import json,sys;print(json.load(open(sys.argv[1])).get('risk_score',''))" "$REPORT_JSON" 2>/dev/null || echo "")
         LEVEL=$(python -I -c "import json,sys;print(json.load(open(sys.argv[1])).get('risk_level',''))" "$REPORT_JSON" 2>/dev/null || echo "")
+        # "Nothing at or above the gate" is only believed with the report that says so.
+        if [ "$GATE_EXIT" = 0 ] && [ -z "$LEVEL" ]; then
+          GATE_EXIT=1
+          echo "error: the scan ended without writing its JSON report" > "$SCAN_LOG"
+          cat "$SCAN_LOG" >&2
+        fi
+        if [ "$GATE_EXIT" = 1 ]; then
+          echo "scan-error=$(first_error "$SCAN_LOG")" >> "$GITHUB_OUTPUT"
+        fi
         echo "risk-score=$SCORE" >> "$GITHUB_OUTPUT"
         echo "risk-level=$LEVEL" >> "$GITHUB_OUTPUT"
         VERDICT=$(python -I -c "import json,sys;print((json.load(open(sys.argv[1])).get('verdict') or {}).get('level',''))" "$REPORT_JSON" 2>/dev/null || echo "")

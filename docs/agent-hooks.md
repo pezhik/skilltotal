@@ -219,7 +219,8 @@ do:
 
 1. **It fetches the packages a command names**, from the npm registry, PyPI, GitHub or a
    marketplace, to scan them on your machine. Those hosts see an ordinary download.
-2. **For an install that names no package, it looks the lockfile up in OSV.** It sends the names and
+2. **For an install that also installs a project's packages, it looks the lockfile up in OSV.**
+   That is one that names no package, or names one in a project that lists others. It sends the names and
    exact versions of public-registry packages to [OSV](https://osv.dev) (`api.osv.dev`, operated by
    Google), and nothing else: no path, project name, file content, hash, account or identifier. OSV
    sees the address the request comes from, as any web server does. To turn it off, set
@@ -229,7 +230,8 @@ do:
 
 `npm ci`, `npm install` and `yarn` with no package named, `pip install -r`, `uv sync`,
 `poetry install` and similar name no package to scan, but a lockfile lists every package at an exact
-version, transitive ones included. OSV publishes known malicious releases under `MAL-` ids, and the
+version, transitive ones included. `npm install x` in a project that lists other packages installs those
+too, so the lockfile is looked up there as well. OSV publishes known malicious releases under `MAL-` ids, and the
 hook asks about them in one batch.
 
 | Result | What happens |

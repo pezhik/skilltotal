@@ -36,7 +36,7 @@ SkillTotal is built to be pointed at code you do not trust. What it does and doe
   `openvsx:` source from the Visual Studio Marketplace or Open VSX. `--provenance` fetches registry
   metadata. `inventory`, `guard --installed`, `watch` and the agent hooks fetch the
   packages they check from the same places. For an install that names no package (`npm ci`,
-  `uv sync`), the agent hook also sends the names and exact versions of public-registry packages
+  `uv sync`), or names one in a project that lists others (`npm install x`), the agent hook also sends the names and exact versions of public-registry packages
   to OSV (`api.osv.dev`, operated by Google) to look up known malicious releases, and nothing else.
   A package is sent only when the install would fetch it from the public registry, so with a custom
   registry configured, an entry with no public URL in the lockfile is not sent. `SKILLTOTAL_OSV=0`
@@ -67,6 +67,11 @@ SkillTotal is built to be pointed at code you do not trust. What it does and doe
 - **Its own tools.** `git` is resolved from absolute `PATH` entries only, never from the current
   directory. Run the CLI as the `skilltotal` console script or `python -P -m skilltotal`: plain
   `python -m` imports from the current directory first, so a planted `json.py` would run.
+  A `PYTHONPATH` that holds `.` or an empty element (`PYTHONPATH=$PYTHONPATH:/lib` when it was
+  unset) does the same to every Python program, whatever the flags. The plugin's hooks, the npm
+  runner and the GitHub Action start the CLI without it; when you or an MCP client start
+  `skilltotal` directly, keep it out of the environment. Likewise, `NODE_OPTIONS` and a project's
+  `.npmrc` act on `npx` before the npm runner starts.
 - **Config discovery.** `.skilltotal.toml` is read from the directory the CLI runs in. In CI that
   is usually the repository being scanned, so a pull request can loosen the gate through it, its
   baseline file or inline `skilltotal:ignore` markers. Protect those files with CODEOWNERS and

@@ -7,6 +7,7 @@ const {
   isAvailable,
   helpText,
   noCurrentDirectoryLookup,
+  noPythonPath,
   resolveCommand,
   versionWarning,
 } = require("../lib/runner");
@@ -15,6 +16,8 @@ const { version } = require("../package.json");
 // Before anything is started: on Windows a program in the current directory (often the repository
 // being scanned) must never stand in for uvx, pipx or Python, here or in what the engine starts.
 noCurrentDirectoryLookup();
+// Nor a Python module in it for the engine or for Python's own library.
+noPythonPath();
 
 const runner = choose(version, isAvailable);
 if (!runner) {

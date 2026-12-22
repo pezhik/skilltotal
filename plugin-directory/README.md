@@ -37,8 +37,8 @@ works; `SKILLTOTAL_STRICT=0` turns that off.
 ## What leaves your machine
 
 - To check a package, the CLI downloads it from its public registry or from GitHub.
-- For a lockfile install, the CLI sends the names and exact versions of the public packages to
-  [OSV](https://osv.dev), a public database of known malicious packages. `SKILLTOTAL_OSV=0` turns
+- For an install of what a project lists (`npm ci`, or `npm install x` there), the CLI sends the
+  names and exact versions of the public packages to [OSV](https://osv.dev), a public database of known malicious packages. `SKILLTOTAL_OSV=0` turns
   that off.
 - When the agent calls the hosted MCP server, the package name or repository URL it asks about goes
   to `mcp.skilltotal.ai`. The hooks never call that server.

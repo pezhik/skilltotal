@@ -227,7 +227,7 @@ skilltotal:
   script:
     - pip install skilltotal==1.60.0
     - mkdir -p skilltotal-reports
-    - skilltotal scan . --exclude "skilltotal-reports/*" --sarif --output skilltotal-reports/skilltotal.sarif --fail-on high
+    - skilltotal scan . --sarif --output skilltotal-reports/skilltotal.sarif --fail-on high
   artifacts:
     when: always
     paths: [skilltotal-reports/]
@@ -243,7 +243,7 @@ stage('SkillTotal') {
       python -m venv .skilltotal-venv    # a virtual environment is not scanned
       .skilltotal-venv/bin/pip install skilltotal==1.60.0
       mkdir -p skilltotal-reports
-      .skilltotal-venv/bin/skilltotal scan . --exclude "skilltotal-reports/*" --sarif --output skilltotal-reports/skilltotal.sarif --fail-on high
+      .skilltotal-venv/bin/skilltotal scan . --sarif --output skilltotal-reports/skilltotal.sarif --fail-on high
     '''
   }
   post { always { archiveArtifacts artifacts: 'skilltotal-reports/*', allowEmptyArchive: true } }

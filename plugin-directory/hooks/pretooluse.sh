@@ -7,6 +7,10 @@
 # at the end, so that an install nobody checked never looks like one that was. It never approves a
 # command, changes none, and runs nothing from the component being checked.
 
+# With `.` or an empty element in PYTHONPATH, Python imports the CLI and its own library from the
+# current folder first, which is the person's project. The other three can point there too.
+unset PYTHONPATH PYTHONHOME PYTHONUSERBASE PYTHONPYCACHEPREFIX
+
 # The CLI's check. The second form is for Windows Smart App Control, which refuses to start
 # skilltotal.exe: the signed Python on PATH runs the same CLI. It starts in the plugin's folder
 # because `python -m` also looks for modules in the current one, which is the person's project.
@@ -48,7 +52,7 @@ not_strict() {
 # the shell runs n''px as npx. An event that a failed CLI already read counts as an install.
 names_no_install() {
   LC_ALL=C tr -cd '[:alnum:] /-' |
-    grep -Eivq 'npm|npx|yarn|bun|pip|uv|python|py |mcp|poetry|pdm|conda|mamba|curl|wget|irm|iwr|iex|invoke-|downloadstring|downloadfile|webclient|base64|certutil|(powershell|pwsh).* [/-]e'
+    grep -Eivq 'npm|npx|yarn|bun|pip|uv|python|py |mcp|poetry|pdm|conda|mamba|curl|wget|irm|iwr|iex|invoke-|downloadstring|downloadfile|webclient|corepack|rye |pixi|volta|easyinstall|deno|hatch|tox|nox|git .*clone| plugin.*(install|marketplace| add| update)| extension.*install|install-extension| skill.*(install| add)|smithery|base64|certutil|(powershell|pwsh).* [/-]e'
 }
 
 if check; then
