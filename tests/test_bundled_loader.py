@@ -259,6 +259,9 @@ def test_the_same_name_in_unrelated_files_links_nothing(tmp_path):
     # The same short name in two scopes is two variables.
     ESM + 'function a(e) { const t = zlib.inflateSync(e); return t.length; }\n'
           "function b(t) { return new Function(t); }\nexport { a, b };",
+    # An enum's member called Script is not `vm.Script`.
+    "const s = zlib.inflateRawSync(b).toString();\n"
+    "add(s, types.resourceTypes.Script);\nexport { s };",
     # Named in a comment or a string.
     "// vm.runInThisContext(zlib.inflateRawSync(x))\n"
     'export const label = "eval(zlib.inflateRawSync(x))";',

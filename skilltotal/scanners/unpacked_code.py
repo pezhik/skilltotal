@@ -65,6 +65,8 @@ _RUN_CALL = re.compile(
 _GLOBAL_OWNER = re.compile(r"(?:^|[^\w$.])(?:globalThis|global|window|self)\s*\??\.\s*$")
 # One of the runners named without being called: bound to another name, or handed to a function.
 _RUN_WORD = re.compile(rf"(?<![\w$])(?:{_RUNNER}|_compile|Script|SourceTextModule|eval)(?![\w$])")
+# `Script` without a call is any enum's member (`ResourceType.Script`) unless the file has `vm`.
+_VM_MODULE = re.compile(r"""["'`](?:node:)?vm["'`]""")
 # `zlib["inflateRawSync"]` is `zlib.inflateRawSync`; written over at the same length.
 _BRACKET_NAME = re.compile(
     r"(?<=[\w$)\]])\s{0,4}(?:\?\.)?\[\s{0,4}([\"'`])([A-Za-z_$][\w$]{0,60})\1\s{0,4}\]")
@@ -233,7 +235,10 @@ class _Reading:
             if origin is not None:
                 yield origin, at
         # `runner(vm.Script, code)`, `runInThisContext.call(vm, code)`, `inflate(x).then(eval)`.
+        has_vm = _VM_MODULE.search(self.file.text) is not None
         for m in _RUN_WORD.finditer(view):
+            if m.group() in _CONSTRUCTED and not has_vm:
+                continue
             after = re.match(r"\s*\.\s*(?:call|apply)\s*\(", view[m.end():m.end() + 40])
             if after is not None:
                 opened = m.end() + after.end() - 1
