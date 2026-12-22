@@ -24,7 +24,7 @@ from bisect import bisect_left
 from collections.abc import Callable, Iterable, Iterator, Sequence
 
 from skilltotal.file_index import FileIndex, IndexedFile
-from skilltotal.js_flow import Flow, WorkLimit
+from skilltotal.js_flow import Flow, Pool, WorkLimit, _Function
 from skilltotal.js_paths import Constants, path_written_at
 from skilltotal.loaded_code import loads_written_out
 from skilltotal.models import (
@@ -57,6 +57,13 @@ _UNPACKERS = (
     "createZstdDecompress", "DecompressionStream", "decompressFromBase64",
     "decompressFromEncodedURIComponent",
 )
+# Words other libraries use for something else (`_.unzip` regroups arrays, a balloon is inflated):
+# they count in a file that has to do with packed data. `_.runInContext` is no part of `vm` either.
+_AMBIGUOUS = frozenset({"inflate", "gunzip", "ungzip", "unzip"})
+_PACKING = re.compile(
+    r"zlib|pako|fflate|[Dd]ecompress|(?:inflate|gunzip|unzip)(?:Raw)?Sync|inflateRaw|[Gg]zip"
+    r"|[Jj][Ss][Zz]ip|adm-zip|[Dd]eflate")
+_VM_CONTEXT = re.compile(r"""["'`](?:node:)?vm["'`]|createContext|contextify""")
 _VM_RUNNERS = ("runInThisContext", "runInNewContext", "runInContext", "compileFunction")
 _CONSTRUCTED = ("Script", "SourceTextModule")
 _UNPACKER = "|".join(sorted(_UNPACKERS, key=len, reverse=True))
@@ -69,7 +76,7 @@ _RUN_GATE = re.compile(rf"{_RUNNER}|\bScript\b|\bWorker\b"
 _UNPACK_WORD = re.compile(rf"(?<![\w$])(?:{_UNPACKER})(?![\w$])")
 # A call that runs its first argument as code. `Function` runs its last one.
 _RUN_CALL = re.compile(
-    rf"(?<![\w$])(?:(?:{_RUNNER}|_compile)|(?P<new>new\s+(?:[\w$]+\s*\.\s*)*(?:Script|SourceTextModule))"
+    rf"(?<![\w$])(?:(?P<vm>{_RUNNER}|_compile)|(?P<new>new\s+(?:[\w$]+\s*\.\s*)*(?:Script|SourceTextModule))"
     r"|(?P<worker>new\s+(?:[\w$]+\s*\.\s*)*Worker)"
     r"|(?P<fn>Function)|(?P<eval>eval)(?:\s*\))?|(?P<load>import))\s*(?:\?\.\s*)?\("
 )
@@ -79,6 +86,10 @@ _EVAL_OPTION = re.compile(r"(?<![\w$])eval\s{0,8}:\s{0,8}(?:true|!\s{0,8}0|1)(?!
 _DATA_MODULE = re.compile(
     r"data:(?:text|application)/(?:java|ecma)script[^\"'`\n]{0,40};base64,", re.IGNORECASE)
 _LONG_BASE64 = re.compile(r"\s{0,40}[\"'`]?[A-Za-z0-9+/=_-]{200}")
+_LONG_LITERAL = re.compile(r"[\"'`][A-Za-z0-9+/=_-]{200}")
+_PACKING_LIBRARY = re.compile(r"zlib|pako|fflate|[Dd]ecompress")
+# How many functions deep a wrapper around an unpacker is looked for.
+_MAX_WRAPPED = 5
 _GLOBAL_OWNER = re.compile(r"(?:^|[^\w$.])(?:globalThis|global|window|self)\s*\??\.\s*$")
 # One of the runners named without being called: bound to another name, or handed to a function.
 _RUN_WORD = re.compile(rf"(?<![\w$])(?:{_RUNNER}|_compile|Script|SourceTextModule|eval)(?![\w$])")
@@ -137,25 +148,81 @@ class _Reading:
 
     def __init__(
         self, f: IndexedFile, source: IndexedFile, idx: Sequence[int] | None,
-        unpackers: Iterable[str] = (),
+        unpackers: Iterable[str] = (), pool: Pool | None = None,
     ) -> None:
         """``f``: ``source`` spelled out, ``idx`` the way back. ``unpackers`` are functions of
         other files that return what they unpacked."""
         self.file, self.source, self.idx = f, source, idx
         self.view = f.c_code_view()
         self.constants = Constants(f.text)
-        self.flow = Flow(self.view)
+        self.flow = Flow(self.view, pool=pool or Pool())
         self._blobs: list[tuple[int, int]] | None = None
+        self._has_vm = _VM_CONTEXT.search(f.text) is not None
+        # The words that name what they say, and those that name a function written in this file.
+        words, own = [], []
+        packing = _PACKING.search(f.text) is not None or _BASE64.search(f.text) is not None
+        for m in _UNPACK_WORD.finditer(self.view):
+            if self._own_functions(m):
+                own.append(m)
+            elif packing or m.group() not in _AMBIGUOUS:
+                words.append(m)
         self.unpacks = [
-            m.start() for m in _UNPACK_WORD.finditer(self.view)
+            m.start() for m in words
             if self._is_call(m.end()) or m.group() == "DecompressionStream"
         ] + list(_constants(f, self.view, frozenset(_UNPACKERS)))
-        self.unpacks += self._alias_calls(_UNPACK_WORD)
+        self.unpacks += self._alias_calls(words)
+        wrappers = self._wrappers(own, words) if own else []
+        self.unpacks += [m.start() for m in wrappers if self._is_call(m.end())]
+        self.unpacks += self._alias_calls(wrappers)
         for name in unpackers:
             self.unpacks += [
                 m.start() for m in re.finditer(rf"(?<![\w$]){re.escape(name)}(?![\w$])", self.view)
                 if self._is_call(m.end())
             ]
+
+    def _own_functions(self, m: re.Match[str]) -> list[_Function]:
+        """The functions of this file that the bare word ``m`` names. `zlib.unzip` is none of them,
+        whatever else the file defines under that name."""
+        if self.view[max(0, m.start() - 40):m.start()].rstrip()[-1:] == ".":
+            return []
+        return self.flow.functions_named(m.group(), m.start())
+
+    def _wrappers(
+        self, own: list[re.Match[str]], words: list[re.Match[str]]
+    ) -> list[re.Match[str]]:
+        """Those of ``own`` whose function unpacks: it uses a real unpacker, or another such
+        function, or it is an unpacker's code pasted beside encoded data."""
+        real = sorted({*self.unpacks, *(m.start() for m in words)})
+        text = self.file.text
+        pasted = _BASE64.search(text) is not None or _LONG_LITERAL.search(text) is not None
+        kept: list[re.Match[str]] = []
+        for _ in range(_MAX_WRAPPED):
+            more, rest = [], []
+            for m in own:
+                self.flow.spend(4)
+                unpacks = pasted and m.group() not in _AMBIGUOUS
+                for f in () if unpacks else self._own_functions(m):
+                    k = bisect_left(real, f.body[0])
+                    # The word a function is defined by is not a use of it.
+                    unpacks = unpacks or k < len(real) and real[k] < f.body[1]
+                    self.flow.spend(1, f.body[1] - f.body[0])
+                    unpacks = unpacks or _PACKING_LIBRARY.search(text, *f.body) is not None
+                (more if unpacks else rest).append(m)
+            kept += more
+            if not more or not rest:
+                break
+            real = sorted({*real, *(m.start() for m in more)})
+            own = rest
+        return kept
+
+    def _runs_code(self, m: re.Match[str], word: str) -> bool:
+        """Whether ``word``, a runner's name, is the runner: not a function of this file (what
+        that one runs is looked at where it does), nor a library's own `runInContext`."""
+        if word == "runInContext" and not self._has_vm:
+            return False
+        at = m.start() + m.group().find(word)
+        return self.view[max(0, at - 40):at].rstrip()[-1:] == "." or not (
+            self.flow.functions_named(word, at))
 
     def evidence(self, at: int) -> Evidence:
         start = at if self.idx is None else self.idx[at]
@@ -194,12 +261,12 @@ class _Reading:
         close = self.flow.closer.get(opened, len(self.view))
         return not re.match(r"\s{0,8}\{", self.view[close + 1:close + 12])
 
-    def _aliases(self, words: re.Pattern[str]) -> set[tuple[str, tuple[int, int]]]:
+    def _aliases(self, words: Iterable[re.Match[str]]) -> set[tuple[str, tuple[int, int]]]:
         """The variables bound to one of ``words``: `{ inflateRawSync: u } = require("zlib")`,
         `import { inflateRawSync as u }`, `const u = zlib.inflateRawSync`, the same promisified
         or bound."""
         found = set()
-        for m in words.finditer(self.view):
+        for m in words:
             tail = self.view[m.end():m.end() + 100]
             renamed = re.match(r"\s*(?::|as\s)\s*([A-Za-z_$][\w$]*)\s*[,}=]", tail)
             if renamed is not None:
@@ -216,7 +283,7 @@ class _Reading:
                 found.add(self.flow.variable(bound.group(1), at))
         return found
 
-    def _alias_calls(self, words: re.Pattern[str]) -> list[int]:
+    def _alias_calls(self, words: Iterable[re.Match[str]]) -> list[int]:
         aliases = self._aliases(words)
         if not aliases:
             return []
@@ -246,7 +313,10 @@ class _Reading:
         flow.follow(self.unpacks)
         # Found once: nested calls would each search the rest of the file again.
         eval_options = [m.start() for m in _EVAL_OPTION.finditer(view)]
+        run_words = [m for m in _RUN_WORD.finditer(view) if self._runs_code(m, m.group())]
         for m in _RUN_CALL.finditer(view):
+            if m.group("vm") and not self._runs_code(m, m.group("vm")):
+                continue
             if (m.group("fn") or m.group("eval") or m.group("load")) and (
                     view[max(0, m.start() - 12):m.start()].rstrip()[-1:] == "."
                     and not _GLOBAL_OWNER.search(view, max(0, m.start() - 40), m.start())):
@@ -271,7 +341,7 @@ class _Reading:
                 origin = self._written_out(start, end)
             if origin is not None:
                 yield origin, m.start()
-        for at in [*self._alias_calls(_RUN_WORD),
+        for at in [*self._alias_calls(run_words),
                    *_constants(self.file, view, frozenset((*_VM_RUNNERS, "_compile", "eval")))]:
             arguments = flow.arguments(view.find("(", at))
             origin = self._made(*arguments[0]) if arguments else None
@@ -279,7 +349,7 @@ class _Reading:
                 yield origin, at
         # `runner(vm.Script, code)`, `runInThisContext.call(vm, code)`, `inflate(x).then(eval)`.
         has_vm = _VM_MODULE.search(self.file.text) is not None
-        for m in _RUN_WORD.finditer(view):
+        for m in run_words:
             if m.group() in _CONSTRUCTED and not has_vm:
                 continue
             after = re.match(r"\s*\.\s*(?:call|apply)\s*\(", view[m.end():m.end() + 40])
@@ -416,6 +486,7 @@ class UnpackedCodeScanner(Scanner):
         unfinished: dict[str, None] = {}
         readings: list[_Reading] = []
         others: list[IndexedFile] = []
+        pool = Pool(sum(len(f.text) for f in index.select(suffixes=_SUFFIXES)))
         for f in index.select(suffixes=_SUFFIXES):
             packed = _GATE.search(f.text) is not None
             itself = (_OWN_FILE_GATE.search(f.text) is not None
@@ -432,7 +503,7 @@ class UnpackedCodeScanner(Scanner):
             runs = _RUN_GATE.search(plain.text) or _COMPUTED.search(plain.text)
             if not runs and not (_EXPORTS.search(f.text) and _UNPACK_WORD.search(plain.text)):
                 continue
-            reading = _reading(plain, f, idx)
+            reading = _reading(plain, f, idx, pool=pool)
             if reading is None:
                 unfinished[f.relpath] = None
                 continue
@@ -447,7 +518,7 @@ class UnpackedCodeScanner(Scanner):
             if reading.flow.exhausted or reading.constants.spent:
                 unfinished[f.relpath] = None
         if readings and not unpacked:
-            unpacked, more = _across_files(readings, others)
+            unpacked, more = _across_files(readings, others, pool)
             unfinished.update(dict.fromkeys(more))
         return ScanResult(
             findings=[
@@ -455,6 +526,7 @@ class UnpackedCodeScanner(Scanner):
                 for rule, found in zip(self.rules, (unpacked, rewritten), strict=True) if found
             ],
             needs_review=[_unfinished_note(list(unfinished))] if unfinished else [],
+            unfinished_files=list(unfinished),
         )
 
 
@@ -471,11 +543,12 @@ def _unfinished_note(files: list[str]) -> NeedsReview:
 
 
 def _reading(
-    plain: IndexedFile, f: IndexedFile, idx: Sequence[int] | None, unpackers: Iterable[str] = ()
+    plain: IndexedFile, f: IndexedFile, idx: Sequence[int] | None, unpackers: Iterable[str] = (),
+    pool: Pool | None = None,
 ) -> _Reading | None:
     """The file read, or None when its structure alone is past the bound on work."""
     try:
-        return _Reading(plain, f, idx, unpackers)
+        return _Reading(plain, f, idx, unpackers, pool)
     except WorkLimit:
         return None
 
@@ -528,7 +601,7 @@ def _imported(f: IndexedFile) -> set[str]:
 
 
 def _across_files(
-    readings: list[_Reading], files: list[IndexedFile]
+    readings: list[_Reading], files: list[IndexedFile], pool: Pool
 ) -> tuple[list[Evidence], list[str]]:
     """Evidence when what one file unpacks is run in another, and the files not read to the end."""
     found: list[Evidence] = []
@@ -568,7 +641,7 @@ def _across_files(
             continue
         if used:
             plain, idx = _spelled_out(f)
-            linked_reading = _reading(plain, f, idx, sorted(used))
+            linked_reading = _reading(plain, f, idx, sorted(used), pool)
             evidence = linked_reading.unpacked_evidence() if linked_reading is not None else []
             if evidence:
                 maker = makers[min(used)]
@@ -576,7 +649,7 @@ def _across_files(
             if linked_reading is None or linked_reading.flow.exhausted:
                 unfinished.append(f.relpath)
         if callers:
-            runners = _runner_names(known.get(f.relpath), f)
+            runners = _runner_names(known.get(f.relpath), f, pool)
             if runners is None:
                 unfinished.append(f.relpath)
                 continue
@@ -592,18 +665,22 @@ _WORD = re.compile(r"[A-Za-z_$][\w$]*")
 _VM_WORD = re.compile(rf"{_RUNNER}|_compile\b|\bScript\b|SourceTextModule")
 
 
-def _runner_names(reading: _Reading | None, f: IndexedFile) -> set[str] | None:
+def _runner_names(
+    reading: _Reading | None, f: IndexedFile, pool: Pool
+) -> set[str] | None:
     """The functions ``f`` exports that run one of their parameters as code through ``vm``; None
     when the file could not be read to the end."""
     if reading is None:
         plain, idx = _spelled_out(f)
-        reading = _reading(plain, f, idx)
+        reading = _reading(plain, f, idx, pool=pool)
         if reading is None:
             return None
     names = set()
     try:
         for m in _RUN_CALL.finditer(reading.view):
             if m.group("fn") or m.group("eval") or m.group("load") or m.group("worker"):
+                continue
+            if m.group("vm") and not reading._runs_code(m, m.group("vm")):
                 continue
             arguments = reading.flow.arguments(m.end() - 1)
             if arguments:

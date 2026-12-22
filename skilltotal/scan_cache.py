@@ -182,6 +182,7 @@ def _encode(result: ScanResult) -> dict[str, Any]:
         ],
         "needs_review": [n.to_dict() for n in result.needs_review],
         "regex_only_files": list(result.regex_only_files),
+        "unfinished_files": list(result.unfinished_files),
     }
 
 
@@ -202,6 +203,7 @@ def _decode(data: dict[str, Any]) -> ScanResult:
         ],
         needs_review=[NeedsReview(**n) for n in data["needs_review"]],
         regex_only_files=list(data["regex_only_files"]),
+        unfinished_files=list(data["unfinished_files"]),
     )
 
 

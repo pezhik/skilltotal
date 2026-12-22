@@ -33,6 +33,7 @@
  ],
  "negative/AST01/builtin-name-lookup/builtins-namespace-plain-names": [],
  "negative/AST01/builtin-name-lookup/named-builtin-lookup": [],
+ "negative/AST01/bundled-package-inflate-run/array-unzip-and-templates": [],
  "negative/AST01/bundled-package-inflate-run/bundler-evaluates-files": [],
  "negative/AST01/bundled-package-inflate-run/packed-table-as-data": [
   "ST-DYN-NODE"

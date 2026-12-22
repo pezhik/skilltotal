@@ -3,7 +3,7 @@
   "ruleset_version": 157,
   "python_version": "3.14",
   "positives": 528,
-  "negatives": 451,
+  "negatives": 452,
   "recall": 1.0,
   "precision": 1.0,
   "fp_rate": 0.0,

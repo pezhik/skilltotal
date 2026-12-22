@@ -30,7 +30,7 @@ from skilltotal.agent_skill import skill_capability_mismatch
 from skilltotal.archive_members import is_member_path, read_archive, referenced_archives
 from skilltotal.autorun import KIND_MCP_SERVER, autorun_commands
 from skilltotal.baseline import apply_suppressions
-from skilltotal.bundled_packages import BundledCode, bundled_code, is_real_bundle
+from skilltotal.bundled_packages import BundledCode, PackageReader, is_real_bundle
 from skilltotal.capabilities import extract_capabilities
 from skilltotal.collector import (
     _NON_TEXT_SUFFIXES,
@@ -358,19 +358,18 @@ def analyze_directory(
     # `tests/` too: it is read like the component's own code, and what it loads in turn.
     agent = _is_agent_component(component, index)
     running = entry_points | install_scripts.keys()
-    packages = bundled_code(index, every_package=agent, run=running, loaded=modules)
+    reader = PackageReader(index)
+    reader.start(index, running, modules)
+    packages = reader.out
     for _ in range(_MAX_LOAD_ROUNDS):
-        size = len(index.files)
         if packages.outside <= running:
             break
         running |= packages.outside
         index, more = follow_skipped_references(
             index, sorted(packages.outside), run=running, idle=idle)
         unloaded = [*unloaded, *more]
-        packages = bundled_code(
-            index, every_package=agent, run=running, loaded=modules | packages.outside)
-        if len(index.files) == size:
-            break
+        reader.start(index, running, packages.outside)
+    reader.finish(every_package=agent)
     from_bundled = frozenset(packages.outside)
     unloaded = [*unloaded, *(from_bundled - {f.relpath for f in index.files})]
     # An archive the component unpacks, imports from or hands to the agent holds files it runs or
@@ -593,11 +592,13 @@ def analyze_directory(
         scan_cache.run(index, SCANNERS, lambda idx, todo: run_scanners(idx, todo, checked))
         if scan_cache is not None else run_scanners(index, SCANNERS, checked)
     )
+    unfinished: set[str] = set()
     for result in results:
+        unfinished.update(result.unfinished_files)
         findings.extend(result.findings)
         needs_review.extend(result.needs_review)
         regex_only.update(result.regex_only_files)
-    from_packages, package_notes = _scan_bundled(index, packages.files)
+    from_packages, package_notes, unfinished_packages = _scan_bundled(index, packages.files)
     findings = _with_bundled_findings(findings, from_packages)
     needs_review.extend(package_notes)
 
@@ -788,7 +789,9 @@ def analyze_directory(
             findings, level, unanalyzed, nothing_read=not index.files, skipped_code=skipped_code,
             compiled=len(compiled), prebuilt=prebuilt, archives=len(archive_gaps),
             gaps=_loading_gaps(
-                needs_review, bool(unseen or set(unloaded) - idle), packages.undeclared_unread,
+                unfinished_packages or any(
+                    f in held_files or not _is_fixture_file(f) for f in unfinished),
+                bool(unseen or set(unloaded) - idle), packages.undeclared_unread,
                 bool(install_limits)),
         ),
         capabilities=capabilities,
@@ -2063,12 +2066,13 @@ _PAIRED_IN_FILE = "ST-OBF-DECRYPT-EXEC"
 
 def _scan_bundled(
     index: FileIndex, files: list[IndexedFile]
-) -> tuple[list[Finding], list[NeedsReview]]:
+) -> tuple[list[Finding], list[NeedsReview], bool]:
     """The malicious indicators in ``files``, code of packages the component bundles. What else
     the rules find there (a parser reads files, a client uses the network) is not the component's
-    own behavior and is dropped, notes included, except one that a file was not read to the end."""
+    own behavior and is dropped, notes included, except one that a file was not read to the end;
+    the last value says whether there was one."""
     if not files:
-        return [], []
+        return [], [], False
     own = FileIndex(index.root, files, {"indexed": len(files)})
     names = {f.relpath for f in files}
     found: list[Finding] = []
@@ -2084,7 +2088,7 @@ def _scan_bundled(
                 evidence = [e for e in evidence if e.file not in bundles]
             if finding.id in _BUNDLED_RULE_IDS and evidence:
                 found.append(_finding_with_evidence(finding, evidence))
-    return _split_code_context_evidence(found, own, regex_only)[0], notes
+    return _split_code_context_evidence(found, own, regex_only)[0], notes, bool(notes)
 
 
 # How often what bundled code loads from the rest of the component is followed again.
@@ -2092,7 +2096,7 @@ _MAX_LOAD_ROUNDS = 4
 
 
 def _loading_gaps(
-    notes: list[NeedsReview], unread: bool, undeclared: list[str], install_limits: bool
+    unfinished: bool, unread: bool, undeclared: list[str], install_limits: bool
 ) -> list[str]:
     """What a low verdict says about code that runs, or may run, and was not read."""
     gaps = ["code that runs at install was read in part"] if install_limits else []
@@ -2102,8 +2106,7 @@ def _loading_gaps(
         gaps.append(
             f"{len(undeclared)} bundled package{'s' if len(undeclared) != 1 else ''} that no "
             "manifest declares not read in full")
-    if any(n.title == UNFOLLOWED_CODE and not (n.file and _is_fixture_file(n.file))
-           for n in notes):
+    if unfinished:
         gaps.append("JavaScript that takes too long to follow was read in part")
     return gaps
 

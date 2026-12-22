@@ -150,6 +150,8 @@ _JS_LIKE = frozenset({".js", ".cjs", ".mjs", ".jsx", ".ts", ".tsx", ".mts", ".ct
 _PY = frozenset({".py", ".pyw"})
 # What a component loads is a handful of files; this only bounds a pathological import graph.
 MAX_LOADED_FILES = 300
+# How many different paths into skipped folders are looked up on disk.
+_MAX_LOOKUPS = 2_000
 
 
 def module_file(
@@ -358,6 +360,7 @@ def follow_skipped_references(
     minified: list[str] = []
     unread: list[str] = []
     queue: list[IndexedFile] = []
+    looked: set[tuple[str, str]] = set()
 
     def skipped(rel: str) -> bool:
         return rel.startswith(prefixes)
@@ -419,6 +422,14 @@ def follow_skipped_references(
                 # Cheap test first: only a specifier pointing into a skipped folder is resolved.
                 if not skipped(joined + "/") and not skipped(joined):
                     continue
+                if (folder, spec) in looked:
+                    continue
+                if len(looked) >= _MAX_LOOKUPS:
+                    if joined not in known:
+                        known.add(joined)
+                        unread.append(joined)
+                    continue
+                looked.add((folder, spec))
                 consider(module_file(base, f.path.parent, spec, suffixes))
         elif f.suffix in _PY:
             for rel in _python_targets(f, py_roots):

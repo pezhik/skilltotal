@@ -3,7 +3,7 @@
 Engine 1.61.0 · ruleset 157 · Python 3.14 · offline corpus.
 
 - **recall: 100.0%** (528/528 malicious samples flagged)
-- **precision: 100.0%** · false-positive rate 0.0% (0/451 benign samples wrongly flagged)
+- **precision: 100.0%** · false-positive rate 0.0% (0/452 benign samples wrongly flagged)
 
 ## Recall by OWASP class
 

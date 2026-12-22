@@ -65,6 +65,8 @@ _MAX_PACKAGE_FILES = 400
 # How many module names are looked up on disk, and parts of one `exports` map read.
 _MAX_LOOKUPS = 2_000
 _MAX_EXPORTS = 2_000
+_PNPM = ".pnpm"
+_NEEDS = ("dependencies", "optionalDependencies", "peerDependencies")
 _LOCKFILES = ("package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lock")
 _DEPENDENCY_KEYS = ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies",
                     "bundledDependencies", "bundleDependencies")
@@ -143,10 +145,18 @@ def _split_name(spec: str) -> tuple[str, str]:
     return "/".join(parts[:k]), "/".join(parts[k:])
 
 
-class _Reader:
-    def __init__(self, index: FileIndex, folders: Iterable[str] = ()) -> None:
+class PackageReader:
+    """Reads the bundled packages of one component. ``start`` may be called again when the files
+    of the component grew: what was looked up stays known, and the bounds are for all of it."""
+
+    def __init__(self, index: FileIndex) -> None:
+        self.folders = folders = [
+            rel for rel, _ in index.skipped_dirs if posixpath.basename(rel) == _FOLDER]
+        self.started: list[IndexedFile] = []
+        self._begun: set[str] = set()
+        self._entries: dict[Path, tuple[object, bool]] = {}
         # The packages there are, so that an import of any other name looks nothing up on disk.
-        self.names = {name for d in folders for name in _package_names(index.root / d)}
+        self.names = {name for d in folders for name, _ in _package_names(index.root / d)}
         self.found: dict[tuple[Path, str], Path | None] = {}
         self.has_folder: dict[Path, bool] = {}
         self.manifests: dict[Path, object] = {}
@@ -157,6 +167,47 @@ class _Reader:
         self.known = set(self.own)
         self.out = BundledCode()
         self.bytes = 0
+
+    def start(
+        self, index: FileIndex, run: Collection[str] = (), loaded: Collection[str] = ()
+    ) -> None:
+        """Follow the component's own code. ``run``: files of the component that run wherever they
+        are filed (entry points, what bundled code loads), and ``loaded`` those that Node loads as
+        modules, whatever their names."""
+        for f in index.files:
+            if f.relpath not in self.known:
+                self.known.add(f.relpath)
+                self.own[f.relpath] = f
+        new = [f for f in index.files if f.suffix in JS_SUFFIXES and f.relpath not in self._begun
+               and (f.relpath in run or not _is_fixture(f.relpath))]
+        # The component's own files set aside as minified only for the data in them.
+        for relpath in index.minified:
+            if relpath in self._begun or self.full() or (
+                    _is_fixture(relpath) and relpath not in run):
+                continue
+            self._begun.add(relpath)
+            f = _read(self.base, relpath)
+            if f is not None and carries_blob(f.name, f.text):
+                self.known.add(relpath)
+                self.keep(f)
+                new.append(f)
+        self._begun.update(f.relpath for f in new)
+        self.started += new
+        renamed: deque[IndexedFile] = deque()
+        for relpath in sorted(loaded):
+            self.under_another_name(relpath, renamed)
+        self.follow([*new, *renamed])
+
+    def finish(self, *, every_package: bool) -> BundledCode:
+        """``every_package``: the component is a skill, a plugin or an MCP server, so the packages
+        it commits are looked at whether or not a script is seen to load them."""
+        if every_package and self.folders:
+            packages = list(_packages(
+                self.base, [d for d in self.folders if not _is_fixture(f"{d}/x.js")],
+                self.started))
+            _read_packages(self, packages)
+        self.out.unread = sorted(set(self.out.unread))
+        return self.out
 
     def full(self, size: int = 0) -> bool:
         return (len(self.out.files) >= MAX_BUNDLED_FILES
@@ -219,11 +270,27 @@ class _Reader:
             if not inside_by_name(self.base, modules, name):
                 return None
             package = modules / name
-            for path in _exported(self.manifest(package), inner):
+            for path in self.exported(package, inner):
                 found = self.lookup(package, path, MODULE_SUFFIXES)
                 if found is not None:
                     return found
         return None
+
+    def exported(self, package: Path, inner: str) -> list[str]:
+        """The files the package's manifest names for ``inner`` ("" for the package itself)."""
+        data = self.manifest(package)
+        if not isinstance(data, dict):
+            return []
+        if package not in self._entries:
+            exports = data.get("exports")
+            self._entries[package] = exports, isinstance(exports, dict) and any(
+                str(k).startswith(".") for k in exports)
+        exports, by_path = self._entries[package]
+        if by_path:
+            exports = exports.get(f"./{inner}" if inner else ".")
+        elif inner:
+            return []
+        return _targets(exports, [] if inner else [data.get("module")])
 
     def manifest(self, package: Path) -> object:
         if package not in self.manifests:
@@ -301,15 +368,8 @@ def _json(path: Path) -> object:
         return None
 
 
-def _exported(data: object, inner: str) -> list[str]:
-    if not isinstance(data, dict):
-        return []
-    exports = data.get("exports")
-    if isinstance(exports, dict) and any(str(k).startswith(".") for k in exports):
-        exports = exports.get(f"./{inner}" if inner else ".")
-    elif inner:
-        return []
-    found = [] if inner else [data.get("module")]
+def _targets(exports: object, found: list[object]) -> list[str]:
+    """``found`` and the paths in one entry of an ``exports`` map, whatever the conditions."""
     items = deque([exports])
     for _ in range(_MAX_EXPORTS):
         if not items or len(found) >= 50:
@@ -334,10 +394,13 @@ def _packages(base: Path, folders: list[str], own: list[IndexedFile]) -> Iterato
     count = 0
     for folder in folders:
         declared = _declared(base, posixpath.dirname(folder), beside)
-        for name in _package_names(base / folder):
+        installed = dict(_package_names(base / folder))
+        if declared and not any((base / folder).parent.joinpath(n).is_file() for n in _LOCKFILES):
+            declared = [*declared, _depended_on(base / folder, installed, declared)]
+        for name, where in installed.items():
             count += 1
             package = _Package(
-                name, f"{folder}/{name}", any(name in names for names in declared))
+                name, f"{folder}/{where}", any(name in names for names in declared))
             if count > _MAX_PACKAGES:
                 package.complete = False
                 yield package
@@ -348,12 +411,40 @@ def _packages(base: Path, folders: list[str], own: list[IndexedFile]) -> Iterato
                 yield package
 
 
-def _package_names(folder: Path) -> Iterator[str]:
+def _package_names(folder: Path) -> Iterator[tuple[str, str]]:
+    """``(name, path)`` of each package in a ``node_modules``. No package has a name with a dot in
+    front: `.vite`, `.cache` and `.bin` are a tool's own, read only when something loads from
+    them. pnpm keeps the packages in `.pnpm/<name>@<version>/node_modules/<name>`."""
     for name in _entries(folder):
-        if name.startswith("@"):
-            yield from (f"{name}/{inner}" for inner in _entries(folder / name))
+        if name == _PNPM:
+            for kept in islice(_entries(folder / name), _MAX_PACKAGES + 1):
+                inside = f"{name}/{kept}/{_FOLDER}"
+                for inner, path in _package_names(folder / inside) if kept != _FOLDER else ():
+                    yield inner, f"{inside}/{path}"
+        elif name.startswith("."):
+            continue
+        elif name.startswith("@"):
+            yield from ((f"{name}/{inner}",) * 2 for inner in _entries(folder / name))
         else:
-            yield name
+            yield name, name
+
+
+def _depended_on(
+    folder: Path, installed: dict[str, str], declared: list[set[str]]
+) -> set[str]:
+    """What the declared packages need, and those in turn, by their own manifests. Without a
+    lockfile that is all there is to tell what an install brought from what somebody put there."""
+    queue = deque(name for name in installed if any(name in names for names in declared))
+    known = set(queue)
+    while queue:
+        data = _json(folder / installed[queue.popleft()] / "package.json")
+        for key in _NEEDS if isinstance(data, dict) else ():
+            value = data.get(key)
+            for name in value if isinstance(value, dict) else ():
+                if name in installed and name not in known:
+                    known.add(name)
+                    queue.append(name)
+    return known
 
 
 def _entries(folder: Path) -> list[str]:
@@ -424,37 +515,14 @@ def bundled_code(
     index: FileIndex, *, every_package: bool, run: Collection[str] = (),
     loaded: Collection[str] = (),
 ) -> BundledCode:
-    """The files to read for malicious indicators only (see the module docstring).
-    ``every_package``: the component is a skill, a plugin or an MCP server, so the packages it
-    commits are looked at whether or not a script is seen to load them. ``run``: files of the
-    component that run wherever they are filed (entry points, what bundled code loads), and
-    ``loaded`` those that Node loads as modules, whatever their names."""
-    folders = [rel for rel, _ in index.skipped_dirs if posixpath.basename(rel) == _FOLDER]
-    reader = _Reader(index, folders)
-    own = [f for f in index.files
-           if f.suffix in JS_SUFFIXES and (f.relpath in run or not _is_fixture(f.relpath))]
-    # The component's own files set aside as minified only for the data in them.
-    for relpath in index.minified:
-        if (_is_fixture(relpath) and relpath not in run) or reader.full():
-            continue
-        f = _read(reader.base, relpath)
-        if f is not None and carries_blob(f.name, f.text):
-            reader.known.add(relpath)
-            reader.keep(f)
-            own.append(f)
-    renamed: deque[IndexedFile] = deque()
-    for relpath in sorted(loaded):
-        reader.under_another_name(relpath, renamed)
-    reader.follow([*own, *renamed])
-    if every_package and folders:
-        packages = list(_packages(
-            reader.base, [d for d in folders if not _is_fixture(f"{d}/x.js")], own))
-        _read_packages(reader, packages)
-    reader.out.unread = sorted(set(reader.out.unread))
-    return reader.out
+    """The files to read for malicious indicators only (see the module docstring), when nothing
+    outside ``node_modules`` is to be followed further: ``PackageReader`` in one step."""
+    reader = PackageReader(index)
+    reader.start(index, run, loaded)
+    return reader.finish(every_package=every_package)
 
 
-def _read_packages(reader: _Reader, packages: list[_Package]) -> None:
+def _read_packages(reader: PackageReader, packages: list[_Package]) -> None:
     packages.sort(key=lambda p: (not p.named, p.declared, p.size, p.folder))
     reader.out.packages = len(packages)
     left = {p.folder for p in packages if not p.complete}

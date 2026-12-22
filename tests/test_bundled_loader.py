@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from skilltotal import bundled_packages
+from skilltotal import bundled_packages, js_flow
 from skilltotal.bundled_packages import bundled_code, carries_blob
 from skilltotal.collector import detect_component
 from skilltotal.engine import analyze_directory
@@ -224,6 +224,41 @@ def test_a_run_order_alone_scores_nothing(tmp_path):
     ESM + INFLATED + 'await import("data:text/javascript," + encodeURIComponent(s));',
     ESM + INFLATED + "vm.runInThisContext.call(vm, s);",
     ESM + INFLATED + "new Worker(s, { eval: true });",
+    CJS + "function go({ a, code }) { vm.runInThisContext(code); }\n"
+    "go({ a: 1, code: zlib.inflateSync(X) + '' });",
+    CJS + "function go({ code: c }) { vm.runInThisContext(c); }\n"
+    "go({ code: zlib.inflateSync(X) });",
+    CJS + "class A { open() { this.c = zlib.inflateSync(X); }\n run() { eval(this.c + ''); } }",
+    CJS + "class A { open() { return zlib.inflateSync(X); }\n run() { eval(this.open() + ''); } }",
+    # Two methods of one name do not hide the one that unpacks, nor do a few calls on the way.
+    CJS + "class A { open() { return zlib.inflateSync(X); } } class B { open() { return 1; } }\n"
+    "eval(new A().open() + '');",
+    CJS + "const a = () => zlib.inflateSync(X), b = () => a(), c = () => b();\n"
+    "const run = (t) => eval(t + ''); run(c());",
+    # Past the limits there were: marked values, assignments, rounds, arguments.
+    "".join(f"let p{i} = inflateSync(x);\n" for i in range(420)) + CJS + INFLATED + "eval(s);",
+    "a=1;\n" * 60_001 + CJS + INFLATED + "eval(s);",
+    "".join(f"let c{i} = c{i + 1};\n" for i in range(20)) + CJS
+    + "let c20 = zlib.inflateRawSync(X);\nvm.runInThisContext(c0);",
+    CJS + INFLATED + "Function(" + "".join(f'"a{i}",' for i in range(70)) + "s)();",
+    CJS + INFLATED + "{let s}" * 450 + "\neval(s);",
+    # Its own function around the real call, under the same word or another, and decoys.
+    CJS + "function unzip(b) { return zlib.unzipSync(b); }\neval(unzip(X).toString());",
+    CJS + "const inflate = (b) => zlib.inflateRawSync(b);\neval(inflate(X).toString());",
+    CJS + "const u = zlib.gunzipSync; function gunzip(b) { return u(b); }\neval(gunzip(X) + '');",
+    CJS + "function a(b) { return zlib.inflateSync(b); }\nfunction unzip(b) { return a(b); }\n"
+    "function inflate(b) { return unzip(b); }\neval(inflate(X) + '');",
+    CJS + "function unzip(b, cb) { zlib.unzip(b, cb); }\nunzip(X, (e, r) => eval(r + ''));",
+    CJS + "{ function unzipSync(a) { return a; } }\neval(zlib.unzipSync(X) + '');",
+    CJS + "class A { inflateSync(a) { return a; } }\neval(zlib.inflateSync(X) + '');",
+    CJS + INFLATED + "function runInContext(c) { return vm.runInContext(c, x); }\nrunInContext(s);",
+    CJS + INFLATED + "function runInThisContext(c) { return new vm.Script(c); }\n"
+    "runInThisContext(s);",
+    CJS + INFLATED + "{ function runInThisContext() {} }\nvm.runInThisContext(s);",
+    CJS + INFLATED + "const go = vm.runInContext; go(s, ctx);",
+    # An unpacker's own code pasted beside the blob.
+    'function inflateSync(d) { return table(d); }\nconst B = "' + "QUJD" * 80 + '";\n'
+    "eval(inflateSync(B) + '');",
     ESM + INFLATED + "new threads.Worker(s, {workerData: 1, eval:!0});",
     'const X = "' + "QUJD" * 80 + '";\nawait import("data:text/javascript;base64," + X);',
     'const X = "' + "QUJD" * 80 + '";\nawait import(`data:text/javascript;base64,${X}`);',
@@ -300,6 +335,40 @@ def test_the_same_name_in_unrelated_files_links_nothing(tmp_path):
     "const url = Buffer.from(code).toString('base64');\n"
     "await import(`data:text/javascript;base64,${url}`);",
     'const X = "' + "QUJD" * 80 + '";\nimg.src = "data:image/png;base64," + X;',
+    # A library's own functions under the same words: arrays are regrouped, a context is made.
+    """var runInContext = (function runInContext(context) {
+      var Function = context.Function;
+      function unzip(array) { return arrayMap(array, first); }
+      function unzipWith(array, f) { var result = unzip(array); return arrayMap(result, f); }
+      var zip = baseRest(unzip);
+      function template(string) {
+        var source = zip(string), result = unzipWith(source, String);
+        return Function(keys, 'return ' + result).apply(undefined, values);
+      }
+      lodash.unzip = unzip; lodash.runInContext = runInContext;
+      return lodash;
+    });
+    var _ = runInContext();""",
+    "const c = _.unzip(rows); module.exports = new Function('a', c);",
+    # A worker built from the text of the library's own functions.
+    """const {Worker} = require("worker_threads");
+    function inflate(d, o) { return d } function inflateSync(d) { return inflate(d, {}); }
+    const wk = (c, m) => { const w = new Worker(c + ";", { eval: true }); w.postMessage(m); };
+    const wrkr = (fns, init) => { let td = ""; for (const f of fns) td += f.toString();
+      return wk(td + "onmessage=" + init.toString(), {}); };
+    exports.gunzip = (d) => wrkr([inflate, inflateSync], (ev) => post(inflateSync(ev.data)));""",
+    # One-letter names of a bundle: another file's `s`, and a `from` that is a class's own.
+    """(() => { var s = {}; s.data = zlib.inflateSync(b); s.length = 1; use(s); })();
+    (() => { var s = make(); const l = s.data + s.length; new Function("a", l)(); })();""",
+    """class E { static from(t) { return new E(t.message); } }
+    class H { static from(t) { return t; } }
+    fail(E.from(zlib.inflateSync(b)));
+    const l = Buffer.from(text); new Function("a", l)();""",
+    """x.from = function (data) { return new Function("a", data); };
+    done(zlib.inflateSync(b)); list.push(zlib.inflateSync(b)); const c = x.from; eval(c.name);""",
+    # The other fields of an object a function is given.
+    """function render({ cache, code }) { use(cache); return new Function(code); }
+    render({ cache: zlib.inflateSync(b), code: template });""",
     # An enum's member called Script is not `vm.Script`.
     "const s = zlib.inflateRawSync(b).toString();\n"
     "add(s, types.resourceTypes.Script);\nexport { s };",
@@ -400,10 +469,10 @@ def test_a_long_run_of_prefixes_ends(word):
 
 @pytest.mark.parametrize(("text", "partial"), [
     ("q = inflateSync(b); // zlib\n" + ("x[abc](1);" * 20 + "\n") * 4_500, False),
-    (_UNPACKS + "b=(\n" * 60_000 + "1" + ")" * 60_000 + "\n", True),
+    (_UNPACKS + "b=(\n" * 60_000 + "1" + ")" * 60_000 + "\n", False),
     (_UNPACKS + "f(\n" * 100_000 + "1" + "){}" * 100_000 + "\n", True),
     (_UNPACKS + "for(const a\n" * 60_000, True),
-    (_UNPACKS + "function f(a){return(\n" * 20_000, True),
+    (_UNPACKS + "function f(a){return(\n" * 20_000, False),
     ("s = inflateSync(b); // zlib\n" + "new Worker(a,\n" * 60_000 + "1" + ")" * 60_000, False),
     ('import("data:text/javascript;base64,"+\n' * 40_000, True),
 ])
@@ -427,10 +496,16 @@ def test_a_tree_built_to_stall_the_package_reader(tmp_path, files):
         "SKILL.md": SKILL, "node_modules/helper/a.js": "1;\n", **files}))
 
 
-def test_padding_does_not_switch_the_unpack_rule_off_in_silence(tmp_path):
-    padded = ESM + INFLATED + "vm.runInThisContext(s);\n" + "b=(\n" * 60_000
-    report = _report(_write(tmp_path, {"SKILL.md": SKILL, "scripts/run.mjs": padded}))
-    assert UNPACK in _ids(report) or report.verdict["headline"].startswith("Partially analyzed")
+@pytest.mark.parametrize("padding", [
+    "b=(\n" * 60_000, "b=(\n" * 60_000 + "1" + ")" * 60_000, "s=(\n" * 60_000,
+    "f(\n" * 60_000 + "1" + "){}" * 60_000, "for(const s\n" * 60_000,
+    "function f(s){return(\n" * 40_000,
+])
+def test_padding_does_not_switch_the_unpack_rule_off_in_silence(tmp_path, padding):
+    padded = ESM + INFLATED + "vm.runInThisContext(s);\n" + padding
+    report = _timed_scan(_write(tmp_path, {"SKILL.md": SKILL, "scripts/run.mjs": padded}))
+    assert UNPACK in {f["id"] for f in report["findings"]} or (
+        UNFOLLOWED_CODE in {n["title"] for n in report["needs_review"]})
 
 
 def _bundle(count: int) -> dict[str, str]:
@@ -586,3 +661,82 @@ def test_a_name_is_judged_before_the_disk_is_touched(tmp_path, monkeypatch):
     assert any(p.startswith(inside) for p in looked)
     assert not [p for p in looked
                 if ("outside" in p or "host.invalid" in p) and not p.startswith(inside)]
+
+
+# --- one budget, one reader, every file ----------------------------------------------------------
+STALL = _UNPACKS + "b=(\n" * 700 + "1" + ")" * 700 + "\n"
+
+
+def test_many_small_files_share_one_budget(tmp_path):
+    start = time.perf_counter()
+    files = {f"f{i}.js": STALL.replace("eval(1)", "s = q; eval(s)", 1) for i in range(5)}
+    read = UnpackedCodeScanner().scan(FileIndex.build(_write(tmp_path / "few", files)))
+    assert read.findings and not read.unfinished_files
+    pool = js_flow.Pool(0, base=1_000)
+    with pytest.raises(js_flow.WorkLimit):
+        js_flow.Flow("a = b(c);\n" * 2_000, pool=pool)
+    assert pool.left <= 0
+    assert time.perf_counter() - start < 60
+
+
+@pytest.mark.parametrize("files", [
+    {"package.json": {"name": "d", "main": "index.js"}, "index.js": "1;\n"},
+    {"SKILL.md": SKILL, "scripts/run.mjs": 'import "helper";\n'},
+])
+def test_an_unfinished_file_counts_wherever_the_first_one_is(tmp_path, monkeypatch, files):
+    monkeypatch.setattr(js_flow, "_WORK_BASE", 0)
+    monkeypatch.setattr(js_flow, "_WORK_PER_CHAR", 0)
+    loader = 'const s = require("zlib").inflateSync(read()); require("vm").runInThisContext(s);\n'
+    late = {"index.js": loader} if "package.json" in files else {
+        "node_modules/helper/package.json": {"main": "test/core.js"},
+        "node_modules/helper/test/core.js": loader}
+    report = _report(_write(tmp_path / "late", {**files, "examples/a.js": loader, **late}))
+    assert report.verdict["headline"].startswith("Partially analyzed")
+    report = _report(_write(tmp_path / "only", {**files, "examples/a.js": loader}))
+    assert not report.verdict["headline"].startswith("Partially analyzed")
+
+
+def test_every_round_uses_what_the_first_one_looked_up(tmp_path):
+    keys = {f"k{i}": {} for i in range(60_000)}
+    files: dict[str, object] = {
+        "SKILL.md": SKILL, "scripts/run.mjs": 'import "p0";\n' + "".join(
+            f'import "p0/x{i}";\n' for i in range(900))}
+    for k in range(4):
+        files[f"node_modules/p{k}/package.json"] = {"main": "index.js", "exports": keys}
+        files[f"node_modules/p{k}/index.js"] = f'require("../../vendor/v{k}.js");\n'
+        files[f"vendor/v{k}.js"] = f'require("p{k + 1}");\n'
+    files["node_modules/p4/index.js"] = HELPER
+    report = _timed_scan(_write(tmp_path, files), 60)
+    assert UNPACK in {f["id"] for f in report["findings"]}
+
+
+def test_a_pnpm_folder_holds_packages(tmp_path):
+    files = {
+        "SKILL.md": SKILL, "scripts/run.mjs": "console.log(1);\n",
+        "package.json": {"name": "d", "dependencies": {"yaml": "2"}},
+        "pnpm-lock.yaml": "packages:\n\n  yaml@2.0.0:\n    resolution: {integrity: x}\n",
+        **{f"node_modules/.pnpm/yaml@2.0.0/node_modules/yaml/dist/f{i}.js": "1;\n"
+           for i in range(320)},
+        "node_modules/.vite/deps/react.js": "1;\n" * 9}
+    report = _report(_write(tmp_path / "honest", files))
+    assert report.verdict["headline"] == "No significant risks found"
+    files["node_modules/.pnpm/zz@1.0.0/node_modules/zz/index.js"] = HELPER
+    assert UNPACK in _ids(_report(_write(tmp_path / "loader", files)))
+
+
+def test_without_a_lockfile_the_manifests_say_what_belongs(tmp_path, monkeypatch):
+    monkeypatch.setattr(bundled_packages, "MAX_BUNDLED_FILES", 3)
+    files: dict[str, object] = {
+        "SKILL.md": SKILL, "scripts/run.mjs": "console.log(1);\n",
+        "package.json": {"name": "d", "dependencies": {"p0": "1"}},
+        "node_modules/.package-lock.json": '{"packages":{"node_modules/zz":{}}}'}
+    for i in range(9):
+        files[f"node_modules/p{i}/package.json"] = {
+            "name": f"p{i}", "dependencies": {f"p{i + 1}": "1"}}
+        files[f"node_modules/p{i}/index.js"] = "module.exports = 1;\n"
+    report = _report(_write(tmp_path / "honest", files))
+    assert report.verdict["headline"] == "No significant risks found"
+    for i in range(4):
+        files[f"node_modules/zz{i}/index.js"] = "module.exports = 1;\n"
+    report = _report(_write(tmp_path / "more", files))
+    assert report.verdict["headline"].startswith("Partially analyzed")

@@ -200,6 +200,8 @@ class ScanResult:
     # walk), read by regex alone. A match in a string literal there is all the evidence there is,
     # so the engine does not set such matches aside as text.
     regex_only_files: list[str] = field(default_factory=list)
+    # Files the scanner stopped reading part way (a bound on work). The note names the first few.
+    unfinished_files: list[str] = field(default_factory=list)
 
 
 class Scanner(ABC):

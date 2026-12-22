@@ -33,7 +33,7 @@ _OWN_FILES = frozenset({"__filename", "import.meta.filename", "import.meta.url",
 _MAX_DEPTH = 12
 _MAX_STEPS = 400
 # Steps for all the expressions of one file together.
-_MAX_FILE_STEPS = 200_000
+_MAX_FILE_STEPS = 10_000
 # `NAME = value` and `KEY: value`, to look a constant up in.
 _ASSIGNED = re.compile(
     r"(?<![\w$.])([A-Za-z_$][\w$]{0,100})\s{0,8}(?::\s{0,8}string\s{0,8})?=(?![=>])")

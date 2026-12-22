@@ -231,6 +231,7 @@ def _merged(part: ScanResult, first: ScanResult) -> ScanResult:
         findings=findings,
         needs_review=[*part.needs_review, *first.needs_review],
         regex_only_files=sorted({*part.regex_only_files, *first.regex_only_files}),
+        unfinished_files=sorted({*part.unfinished_files, *first.unfinished_files}),
     )
 
 

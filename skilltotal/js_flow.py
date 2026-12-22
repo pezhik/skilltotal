@@ -16,8 +16,10 @@ import re
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from itertools import islice
+from typing import TypeVar
 
 Span = tuple[int, int]
+_Key = TypeVar("_Key")
 # A variable: its name and the scope that declares it.
 Variable = tuple[str, Span]
 
@@ -48,16 +50,40 @@ _NOT_METHODS = frozenset({
 _HANDS_ON = re.compile(r"\.\s{0,8}(then|map|forEach|flatMap|on|once|reduce|finally)\s{0,8}\(")
 _COLLECTS = re.compile(
     rf"(?<![\w$.])({_NAME})\s{{0,8}}\.\s{{0,8}}(?:push|unshift|set|add)\s{{0,8}}\(")
+# `Buffer.from(x)` is not the `from` of a class in the file.
+_BUILT_IN = re.compile(
+    r"(?<![\w$.])(?:Array|Buffer|Date|JSON|Math|Number|Object|Promise|Reflect|String|Symbol"
+    r"|console|process|\w{3,7}Array)\s{0,8}\.\s{0,8}$")
+# Methods arrays, functions, promises, strings and streams have: `list.push(x)` is one of a class in
+# the file only where it is called on `this`.
+_EVERYDAY = frozenset({
+    "add", "apply", "bind", "call", "catch", "concat", "emit", "end", "entries", "every", "filter",
+    "find", "forEach", "has", "indexOf", "join", "keys", "map", "match", "on", "once", "pipe",
+    "pop", "push", "reduce", "replace", "resolve", "reverse", "set", "shift", "slice", "some",
+    "sort", "splice", "split", "substr", "substring", "test", "then", "toString", "trim",
+    "unshift", "values", "write",
+})
+_ON_THIS = re.compile(r"(?<![\w$.])this\s{0,8}\.\s{0,8}$")
+# How far a value is followed, in calls: each time it is given to a function or returned from one is
+# a step, kept in the bits of a mark above the offset. A loader has a few. In a large bundle a value
+# followed further ends up everywhere, because a field of an object stands for the whole object.
+# `x.from(data)` is linked to every method called `from` in the file; when there are several, most
+# of these links are wrong, so one costs more.
+_STEP = 1 << 40
+_MAX_STEPS = 4
+_GUESSED_STEPS = 3
+_MAX_NAMESAKES = 16
 _CONTINUES_AFTER = frozenset("=+-*/%&|^<>?:,.([{!~")
 _CONTINUES_BEFORE = frozenset(".?:+-*/%&|^=<>,)]")
 
-_MAX_ROUNDS = 12
-_MAX_MARKED = 400
+_MAX_ROUNDS = 40
+_MAX_MARKED = 20_000
+_MAX_ARGUMENTS = 1_000
 # A file with more functions or assignments than this is a large bundle: read this many.
-_MAX_FACTS = 60_000
+_MAX_FACTS = 200_000
 # How far out of nested brackets, or back over a name's declarations, one lookup goes.
 _MAX_CLIMB = 400
-_MAX_CALLS = 5_000
+_MAX_CALLS = 50_000
 # The work one file may cost: a unit is about one step of a loop, or this many characters handed
 # to a regex or a string method. Real bundles stay under half of it (measured).
 _WORK_BASE = 500_000
@@ -66,8 +92,33 @@ _CHARS_PER_UNIT = 8
 _WORK_MOST = 16_000_000
 
 
+# The work of all the files of one scan together: this much, and so much more per character.
+_POOL_BASE = 20_000_000
+_POOL_PER_CHAR = 15
+_SLICE = 200_000
+
+
+class Pool:
+    """The work one scan may spend on following values, whatever the number of files."""
+
+    def __init__(self, chars: int = 0, base: int = _POOL_BASE) -> None:
+        self.left = base + _POOL_PER_CHAR * chars
+
+
 class WorkLimit(Exception):
     """The budget of a file ran out: it is built so that following it takes far too long."""
+
+
+def _enclosing(spans: list[Span]) -> list[int]:
+    """For each of ``spans``, sorted and nested, the position of the one around it, or -1."""
+    out: list[int] = []
+    around: list[int] = []
+    for k, span in enumerate(spans):
+        while around and spans[around[-1]][1] < span[1]:
+            around.pop()
+        out.append(around[-1] if around else -1)
+        around.append(k)
+    return out
 
 
 @dataclass
@@ -87,35 +138,44 @@ class Flow:
 
     view: str
     marked: dict[Variable, int] = field(default_factory=dict)
+    pool: Pool = field(default_factory=Pool)
 
     def __post_init__(self) -> None:
         self.end = len(self.view)
         self._whole: Span = (0, self.end)
-        self.left = min(_WORK_BASE + _WORK_PER_CHAR * self.end, _WORK_MOST)
+        self.left = 0
+        self._quota = min(_WORK_BASE + _WORK_PER_CHAR * self.end, _WORK_MOST)
         self.exhausted = False
-        self._hot: set[str] = set()
+        self._hot: list[int] = []
         self._pair_brackets()
         words = list(_WORD.finditer(self.view))
         self._word_starts = [m.start() for m in words]
         self._words = [m.group() for m in words]
         self._scopes: dict[str, list[Span]] = {}
+        self._parents: dict[str, list[int]] = {}
         self.functions: list[_Function] = []
         self._find_functions()
         self._declare()
         self._name_functions()
         self._assignments = list(self._find_assignments())
         self._returns = self._find_returns()
-        self._members: dict[str, int] = {}
+        self._members: dict[Variable, int] = {}
         self._returning: dict[Variable, int] = {}
         self._returning_methods: dict[str, int] = {}
         self._sources: list[int] = []
+        self._changes = 0
 
     def spend(self, steps: int = 1, chars: int = 0) -> None:
         """Take work out of the budget, before it is done."""
         self.left -= steps + chars // _CHARS_PER_UNIT
-        if self.left < 0:
-            self.exhausted = True
-            raise WorkLimit
+        while self.left < 0:
+            more = min(self._quota, self.pool.left, max(_SLICE, -self.left))
+            if more <= 0:
+                self.exhausted = True
+                raise WorkLimit
+            self.left += more
+            self._quota -= more
+            self.pool.left -= more
 
     # --- structure -------------------------------------------------------------------------------
     def _pair_brackets(self) -> None:
@@ -166,15 +226,12 @@ class Flow:
         return self._whole
 
     def _function_around(self, at: int) -> _Function | None:
-        best: _Function | None = None
         k = bisect.bisect_right(self._body_starts, at) - 1
-        for i in range(k, max(-1, k - _MAX_CLIMB), -1):
-            self.spend(4)
-            f = self.functions[i]
-            if f.body[0] <= at < f.body[1]:
-                best = f
-                break
-        return best
+        self.spend(2)
+        while k >= 0 and self.functions[k].body[1] <= at:
+            self.spend(2)
+            k = self._outer[k]
+        return self.functions[k] if k >= 0 else None
 
     def expression_end(self, start: int, stop: int | None = None) -> int:
         """Where the expression starting at ``start`` ends: a comma, a semicolon, the bracket
@@ -206,7 +263,10 @@ class Flow:
         end = self.closer.get(opened, self.end)
         out: list[Span] = []
         at = opened + 1
-        while at < end and len(out) < 64:
+        while at < end:
+            if len(out) >= _MAX_ARGUMENTS:
+                self.exhausted = True
+                break
             stop = at
             while stop < end:
                 stop = self.expression_end(stop, end)
@@ -223,7 +283,8 @@ class Flow:
         names: list[str] = []
         for k in range(bisect.bisect_left(self._word_starts, start),
                        bisect.bisect_left(self._word_starts, end)):
-            if len(names) >= 64:
+            if len(names) >= _MAX_ARGUMENTS:
+                self.exhausted = True
                 break
             self.spend()
             at, word = self._word_starts[k], self._words[k]
@@ -270,10 +331,12 @@ class Flow:
                 body = (at, self.expression_end(at))
             found.append(_Function(params, body, braced, (start, body[1])))
             if len(found) >= _MAX_FACTS:
+                self.exhausted = True
                 break
         found.sort(key=lambda f: f.body)
         self.functions = found
         self._body_starts = [f.body[0] for f in found]
+        self._outer = _enclosing([f.body for f in found])
 
     def _braced_body(self, at: int) -> Span | None:
         text = self.view[at:at + 200]
@@ -328,8 +391,10 @@ class Flow:
                 scope = self._block(f.whole[0])
                 self._scopes.setdefault(f.name, []).append(scope)
                 f.holder = (f.name, scope)
-                continue
-            if f.method:
+        for scopes in self._scopes.values():
+            scopes.sort(key=lambda s: (s[0], -s[1]))
+        for f in self.functions:
+            if f.name or f.method:
                 continue
             before = _NAMED_BEFORE.search(self.view, max(0, f.whole[0] - 160), f.whole[0])
             if before is None:
@@ -338,8 +403,6 @@ class Flow:
                 f.holder = self.variable(before.group(1), before.start())
             else:
                 f.method = before.group(1)
-        for scopes in self._scopes.values():
-            scopes.sort(key=lambda s: (s[0], -s[1]))
         self._by_holder: dict[Variable, list[_Function]] = {}
         self._by_method: dict[str, list[_Function]] = {}
         for f in self.functions:
@@ -348,6 +411,21 @@ class Flow:
             elif f.method:
                 self._by_method.setdefault(f.method, []).append(f)
 
+    def _member(self, path: str, at: int) -> Variable:
+        """``path`` (`s.code`) with the scope of the object it is a member of: in a bundle every
+        file has an `s`."""
+        owner = path.partition(".")[0]
+        if owner != "this":
+            return path, self.variable(owner, at)[1]
+        f = self._function_around(at)
+        while f is not None and not f.method:
+            f = self._function_around(f.whole[0] - 1) if f.whole[0] else None
+        return path, self._whole if f is None else self._block(f.whole[0])
+
+    def functions_named(self, name: str, at: int) -> list[_Function]:
+        """The functions of the file that the word ``name`` means at ``at``."""
+        return self._by_holder.get(self.variable(name, at), [])
+
     def variable(self, name: str, at: int) -> Variable:
         """The variable ``name`` is at ``at``: the innermost scope around it that declares it."""
         scopes = self._scopes.get(name)
@@ -355,17 +433,22 @@ class Flow:
             return name, self._whole
         # Scopes nest, so the last one that starts before ``at`` and is still open is innermost.
         k = bisect.bisect_right(scopes, (at, self.end + 1)) - 1
-        for i in range(k, max(-1, k - _MAX_CLIMB), -1):
-            self.spend(3)
-            if scopes[i][1] >= at:
-                return name, scopes[i]
-        return name, self._whole
+        parents = self._parents.get(name)
+        if parents is None:
+            parents = self._parents[name] = _enclosing(scopes)
+        self.spend(2)
+        while k >= 0 and scopes[k][1] < at:
+            self.spend(2)
+            k = parents[k]
+        return name, scopes[k] if k >= 0 else self._whole
 
     def _find_assignments(self) -> Iterator[tuple[list[Variable], str, Span]]:
         """``(variables, member path, value)`` of each assignment."""
         for k, m in enumerate(_ASSIGN.finditer(self.view)):
             if k >= _MAX_FACTS:
+                self.exhausted = True
                 return
+            self.spend(20)
             low = max(0, m.start() - 300)
             before = self.view[low:m.start()].rstrip()
             at = low + len(before)
@@ -402,6 +485,7 @@ class Flow:
         out = [(f, f.body) for f in self.functions if not f.braced]
         for k, m in enumerate(_RETURN.finditer(self.view)):
             if k >= _MAX_FACTS:
+                self.exhausted = True
                 break
             f = self._function_around(m.start())
             if f is not None:
@@ -418,30 +502,42 @@ class Flow:
         try:
             self._spread()
         except WorkLimit:
-            self.left = _WORK_BASE  # to look at what runs, with what is marked so far
-        self._hot = self._hot_names()
+            self.left, self._quota = 0, _WORK_BASE  # to look at what runs, with what is marked
+        self._hot = self._hot_words()
 
     def _spread(self) -> None:
         calls = [(m.start(1), m.group(1), m.end() - 1) for m in _METHOD.finditer(self.view)
                  if m.group(1) not in _NOT_METHODS]
         members = [(m.start(1), m.group(1), m.end() - 1) for m in re.finditer(
-            rf"\.\s{{0,8}}({_NAME})\s{{0,8}}\(", self.view) if m.group(1) in self._by_method]
+            rf"\.\s{{0,8}}({_NAME})\s{{0,8}}\(", self.view) if m.group(1) in self._by_method
+            and self._is_own_method(m.group(1), m.start(1))]
         holders = {name for name, _ in self._by_holder}
-        calls = [c for c in calls if c[1] in holders][:_MAX_FACTS]
+        calls = [c for c in calls if c[1] in holders]
         self._handed = [(m.start(), m.end() - 1) for m in islice(
-            _HANDS_ON.finditer(self.view), _MAX_CALLS)]
+            _HANDS_ON.finditer(self.view), _MAX_CALLS + 1)]
+        if len(self._handed) > _MAX_CALLS:
+            self.exhausted = True
+        self._loops = list(_FOR_OF.finditer(self.view))
+        self._collects = list(_COLLECTS.finditer(self.view))
         for _ in range(_MAX_ROUNDS):
-            self._hot = self._hot_names()
-            before = self._size()
+            self._hot = self._hot_words()
+            before = self._changes
             self._round(calls, members)
-            if self._size() == before or self._size() > _MAX_MARKED:
+            if self._changes == before:
                 break
+            if self._size() > _MAX_MARKED:
+                self.exhausted = True
+                break
+        else:
+            self.exhausted = True
 
-    def _hot_names(self) -> set[str]:
-        """The words that may read a marked value: any other word needs no lookup."""
+    def _hot_words(self) -> list[int]:
+        """The words (as positions in ``_words``) that may read a marked value: any other needs no
+        lookup."""
         names = {name for name, _ in (*self.marked, *self._returning)}
         names.update(self._returning_methods)
-        return names | {path.rsplit(".", 1)[-1] for path in self._members}
+        names.update(path.rsplit(".", 1)[-1] for path, _ in self._members)
+        return [k for k, word in enumerate(self._words) if word in names] if names else []
 
     def returns_it(self) -> set[str]:
         """The names of the functions that return a marked value."""
@@ -463,66 +559,116 @@ class Flow:
         return (len(self.marked) + len(self._members) + len(self._returning)
                 + len(self._returning_methods))
 
+    def _mark(self, table: dict[_Key, int], key: _Key, origin: int) -> None:
+        """Note where ``key`` got its value, by the shortest way when there are several."""
+        known = table.get(key)
+        if known is None or origin // _STEP < known // _STEP:
+            table[key] = origin
+            self._changes += 1
+
+    def _is_own_method(self, name: str, at: int) -> bool:
+        """Whether the method called at ``at`` may be one the file defines."""
+        low = max(0, at - 30)
+        if name in _EVERYDAY:
+            return _ON_THIS.search(self.view, low, at) is not None
+        return _BUILT_IN.search(self.view, low, at) is None
+
+    def _called(self, origin: int | None, method: str = "") -> int | None:
+        """``origin`` one call further; ``method`` when the call is linked by that name alone."""
+        if origin is None:
+            return None
+        several = len(self._by_method.get(method, ())) > 1
+        origin += _STEP * (_GUESSED_STEPS if several else 1)
+        return origin if origin // _STEP <= _MAX_STEPS else None
+
     def _round(
         self, calls: list[tuple[int, str, int]], members: list[tuple[int, str, int]]
     ) -> None:
         self.spend(len(self._assignments) + len(self._returns) + len(calls) + len(members))
+        # Most values of a large file hold neither a source nor a word that matters this round.
+        lit = sorted([*self._sources, *(self._word_starts[k] for k in self._hot), self.end + 1])
         for variables, path, value in self._assignments:
-            if path and path in self._members or variables and all(
-                    v in self.marked for v in variables):
+            if lit[bisect.bisect_left(lit, value[0])] >= value[1]:
                 continue
-            origin = self.made_in(*value)
+            member = self._member(path, value[0]) if path else None
+            if self._members.get(member, _STEP) < _STEP or variables and all(
+                    self.marked.get(v, _STEP) < _STEP for v in variables):
+                continue
+            origin = self._origin(*value)
             if origin is None:
                 continue
-            if path:
-                self._members[path] = origin
+            if member is not None and not path.endswith(".length"):
+                self._mark(self._members, member, origin)
             for v in variables:
-                self.marked.setdefault(v, origin)
+                self._mark(self.marked, v, origin)
         for f, value in self._returns:
-            if f.holder in self._returning or f.method in self._returning_methods or not (
+            if lit[bisect.bisect_left(lit, value[0])] >= value[1]:
+                continue
+            if self._returning.get(f.holder, _STEP) < _STEP or not (
                     f.holder or f.method):
                 continue
-            origin = self.made_in(*value)
+            origin = self._origin(*value)
             if origin is not None and f.holder is not None:
-                self._returning[f.holder] = origin
+                self._mark(self._returning, f.holder, origin)
             elif origin is not None:
-                self._returning_methods[f.method] = origin
+                self._mark(self._returning_methods, f.method, origin)
         for at, name, opened in calls:
             for f in self._by_holder.get(self.variable(name, at), ()):
                 self._pass_arguments(f, opened)
         for _, name, opened in members:
-            if len(self._by_method[name]) <= 4:
+            if len(self._by_method[name]) <= _MAX_NAMESAKES:
                 for f in self._by_method[name]:
-                    self._pass_arguments(f, opened)
+                    self._pass_arguments(f, opened, name)
         # `inflateRaw(blob, (err, out) => ...)`: the callback is given what the call makes.
         for source in self._sources:
             opened = self.view.find("(", source, source + 200)
             if opened >= 0:
                 self._hand_to_callbacks(opened, source, skip_first=True)
         for dot, opened in self._handed:
-            origin = self.made_in(self.receiver_start(dot), dot)
+            origin = self._origin(self.receiver_start(dot), dot)
             if origin is not None:
                 self._hand_to_callbacks(opened, origin)
-        for m in _FOR_OF.finditer(self.view):
+        for m in self._loops:
             close = self.closer.get(self.view.find("(", m.start()), self.end)
             self.spend(1, 8 * (close - m.end()))
             of = _OF.search(self.view, m.end(), close)
-            if of is not None and (origin := self.made_in(of.end(), close)) is not None:
+            if of is not None and (origin := self._origin(of.end(), close)) is not None:
                 for name in self._pattern_names(m.end(), of.start()):
-                    self.marked.setdefault(self.variable(name, m.end()), origin)
-        for m in _COLLECTS.finditer(self.view):
+                    self._mark(self.marked, self.variable(name, m.end()), origin)
+        for m in self._collects:
             opened = m.end() - 1
-            origin = self.made_in(opened + 1, self.closer.get(opened, self.end))
+            origin = self._origin(opened + 1, self.closer.get(opened, self.end))
             if origin is not None:
-                self.marked.setdefault(self.variable(m.group(1), m.start()), origin)
+                self._mark(self.marked, self.variable(m.group(1), m.start()), origin)
 
-    def _pass_arguments(self, f: _Function, opened: int) -> None:
+    def _pass_arguments(self, f: _Function, opened: int, method: str = "") -> None:
         for names, span in zip(f.params, self.arguments(opened), strict=False):
-            if names and (names[0], f.whole) not in self.marked:
-                origin = self.made_in(*span)
-                if origin is not None:
-                    for name in names:
-                        self.marked[name, f.whole] = origin
+            if all(self.marked.get((n, f.whole), _STEP) < _STEP for n in names):
+                continue
+            origin = self._called(self._origin(*span), method)
+            if origin is None:
+                continue
+            fields = self._fields(*span) if len(names) > 1 else {}
+            for name in names:
+                own = origin if name not in fields else self._called(
+                    self._origin(*fields[name]), method)
+                if own is not None:
+                    self._mark(self.marked, (name, f.whole), own)
+
+    def _fields(self, start: int, end: int) -> dict[str, Span]:
+        """The values of an object written at ``start``..``end``, by name: `f({ a, b: x })` gives
+        `x` to the `b` of `function f({ a, b })` and not to its `a`."""
+        ink = _INK.search(self.view, start, end)
+        if ink is None or ink.group() != "{" or self.closer.get(ink.start(), end) >= end:
+            return {}
+        out: dict[str, Span] = {}
+        for low, high in self.arguments(ink.start()):
+            at = _INK.search(self.view, low, high)
+            name = _WORD.match(self.view, at.start()) if at is not None else None
+            if name is None:
+                return {}  # a spread or a computed name: any of them
+            out[name.group()] = (low, high)
+        return out
 
     def _hand_to_callbacks(self, opened: int, origin: int, *, skip_first: bool = False) -> None:
         for start, end in self.arguments(opened):
@@ -532,7 +678,7 @@ class Flow:
                 params = f.params[1:] if skip_first and len(f.params) > 1 else f.params
                 for names in params:
                     for name in names:
-                        self.marked.setdefault((name, f.whole), origin)
+                        self._mark(self.marked, (name, f.whole), origin)
 
     def _functions_from(self, at: int) -> list[_Function]:
         k = bisect.bisect_left(self._body_starts, at)
@@ -565,9 +711,17 @@ class Flow:
     def made_in(
         self, start: int, end: int, skip: Callable[[int], bool] | None = None
     ) -> int | None:
+        """The offset of the source a value read in ``start``..``end`` was made at, or None."""
+        origin = self._origin(start, end, skip)
+        return None if origin is None else origin % _STEP
+
+    def _origin(
+        self, start: int, end: int, skip: Callable[[int], bool] | None = None
+    ) -> int | None:
         """The source a value read in ``start``..``end`` was made at, or None. What a function
         written there does in braces is not what the expression is worth, except a promise's."""
         view = self.view
+        best: int | None = None
         k = bisect.bisect_left(self._sources, start)
         while k < len(self._sources) and self._sources[k] < end:
             self.spend()
@@ -575,14 +729,11 @@ class Flow:
                     skip and skip(self._sources[k])):
                 return self._sources[k]
             k += 1
-        if not self._hot:
-            return None
-        for k in range(bisect.bisect_left(self._word_starts, start),
-                       bisect.bisect_left(self._word_starts, end)):
-            word, at = self._words[k], self._word_starts[k]
-            self.spend()
-            if word not in self._hot:
-                continue
+        for i in range(bisect.bisect_left(self._hot, start, key=self._word_starts.__getitem__),
+                       len(self._hot)):
+            word, at = self._words[self._hot[i]], self._word_starts[self._hot[i]]
+            if at >= end:
+                break
             self.spend(8)
             after = view[at + len(word):at + len(word) + 12].lstrip()[:1]
             member = view[max(0, at - 8):at].rstrip()[-1:] == "."
@@ -591,26 +742,35 @@ class Flow:
                 if view[max(0, at - 8):at].rstrip().endswith("..."):
                     member = False
                 elif after == "(":
-                    origin = self._returning_methods.get(word)
+                    origin = self._called(self._returning_methods.get(word), word)
+                    if origin is not None and not self._is_own_method(word, at):
+                        origin = None
                 elif self._members:
                     low = max(start, at - 120)
                     path = _TARGET.search(view[low:at + len(word)])
                     if path is not None:
-                        origin = self._members.get(re.sub(r"\s+", "", path.group(1)))
+                        origin = self._members.get(
+                            self._member(re.sub(r"\s+", "", path.group(1)), at))
             if not member:
                 if after == ":" and view[max(0, at - 40):at].rstrip()[-1:] in ("{", ","):
                     continue  # a property key
                 v = self.variable(word, at)
                 origin = self.marked.get(v)
                 if origin is None and after == "(":
-                    origin = self._returning.get(v)
+                    origin = self._called(self._returning.get(v))
             if origin is not None and not self._in_nested_body(at, start) and not (
                     skip and skip(at)):
-                return origin
-        return None
+                if origin < _STEP:
+                    return origin
+                best = origin if best is None else min(best, origin)
+        return best
 
     def _in_nested_body(self, at: int, start: int) -> bool:
-        """Whether ``at`` is in the braces of a function that begins at or after ``start``."""
+        """Whether ``at`` is in the braces of a function that begins at or after ``start``, or is
+        one of its parameters: `x.from = function (data) {...}` reads no `data`."""
+        k = bisect.bisect_left(self._body_starts, at)
+        if k < len(self.functions) and start <= self.functions[k].whole[0] <= at:
+            return True
         f = self._function_around(at)
         while f is not None and f.whole[0] >= start:
             if f.braced and not self._promise_executor(f):
