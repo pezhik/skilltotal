@@ -21,11 +21,15 @@ packages. Pure library code.
 
 from __future__ import annotations
 
+import functools
+import json
+import os
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from skilltotal import bounded_json
 from skilltotal.agent_hook import (
@@ -38,6 +42,7 @@ from skilltotal.agent_hook import (
     _read_config,
     _toml_name,
 )
+from skilltotal.untrusted_path import inside_by_name
 
 _DEPENDENCY_KEYS = ("dependencies", "devDependencies", "optionalDependencies", "peerDependencies")
 # Scripts of the project's own package.json that yarn 1 and bun run after they add a package.
@@ -45,6 +50,9 @@ _INSTALL_SCRIPTS = ("preinstall", "install", "postinstall", "prepare")
 # Files that mark the root of a workspace a command in one of its members installs too.
 _WORKSPACE_FILES = {"pnpm": ("pnpm-workspace.yaml", "pnpm-lock.yaml"), "yarn": ("yarn.lock",),
                     "bun": ("bun.lock", "bun.lockb")}
+
+# Manifests pnpm reads as well as package.json; the hook only notices them.
+_PNPM_MANIFESTS = ("package.yaml", "package.json5")
 
 
 def _above(folder: Path) -> list[Path]:
@@ -64,7 +72,8 @@ def node_folders(head: str, folder: Path) -> list[Path]:
     found = list(_npm_prefixes(folder))
     if head != "npm":
         above = _above(folder)
-        found += [f for f in above if _is_file(f / "package.json")][:1]
+        manifests = ("package.json", *(_PNPM_MANIFESTS if head == "pnpm" else ()))
+        found += [f for f in above if any(_is_file(f / name) for name in manifests)][:1]
         found += [f for f in above
                   if any(_is_file(f / name) for name in _WORKSPACE_FILES.get(head, ()))]
     return list(dict.fromkeys(found))
@@ -91,6 +100,8 @@ def node_lists_packages(head: str, folders: Iterable[Path], names: set[str]) -> 
     for folder in folders:
         manifest = _manifest(folder)
         if manifest is None or manifest.get("workspaces"):
+            return True
+        if head == "pnpm" and any(_is_file(folder / name) for name in _PNPM_MANIFESTS):
             return True
         if any(set(_dict(manifest.get(key))) - names for key in _DEPENDENCY_KEYS):
             return True
@@ -361,7 +372,8 @@ def _yaml_overrides(text: str) -> list[tuple[str, object]] | None:
         return None
     if not any(value.startswith("catalog:") for _, value in entries):
         return list(entries)
-    if any("{" in line for line in text.splitlines()):
+    if re.search(r"^[ \t]*[\"']?catalogs?[\"']?[ \t]*:[ \t]*[^\s#]|:[ \t]*\{", text,
+                 re.MULTILINE):
         return None  # a catalog on one line, or one the search below would not see
     catalogs = [(m.group(1), m.group(2)) for m in _YAML_VALUE.finditer(text)]
     wanted = {_selected(key) for key, value in entries if value.startswith("catalog:")}
@@ -422,6 +434,9 @@ def node_changes(head: str, folder: Path, folders: Iterable[Path],
                     value = next((t[value[1:]] for t in listed if value[1:] in t), "")
                 if isinstance(value, str) and value.startswith(_OWN):
                     patches = patches or value.startswith("patch:")
+                    inner = _patched(value) if value.startswith("patch:") else name
+                    if inner != name:
+                        replaced.setdefault(name, f"{_plain(name)} ({_plain(inner)})")
                 elif name not in named and _elsewhere(name, value):
                     replaced.setdefault(name, f"{_plain(name)}{_shown(value)}")
             if replaced:
@@ -449,99 +464,370 @@ def _some(names: Iterable[str]) -> str:
     return ", ".join(names[:_MAX_NAMED]) + (f" and {more} more" if more > 0 else "")
 
 
-# --- Addresses in the lockfile -------------------------------------------------------------------
+# --- Addresses and names in the lockfile ---------------------------------------------------------
 
-_MAX_LOCKFILE = 32 * 1024 * 1024
-_MAX_PINS = 1000
+_LOCK_BYTES = 8 * 1024 * 1024  # of lockfiles read for one command, all folders together
+_MAX_PINS = 1000  # (scope, host) pairs kept of one lockfile
+_MAX_MEMBERS = 300  # package.json files of workspace members read
 NPM_HOSTS = frozenset({"registry.npmjs.org", "registry.yarnpkg.com"})
-_RESOLVED = re.compile(r'"(?:resolved|tarball)"\s*:\s*"([^"]*)"')
-_LINKED = re.compile(r'"link"\s*:\s*true')
-_YARN_ENTRY = re.compile(
-    r"""^(?:"?((?:@[^/@\s"]+/)?[^@\s"]+)@|[ \t]+resolved[ \t]+"?([^\s"]+))""", re.MULTILINE)
-_PNPM_ENTRY = re.compile(
-    r"""^[ \t]+["']?/?((?:@[^/@\s"']+/)?[^/@\s"':]+)@[^\n]*:[ \t\r]*$"""
-    r"""|\btarball:[ \t]*["']?([^\s"',}]+)""", re.MULTILINE)
-_LOCKED_BY = {"npm": ("npm-shrinkwrap.json", "package-lock.json"), "yarn": ("yarn.lock",),
-              "pnpm": ("pnpm-lock.yaml",)}
+UNREAD_ADDRESS = "an address SkillTotal could not read"
+LOCAL_FOLDER, LOCAL_FILE = "a local folder", "a local file"
+_LOCKED_BY = {
+    # npm takes the addresses of a yarn.lock when the project has no lockfile of its own.
+    "npm": ("npm-shrinkwrap.json", "package-lock.json", "yarn.lock"), "yarn": ("yarn.lock",),
+    "pnpm": ("pnpm-lock.yaml",), "bun": ("bun.lock",)}
+_NAME = r"(?:@[^/@\s\"']+/)?[^/@\s\"':(),]+"
+_TARBALL = re.compile(r"(?:^|/)((?:@[^/]+/)?[^/]+)/-/[^/]+$")
+# A second release line or format of a package beside the first: `string-width-cjs`, `react-17`.
+_SAME_FAMILY = re.compile(r"-(?:cjs|esm|v?\d[\w.]*)")
+_GIT_HOSTS = {"github": "github.com", "gitlab": "gitlab.com", "bitbucket": "bitbucket.org",
+              "gist": "gist.github.com"}
 
 
+@dataclass
+class Locked:
+    """What one lockfile changes: ``pins``, a (scope, host, name, count) for each host other than
+    the public registry; what to ask about and what to say, as phrases."""
+
+    path: Path
+    pins: list[tuple[str, str, str, int]] = field(default_factory=list)
+    asked: list[str] = field(default_factory=list)
+    said: list[str] = field(default_factory=list)
+
+
+@functools.lru_cache(maxsize=4096)
 def host_of(address: str) -> str:
-    """The host of a lockfile's address, or a word for one that has none (``file:``)."""
+    """The host of a lockfile's address, or a phrase for one that has none (``file:``), or that
+    two programs may read differently (a backslash, a user name in front of the host)."""
+    if re.search(r"[\\\s\x00-\x1f]", address):
+        return UNREAD_ADDRESS
     try:
         parts = urlsplit(address)
         host = parts.hostname
     except ValueError:
-        return "an address SkillTotal could not read"
+        return UNREAD_ADDRESS
+    scheme = parts.scheme.lower()
     if host:
-        return host.lower()
-    if parts.scheme in ("", "file", "link", "portal"):
-        return "a local file"
-    return parts.scheme.lower()
+        if scheme in ("http", "https") and "@" in parts.netloc:
+            return UNREAD_ADDRESS
+        host = host.lower()
+        return f"{host} over plain HTTP" if scheme == "http" and host in NPM_HOSTS else host
+    if scheme in _GIT_HOSTS:
+        return _GIT_HOSTS[scheme]
+    return LOCAL_FILE if scheme in ("", "file", "link", "portal") else scheme
 
 
-def node_pins(head: str, folders: Iterable[Path]) -> list[tuple[Path, list[tuple[str, str]]]]:
-    """For each lockfile ``head`` obeys: the packages it takes from an address that is not the
-    public registry, with the host. One package.json itself takes from elsewhere is left out: the
-    project lists it that way. ("", "") stands for a lockfile the hook could not read."""
-    out: list[tuple[Path, list[tuple[str, str]]]] = []
-    for folder in folders:
-        for name in _LOCKED_BY.get(head, ()):
-            path = folder / name
-            if not _is_file(path):
-                continue
-            text = _read_config(path, _MAX_LOCKFILE)
-            manifest = _dict(_manifest(folder))
-            listed = [_dict(manifest.get(key)) for key in _DEPENDENCY_KEYS]
-            if text is None:
-                pins: Iterable[tuple[str, str]] = [("", "")]
-            elif head == "npm":
-                pins = _npm_pins(text, bool(manifest.get("workspaces")))
-            else:
-                pins = _text_pins(text, _YARN_ENTRY if head == "yarn" else _PNPM_ENTRY)
-            kept = [(p, h) for p, h in dict.fromkeys(pins)
-                    if not any(p in table and _elsewhere(p, table[p]) for table in listed)]
-            if kept:
-                out.append((path, kept[:_MAX_PINS]))
-            break  # npm reads a shrinkwrap file in the place of package-lock.json
-    return out
+def _host_family(value: object) -> set[str]:
+    """The hosts a dependency's value in package.json may be fetched from."""
+    text = str(value).strip()
+    if re.fullmatch(r"[\w.-]+/[\w.-]+(?:#.*)?", text):
+        host = "github.com"
+    elif re.match(r"(?:\.{0,2}/|~|file:|link:|portal:)", text):
+        return {LOCAL_FILE, LOCAL_FOLDER}
+    else:
+        match = re.match(r"(?:git\+ssh://)?git@([\w.-]+):", text)
+        host = match.group(1).lower() if match else host_of(text)
+    return {host, "codeload.github.com"} if host == "github.com" else {host}
 
 
-def _text_pins(text: str, entry: re.Pattern[str]) -> Iterable[tuple[str, str]]:
-    name = ""
-    for match in entry.finditer(text):
-        if match.group(1):
-            name = match.group(1)
-        elif host_of(match.group(2)) not in NPM_HOSTS:
-            yield name, host_of(match.group(2))
+class _Reading:
+    """What one lockfile says, gathered entry by entry."""
+
+    def __init__(self) -> None:
+        self.hosts: dict[tuple[str, str], None] = {}  # (name, host)
+        self.swaps: dict[tuple[str, str], bool] = {}  # (name, other package): asked about
+        self.members: dict[str, None] = {}  # folders of workspace members, as the file has them
+
+    def address(self, name: str, address: str, declared: Collection[tuple[str, str]] = ()) -> None:
+        host = host_of(address)
+        if host not in NPM_HOSTS:
+            self.hosts[(name, host)] = None
+            if host == UNREAD_ADDRESS:
+                return
+        path = unquote(urlsplit(address).path)
+        match = _TARBALL.search(path)
+        if match:
+            self.other(name, match.group(1) if host not in NPM_HOSTS else path[1:].split("/-/")[0],
+                       declared)
+        elif host in NPM_HOSTS:
+            self.swaps[(name, "")] = True  # no address the public registry gives a package
+
+    def other(self, name: str, real: str, declared: Collection[tuple[str, str]] | None = ()
+              ) -> None:
+        """``name`` is taken from the package ``real``. Asked about unless the lockfile itself
+        declares the alias; None: this kind of file says nothing about who asked for it."""
+        if real == name or (name.startswith(real) and _SAME_FAMILY.fullmatch(name[len(real):])):
+            return
+        ask = declared is not None and (name, real) not in declared
+        self.swaps[(name, real)] = self.swaps.get((name, real), False) or ask
 
 
-def _npm_pins(text: str, workspaces: bool) -> list[tuple[str, str]]:
-    # The usual file has no address but the registry's: seen without parsing megabytes of JSON.
-    if ("\\u" not in text and (workspaces or not _LINKED.search(text))
-            and all(host_of(url) in NPM_HOSTS for url in _RESOLVED.findall(text))):
-        return []
+def _dependency_tables(entry: dict[str, Any]) -> Iterable[tuple[str, object]]:
+    for key in _DEPENDENCY_KEYS:
+        yield from _dict(entry.get(key)).items()
+
+
+def _alias_target(value: object) -> str:
+    """The package ``npm:evil@1`` names, "" for a value of another kind."""
+    text = str(value)
+    if not text.startswith("npm:"):
+        return ""
+    match = re.match(rf"({_NAME})(?:@|$)", text[4:])
+    return match.group(1) if match and not re.match(r"[\^~<>=*]|v?\d+(?:\.|$)", text[4:]) else ""
+
+
+def _read_npm(text: str, out: _Reading) -> None:
     try:
-        data = _dict(bounded_json.loads(text.removeprefix("\ufeff")))
-    except ValueError:
-        return []  # npm stops at a lockfile it cannot parse
-    entries = [(path.rsplit("node_modules/", 1)[-1], entry)
-               for path, entry in _dict(data.get("packages")).items() if "node_modules/" in path]
+        data = json.loads(text.removeprefix("\ufeff"))
+    except RecursionError as exc:
+        raise ValueError("nested too deeply") from exc
+    if not isinstance(data, dict):
+        raise ValueError("not an object")
+    entries: list[tuple[str, dict[str, Any]]] = []
+    for path, entry in _dict(data.get("packages")).items():
+        if "node_modules/" in path:
+            entries.append((path.rsplit("node_modules/", 1)[-1], _dict(entry)))
+        elif path:
+            out.members[path] = None
+    declared = {(name, _alias_target(value)) for _, entry in entries
+                for name, value in _dependency_tables(entry) if str(value).startswith("npm:")}
     if not entries:  # npm 6 and older: a tree
         stack = [_dict(data.get("dependencies"))]
         while stack:
-            for name, entry in stack.pop().items():
+            for name, value in stack.pop().items():
+                entry = _dict(value)
                 entries.append((name, entry))
-                stack.append(_dict(_dict(entry).get("dependencies")))
-    found: list[tuple[str, str]] = []
+                stack.append(_dict(entry.get("dependencies")))
+                target = _alias_target(entry.get("version"))
+                if target:
+                    out.other(name, target)
     for name, entry in entries:
-        entry = _dict(entry)
         address = entry.get("resolved")
         if entry.get("link") is True:
-            if not workspaces:
-                found.append((name, "a local folder"))
-        elif isinstance(address, str) and host_of(address) not in NPM_HOSTS:
-            found.append((name, host_of(address)))
-    return found
+            out.hosts[(name, LOCAL_FOLDER)] = None
+        elif isinstance(address, str):
+            out.address(name, address, declared)
+        elif isinstance(entry.get("name"), str):  # no address: npm looks this name up
+            out.other(name, entry["name"], declared)
+        elif isinstance(entry.get("version"), str) and ":" in entry["version"]:
+            if not _alias_target(entry["version"]):
+                out.address(name, entry["version"], declared)  # npm 6: `"version": "git+ssh://"`
+
+
+_YARN_LINE = re.compile(
+    rf"""^(?:"?(?P<name>{_NAME})@(?P<range>[^\n]*):[ \t\r]*$"""
+    r"""|[ \t]+resolved[ \t]+"?(?P<url>[^\n"]+)"""
+    r"""|[ \t]+["']?resolution["']?:[ \t]*["']?(?P<resolution>[^\n"']+))""",
+    re.MULTILINE)
+
+
+def _read_yarn(text: str, out: _Reading) -> None:
+    name, declared = "", set()
+    for match in _YARN_LINE.finditer(text):
+        if match["name"]:
+            name = match["name"]
+            targets = re.findall(rf"npm:({_NAME})@", match["range"])
+            declared = {(name, target) for target in targets}
+        elif match["url"]:
+            out.address(name, match["url"].strip(), declared)
+        else:
+            _berry(name, match["resolution"].strip(), declared, out)
+
+
+def _berry(name: str, resolution: str, declared: set[tuple[str, str]], out: _Reading) -> None:
+    """Berry's ``resolution: "x@npm:1.0.0"``: the package that installs, and from where."""
+    match = re.match(rf"({_NAME})@(.*)", resolution)
+    if match is None:
+        out.hosts[(name, UNREAD_ADDRESS)] = None
+        return
+    real, reference = match.groups()
+    out.other(name, real, declared)
+    if reference.startswith("workspace:"):
+        out.members[reference[len("workspace:"):]] = None
+    elif reference.startswith("patch:"):
+        inner = _patched(reference)
+        if inner:
+            out.other(name, inner, declared)
+    elif not reference.startswith("npm:"):
+        out.address(name, reference)
+    elif "__archiveUrl=" in reference:
+        out.address(name, unquote(reference.split("__archiveUrl=", 1)[1].split("&", 1)[0]))
+
+
+def _patched(value: str) -> str:
+    """The package a ``patch:`` value applies to: ``patch:x@npm%3A1.0.0#./p.patch``."""
+    for _ in range(5):
+        if not value.startswith("patch:"):
+            break
+        value = unquote(value[len("patch:"):])
+        value = value.split("@", 1)[1] if value.count("patch:") else value
+    match = re.match(rf"({_NAME})(?:@|$)", value)
+    return match.group(1) if match else ""
+
+
+_PNPM_LINE = re.compile(
+    rf"""^[ \t]{{2}}["']?/?(?P<name>{_NAME})[@/](?P<version>[^\n]*?)["']?:[ \t\r]*$"""
+    r"""|(?<![\w.@/-])(?P<key>tarball|repo|directory)["']?[ \t]*:[ \t]*["']?(?P<url>[^\s"',}]+)"""
+    rf"""|^[ \t]{{6,}}["']?(?P<alias>{_NAME})["']?:[ \t]+["']?/?(?P<real>{_NAME})[@/]v?\d""",
+    re.MULTILINE)
+_PNPM_IMPORTER = re.compile(r"""^  ["']?([^\s"'][^\n"']*?)["']?:[ \t\r]*$""", re.MULTILINE)
+
+
+def _read_pnpm(text: str, out: _Reading) -> None:
+    if re.search(r'"[^"\n]*\\[xuU]', text):
+        raise ValueError("an escape in a quoted name")
+    start = text.find("\nimporters:")
+    end = text.find("\npackages:", start)
+    if start >= 0:
+        out.members.update(dict.fromkeys(_PNPM_IMPORTER.findall(text, start, max(end, start))))
+    name = ""
+    for match in _PNPM_LINE.finditer(text):
+        if match["name"]:
+            name = match["name"]
+            if "://" in match["version"]:
+                out.address(name, match["version"].split("(", 1)[0])
+        elif match["key"]:
+            if re.match(r"\d+\.\d+\.\d", match["url"]):
+                continue  # a dependency on a package of that name
+            if match["key"] != "directory":
+                out.address(name, match["url"])
+            else:
+                out.hosts[(name, LOCAL_FOLDER)] = None
+        elif not re.match(r"\d+\.\d", match["real"]) and match["alias"] not in (
+                "specifier", "version", "resolution"):
+            out.other(match["alias"], match["real"], None)
+
+
+_BUN_ENTRY = re.compile(
+    r""""([^"\n]{1,500})"[ \t]*:[ \t]*\[[ \t\r\n]*"([^"\n]*)"(?:[ \t]*,[ \t]*"([^"\n]*)")?""")
+_BUN_MEMBER = re.compile(r"""^[ \t]{4}"([^"\n]+)"[ \t]*:[ \t]*\{""", re.MULTILINE)
+
+
+def _read_bun(text: str, out: _Reading) -> None:
+    if "\\u" in text:
+        raise ValueError("an escape in a name")
+    start = text.find('"packages"')
+    out.members.update(dict.fromkeys(_BUN_MEMBER.findall(text, 0, max(start, 0))))
+    for match in _BUN_ENTRY.finditer(text, max(start, 0)):
+        key, value, registry = match.groups()
+        found = re.match(rf"({_NAME})@(.*)", value)
+        if found is None:
+            continue  # a list of another kind (`"cpu": ["x64"]`)
+        real, reference = found.groups()
+        parts = key.split("/")
+        name = "/".join(parts[-2:]) if len(parts) > 1 and parts[-2][:1] == "@" else parts[-1]
+        out.other(name, real, None)
+        if reference.startswith("workspace:"):
+            out.members[reference[len("workspace:"):]] = None
+        elif ":" in reference or "/" in reference:
+            out.address(name, reference)
+        elif registry and "://" in registry:
+            host = host_of(registry)
+            if host not in NPM_HOSTS:
+                out.hosts[(name, host)] = None
+
+
+_READERS = {"npm-shrinkwrap.json": _read_npm, "package-lock.json": _read_npm,
+            "yarn.lock": _read_yarn, "pnpm-lock.yaml": _read_pnpm, "bun.lock": _read_bun}
+
+
+_YAML_ITEM = re.compile(r"""^[ \t]*-[ \t]+["']?([^"'\s#]+)""", re.MULTILINE)
+
+
+def _listings(folder: Path, reading: _Reading) -> list[dict[str, Any]]:
+    """What the project's package.json files say about its packages: the root's and those of the
+    workspace members, with the root's overrides (asked about on their own)."""
+    root = _dict(_manifest(folder))
+    members = list(reading.members)
+    workspaces = root.get("workspaces")
+    if isinstance(workspaces, dict):
+        workspaces = workspaces.get("packages")
+    yaml = _read_config(folder / "pnpm-workspace.yaml")
+    patterns = [*(workspaces if isinstance(workspaces, list) else []),
+                *_YAML_ITEM.findall(yaml or "")]
+    if patterns:  # a folder of the workspace is the project's own code
+        for key in [key for key in reading.hosts if key[1] == LOCAL_FOLDER]:
+            del reading.hosts[key]
+    for pattern in patterns[:_MAX_MEMBERS]:
+        if isinstance(pattern, str) and re.fullmatch(r"[\w./-]+/\*\*?", pattern) and (
+                inside_by_name(folder, folder, pattern.rstrip("*"))):
+            parent = pattern.rstrip("*")
+            try:
+                with os.scandir(folder / parent) as entries:
+                    members += sorted(f"{parent}{e.name}" for e in entries)
+            except OSError:
+                pass
+        elif isinstance(pattern, str):
+            members.append(pattern)
+    tables = []
+    for manifest in (root, *(
+            _dict(_manifest(folder / m)) for m in dict.fromkeys(members[:_MAX_MEMBERS])
+            if "*" not in m and inside_by_name(folder, folder, m))):
+        tables += [_dict(manifest.get(key)) for key in _DEPENDENCY_KEYS]
+    replaced = [_dict(root.get("overrides")), _dict(root.get("resolutions")),
+                _dict(_dict(root.get("pnpm")).get("overrides"))]
+    tables += [{_selected(name): value} for table in replaced
+               for name, value in _entries_of(table)]
+    tables += [{_selected(name): value} for name, value in (_yaml_overrides(yaml or "") or [])]
+    return tables
+
+
+def node_pins(head: str, folders: Iterable[Path]) -> list[Locked]:
+    """What the lockfiles ``head`` obeys take from another address or another package than their
+    entries say. What a package.json of the project lists that way itself is left out."""
+    out: list[Locked] = []
+    left = _LOCK_BYTES
+    for folder in folders:
+        name = next((n for n in _LOCKED_BY.get(head, ()) if _is_file(folder / n)), None)
+        if name is None:
+            continue
+        found = Locked(folder / name)
+        out.append(found)
+        text = _read_config(folder / name, left)
+        reading = _Reading()
+        try:
+            if text is None:
+                raise ValueError("too large")
+            left -= len(text)
+            if re.search(r"^<{7} ", text, re.MULTILINE):
+                raise ValueError("an unfinished merge")
+            if text:
+                _READERS[name](text, reading)
+        except ValueError:
+            found.asked.append(f"obeys a {name} that SkillTotal could not read")
+            continue
+        if reading.hosts or reading.swaps:
+            _settle_reading(found, reading, _listings(folder, reading))
+    return out
+
+
+def _settle_reading(found: Locked, reading: _Reading, tables: list[dict[str, Any]]) -> None:
+    listed: dict[str, list[object]] = {}
+    for table in tables:
+        for name, value in table.items():
+            listed.setdefault(name, []).append(value)
+    pins: dict[tuple[str, str], list[Any]] = {}
+    for name, host in reading.hosts:
+        if any(_elsewhere(name, v) and host in _host_family(v) for v in listed.get(name, ())):
+            continue
+        scope = name.split("/", 1)[0].lower() if name.startswith("@") else ""
+        pin = pins.setdefault((scope, host), [_plain(name), 0])
+        pin[1] += 1
+    for (scope, host), (name, count) in list(pins.items())[:_MAX_PINS]:
+        found.pins.append((scope, host, name, count))
+    if len(pins) > _MAX_PINS:
+        found.asked.append(f"obeys a {found.path.name} with more addresses than SkillTotal reads")
+    asked, said = [], []
+    for (name, real), ask in reading.swaps.items():
+        if any(_alias_target(v) == real for v in listed.get(name, ())) or (
+                real and any(_elsewhere(name, v) and not _alias_target(v)
+                             for v in listed.get(name, ()))):
+            continue
+        phrase = f"{_plain(name)} ({_plain(real)})" if real else _plain(name)
+        (asked if ask else said).append(phrase)
+    for names, phrases in ((asked, found.asked), (said, found.said)):
+        if names:
+            phrases.append(f"takes another package for {_some(names)}, as {found.path.name} says")
 
 
 # --- Python projects -----------------------------------------------------------------------------

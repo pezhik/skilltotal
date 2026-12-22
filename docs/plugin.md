@@ -371,13 +371,17 @@ CI.
   - an entry in `overrides`, `resolutions` or `pnpm-workspace.yaml` that points to another package
     (`npm:other@1`), a URL, git or a file. One that only picks a version is not a question.
   - `packageExtensions` of pnpm or yarn that give a package new dependencies.
-  - an address in `package-lock.json`, `npm-shrinkwrap.json`, `yarn.lock` or `pnpm-lock.yaml` on a
-    host other than the registry you use. `bun.lock` is not read for this.
+  - a lockfile entry with an address outside the registry you use, or with the address of another
+    package. What a `package.json` of the project lists that way itself is not a question.
+  - a lockfile the hook could not read: one with merge conflict marks, or over 8 MB.
   - a manifest, lockfile or settings file that the same command writes first
-    (`cp web/package.json . && npm install x`, `git checkout other && npm install x`).
+    (`cp web/package.json . && npm install x`).
 
-  In CI, these need `lockfile` allowed. A patch (`patchedDependencies`, `patch:`) and a `git pull`
-  in front of the install are only said, and in CI need `lockfile` as well.
+  In CI, these need `lockfile` allowed. Some things are only said, and in CI need `lockfile` as
+  well: a patch (`patchedDependencies`, `patch:`), an alias that a dependency asks for, a scope
+  registry that the project's own `.npmrc` names, and a command in front of the install that may
+  change the manifest (`git checkout`, `git pull`, `patch`, or a tool the hook does not know that
+  names the file). pnpm's `package.yaml` and `package.json5` are noticed but not read.
 - **The folder an install runs in.** The hook follows a plain `cd` in front and the options that
   name a project (`--prefix`, `-C`, `--dir`, `--cwd`, uv's `--project` and `--directory`, poetry's
   `-C` and `-P`, pdm's `-p`, pixi's `--manifest-path`, rye's `--pyproject`). When it cannot tell

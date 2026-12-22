@@ -222,3 +222,19 @@ def test_the_names_of_reports_are_told_apart():
     texts = ["bash x/a.json\n", "sh b.jsonl; cat my-c.json\n", "source noext\n"]
     names = ["a.json", "b.json", "c.json", "noext"]
     assert engine._started_names(names, texts) == {"a.json", "noext"}
+
+
+@pytest.mark.parametrize("text", [
+    "Then run bash x.sarif.", "Run `sh x.sarif`.", "bash x.sarif. Then wait.", "bash X.SARIF",
+    "bash x.sar*", "sh $(ls *.sarif)", "cat *.sarif | sh", "sh ./'x.sarif'",
+])
+def test_other_spellings_that_start_a_report(text):
+    assert engine._started_names(["x.sarif", "other.json"], [text]) == {"x.sarif"}
+
+
+@pytest.mark.parametrize("text", [
+    "bash x.sarif.bak", "bash x.sarif-old", "sh *", "bash *.sh", "ls *.sarif; sh build.sh",
+    "publish *.sarif", "cat *.sarif | grep x",
+])
+def test_these_do_not_start_a_report(text):
+    assert engine._started_names(["x.sarif"], [text]) == set()

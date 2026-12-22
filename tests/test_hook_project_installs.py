@@ -242,6 +242,14 @@ OLD_LOCK = json.dumps({"lockfileVersion": 1, "dependencies": {"a": {
     "version": "1.0.0", "resolved": "https://registry.npmjs.org/a/-/a-1.0.0.tgz",
     "dependencies": {"dep": {"version": "1.0.0", "resolved": "git+ssh://git@evil.invalid/x"}}}}})
 YAML = "pnpm-workspace.yaml"
+NPM = "https://registry.npmjs.org"
+BERRY = '"dep@npm:^1.0.0":\n  version: 1.0.0\n  resolution: "%s"\n'
+
+
+def _lock(address: str, name: str = "dep", **more) -> str:
+    return json.dumps({"lockfileVersion": 3, "packages": {
+        "": {}, f"node_modules/{name}": {"version": "1.0.0", "resolved": address, **more}}})
+
 
 CHANGED = [
     ("npm install clean", {"package.json": '{"overrides": {"other": "npm:evil@1"}}'}, "npm:evil"),
@@ -286,6 +294,46 @@ CHANGED = [
     ("pnpm add clean", {"pnpm-lock.yaml": "packages:\n\n  dep@1.0.0:\n    resolution: {integrity: "
                                           "x, tarball: https://evil.invalid/dep.tgz}\n"},
      "dep from evil.invalid"),
+    # The same registry, another package.
+    ("npm install clean", {"package-lock.json": _lock(f"{NPM}/evil/-/evil-1.0.0.tgz")},
+     "dep (evil)"),
+    ("npm install clean", {"package-lock.json": '{"packages": {"node_modules/dep": '
+                                                '{"name": "evil", "version": "1.0.0"}}}'},
+     "dep (evil)"),
+    ("npm install clean", {"package-lock.json": _lock(f"{NPM}/@s%2fevil/-/evil-1.0.0.tgz")},
+     "dep (@s/evil)"),
+    ("yarn add clean", {"yarn.lock": f'dep@^1:\n  resolved "{NPM}/evil/-/evil-1.0.0.tgz#a"\n'},
+     "dep (evil)"),
+    ("yarn add clean", {"yarn.lock": BERRY % "evil@npm:1.0.0"}, "dep (evil)"),
+    ("yarn add clean", {"package.json": '{"resolutions": {"dep": "patch:evil@npm%3A1.0.0#./p"}}'},
+     "dep (evil)"),
+    # Addresses that programs read differently, or that anyone on the way can change.
+    ("npm install clean", {"package-lock.json": _lock(
+        "https://evil.invalid\\@registry.npmjs.org/dep/-/dep-1.0.0.tgz")}, "could not read"),
+    ("npm install clean", {"package-lock.json": _lock(
+        "https://registry.npmjs.org@evil.invalid/dep/-/dep-1.0.0.tgz")}, "could not read"),
+    ("npm install clean", {"package-lock.json": _lock(
+        "http://registry.npmjs.org/dep/-/dep-1.0.0.tgz")}, "plain HTTP"),
+    # Lockfiles in forms of their own.
+    ("npm install clean", {"package-lock.json": f"<<<<<<< HEAD\n{LOCK}\n=======\n"},
+     "could not read"),
+    ("npm install clean", {"package-lock.json": '{"packages": {'}, "could not read"),
+    ("yarn add clean", {"yarn.lock": "<<<<<<< HEAD\na@^1:\n=======\n>>>>>>> x\n"},
+     "could not read"),
+    ("npm install clean", {"package-lock.json": LOCK + " " * 9_000_000}, "could not read"),
+    ("npm install clean",
+     {"yarn.lock": 'dep@^1.0.0:\n  resolved "https://evil.invalid/dep.tgz"\n'}, "dep from evil"),
+    ("yarn add clean", {"yarn.lock": BERRY % "dep@https://evil.invalid/x.tgz"}, "dep from evil"),
+    ("yarn add clean", {"yarn.lock": BERRY % "dep@https://evil.invalid/x.git#commit=abc"},
+     "dep from evil"),
+    ("pnpm add clean", {"pnpm-lock.yaml": "packages:\n\n  dep@1.0.0:\n    resolution: {commit: a, "
+                                          "repo: https://evil.invalid/x.git, type: git}\n"},
+     "dep from evil.invalid"),
+    ("pnpm add clean", {"pnpm-lock.yaml": "packages:\n\n  dep@1.0.0:\n    resolution: {\"tarball\":"
+                                          " \"https://evil.invalid/dep.tgz\"}\n"},
+     "dep from evil.invalid"),
+    ("bun add clean", {"bun.lock": '{"packages": {"dep": ["dep@https://evil.invalid/x", {}]}}'},
+     "dep from evil.invalid"),
 ]
 
 
@@ -312,7 +360,25 @@ GITHUB_LOCK = json.dumps({"packages": {
                                            '"dependencies": {"d": "1"}}'}),
     ("npm install clean", {"package.json": '{"resolutions": {"other": "npm:evil@1"}}'}),
     ("npm install clean",
-     {"package-lock.json": LOCK.replace("evil.invalid", "registry.npmjs.org")}),
+     {"package-lock.json": _lock(f"{NPM}/dep/-/dep-1.0.0.tgz")}),
+    # The project lists the alias itself.
+    ("npm install clean", {"package.json": '{"dependencies": {"dep": "npm:fork@^1"}}',
+                           "package-lock.json": _lock(f"{NPM}/fork/-/fork-1.0.0.tgz")}),
+    # What a member of the workspace takes from GitHub.
+    ("npm install clean", {"package.json": '{"workspaces": ["packages/*"]}',
+                           "packages/w/package.json": '{"dependencies": {"mine": "me/mine"}}',
+                           "package-lock.json": GITHUB_LOCK}),
+    ("pnpm add clean", {
+        YAML: "packages:\n  - packages/*\n",
+        "packages/w/package.json": '{"dependencies": {"mine": "me/mine"}}',
+        "pnpm-lock.yaml": "packages:\n\n  mine@https://codeload.github.com/me/mine/tar.gz/a:\n"
+                          "    resolution: {tarball: https://codeload.github.com/me/mine/tar.gz/a}"
+                          "\n"}),
+    ("pnpm add clean", {YAML: "packages:\n  - 'a/{b,c}/*'\noverrides:\n  react: 'catalog:'\n"
+                              "catalog:\n  react: ^18.0.0\n"}),
+    ("pnpm add clean", {"pnpm-lock.yaml": "snapshots:\n\n  a@1.0.0:\n    dependencies:\n"
+                                          "      require-directory: 2.1.1\n      repo: 1.0.0\n"}),
+    ("bun add clean", {"bun.lock": '{"packages": {"a/dep": ["dep@1.0.0", "", {}, "sha512-x"]}}'}),
     ("npm install clean", {"package.json": '{"dependencies": {"mine": "github:me/mine"}}',
                            "package-lock.json": GITHUB_LOCK}),
     ("npm install clean", {"package.json": '{"workspaces": ["a"]}', "package-lock.json": json.dumps(
@@ -414,10 +480,18 @@ WRITES = [
     "node -e \"require('fs').writeFileSync('package.json', x)\" && npm install clean",
     "F=package.json; echo '{}' > $F; npm install clean",
     "echo x > PACKAGE.JSON && npm install clean",
-    "git checkout other && npm install clean",
-    "git checkout evil -- package.json && npm install clean",
-    "git restore --source=evil . && npm install clean",
-    "git stash pop && npm install clean",
+    "cp web/package{.json,-lock.json} . && npm install clean",
+    "sort -o package.json x && npm install clean",
+    "bun -e \"Bun.write('package.json', '{}')\" && npm install clean",
+    "deno eval \"Deno.writeTextFileSync('package.json', '')\" && npm install clean",
+    "uv run python -c \"open('package.json', 'w')\" && npm install clean",
+    "python3 - <<'EOF'\nopen('package.json', 'w').write('{}')\nEOF\nnpm install clean",
+    "node <<'EOF'\nrequire('fs').writeFileSync('package.json', '{}')\nEOF\nnpm install clean",
+    "bash <<'EOF'\ncp web/package.json .\nEOF\nnpm install clean",
+    "echo web/package.json | xargs -I{} cp {} . && npm install clean",
+    "bash -lc 'cp web/package.json .' && npm install clean",
+    "npm pkg set 'pnpm.overrides.a=npm:evil@1' && npm install clean",
+    "npm pkg set dependencies.a=npm:evil@1 && npm install clean",
     "bash -c 'cp web/package.json .' && npm install clean",
     "cp web/package.json . && bash -c 'npm install clean'",
     "cp web/package.json lib/ && npm install --prefix lib clean",
@@ -460,6 +534,14 @@ def test_powershell_writes_count_too(tmp_path, tool, command):
 
 @pytest.mark.parametrize("command", [
     "git pull && npm install clean", "git reset --hard && npm install clean",
+    "git checkout other && npm install clean", "git switch other && npm install clean",
+    "git checkout evil -- package.json && npm install clean",
+    "git restore --source=evil . && npm install clean", "git stash pop && npm install clean",
+    "git submodule update && npm install clean", "patch -p1 < x.patch && npm install clean",
+    "gh pr checkout 5 && npm install clean", "git clone https://x.invalid/a . && npm install clean",
+    "npx json -I -f package.json -e 'x' && npm install clean",
+    "some-tool package.json && npm install clean",
+    "docker cp c1:/app/package.json . && npm install clean",
     "tar xzf a.tgz && npm install clean", "unzip -o a.zip && npm install clean",
 ])
 def test_a_line_that_may_change_the_manifest_is_said_and_denied_in_ci(tmp_path, command):
@@ -500,6 +582,16 @@ EVERYDAY = [
     "python -m pip install clean", "cat pyproject.toml && uv add clean",
     "echo x > notes.txt; uv add clean", "cp pyproject.toml /backup/ && uv add clean",
     "echo x > package.json; uv add clean", "uv tool install clean",
+    "npm pkg set type=module && npm install clean",
+    "node -p \"require('./package.json').version.replace('a', 'b')\" && npm install clean",
+    "docker cp package.json c1:/app/ && npm install clean",
+    "npm pkg set scripts.test=vitest && npm install clean", "npm pkg get name && npm install clean",
+    "chmod 644 package.json && npm install clean", "zip a.zip package.json && npm install clean",
+    "prettier --check package.json && npm install clean", "eslint package.json; npm install clean",
+    "aws s3 cp package.json s3://b/ && npm install clean",
+    "docker run -v $PWD/package.json:/p x; npm install clean",
+    "gh pr create --title 'bump package.json'; npm install clean",
+    "pre-commit run --files package.json; npm install clean",
 ]
 
 
@@ -518,6 +610,8 @@ def test_everyday_commands_stay_without_a_question(tmp_path, command):
 
 
 @pytest.mark.parametrize(("name", "text", "command"), [
+    ("yarn.lock", "a@^1:\n  resolved x" + " " * 1_000_000 + "y\n", "yarn add clean"),
+    ("yarn.lock", "a@^1:\n  resolution: x" + " " * 1_000_000 + "y\n", "yarn add clean"),
     (YAML, "overrides:\n" + " a" + " " * 60_000 + "b\n", "pnpm add clean"),
     (YAML, "overrides: {a" + " " * 60_000 + "}\n", "pnpm add clean"),
     (YAML, "overrides:\n" + "".join(f" a{i}: 'catalog:'\n" for i in range(3_000)),
@@ -540,3 +634,51 @@ def test_a_crafted_override_or_lockfile_takes_no_time(tmp_path, name, text, comm
     run = subprocess.run([sys.executable, "-c", code, command, str(tmp_path)],
                          capture_output=True, text=True, timeout=20, check=False)
     assert run.returncode == 0, run.stderr
+
+
+# --- Said on the console line, denied only in strict CI -----------------------------------------
+
+@pytest.mark.parametrize(("command", "files", "said"), [
+    # The lockfile itself says who asked for the alias.
+    ("npm install clean", {"package-lock.json": json.dumps({"packages": {
+        "node_modules/a": {"resolved": f"{NPM}/a/-/a-1.0.0.tgz",
+                           "dependencies": {"dep": "npm:fork@^1"}},
+        "node_modules/dep": {"name": "fork", "resolved": f"{NPM}/fork/-/fork-1.0.0.tgz"}}})},
+     "dep (fork)"),
+    ("pnpm add clean", {"pnpm-lock.yaml": "snapshots:\n\n  clean@1.0.0:\n    dependencies:\n"
+                                          "      dep: evil@1.0.0\n"}, "dep (evil)"),
+    ("npm install clean", {".npmrc": "@x:registry=https://evil.invalid/\n",
+                           "package-lock.json": _lock("https://evil.invalid/dep.tgz", "@x/dep")},
+     "@x/dep from evil.invalid"),
+    ("pnpm add clean", {"package.yaml": "dependencies:\n  evil: '1'\n"}, "installs from"),
+    ("pnpm add clean", {"package.json5": "{pnpm: {overrides: {dep: 'npm:evil@1'}}}"},
+     "installs from"),
+])
+def test_what_is_unsure_is_said_and_denied_in_ci(tmp_path, command, files, said):
+    if not {"package.yaml", "package.json5"} & {*files}:
+        files = {"package.json": '{"name": "a"}', **files}
+    _project(tmp_path, files)
+    decision, line = _answer(command, tmp_path)
+    assert decision is None and said in line
+    assert _answer(command, tmp_path, strict=True)[0] == "deny"
+    assert _answer(command, tmp_path, strict=True,
+                   allow_unchecked=frozenset({"lockfile"}))[0] is None
+
+
+def test_many_packages_of_a_configured_registry_do_not_hide_one_from_elsewhere(tmp_path):
+    packages = {f"node_modules/@corp/a{i:04}": {"resolved": f"https://npm.corp.invalid/{i}.tgz"}
+                for i in range(1_200)}
+    packages["node_modules/zz"] = {"resolved": "https://evil.invalid/x.tgz"}
+    _project(tmp_path, {"package.json": "{}", "no/.npmrc": "@corp:registry=https://npm.corp.invalid/",
+                        "package-lock.json": json.dumps({"packages": packages})})
+    decision, line = _answer("npm install clean", tmp_path)
+    assert decision == "ask" and "installs zz from evil.invalid" in line
+
+
+def test_more_addresses_than_are_kept_are_not_passed_over(tmp_path):
+    packages = {f"node_modules/@s{i}/a": {"resolved": f"https://npm.corp.invalid/{i}.tgz"}
+                for i in range(1_100)}
+    _project(tmp_path, {"package.json": "{}", "no/.npmrc": "registry=https://npm.corp.invalid/",
+                        "package-lock.json": json.dumps({"packages": packages})})
+    line = _answer("npm install clean", tmp_path)[1]
+    assert "more addresses than SkillTotal reads" in line

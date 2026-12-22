@@ -46,7 +46,7 @@ import os
 import re
 import stat
 import time
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -120,9 +120,10 @@ class Install:
     # An unchecked part the person is asked about as well: what the project puts in the place of
     # packages the command does not name, or a manifest the same command writes first.
     ask: bool = False
-    # Packages a lockfile takes from other hosts, as (name, host), until npm's configuration says
-    # which of the hosts are its registry (_settle_pins); ``pinned_in`` is that lockfile's path.
-    pins: tuple[tuple[str, str], ...] = ()
+    # Packages a lockfile takes from other hosts, as (scope, host, a name, how many), until npm's
+    # configuration says which of the hosts are its registry (_settle_pins); ``pinned_in`` is
+    # that lockfile's path.
+    pins: tuple[tuple[str, str, str, int], ...] = ()
     pinned_in: str = ""
 
 
@@ -599,7 +600,8 @@ def _parse(text: str, shell: str, depth: int, outer: _Level) -> list[Install]:
             found.update(dict.fromkeys(
                 _installs_in(words, shell, depth, level, feed, pattern=stage.pattern)))
             if outer.ctx.start is not None:
-                writes = _writes(_expand_aliases(stage.words, aliases, shell), level)
+                writes = _writes(_expand_aliases(stage.words, aliases, shell), level,
+                                 [text for text, _ in feed])
                 if writes:
                     level = replace(level, writes=(*level.writes, *writes))
             if position < len(pipeline):
@@ -1569,6 +1571,10 @@ _PROJECT_FILES = _NODE_FILES | _PY_FILES
 _NAMES_PROJECT_FILE = re.compile(
     rf"(?<![\w.-])(?:{'|'.join(map(re.escape, sorted(_PROJECT_FILES, key=len, reverse=True)))})"
     r"(?![\w-]|\.\w)", re.IGNORECASE)
+# Commands that write the file they name: the person is asked. Any other command that names one is
+# said, unless it is in _READS.
+_WRITERS = frozenset({"tee", "curl", "wget", "dd", "set-content", "sc", "add-content", "ac",
+                      "out-file", "clear-content", "new-item", "ni", "invoke-webrequest", "iwr"})
 # Commands that only read the files they name, or remove them.
 _READS = frozenset({
     "cat", "ls", "ll", "dir", "tree", "grep", "egrep", "fgrep", "rg", "ag", "ack", "head", "tail",
@@ -1577,39 +1583,64 @@ _READS = frozenset({
     "touch", "mkdir", "sort", "uniq", "cut", "tr", "nl", "column", "export", "set", "read", "true",
     "false", ":", "exit", "return", "which", "type", "get-content", "gc", "select-string",
     "test-path", "get-item", "gi", "get-childitem", "gci", "write-host", "write-output",
-    "write-warning", "convertfrom-json", "skilltotal", "code", "open", "du", "realpath",
-    "dirname", "basename", "find", "sed", "yq", "awk", "node", "python", "python3", "py", *_CHDIR})
-# What makes one of those write after all: `sed -i`, `find -exec`, `node -e "...writeFile..."`.
+    "write-warning", "convertfrom-json", "skilltotal", "du", "realpath", "dirname", "basename",
+    "find", "sed", "yq", "awk", "perl", "ruby", "chmod", "chown", "chgrp", "icacls", "attrib",
+    "zip", "gzip", "code", "open", "vim", "vi", "nvim", "nano", "emacs", "notepad", "cursor",
+    "docker", "podman", "docker-compose", "kubectl", "aws", "gsutil", "gh", "glab", "pre-commit",
+    "prettier", "eslint", "biome", "markdownlint", "shellcheck", "tsc", "jest", "vitest", "ruff",
+    "sort-package-json", "syncpack", "depcheck", "publint", *_CHDIR})
+# What makes one of those write after all: `sed -i`, `find -exec`, `sort -o`.
 _READER_WRITES = {
     "sed": re.compile(r"(?:^|\s)-[A-Za-z]*i|--in-place|(?:^|[\s;/}])w\s"),
     "yq": re.compile(r"(?:^|\s)-[A-Za-z]*i|--inplace|--in-place"),
+    "perl": re.compile(r"(?:^|\s)-[A-Za-z]*i"), "ruby": re.compile(r"(?:^|\s)-[A-Za-z]*i"),
     "awk": re.compile(r">|inplace|system"),
+    "sort": re.compile(r"(?:^|\s)(?:-[A-Za-z]*o|--output)"),
     "find": re.compile(r"-(?:exec|ok|fprint|fls)"),
 }
-_CODE_READERS = frozenset({"node", "python", "python3", "py"})
-_CODE_ONLY = re.compile(r"-(?:e|p|pe|c|-eval|-print)")
+# Those that rewrite the format of a file, or fetch one: said, not asked about.
+_READER_CHANGES = {
+    "prettier": re.compile(r"(?:^|\s)(?:-w|--write)\b"), "eslint": re.compile(r"--fix\b"),
+    "biome": re.compile(r"--(?:write|fix|apply)"),
+    "sort-package-json": re.compile(r"^(?!.*--check)"), "syncpack": re.compile(r"\bfix"),
+    **dict.fromkeys(("aws", "gsutil", "docker", "podman", "kubectl"),  # a copy to this machine
+                    re.compile(r"\b(?:cp|sync|mv)\s.*\s(?![\w-]{2,}:)\S+$")),
+}
+# Interpreters: a script on disk is not read; code in the command or on stdin is searched for a
+# write and a project file's name.
+_CODE_READERS = frozenset({"node", "python", "python3", "py", "bun", "deno", "ruby", "perl", "php"})
+_CODE_ONLY = re.compile(r"-(?:e|p|pe|c|r|-eval|-print)|eval")
 _CODE_WRITES = re.compile(
-    r"write|append|rename|replace|copy|move|link|exec|spawn|system|eval|run\(|stream"
-    r"|[\"'](?:r\+|[wax])", re.IGNORECASE)
+    r"write|append|rename|os\.replace|\)\.replace\(\W*package|copy|cpsync|\bcp\(|move|link|exec|spawn|system|eval|run\(|stream"
+    r"|open\w*\(.{0,200}[\"'](?:r[bt]?\+|[wax][bt+]*[\"'])", re.IGNORECASE)
 _COPIERS = frozenset({"cp", "mv", "ln", "install", "rsync", "scp", "copy", "move", "copy-item",
                       "cpi", "move-item", "mi", "xcopy", "robocopy", "rename", "ren",
                       "rename-item", "rni"})
 _INSTALLERS = frozenset({
-    "npm", "pnpm", "yarn", "bun", "npx", "bunx", "pnpx", "corepack", "pip", "pip3", "pipx", "uv",
-    "uvx", "poetry", "pdm", "pipenv", "rye", "pixi", "conda", "mamba", "micromamba", "volta",
-    "deno", "hatch", "tox", "nox"})
-# Git commands that put other versions of the files in the working tree: the ones that name what
-# to take, and the ones that bring the branch up to date.
-_GIT_TAKES = frozenset({"checkout", "switch", "restore", "apply", "am", "checkout-index"})
-_GIT_UPDATES = frozenset({"pull", "merge", "rebase", "reset", "cherry-pick", "revert",
-                          "read-tree"})
+    "npm", "pnpm", "yarn", "bun", "corepack", "pip", "pip3", "pipx", "uv", "poetry", "pdm",
+    "pipenv", "rye", "pixi", "conda", "mamba", "micromamba", "volta", "deno", "hatch", "tox",
+    "nox"})
+# How one of those starts another command.
+_STARTS = {"npx": 0, "bunx": 0, "pnpx": 0, "uvx": 0,
+           **dict.fromkeys(("npm", "pnpm", "yarn", "bun", "uv", "poetry", "pdm", "pipenv"), 1)}
+_START_WORDS = frozenset({"exec", "x", "dlx", "run"})
+# The keys of package.json that `npm pkg set` can change an install with.
+_PKG_KEYS = re.compile(
+    r"(?:\w*dependencies|dependenciesMeta|overrides|resolutions|workspaces|pnpm|packageExtensions"
+    r"|patchedDependencies)\b", re.IGNORECASE)
+# Git commands that put other versions of the files in the working tree.
+_GIT_CHANGES = frozenset({
+    "checkout", "switch", "restore", "apply", "am", "checkout-index", "pull", "merge", "rebase",
+    "reset", "cherry-pick", "revert", "read-tree"})
 _GIT_CREATES = frozenset({"-b", "-B", "-c", "-C", "--create", "--force-create", "--orphan"})
+_MAX_BRACES = 64
 
 
-def _writes(words: list[str], level: _Level) -> list[_Write]:
+def _writes(words: list[str], level: _Level, feed: Iterable[str] = (), depth: int = 0
+            ) -> list[_Write]:
     """The project files one simple command writes, by a redirection, a copy or any other command
-    that names one and is not known only to read it. A name the shell fills in counts when the
-    whole line names such a file."""
+    that names one and is not known only to read it; ``feed`` is what it reads on stdin. A name
+    the shell fills in counts when the whole line names such a file."""
     found: list[_Write] = []
     i = 0
     while i < len(words):
@@ -1624,34 +1655,112 @@ def _writes(words: list[str], level: _Level) -> list[_Write]:
         if redirect.group(1) in (">", ">>", ">|", ">&", "<>"):
             found += _write_to(target, level)
     words = _unwrap(_redirects(words)[0])
-    if not words:
+    if not words or depth > _MAX_DEPTH:
         return found
-    head, args = _base(words[0]), words[1:]
+    head, args = _base(words[0]), [one for word in words[1:] for one in _braced(word)]
+    text = " ".join(args)
     if head == "git":
         return found + _git_writes(args)
-    if head in ("npm", "pnpm") and [a for a in args if not a.startswith("-")][:1] == ["pkg"]:
-        changes = {"set", "delete", "fix"} & {a.lower() for a in args}
-        return found + ([_Write("package.json")] if changes else [])
-    if head in _INSTALLERS:
-        return found
+    if head in _SHELLS:
+        code = next((i for i, a in enumerate(args) if re.fullmatch(r"-[a-z]*c", a)), None)
+        texts = [*feed] if code is not None or args[:1] in ([], ["-s"]) else []
+        return found + _shell_writes(texts if code is None else [*args[code + 1:][:1], *texts],
+                                     level, depth)
+    if head in _CODE_READERS and (any(_CODE_ONLY.fullmatch(a) for a in args)
+                                  or not any(not a.startswith("-") for a in args) or "-" in args):
+        code = "\n".join([text, *feed])
+        if not _CODE_WRITES.search(code) and not (
+                head in ("perl", "ruby") and _READER_WRITES[head].search(text)):
+            return found
+        return found + [_Write(m.group().lower()) for m in _NAMES_PROJECT_FILE.finditer(code)][:3]
+    if head in _STARTS:
+        start = _command_start(args, {"-p", "--package", "--with", "--from", "-c", "--call"})
+        if head == "npm" and args[start:start + 1] == ["pkg"] or (
+                head == "pnpm" and args[start:start + 1] == ["pkg"]):
+            return found + _pkg_writes(args[start + 1:])
+        if _STARTS[head]:
+            if args[start:start + 1] and args[start] not in _START_WORDS:
+                return found
+            args = args[start + 1:]
+            start = _command_start(args, {"-p", "--package", "--with"})
+        return found + _writes(args[start:], level, feed, depth + 1)
+    if head in _INSTALLERS or head in ("python", "python3", "py", "node", "php"):
+        return found  # a script on disk is not read
+    if head == "xargs":
+        start = _command_start(args, {"-I", "-n", "-P", "-L", "-d", "-a", "-E", "-s"})
+        args = args[start:]
+        if args and not any("{}" in a or "%" in a for a in args):
+            args = [args[0], "{}", *args[1:]] if _base(args[0]) in _COPIERS else [*args, "{}"]
+        return found + _writes(args, level, (), depth + 1)
     if head in _COPIERS:
         return found + _copy_writes(args, level)
     if head in ("tar", "bsdtar", "unzip", "7z", "expand-archive"):
         return found + _unpacked(head, args)
-    text = " ".join(args)
+    if head == "patch":
+        return [*found, _Write("", ask=False)]
+    if head in ("gh", "glab") and args[1:2] in (["checkout"], ["download"]):
+        return [*found, _Write("", ask=False)]
+    ask = head in _WRITERS
     if head in _READS:
-        if head in _CODE_READERS:
-            if not any(_CODE_ONLY.fullmatch(a) for a in args) or not _CODE_WRITES.search(text):
-                return found
-        elif head not in _READER_WRITES or not _READER_WRITES[head].search(text):
+        ask = head in _READER_WRITES and bool(_READER_WRITES[head].search(text))
+        if not ask and not (head in _READER_CHANGES and _READER_CHANGES[head].search(text)):
             return found
     for arg in args:
         value = arg.partition("=")[2] or arg
         if _last_part(value) in _PROJECT_FILES:
-            found.append(_Write(_last_part(value), _parent(value)))
+            remote = re.match(r"[\w@.-]{2,}:", value) is not None  # `docker cp c1:/app/x .`
+            found.append(_Write(_last_part(value), None if remote else _parent(value), ask))
         else:
-            found += [_Write(m.group().lower()) for m in _NAMES_PROJECT_FILE.finditer(arg)]
+            found += [_Write(m.group().lower(), ask=ask)
+                      for m in _NAMES_PROJECT_FILE.finditer(arg)][:3]
     return found
+
+
+def _shell_writes(texts: list[str], level: _Level, depth: int) -> list[_Write]:
+    """What the commands of ``bash -c '...'`` or a script on a shell's stdin write."""
+    found: list[_Write] = []
+    for text in texts:
+        try:
+            pipelines = _Lexer(text.replace("\r\n", "\n"), "bash").lex().pipelines
+        except _Unreadable:
+            continue  # read as unreadable where installs are looked for
+        for pipeline in pipelines:
+            for stage in pipeline:
+                found += _writes(stage.words, level, stage.bodies, depth + 1)
+    if any(_base(s.words[0]) in _CHDIR for t in texts for p in _pipelines(t) for s in p if s.words):
+        found = [replace(write, folder=None) for write in found]
+    return found
+
+
+def _pipelines(text: str) -> list[list[_Stage]]:
+    try:
+        return _Lexer(text.replace("\r\n", "\n"), "bash").lex().pipelines
+    except _Unreadable:
+        return []
+
+
+def _braced(word: str) -> list[str]:
+    """``a{.json,-lock.json}`` as the words the shell makes of it, up to _MAX_BRACES of them."""
+    out = [word]
+    while len(out) < _MAX_BRACES:
+        match = re.search(r"(?<!\$)\{([^{}]*,[^{}]*)\}", out[0])
+        if match is None or len(word) > 1000:
+            break
+        out = [w[:m.start()] + part + w[m.end():] for w in out
+               if (m := re.search(r"(?<!\$)\{([^{}]*,[^{}]*)\}", w))
+               for part in m.group(1).split(",")][:_MAX_BRACES]
+    return out
+
+
+def _pkg_writes(args: list[str]) -> list[_Write]:
+    """``npm pkg set KEY=VALUE``: asked about when a key changes what an install brings in."""
+    words = [a for a in args if not a.startswith("-")]
+    if words[:1] != ["set"]:
+        return []
+    if any(_PKG_KEYS.match(word) for word in words[1:]):
+        return [_Write("package.json")]
+    return [_Write("package.json", ask=False)] if any(
+        _COMPUTED.search(word.partition("=")[0]) for word in words[1:]) else []
 
 
 def _last_part(path: str) -> str:
@@ -1739,24 +1848,29 @@ def _unpacked(head: str, args: list[str]) -> list[_Write]:
 
 
 def _git_writes(args: list[str]) -> list[_Write]:
+    """What git puts in the working tree: said, since people do it all day."""
     sub, rest = _subcommand(args, _GIT_VALUE_FLAGS)
-    if sub == "stash" and {"pop", "apply"} & {*rest[:1]}:
-        return [_Write("")]
-    if sub in _GIT_UPDATES:
-        keeps = sub == "reset" and not {"--hard", "--merge", "--keep"} & {*rest}
-        return [] if keeps else [_Write("", ask=False)]
-    if sub not in _GIT_TAKES:
+    changes = [_Write("", ask=False)]
+    words = [a for a in rest if not a.startswith("-")]
+    if sub == "stash":
+        return changes if {"pop", "apply", "branch"} & {*rest[:1]} else []
+    if sub == "submodule":
+        return changes if "update" in rest else []
+    if sub == "clone":
+        return [_Write("", words[-1], ask=False)] if len(words) > 1 else []
+    if sub == "reset":
+        return changes if {"--hard", "--merge", "--keep"} & {*rest} else []
+    if sub not in _GIT_CHANGES:
         return []
     paths = rest[rest.index("--") + 1:] if "--" in rest else []
     if paths and all("." in _last_part(p).lstrip(".") and not _filled(p)
                      and _last_part(p) not in _PROJECT_FILES for p in paths):
         return []  # `git checkout -- src/a.js`: other files
-    if sub in ("checkout", "switch") and _GIT_CREATES & {*rest} and len(
-            [a for a in rest if not a.startswith("-")]) < 2:
+    if sub in ("checkout", "switch") and _GIT_CREATES & {*rest} and len(words) < 2:
         return []  # a new branch from here leaves the files as they are
     if sub == "restore" and "--staged" in rest and "--worktree" not in rest:
         return []
-    return [_Write("")]
+    return changes
 
 
 def _written(level: _Level, files: frozenset[str], here: Path) -> list[Install]:
@@ -3733,36 +3847,65 @@ def _settle_pins(installs: list[Install], environ: Mapping[str, str] | None,
         if not item.pins:
             out.append(item)
             continue
-        from skilltotal.project_installs import NPM_HOSTS, _plain, _some, host_of
+        from skilltotal.project_installs import NPM_HOSTS
 
         path = Path(item.pinned_in)
         stacks = _npm_stacks(path.parent, environ, home) if environ is not None else []
-        tools = {host_of(value) for name in _NODE_TOOL_REGISTRY_ENV
-                 if (value := _env_get(environ or {}, name))}
-        hosts: dict[str, set[str]] = {}
-        left: dict[str, list[str]] = {}
-        for name, host in item.pins:
-            if not host:
-                left.setdefault("", [])
+        tools, unknown = _tool_hosts(path.parent, environ, home)
+        own = _file_origin(path.parent / ".npmrc")
+        asked: dict[str, tuple[str, int]] = {}
+        said: dict[str, tuple[str, int]] = {}
+        for scope, host, name, count in item.pins:
+            configured, theirs, unread = NPM_HOSTS | tools, set(), unknown
+            for layers in stacks:
+                scoped = _npm_decide(f"{scope}:registry", layers) if scope else None
+                value, origin = scoped or _npm_decide("registry", layers) or ("", "")
+                if value is None or "$" in value:
+                    unread = True
+                elif value and scoped and origin == own:
+                    theirs.add(_registry_host(value))
+                elif value:
+                    configured |= {_registry_host(value)}
+            if host in configured:
                 continue
-            scope = name.split("/", 1)[0].lower() if name.startswith("@") else ""
-            if scope not in hosts:
-                hosts[scope] = NPM_HOSTS | tools
-                for layers in stacks:
-                    decided = (_npm_decide(f"{scope}:registry", layers) if scope else None) \
-                        or _npm_decide("registry", layers)
-                    if decided and decided[0]:
-                        hosts[scope] = hosts[scope] | {host_of(decided[0])}
-            if host not in hosts[scope]:
-                left.setdefault(host, []).append(_plain(name))
-        does = [f"installs {_some(names)} from {_plain_host(host)}, where {path.name} points"
-                for host, names in left.items() if host]
-        if "" in left:
-            does.append(f"obeys a {path.name} too large for SkillTotal to read")
-        if len(does) > 3:
-            does = [*does[:3], f"does the same for {len(does) - 3} more addresses"]
-        out += _project_code(does, ask=True)
+            # A registry the project itself names for a scope, or a host that may be the one of a
+            # registry the hook could not read, is said and not asked about.
+            into = said if host in theirs or (unread and "." in host) else asked
+            first, before = into.get(host, (name, 0))
+            into[host] = (first, before + count)
+        for hosts, ask in ((asked, True), (said, False)):
+            does = [f"installs {name}{f' and {count - 1} more' if count > 1 else ''} from "
+                    f"{_plain_host(host)}, where {path.name} points"
+                    for host, (name, count) in hosts.items()]
+            if len(does) > 3:
+                does = [*does[:3], f"does the same for {len(does) - 3} more addresses"]
+            out += _project_code(does, ask=ask)
     return out
+
+
+def _registry_host(url: str) -> str:
+    """The host of a configured registry, as ``host_of`` gives the host of an address there."""
+    from skilltotal.project_installs import host_of
+
+    return host_of(re.sub(r"(?<=://)[^/@]*@", "", url.strip().strip("\"'")))
+
+
+def _tool_hosts(folder: Path, environ: Mapping[str, str] | None,
+                home: Path | None) -> tuple[frozenset[str], bool]:
+    """The hosts of the registries set for yarn, pnpm and bun in the environment and in files of
+    their own, and whether one of those could not be read."""
+    if environ is None:
+        return frozenset(), False
+    found = [value for name in _NODE_TOOL_REGISTRY_ENV if (value := _env_get(environ, name))]
+    unread = False
+    for each in _tool_config_files(folder, environ, home):
+        for tool in ("yarn", "bun", "pnpm"):
+            for name, read in _TOOL_CONFIGS.get(tool, ()):
+                text = _read_config(each / name)
+                values = list(read(text)) if text else [None] if text is None else []
+                unread = unread or None in values
+                found += [value for value in values if value]
+    return frozenset(_registry_host(value) for value in found), unread
 
 
 def _plain_host(host: str) -> str:
@@ -3794,9 +3937,11 @@ def _with_node_project(head: str, rest: list[str], args: list[str], found: list[
             {_npm_bare(spec): _npm_bare(spec) == spec for spec in specs}, folders)
         changes, patches = project.node_changes(head, here, folders, replaced)
         extra += _project_code(changes, ask=True) + _project_code(patches)
-        extra += [Install(None, unchecked=LOCKFILE, ask=True, pins=tuple(pins),
-                          pinned_in=str(path))
-                  for path, pins in project.node_pins(head, folders)]
+        for locked in project.node_pins(head, folders):
+            if locked.pins:
+                extra.append(Install(None, unchecked=LOCKFILE, ask=True, pins=tuple(locked.pins),
+                                     pinned_in=str(locked.path)))
+            extra += _project_code(locked.asked, ask=True) + _project_code(locked.said)
         level.ctx.added[key] = extra, replaced
     extra, replaced = level.ctx.added[key]
     extra = [*extra, *_written(level, _NODE_FILES, here)]

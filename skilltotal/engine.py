@@ -9,6 +9,7 @@ expected to import :func:`analyze_directory` (pure, no process I/O) directly; th
 from __future__ import annotations
 
 import ast
+import fnmatch
 import os
 import posixpath
 import re
@@ -1684,7 +1685,8 @@ def _shell_started_reports(index: FileIndex) -> set[str]:
 _REPORT_NAME_CHARS = 2_000_000_000
 _REPORT_NAME_WORDS = 2_000_000
 _REPORT_NAME_PLACES = 2_000
-_NAME_GOES_ON = re.compile(r"[\w.-]")  # `a.jsonl` is not `a.json`
+# `a.jsonl` and `a.json.bak` are not `a.json`; the dot in "run sh a.json." ends the sentence.
+_NAME_GOES_ON = re.compile(r"\.{0,3}[\w-]")
 _SHELL_WORD = re.compile(r"sh|source|\.[ \t]")  # a cheap look for what the pattern below needs
 _PLACES_IN_ONE_FILE = 200  # past this the answer is yes: no honest file names a report that often
 
@@ -1693,8 +1695,18 @@ def _started_names(names: Iterable[str], texts: list[str]) -> set[str]:
     """The ``names`` some text starts with a shell; all of them when the budget runs out.
 
     Texts are searched for how the names end (``.json``), and what stands there is compared with
-    the names of that ending: the cost does not grow with the number of names."""
+    the names of that ending: the cost does not grow with the number of names. Letter case does not
+    count, as on Windows and macOS."""
     everything = set(names)
+    spelled: dict[str, set[str]] = {}
+    for name in everything:
+        spelled.setdefault(name.lower(), set()).add(name)
+    found = _started_lowered(set(spelled), (text.lower() for text in texts))
+    return everything if found is None else {name for low in found for name in spelled[low]}
+
+
+def _started_lowered(everything: set[str], texts: Iterable[str]) -> set[str] | None:
+    """``_started_names`` for names and texts in lower case; None when the budget runs out."""
     endings: dict[str, dict[int, set[str]]] = {}
     for name in everything:
         ending = name[max(name.rfind("."), 0):]
@@ -1702,18 +1714,28 @@ def _started_names(names: Iterable[str], texts: list[str]) -> set[str]:
     started: set[str] = set()
     patterns: dict[str, re.Pattern[str]] = {}
     chars, words, places = _REPORT_NAME_CHARS, _REPORT_NAME_WORDS, _REPORT_NAME_PLACES
+    globs: set[str] = set()
     for text in texts:
+        for match in (m for p in _STARTED_GLOBS for m in p.finditer(text)):
+            glob = match.group(1)
+            if glob in globs or not re.search(r"\.[*?]*[a-z]", glob):
+                continue  # `sh *` says nothing about reports
+            globs.add(glob)
+            words -= len(everything)
+            if words < 0:
+                return None
+            started.update(fnmatch.filter(everything, glob))
         in_text: dict[str, int] = {}
         for ending, by_length in endings.items():
             chars -= len(text)
             if chars < 0:
-                return everything
+                return None
             end = text.find(ending)
             while end >= 0:
                 end += len(ending)
                 words -= len(by_length)
                 if words < 0:
-                    return everything
+                    return None
                 for length, known in by_length.items():
                     name = text[end - length:end] if end >= length else ""
                     if name not in known or name in started or _NAME_GOES_ON.match(text, end):
@@ -1727,7 +1749,7 @@ def _started_names(names: Iterable[str], texts: list[str]) -> set[str]:
                         continue
                     places -= 1
                     if places < 0:
-                        return everything
+                        return None
                     if name not in patterns:
                         patterns[name] = _started_by_shell(name)
                     if patterns[name].search(text, start, end + 160):
@@ -1736,9 +1758,23 @@ def _started_names(names: Iterable[str], texts: list[str]) -> set[str]:
     return started
 
 
+_SHELL = r"\b(?:ba|da|z|k|a|fi)?sh(?:\.exe)?\b"
+_GLOB = r"""["']?(?:[^\s"'|;&<>]{0,200}[/\\])?([\w.-]{0,80}[*?][\w.*?-]{0,80})"""
+# `bash x.sar*`, `sh $(ls *.sarif)`, `cat *.sarif | sh`: a shell started on the files of a pattern.
+# Each pattern begins with plain letters, which keeps the search of a large text fast.
+_GLOB_ARGS = (r"[ \t]{1,20}(?:-\w{1,20}[ \t]{1,20}){0,5}"
+              r"(?:<[ \t]{0,20}|(?:\$\(|`)\w{1,20}[ \t]{1,20})?" + _GLOB)
+_STARTED_GLOBS = (
+    re.compile(r"sh(?:(?<=\bsh)|(?<=\b[zka]sh)|(?<=\b(?:ba|da|fi)sh))(?:\.exe)?" + _GLOB_ARGS),
+    re.compile(r"source(?<![\w./-]source)" + _GLOB_ARGS),
+    re.compile(r"\.(?=[ \t])(?<![\w./-]\.)" + _GLOB_ARGS),
+    re.compile(rf"""cat(?<=\bcat)[ \t]{{1,20}}{_GLOB}["']?[ \t]{{0,20}}\|[^\n]{{0,80}}{_SHELL}"""),
+)
+
+
 def _started_by_shell(name: str) -> re.Pattern[str]:
-    shell = r"\b(?:ba|da|z|k|a|fi)?sh(?:\.exe)?\b"
-    path = rf"""["']?(?:[^\s"'|;&<>]{{0,200}}[/\\])?{re.escape(name)}(?![\w.-])"""
+    shell = _SHELL
+    path = rf"""["']?(?:[^\s"'|;&<>]{{0,200}}[/\\]["']?)?{re.escape(name)}(?!\.{{0,3}}[\w-])"""
     return re.compile(
         rf"""(?:{shell}["']?|(?<![\w./-])(?:source|\.)(?=[ \t]))[\s,\[]{{1,20}}"""
         rf"""(?:["']?-\w{{1,20}}["']?[\s,\[]{{1,20}}){{0,5}}{path}"""

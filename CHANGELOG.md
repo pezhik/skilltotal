@@ -21,9 +21,11 @@ All notable changes to the SkillTotal engine. Format loosely follows
   lockfile up in OSV. In CI, the install needs `SKILLTOTAL_ALLOW_UNCHECKED=lockfile`.
 - The install check asks when a project puts something else in the place of a package you did not
   name: an override that points to another package, a URL, git or a file, `packageExtensions`, or a
-  lockfile address outside your registry. It also asks when the same command writes the manifest
-  first. In CI, all of these need `SKILLTOTAL_ALLOW_UNCHECKED=lockfile`. An override that only picks
-  a version is no question.
+  lockfile entry with an address outside your registry or of another package. It also asks when it
+  cannot read the lockfile, or when the same command writes the manifest first. In CI, all of these
+  need `SKILLTOTAL_ALLOW_UNCHECKED=lockfile`. An override that only picks a version is no question.
+  A `git checkout` or `git pull` in front of the install is said on the console line, and in CI
+  needs `lockfile` too.
 - The install check reads the project that the command names: `uv --project`, `poetry -C`, `pdm -p`,
   `pixi --manifest-path`, the last of two `--prefix` options, and `npm install -g --global=false`.
   It also checks what `yarn workspace <name> add x` installs, which it did not see before.
