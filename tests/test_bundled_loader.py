@@ -404,7 +404,7 @@ def test_a_long_run_of_prefixes_ends(word):
     (_UNPACKS + "f(\n" * 100_000 + "1" + "){}" * 100_000 + "\n", True),
     (_UNPACKS + "for(const a\n" * 60_000, True),
     (_UNPACKS + "function f(a){return(\n" * 20_000, True),
-    ("s = inflateSync(b); // zlib\n" + "new Worker(a,\n" * 60_000 + "1" + ")" * 60_000, True),
+    ("s = inflateSync(b); // zlib\n" + "new Worker(a,\n" * 60_000 + "1" + ")" * 60_000, False),
     ('import("data:text/javascript;base64,"+\n' * 40_000, True),
 ])
 def test_a_file_built_to_stall_the_flow(tmp_path, text, partial):

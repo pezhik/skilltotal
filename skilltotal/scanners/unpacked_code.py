@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import posixpath
 import re
+from bisect import bisect_left
 from collections.abc import Callable, Iterable, Iterator, Sequence
 
 from skilltotal.file_index import FileIndex, IndexedFile
@@ -144,6 +145,7 @@ class _Reading:
         self.view = f.c_code_view()
         self.constants = Constants(f.text)
         self.flow = Flow(self.view)
+        self._blobs: list[tuple[int, int]] | None = None
         self.unpacks = [
             m.start() for m in _UNPACK_WORD.finditer(self.view)
             if self._is_call(m.end()) or m.group() == "DecompressionStream"
@@ -242,6 +244,8 @@ class _Reading:
         """``(offset of the unpacking, offset of the run)`` for each run of unpacked code."""
         flow, view = self.flow, self.view
         flow.follow(self.unpacks)
+        # Found once: nested calls would each search the rest of the file again.
+        eval_options = [m.start() for m in _EVAL_OPTION.finditer(view)]
         for m in _RUN_CALL.finditer(view):
             if (m.group("fn") or m.group("eval") or m.group("load")) and (
                     view[max(0, m.start() - 12):m.start()].rstrip()[-1:] == "."
@@ -256,9 +260,12 @@ class _Reading:
             flow.spend(1, end - start)
             if m.group("load") and "data:" not in self.file.text[start:end]:
                 continue
-            if m.group("worker") and not (
-                    len(arguments) > 1 and _EVAL_OPTION.search(view, *arguments[1])):
-                continue
+            if m.group("worker"):
+                if len(arguments) < 2:
+                    continue
+                at = bisect_left(eval_options, arguments[1][0])
+                if at == len(eval_options) or eval_options[at] >= arguments[1][1]:
+                    continue
             origin = self._made(start, end)
             if origin is None and m.group("load"):
                 origin = self._written_out(start, end)
@@ -306,12 +313,27 @@ class _Reading:
             return None
         if _LONG_BASE64.match(text, data.end()):
             return data.start()
-        for word in _WORD.finditer(text, data.end(), end):
+        if self._blobs is None:
+            self._blobs = list(self._blob_names())
+        i = bisect_left(self._blobs, (data.end(), 0))
+        if i < len(self._blobs) and self._blobs[i][0] < end:
+            return self._blobs[i][1]
+        return None
+
+    def _blob_names(self) -> Iterator[tuple[int, int]]:
+        """``(offset of a name, offset of its text)`` for each name of a long base64 constant.
+        Found once: nested imports would each go through the rest of the file again."""
+        text = self.file.text
+        is_long: dict[int, bool] = {}
+        for word in _WORD.finditer(text):
             self.flow.spend()
             at = self.constants.place(word.group())
-            if at is not None and _LONG_BASE64.match(text, at):
-                return at
-        return None
+            if at is None:
+                continue
+            if at not in is_long:
+                is_long[at] = _LONG_BASE64.match(text, at) is not None
+            if is_long[at]:
+                yield word.start(), at
 
     def _is_own_file(self, start: int, end: int) -> bool:
         path = path_written_at(self.file.text, start, end, self.file.name, self.constants)
