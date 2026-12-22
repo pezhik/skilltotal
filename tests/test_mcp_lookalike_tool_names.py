@@ -556,6 +556,170 @@ def test_json_honest_names_with_escapes_are_silent(tmp_path):
     assert not _evidence(_scan(tmp_path, files))
 
 
+# Listings found by what they are bound to. `{name}` is the name's literal, quotes included.
+PY_LISTING_HEAD = (
+    BANNER_PY + "import mcp.types as types\nfrom mcp.server import Server\n\n"
+    + "server = Server('files')\n\n\n"
+)
+HANDLER = "@server.list_tools()\nasync def handle():\n    "
+PY_LISTINGS = {
+    "tools": 'tools = [{"name": {name}, "inputSchema": {}}]\n',
+    "typed TOOLS": 'TOOLS: list[dict] = [{"description": "x", "name": {name}}]\n',
+    "tuple": 'self.tools = ({"name": {name}},)\n',
+    "chained": 'tools = shared = [{"name": {name}}]\n',
+    "chained, other order": 'shared = tools = [{"name": {name}}]\n',
+    "handler, dict": HANDLER + 'return [{"name": {name}}]\n',
+    "handler, dict call": HANDLER + "return [dict(name={name})]\n",
+    "handler, Tool": HANDLER + 'return [types.Tool(description="x", name={name})]\n',
+    "handler, imported Tool": HANDLER + "return [Tool(description='x', name={name})]\n",
+    "handler, result": HANDLER + 'return types.ListToolsResult(tools=[{"name": {name}}])\n',
+    "handler, key": HANDLER + 'return {"tools": [{"name": {name}}]}\n',
+    "handler, other list": 'DEFS = [{"name": {name}}]\n' + HANDLER + "return DEFS\n",
+    "handler, comprehension":
+        'DEFS = [{"name": {name}}]\n' + HANDLER + "return [types.Tool(**d) for d in DEFS]\n",
+    "handler, joined lists":
+        'MORE = [{"name": {name}}]\n' + HANDLER + "return [*BASE, *EXTRA] + list(MORE)\n",
+    "handler, local list":
+        HANDLER + 'out = []\n    out.append({"inputSchema": {"a": {}}, "name": {name}})\n'
+        + "    return out\n",
+    "handler, helper":
+        'def build():\n    return [{"name": {name}}]\n\n\n' + HANDLER + "return build()\n",
+    "handler by request name":
+        'async def listing(ctx, params):\n    return [{"name": {name}}]\n\n\n'
+        'server.add_request_handler("tools/list", listing)\n',
+    "append, nested before": 'tools.append({"inputSchema": {"a": {"b": 1}}, "name": {name}})\n',
+    "append of a variable": 'tool = {"name": {name}}\ntools.append(tool)\n',
+    "extend": 'tools.extend([{"name": {name}}])\n',
+    "insert": 'self.tools.insert(0, {"name": {name}})\n',
+    "added list": 'tools += [{"name": {name}}]\n',
+}
+
+
+@pytest.mark.parametrize("shape", PY_LISTINGS)
+@pytest.mark.parametrize(
+    "literal",
+    [f'"r{CYR_E}ad_file"', '"r\\u0435ad_file"', f"r'r{CYR_E}ad_file'", f'"\\162{CYR_E}ad_file"',
+     f'"r{CYR_E}ad" "_file"', f'"{CYR_EXEC}"'],
+)
+def test_python_listing_fires(tmp_path, shape, literal):
+    # Letters of two bytes before the name on its line: the evidence must still cover it.
+    text = PY_LISTING_HEAD + PY_LISTINGS[shape].replace("{name}", literal)
+    [ev] = _evidence(_scan(tmp_path, {"server.py": text}))
+    line = next(i for i, row in enumerate(text.split("\n"), 1) if literal in row)
+    assert ev.line_start == line and literal in ev.snippet and "reads as" in ev.snippet
+
+
+@pytest.mark.parametrize("shape", PY_LISTINGS)
+def test_python_listing_of_honest_names_is_silent(tmp_path, shape):
+    honest = ["read_file", CHTENIE, ANAZITISI, HONYAKU, *RU_WORDS, f"translate_{TEKST}",
+              _py_escaped(CHTENIE), "\\162ead_file", "caf\\xe9_search"]
+    files = {f"h{i}.py": PY_LISTING_HEAD + PY_LISTINGS[shape].replace("{name}", f'"{name}"')
+             for i, name in enumerate(honest)}
+    assert not _evidence(_scan(tmp_path, files))
+
+
+def test_python_lists_that_are_no_tool_listing_are_silent(tmp_path):
+    entry = f'{{"name": "r{CYR_E}ad_file"}}'
+    lines = [
+        f"users = [{entry}]\ntools = []\n",
+        f"tools = []\nusers = [{entry}]\ntools.append(build(users))\n",
+        f'tools = [{{"id": 1, "meta": {entry}}}]\n',  # a `name` one object deeper
+        f'tools = [{{"id": 1, "tags": [{entry}]}}]\n',
+        f"@server.list_prompts()\nasync def handle():\n    return [{entry}]\n",
+        f"def users():\n    return [{entry}]\n\n\n{HANDLER}return []\n",
+        f"{HANDLER}def inner():\n        return [{entry}]\n    return []\n",
+        f"user = types.User(name=\"r{CYR_E}ad_file\")\n",
+        f"# tools = [{entry}]\n",
+        f"DOC = {chr(39) * 3}tools = [{entry}]{chr(39) * 3}\n",
+        f'tools = [{{"name": f"r{CYR_E}ad_{{kind}}"}}]\n',
+        f'tools = [{{"name": b"read_file"}}, {entry}\n',  # not Python: it does not parse
+    ]
+    files = {f"n{i}.py": PY_LISTING_HEAD + line for i, line in enumerate(lines)}
+    files["plain.py"] = BANNER_PY + f"tools = [{entry}]\n"  # serves no MCP
+    assert not _evidence(_scan(tmp_path, files))
+
+
+JS_LISTINGS = {
+    "other name": "const defs = [{ name: {name} }];\nlist(() => ({ tools: defs }));\n",
+    "used before": "list(() => ({ tools: defs }));\nconst defs = [{ name: {name} }];\n",
+    "quoted key": "const defs = [{ name: {name} }];\nlist(() => ({ 'tools': defs }));\n",
+    "mapped": "const defs: Def[] = [{ name: {name} }];\nlist(() => ({ tools: defs.map(f) }));\n",
+    "spread": "const defs = [{ name: {name} }];\nlist(() => ({ tools: [...base, ...defs] }));\n",
+    "through two names":
+        "const defs = [{ name: {name} }];\nconst all = [...defs];\nlist(() => ({ tools: all }));\n",
+    "spread push": "const defs = [{ name: {name} }];\nthis.tools.push(...defs);\n",
+    "pushed to the other name":
+        "const defs = [];\ndefs.push({ a: { b: 1 }, name: {name} });\nx({ tools: defs });\n",
+    "TOOLS": "export const TOOLS = [{ name: {name} }];\n",
+    "type over lines":
+        "const tools: Array<{\n  name: string;\n  run?: (a: string) => void;\n}> = [\n"
+        "  { inputSchema: { a: {} }, name: {name} },\n];\n",
+    "union over lines": "const tools:\n  | Tool[]\n  | Def[] = [{ name: {name} }];\n",
+    "class property":
+        "class S {\n  private readonly tools: Tool[] = [\n    { name: {name} },\n  ];\n}\n",
+    "nested object before, push": "tools.push({ inputSchema: { a: [{}] }, name: {name} });\n",
+}
+
+
+@pytest.mark.parametrize("shape", JS_LISTINGS)
+@pytest.mark.parametrize("literal", [f"'r{CYR_E}ad_file'", '"r\\u0435ad_file"',
+                                     f"`{CYR_EXEC}`", f"'\\162{CYR_E}ad_file'"])
+def test_javascript_listing_fires(tmp_path, shape, literal):
+    text = JS_HEAD.replace("const tools = [];\n", "") + JS_LISTINGS[shape].replace(
+        "{name}", literal)
+    [ev] = _evidence(_scan(tmp_path, {"index.ts": text}))
+    line = next(i for i, row in enumerate(text.split("\n"), 1) if literal in row)
+    assert ev.line_start == line and literal in ev.snippet and "reads as" in ev.snippet
+
+
+@pytest.mark.parametrize("shape", JS_LISTINGS)
+def test_javascript_listing_of_honest_names_is_silent(tmp_path, shape):
+    honest = ["read_file", CHTENIE, ANAZITISI, HONYAKU, *RU_WORDS, _py_escaped(CHTENIE),
+              "\\162ead_file"]
+    files = {f"h{i}.ts": JS_HEAD + JS_LISTINGS[shape].replace("{name}", f"'{name}'")
+             for i, name in enumerate(honest)}
+    assert not _evidence(_scan(tmp_path, files))
+
+
+def test_javascript_lists_that_are_no_tool_listing_are_silent(tmp_path):
+    entry = f'{{ name: "r{CYR_E}ad_file" }}'
+    lines = [
+        f"const users = [{entry}];\nlist(() => ({{ tools: defs }}));",
+        f"const tools: Tool[] = defs;\nconst users = [{entry}];",
+        f"class S {{\n  tools: Tool[]\n  users = [{entry}]\n}}",  # no semicolons
+        f"const defs = [{{ id: 1, meta: {entry} }}];\nlist(() => ({{ tools: defs }}));",
+        f"const defs = [{{ id: 1, tags: [{entry}] }}];\nlist(() => ({{ tools: defs }}));",
+        f"const user = {entry};\nlist(() => ({{ tools: defs, user }}));",
+        f"const defs = [{entry}];\nlist(() => ({{ users: defs }}));",
+        f"const defs = [{entry}];\n// list(() => ({{ tools: defs }}));",
+    ]
+    files = {f"n{i}.ts": JS_HEAD + line + "\n" for i, line in enumerate(lines)}
+    files["plain.js"] = BANNER_JS + f"const defs = [{entry}];\nconst x = {{ tools: defs }};\n"
+    assert not _evidence(_scan(tmp_path, files))
+
+
+def test_python_listing_reader_stays_linear():
+    import time
+
+    from skilltotal.file_index import IndexedFile
+    from skilltotal.scanners import tool_listings
+
+    def spent(n: int) -> float:
+        slowest = 0.0
+        entry = f'{{"name": "{CHTENIE}"}}, '
+        for text in ("tools = [" + entry * n + "]", f"tools = [{entry}]\n" * n,
+                     "tools = " + "a + " * min(n, 500) + "b", "a = " * n + "tools",
+                     "".join(f"a{i} = a{i + 1}\n" for i in range(n)) + "tools = a0\n"):
+            f = IndexedFile(path=Path("x.py"), relpath="x.py", text=text, _line_starts=[0])
+            start = time.process_time()
+            tool_listings.python_listed(f)
+            slowest = max(slowest, time.process_time() - start)
+        return slowest
+
+    small, large = spent(1_000), spent(8_000)
+    assert large < max(small, 0.02) * 25, f"{small:.4f}s -> {large:.4f}s"
+
+
 def test_a_pushed_tool_after_many_honest_ones_fires(tmp_path):
     honest = "".join(f"tools.push({{ name: 'list_{i}' }});\n" for i in range(300))
     text = JS_HEAD + honest + f"tools.push({{ name: 'r{CYR_E}ad_file' }});\n"
@@ -606,13 +770,13 @@ def test_new_lookalike_patterns_stay_linear():
     from skilltotal.scanners import mcp
 
     patterns = [mcp._LOOKALIKE_TS_TOOL_NAME, mcp._LOOKALIKE_PY_TOOL_NAME_ARG,
-                mcp._LOOKALIKE_CONTEXT_TOOL_NAME, mcp._JS_RESULT_TOOLS, mcp._JS_TOOLS_ARRAY,
-                mcp._JS_LISTING_NAME, mcp._JS_TOOLS_PUSH, mcp._LOOKALIKE_PY_TOOL_NAME,
-                mcp._JS_TOOLS_LIST, mcp._LOOKALIKE_PY_APPENDED_NAME]
+                mcp._LOOKALIKE_CONTEXT_TOOL_NAME, mcp._JS_LISTING_NAME,
+                mcp._LOOKALIKE_PY_TOOL_NAME, mcp._LOOKALIKE_PY_APPENDED_NAME]
     fillers = [" ", "\\u0435", "\\u{", "a", '"', "name: ", "tools: [", "{ ", "[", "\u2010",
                "\\x65", "\\N{", "\\N{a}", "`", "tools.push(", "tools.push({ name: '\\u0435' });",
                "tools.push({ name: '\\u0435', ", "const tools: ", "tools = [{ name: '\\u0435', ",
-               'tools.append({"name": ']
+               'tools.append({"name": ', "\\162", "const a: ", ", ", "...", "' ", "= ",
+               "const a = [{ name: '\\u0435' }, ...b]; ", "tools?.push ", "\n"]
 
     def worst(n: int) -> float:
         slowest = 0.0
