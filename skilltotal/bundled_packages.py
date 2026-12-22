@@ -157,6 +157,8 @@ class PackageReader:
         self._entries: dict[Path, tuple[object, bool]] = {}
         # The packages there are, so that an import of any other name looks nothing up on disk.
         self.names = {name for d in folders for name, _ in _package_names(index.root / d)}
+        self.names.update(
+            e for d in folders for e in _entries(index.root / d) if e.startswith("."))
         self.found: dict[tuple[Path, str], Path | None] = {}
         self.has_folder: dict[Path, bool] = {}
         self.manifests: dict[Path, object] = {}
@@ -394,10 +396,10 @@ def _packages(base: Path, folders: list[str], own: list[IndexedFile]) -> Iterato
     count = 0
     for folder in folders:
         declared = _declared(base, posixpath.dirname(folder), beside)
-        installed = dict(_package_names(base / folder))
+        installed = list(_package_names(base / folder))
         if declared and not any((base / folder).parent.joinpath(n).is_file() for n in _LOCKFILES):
             declared = [*declared, _depended_on(base / folder, installed, declared)]
-        for name, where in installed.items():
+        for name, where in installed:
             count += 1
             package = _Package(
                 name, f"{folder}/{where}", any(name in names for names in declared))
@@ -418,8 +420,8 @@ def _package_names(folder: Path) -> Iterator[tuple[str, str]]:
     for name in _entries(folder):
         if name == _PNPM:
             for kept in islice(_entries(folder / name), _MAX_PACKAGES + 1):
-                inside = f"{name}/{kept}/{_FOLDER}"
-                for inner, path in _package_names(folder / inside) if kept != _FOLDER else ():
+                inside = f"{name}/{kept}" if kept == _FOLDER else f"{name}/{kept}/{_FOLDER}"
+                for inner, path in _package_names(folder / inside):
                     yield inner, f"{inside}/{path}"
         elif name.startswith("."):
             continue
@@ -430,20 +432,23 @@ def _package_names(folder: Path) -> Iterator[tuple[str, str]]:
 
 
 def _depended_on(
-    folder: Path, installed: dict[str, str], declared: list[set[str]]
+    folder: Path, installed: list[tuple[str, str]], declared: list[set[str]]
 ) -> set[str]:
     """What the declared packages need, and those in turn, by their own manifests. Without a
     lockfile that is all there is to tell what an install brought from what somebody put there."""
-    queue = deque(name for name in installed if any(name in names for names in declared))
-    known = set(queue)
+    places: dict[str, list[str]] = {}
+    for name, path in installed[:_MAX_PACKAGES]:
+        places.setdefault(name, []).append(path)
+    known = {name for name in places if any(name in names for names in declared)}
+    queue = deque(path for name in known for path in places[name])
     while queue:
-        data = _json(folder / installed[queue.popleft()] / "package.json")
+        data = _json(folder / queue.popleft() / "package.json")
         for key in _NEEDS if isinstance(data, dict) else ():
             value = data.get(key)
             for name in value if isinstance(value, dict) else ():
-                if name in installed and name not in known:
+                if name in places and name not in known:
                     known.add(name)
-                    queue.append(name)
+                    queue.extend(places[name])
     return known
 
 

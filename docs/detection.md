@@ -127,10 +127,15 @@ name and that nothing in the repository builds. This wording does not change the
   addon, a file over 2 MiB, one past the limit, one you excluded with `--exclude`) gets a
   `needs_review` note, and a low verdict reads `Partially analyzed`, unless only tests or examples
   load the file. A low verdict also reads that way when packages past the limit are in no manifest
-  or lockfile.
+  or lockfile. Without a lockfile, a package that a declared package's own manifest asks for counts
+  as declared too. A declared package past the limit does not change the verdict, so the note is
+  the place to look. Packages under `node_modules/.pnpm/` are read like the others. A tool's own
+  folder there, such as `.vite` or `.cache`, is read only when the component's code loads from it.
 - **JavaScript written to take very long to follow is read in part.** The check for unpacked code
-  has a work limit per file. A file that reaches it gets a `Code not followed to the end` note, and
-  a low verdict reads `Partially analyzed`.
+  has a work limit per file and one for the whole scan. A file that reaches one gets a
+  `Code not followed to the end` note, and a low verdict reads `Partially analyzed`.
+- **Unpacked data is followed through a few functions only.** Past about four calls between the
+  unpacking and the run, the value is dropped, and the report does not say so.
 - **Dependencies are not scanned.** A scan covers the component's own files, not what it installs.
 - **Code that is not in the files is not analyzed:** code fetched or generated at run time, and
   binaries or compiled artifacts (counted in `metadata.files_skipped_binary`).

@@ -740,3 +740,26 @@ def test_without_a_lockfile_the_manifests_say_what_belongs(tmp_path, monkeypatch
         files[f"node_modules/zz{i}/index.js"] = "module.exports = 1;\n"
     report = _report(_write(tmp_path / "more", files))
     assert report.verdict["headline"].startswith("Partially analyzed")
+
+
+@pytest.mark.parametrize(("script", "files"), [
+    # Node looks `.vite` up in `node_modules`: only `./` and `../` are paths.
+    ('import ".vite";\n', {"node_modules/.vite/index.js": HELPER}),
+    ('import "..x/core.js";\n', {"node_modules/..x/core.js": HELPER}),
+    ('import "y";\n', {"node_modules/y/index.js": 'require(".z");\n',
+                       "node_modules/.z/index.js": HELPER}),
+    # Two versions of one package, and the folder pnpm shares between all of them.
+    ("1;\n", {"node_modules/.pnpm/y@1.0.0/node_modules/y/index.js": HELPER,
+              "node_modules/.pnpm/y@2.0.0/node_modules/y/index.js": "1;\n"}),
+    ("1;\n", {"node_modules/.pnpm/node_modules/y/index.js": HELPER}),
+])
+def test_a_loader_under_a_dot_is_read(tmp_path, script, files):
+    root = _write(tmp_path, {"SKILL.md": SKILL, "scripts/run.mjs": script, **files})
+    assert UNPACK in _ids(_report(root))
+
+
+def test_the_real_call_five_functions_away_is_found(tmp_path):
+    text = CJS + "const f0 = () => zlib.inflateSync(X);\n" + "".join(
+        f"const f{i} = () => f{i - 1}();\n" for i in range(1, 5)
+    ) + "vm.runInThisContext(f4() + '');"
+    assert UnpackedCodeScanner().scan(FileIndex.build(_write(tmp_path, {"a.js": text}))).findings

@@ -57,10 +57,11 @@ RELATIVE_MODULE = re.compile(
     r"""(["'`])(\.{1,2}(?:/[^"'`\n]{0,200})?)\1"""
 )
 # The same shapes with a bare name (`require("helper")`, `import x from "@s/pkg/sub"`): a
-# dependency, read only when the package bundles it in its own node_modules.
+# dependency, read only when the package bundles it in its own node_modules. `.name` is one too:
+# only `./` and `../` start a path.
 BARE_MODULE = re.compile(
     r"""\b(?:(?:require|import)\s*\(|from|import)\s*(?:/\*[^*\n]{0,200}\*/\s*)?"""
-    r"""(["'`])([A-Za-z0-9@_][^"'`$\s:]{0,200})\1"""
+    r"""(["'`])((?:[A-Za-z0-9@_]|\.(?!\.?(?:/|\1)))[^"'`$\s:]{0,200})\1"""
 )
 # A module path that is not one plain literal: spliced (`require("./src/ve" + "ndor/run")`), built
 # on the script's own folder (`require(path.join(__dirname, "x"))`, `import(new URL("../x.js",

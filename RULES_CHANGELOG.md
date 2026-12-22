@@ -16,7 +16,9 @@ Released 2026-12-22.
   variables, `JSON.parse`, destructuring, returned values, callbacks and renamed or bracketed
   functions. It also follows it between two files of the component when one imports the other's
   function. The rule stays silent on unpacking a table or a WebAssembly module, on unpacked data
-  passed as the context of a `vm` call, and on a bundler that evaluates files from disk.
+  passed as the context of a `vm` call, and on a bundler that evaluates files from disk. A
+  library's own function called `unzip`, `inflate` or `runInContext` is not taken for the zlib or
+  `vm` one, unless its body calls the real one.
 - New `ST-OBF-SELF-REWRITE` (high, malicious indicator): a module that decodes embedded data, runs
   code through `vm`, `eval` or `Function`, and overwrites, replaces or deletes its own file.
 - Packages in the component's own `node_modules` are now read for malicious indicators. This covers
@@ -31,7 +33,7 @@ Released 2026-12-22.
   only at run time. Code that only tests or examples load does not change the verdict.
 - A low verdict also reads "Partially analyzed" when an agent component has packages past the limit
   that no manifest or lockfile declares, and when a JavaScript file takes too long to follow to the
-  end.
+  end. Without a lockfile, a package that a declared package's manifest asks for counts as declared.
 - More module paths are followed like literal ones, also when they are given to a worker or a child
   process. These are paths put together from constants, a template literal, `path.join`, an array
   `join`, `new URL(..., import.meta.url)` or a `createRequire` function.
