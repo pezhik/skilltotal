@@ -30,7 +30,12 @@ from skilltotal.archive_members import is_member_path, read_archive, referenced_
 from skilltotal.autorun import KIND_MCP_SERVER, autorun_commands
 from skilltotal.baseline import apply_suppressions
 from skilltotal.capabilities import extract_capabilities
-from skilltotal.collector import SourceContext, collect, vscode_extension_package
+from skilltotal.collector import (
+    _NON_TEXT_SUFFIXES,
+    SourceContext,
+    collect,
+    vscode_extension_package,
+)
 from skilltotal.combinations import post_classification, pre_classification
 from skilltotal.config_hides import FirstScan
 from skilltotal.file_index import (
@@ -42,6 +47,8 @@ from skilltotal.file_index import (
     SKIP_BUILD_OUTPUT,
     SKIP_DEPENDENCIES,
     SKIP_DIRS,
+    SKIP_GENERATED,
+    SKIP_VCS,
     SKIP_VENDORED,
     SKIP_VIRTUALENV,
     FileIndex,
@@ -65,7 +72,6 @@ from skilltotal.loaded_code import LOADING_SUFFIXES as _LOADING_SUFFIXES
 from skilltotal.loaded_code import (
     MAX_LOADED_FILES,
     NPM_LIFECYCLE_SCRIPTS,
-    _inside_by_name,
     follow_skipped_references,
     install_time_scripts,
     module_paths_written_out,
@@ -82,9 +88,12 @@ from skilltotal.loaded_code import run_module_paths as _run_module_paths
 from skilltotal.mcp_tools import tool_definitions
 from skilltotal.models import (
     COMPILED_WITHOUT_SOURCE,
+    LFS_NOT_FETCHED,
+    LOST_FILES,
     NOTHING_READ,
     OWN_OUTPUTS_SKIPPED,
     SKIPPED_FOLDERS,
+    SUBMODULES_NOT_FETCHED,
     UNANALYZED_ARCHIVE,
     UNANALYZED_INSTALL_SCRIPT,
     UNANALYZED_LOADED_CODE,
@@ -120,6 +129,7 @@ from skilltotal.scanners.skill_fetch_exec import _INSTRUCTION_FILE
 from skilltotal.scoring import compute_score, is_own_provider_read, risk_level
 from skilltotal.traits import build_trait_profile
 from skilltotal.typosquatting import TYPOSQUAT_FINDING_ID, package_name_typosquatting
+from skilltotal.untrusted_path import inside_by_name as _inside_by_name
 
 # Component types produced by fetching a PUBLISHED artifact from a package registry (collector.
 # _collect_archive). Everything else — a git clone, a local directory, an uploaded project — keeps
@@ -142,8 +152,11 @@ def analyze(
     progress: Callable[[str], None] | None = None,
     suppressed_out: dict[str, str] | None = None,
     scan_cache: ScanCache | FirstScan | None = None,
+    then: Callable[[Path, Report], None] | None = None,
 ) -> Report:
-    """Resolve ``source`` (path or URL), analyze it, and return a Report."""
+    """Resolve ``source`` (path or URL), analyze it, and return a Report. ``then`` is called with
+    the folder that was analyzed and the report while that folder still exists (a download, a
+    clone and an unpacked archive are removed at the end)."""
     with collect(source) as ctx:
         report = analyze_directory(
             ctx.root,
@@ -156,6 +169,10 @@ def analyze(
             suppressed_out=suppressed_out,
             scan_cache=scan_cache,
         )
+        if then is not None:
+            then(ctx.root, report)
+        if ctx.lost_files:
+            mark_partial(report, _lost_files_phrase(len(ctx.lost_files)))
         if ctx.note:
             report.needs_review.append(
                 NeedsReview(category="source", title="Scan target normalized", reason=ctx.note)
@@ -169,6 +186,8 @@ def source_notes(ctx: SourceContext) -> list[NeedsReview]:
     was scanned and what was not read. For a caller that runs ``analyze_directory`` on a
     ``collect`` of its own; ``analyze`` adds these itself."""
     notes: list[NeedsReview] = []
+    if ctx.lost_files:
+        notes.append(_lost_files_note(ctx.lost_files))
     if ctx.skipped_entries:
         notes.append(_skipped_entries_note(ctx.skipped_entries))
     if ctx.distribution_note:
@@ -183,6 +202,43 @@ def source_notes(ctx: SourceContext) -> list[NeedsReview]:
             category="source", title="Fetched through a registry mirror",
             reason=ctx.mirror_note))
     return notes
+
+
+def _lost_files_phrase(count: int) -> str:
+    return f"{count} file{'s' if count != 1 else ''} missing from the scanned copy"
+
+
+def _lost_files_note(paths: Collection[str]) -> NeedsReview:
+    return aggregated_review(
+        category="coverage",
+        title=LOST_FILES,
+        places=[(p, None) for p in sorted(paths)],
+        what="file(s) of the source were not in the copy that was scanned, or only one of several "
+             "under one name was (names that differ only in letter case or Unicode composition "
+             "are one file on this system; an object can be missing; a name can be impossible to "
+             "store here)",
+        advice="What the missing ones hold was not checked, and another system may run them. Scan "
+               "the source on a system that tells the names apart, such as Linux.",
+    )
+
+
+def add_lost_files(report: Report, paths: Collection[str]) -> None:
+    """Say in the report and its verdict that ``paths`` were not in the copy it analyzed."""
+    if paths:
+        report.needs_review.append(_lost_files_note(paths))
+        mark_partial(report, _lost_files_phrase(len(paths)))
+
+
+def mark_partial(report: Report, phrase: str) -> None:
+    """Word a low verdict as partial, for a gap found outside the analysis itself. The level and
+    the score stay: unread code is no evidence of risk."""
+    headline = str(report.verdict.get("headline", ""))
+    if report.verdict.get("level") != "low" or headline.startswith("Not analyzed"):
+        return
+    partial = "Partially analyzed - "
+    report.verdict["headline"] = (
+        f"{headline}; {phrase}" if headline.startswith((partial, "Findings hidden"))
+        else partial + phrase)
 
 
 def analyze_directory(
@@ -418,6 +474,7 @@ def analyze_directory(
             what=what,
             advice=advice,
         ))
+    needs_review.extend(_not_fetched_notes(index))
     skipped_note = _skipped_folders_note(index)
     if skipped_note is not None:
         needs_review.append(skipped_note)
@@ -655,7 +712,7 @@ def analyze_directory(
         summary=_summary(level, score, findings, capabilities, needs_review),
         verdict=_verdict(
             findings, level, unanalyzed, nothing_read=not index.files, skipped_code=skipped_code,
-            compiled=len(compiled), prebuilt=prebuilt,
+            compiled=len(compiled), prebuilt=prebuilt, archives=len(archive_gaps),
         ),
         capabilities=capabilities,
         traits=traits,
@@ -875,7 +932,10 @@ def _shipped_dependency_manifests(base: Path, package: Path, data: dict) -> list
             continue
         for spec in deps.values():
             if isinstance(spec, str) and spec.startswith(("file:", "link:")):
-                folders.append(package / spec.split(":", 1)[1])
+                # By name first: `file://host/share/x` is a network share on Windows.
+                where = spec.split(":", 1)[1]
+                if _inside_by_name(base, package, where):
+                    folders.append(package / where)
     for key in ("bundledDependencies", "bundleDependencies"):
         names = data.get(key)
         if isinstance(names, list):
@@ -1600,7 +1660,7 @@ def _cached_bytecode_without_source(root: Path, relpath: str) -> bool:
     whose module has no ``.py`` in the folder above: ``pkg/__pycache__/x.cpython-311.pyc`` with no
     ``pkg/x.py``. Python does not import such a file, but a command can still be started on it."""
     path = PurePosixPath(relpath)
-    if path.parent.name != "__pycache__" or relpath.startswith(("/", "../")):
+    if path.parent.name != "__pycache__" or not _inside_by_name(root, root, relpath):
         return False
     return is_regular_file(root / relpath) and not (root / bytecode_source(relpath)).is_file()
 
@@ -1714,19 +1774,112 @@ def _unanalyzed_install_script(root: Path, relpath: str, script: str) -> NeedsRe
     )
 
 
+_SUBMODULE_PATH = re.compile(r"^[ \t]*path[ \t]*=[ \t]*(\S[^\r\n]{0,400})$", re.MULTILINE)
+_LFS_POINTER = "version https://git-lfs.github.com/spec/v1\n"
+
+
+def _not_fetched_notes(index: FileIndex) -> list[NeedsReview]:
+    """What git left out of this checkout: submodules whose folder is empty, and Git LFS pointers
+    that stand for a file the scan would otherwise have read."""
+    notes: list[NeedsReview] = []
+    modules = next((f for f in index.files if f.relpath == ".gitmodules"), None)
+    empty = []
+    for match in _SUBMODULE_PATH.finditer(modules.text) if modules is not None else ():
+        where = match.group(1).strip().strip('"').rstrip("/")
+        if _inside_by_name(index.root, index.root, where) and not _has_entries(index.root / where):
+            empty.append(where + "/")
+    if empty:
+        notes.append(aggregated_review(
+            category="coverage",
+            title=SUBMODULES_NOT_FETCHED,
+            places=[(p, None) for p in dict.fromkeys(empty)],
+            what="git submodule(s) are not in this copy",
+            advice="A submodule is another repository, and nothing in it was checked. Fetch it "
+                   "(git submodule update --init) and scan again, or scan its own address.",
+        ))
+    pointers = [
+        f.relpath for f in index.files
+        if len(f.text) <= 1024 and f.text.startswith(_LFS_POINTER) and "\noid sha256:" in f.text
+        and posixpath.splitext(f.relpath)[1].lower() not in _NON_TEXT_SUFFIXES
+    ]
+    if pointers:
+        notes.append(aggregated_review(
+            category="coverage",
+            title=LFS_NOT_FETCHED,
+            places=[(p, None) for p in pointers],
+            what="file(s) are Git LFS pointers: their content is stored apart and was not fetched",
+            advice="Nothing in them was checked. Fetch them (git lfs pull) and scan the folder.",
+        ))
+    return notes
+
+
+def _has_entries(folder: Path) -> bool:
+    try:
+        with os.scandir(folder) as entries:
+            return next(entries, None) is not None
+    except OSError:
+        return False
+
+
+# What the tools that own these folders put there. Another file in one is somebody's own.
+_USUAL_IN_CACHE = {
+    "__pycache__": r".*\.(?:pyc|pyo|nbi|nbc)(?:\.\d+)?",
+    ".mypy_cache": r".*\.(?:json|db|sqlite|ff)|CACHEDIR\.TAG|\.gitignore",
+    ".pytest_cache": r"README\.md|\.gitignore|CACHEDIR\.TAG|lastfailed|nodeids|stepwise",
+    ".idea": r".*\.(?:xml|iml|json|properties)|\.name|\.gitignore",
+    "htmlcov": r".*\.(?:html|css|png|json)|(?:coverage_html|jquery)[\w.-]*\.js|\.gitignore",
+}
+_USUAL_IN_CACHE["coverage_html_report"] = _USUAL_IN_CACHE["htmlcov"]
+# A version control folder that is one holds these; most of its content lies in the second list.
+_VCS_MARKS = {".git": ("HEAD", "config"), ".hg": ("requires",), ".svn": ("wc.db",)}
+_VCS_STORES = frozenset({"objects", "refs", "logs", "lfs", "modules", "store", "cache", "pristine"})
+_MAX_CACHE_ENTRIES = 50_000
+
+
+def _holds_something_else(folder: Path, budget: list[int]) -> bool:
+    """Whether a version control or cache folder holds a file its tool does not put there. Names
+    only, ``budget`` of them for all such folders together; past it the answer is yes."""
+    marks = _VCS_MARKS.get(folder.name)
+    if marks is not None and not all(is_regular_file(folder / name) for name in marks):
+        marks = None  # no repository's folder: nothing is usual in it but a config left behind
+    usual = re.compile(_USUAL_IN_CACHE.get(folder.name, "config"), re.IGNORECASE)
+    for here, dirs, files in os.walk(folder):
+        if marks is not None and Path(here) == folder:
+            dirs[:] = [d for d in dirs if d not in _VCS_STORES]
+        budget[0] -= 1 + len(files)
+        if budget[0] < 0:
+            return True
+        for name in files:
+            if marks is not None:
+                if posixpath.splitext(name)[1].lower() in _CODE_SUFFIXES:
+                    return True
+            elif not usual.fullmatch(name):
+                return True
+    return False
+
+
 # Folders a report names when it did not read them: code someone else wrote (dependencies,
-# vendored trees, virtual environments) or, in a repository, a build of the component's own.
+# vendored trees, virtual environments) or, in a repository, a build of the component's own. A
+# version control or cache folder is named when it holds a file its tool does not put there: every
+# working copy has ordinary ones.
 _SKIPPED_FOLDER_KINDS = {
     SKIP_DEPENDENCIES: "dependencies",
     SKIP_VENDORED: "vendored code",
     SKIP_VIRTUALENV: "Python virtual environment",
     SKIP_BUILD_OUTPUT: "build output",
+    SKIP_VCS: "version control data",
+    SKIP_GENERATED: "cache or generated files",
 }
 
 
 def _skipped_folders_note(index: FileIndex) -> NeedsReview | None:
     """Say which folders the walk passed over: a report must not read as covering them."""
-    folders = [(rel, kind) for rel, kind in index.skipped_dirs if kind in _SKIPPED_FOLDER_KINDS]
+    budget = [_MAX_CACHE_ENTRIES]
+    folders = [
+        (rel, kind) for rel, kind in index.skipped_dirs
+        if kind not in (SKIP_VCS, SKIP_GENERATED)
+        or _holds_something_else(index.root / rel, budget)
+    ]
     if not folders:
         return None
     shown = ", ".join(f"{rel}/ ({_SKIPPED_FOLDER_KINDS[kind]})" for rel, kind in folders[:5])
@@ -1735,10 +1888,10 @@ def _skipped_folders_note(index: FileIndex) -> NeedsReview | None:
         category="coverage",
         title=SKIPPED_FOLDERS,
         reason=(
-            f"{len(folders)} folder(s) were not read: {shown}{more}. They hold third-party code "
-            "or a build of the component's own. Code the component loads from them by a literal "
-            "path was read and checked; packages it loads by name (a bundled dependency) and "
-            "everything else in them were not."
+            f"{len(folders)} folder(s) were not read: {shown}{more}. Such folders hold "
+            "third-party code, a build of the component's own, or a tool's own data. Code the "
+            "component loads from them by a literal path was read and checked; packages it loads "
+            "by name (a bundled dependency) and everything else in them were not."
         ),
         file=f"{folders[0][0]}/",
     )
@@ -1938,6 +2091,7 @@ def _verdict(
     skipped_code: dict[str, int] | None = None,
     compiled: int = 0,
     prebuilt: list[dict] | None = None,
+    archives: int = 0,
 ) -> dict:
     """Plain-language top-line answer, mapped to the two real user fears:
 
@@ -1990,7 +2144,7 @@ def _verdict(
     # The project's own image, pulled ready-made rather than built from these files: what runs is
     # that image, and nothing in it was read.
     own_images = [a["ref"] for a in prebuilt or [] if a["kind"] == "image" and a["own_name"]]
-    if (unanalyzed or skipped_code or compiled or own_images) and vlevel == "low":
+    if (unanalyzed or skipped_code or compiled or own_images or archives) and vlevel == "low":
         # Never a reassuring headline over code nothing read: the level and score stay as they
         # are (unread code is not evidence of risk), only the wording stops implying "checked".
         # That covers code in a language no scanner reads for behavior, code files that were
@@ -2012,6 +2166,11 @@ def _verdict(
             parts.append(
                 f"{compiled} compiled code file{'s' if compiled != 1 else ''} shipped without "
                 "source not read"
+            )
+        if archives:
+            parts.append(
+                f"{archives} archive{'s' if archives != 1 else ''} the component uses not read "
+                "in full"
             )
         headline = "Partially analyzed - " + "; ".join(parts)
     if nothing_read and vlevel == "low":

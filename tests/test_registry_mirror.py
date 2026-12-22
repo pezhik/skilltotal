@@ -341,6 +341,48 @@ def test_a_cross_host_redirect_does_not_carry_the_token(monkeypatch):
         _redirect(origins, "http://storage.example/x.whl")
 
 
+def _from_public(newurl, origins=frozenset()):
+    request = urllib.request.Request("https://registry.npmjs.org/x")
+    return collector._MirrorRedirects(set(origins)).redirect_request(
+        request, io.BytesIO(), 302, "Found", {}, newurl)
+
+
+@pytest.mark.parametrize("host", [
+    "127.0.0.1", "10.0.0.5", "192.168.1.1", "172.16.0.1", "169.254.169.254", "0.0.0.0",  # noqa: S104
+    "[::1]", "[fe80::1]", "[fd00::1]", "[::ffff:10.0.0.5]", "localhost"])
+def test_a_public_registry_cannot_redirect_into_this_network(monkeypatch, host):
+    monkeypatch.setattr(collector.urllib.request, "getproxies", dict)
+    with pytest.raises(CollectionError, match="private or local address"):
+        _from_public(f"https://{host}/x")
+    with pytest.raises(CollectionError, match="non-https"):
+        _from_public(f"http://{host}/x")
+
+
+def test_a_name_that_resolves_into_this_network_is_refused(monkeypatch):
+    answers = {"in.example": "10.1.2.3", "out.example": "93.184.216.34"}
+    monkeypatch.setattr(collector.urllib.request, "getproxies", dict)
+    monkeypatch.setattr(collector.socket, "getaddrinfo",
+                        lambda host, *_a, **_k: [(2, 1, 6, "", (answers[host], 0))])
+    with pytest.raises(CollectionError, match="private or local address"):
+        _from_public("https://in.example/x")
+    assert _from_public("https://out.example/x").full_url == "https://out.example/x"
+    # A configured mirror lives in this network, and may send a download on inside it.
+    assert _from_public("https://in.example/x", {"https://in.example"})
+
+
+def test_behind_a_proxy_names_are_the_proxys_to_resolve(monkeypatch):
+    def resolve(*_a, **_k):
+        raise AssertionError("resolved here")
+
+    monkeypatch.setattr(collector.urllib.request, "getproxies",
+                        lambda: {"https": "http://proxy.example:3128"})
+    monkeypatch.setattr(collector.urllib.request, "proxy_bypass", lambda _host: False)
+    monkeypatch.setattr(collector.socket, "getaddrinfo", resolve)
+    assert _from_public("https://cdn.example/x")
+    with pytest.raises(CollectionError):
+        _from_public("https://169.254.169.254/x")
+
+
 def test_the_token_is_never_sent_to_a_public_registry(monkeypatch):
     monkeypatch.setenv(REGISTRY_TOKEN_ENV, TOKEN)
     monkeypatch.setenv(NPM_REGISTRY_ENV, "https://registry.npmjs.org")  # a mistaken setting
@@ -354,14 +396,17 @@ def test_the_token_is_never_sent_to_a_public_registry(monkeypatch):
     assert collector._token_for("https://pypi.org/pypi/x/json", origins) == ""
 
 
-def test_without_a_mirror_a_request_is_what_it_always_was(monkeypatch):
-    """The token alone sends nothing anywhere, and the request is the plain urlopen of before."""
+def test_without_a_mirror_a_request_carries_nothing(monkeypatch):
+    """The token alone sends nothing anywhere, and the request has no header of ours."""
     monkeypatch.setenv(REGISTRY_TOKEN_ENV, TOKEN)
     calls = []
-    monkeypatch.setattr(collector.urllib.request, "urlopen",
-                        lambda url, timeout: calls.append(url) or io.BytesIO(b"{}"))
+    monkeypatch.setattr(
+        collector, "_send",
+        lambda request, timeout, origins: calls.append((request, origins)) or io.BytesIO(b"{}"))
     collector._open("https://registry.npmjs.org/x", timeout=5)
-    assert calls == ["https://registry.npmjs.org/x"]  # a plain URL string: no header at all
+    [(request, origins)] = calls
+    assert request.full_url == "https://registry.npmjs.org/x" and not origins
+    assert request.header_items() == []
     with pytest.raises(CollectionError, match="non-https"):
         collector._open("http://127.0.0.1:4873/x", timeout=5)
 

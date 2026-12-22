@@ -39,7 +39,7 @@ def _mock_github(monkeypatch, *, history_kb: int, tree: list[dict] | None, trunc
     """Route the two GitHub API calls: /repos/{o}/{r} and /repos/{o}/{r}/git/trees/{ref}."""
     seen: list[str] = []
 
-    def urlopen(req, timeout=None):  # noqa: ARG001
+    def send(req, timeout, origins=()):  # noqa: ARG001
         url = req.full_url if hasattr(req, "full_url") else str(req)
         seen.append(url)
         if "/git/trees/" in url:
@@ -48,7 +48,7 @@ def _mock_github(monkeypatch, *, history_kb: int, tree: list[dict] | None, trunc
             return _Resp({"tree": tree, "truncated": truncated})
         return _Resp({"size": history_kb, "default_branch": default_branch})
 
-    monkeypatch.setattr(collector.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(collector, "_send", send)
     return seen
 
 
@@ -370,11 +370,11 @@ def _capture_github_request(monkeypatch) -> dict:
         def read(self, *_):
             return b"{}"
 
-    def urlopen(req, timeout=None):  # noqa: ARG001
+    def send(req, timeout, origins=()):  # noqa: ARG001
         seen["req"] = req
         return _Resp()
 
-    monkeypatch.setattr(collector.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(collector, "_send", send)
     return seen
 
 

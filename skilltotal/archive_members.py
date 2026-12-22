@@ -73,6 +73,9 @@ MAX_TOTAL_BYTES = 4 * 1024 * 1024
 # cost minutes.
 MAX_INFLATED_MEMBER_BYTES = 64 * 1024 * 1024
 MAX_DEPTH = 2
+# Compressed parts one after another in a tarball (`cat a.gz b.gz`, pbzip2): `tar` reads them all.
+MAX_COMPRESSED_PARTS = 10_000
+_INFLATE_CHUNK = 64 * 1024
 # One entry object is loaded per member of a zip: a directory larger than this is not opened.
 _MAX_ZIP_DIRECTORY_BYTES = 1024 * 1024
 
@@ -246,6 +249,7 @@ class _Reader:
         self.inflated = 0
         self.listed = 0
         self.names: set[str] = set()
+        self.repeats = 0
 
     def skip(self, why: str) -> None:
         self.unread[why] = self.unread.get(why, 0) + 1
@@ -295,10 +299,12 @@ class _Reader:
                 self.member(name, info.filename, data, cap, depth, office)
 
     def _tar(self, raw: bytes, name: str, depth: int) -> None:
-        plain = _inflated(raw)
+        plain, left = _inflated(raw)
         if plain is None:
             self.skip("in a tarball that inflates past the size limit")
             return
+        if left:
+            self.skip(left)
         with tarfile.open(fileobj=io.BytesIO(plain), mode="r:") as tf:
             for info in tf:
                 if not info.isreg():
@@ -311,6 +317,9 @@ class _Reader:
                 member = tf.extractfile(info)
                 data = member.read(cap + 1) if member is not None else b""
                 self.member(name, info.name, data, cap, depth, False)
+            # tarfile stops at a header it cannot read; `tar` skips to the next one and goes on.
+            if any(plain[tf.offset:tf.offset + tarfile.BLOCKSIZE]):
+                self.skip("after a damaged entry of a tarball")
 
     def _listing(self) -> bool:
         self.listed += 1
@@ -368,7 +377,13 @@ class _Reader:
 
     def _add(self, relpath: str, text: str, *, agent_read: bool = False) -> None:
         if relpath in self.names:
-            return  # a second entry of the same name: the first one read stands
+            # Two entries of one name: most tools leave the last on disk, some the first. Both are
+            # read, the later one under a label of its own.
+            if any(f.relpath == relpath and f.text == text for f in self.files):
+                return
+            archive, _, member = relpath.rpartition(MEMBER_SEPARATOR)
+            self.repeats += 1
+            relpath = f"{archive}{MEMBER_SEPARATOR}(repeated {self.repeats})/{member}"
         self.names.add(relpath)
         self.total += len(text)
         self.files.append(IndexedFile(
@@ -403,7 +418,8 @@ def _member_name(name: str) -> str:
     """``name`` as a relative path with no ``..``, no leading slash and no control characters:
     nothing is written to disk, so the name only labels the evidence."""
     parts = [p for p in name.replace("\\", "/").split("/") if p not in ("", ".", "..")]
-    return _CONTROL.sub("?", "/".join(parts))[:300]
+    # The end of a long name is kept: its suffix says what the file is.
+    return _CONTROL.sub("?", "/".join(parts))[-300:].lstrip("/")
 
 
 def _zip_directory_bytes(raw: bytes) -> int:
@@ -415,20 +431,53 @@ def _zip_directory_bytes(raw: bytes) -> int:
     return int.from_bytes(tail[at + 12:at + 16], "little")
 
 
-def _inflated(raw: bytes) -> bytes | None:
-    """The tar stream inside ``raw`` (gzip, bzip2, xz or none), or None when it inflates past
-    ``MAX_INFLATED_TAR_BYTES``: decompressed here, with a bound, so that a small file cannot make
-    ``tarfile`` read gigabytes."""
-    limit = MAX_INFLATED_TAR_BYTES + 1
+def _inflated(raw: bytes) -> tuple[bytes | None, str]:
+    """The tar stream inside ``raw`` (gzip, bzip2, xz or none) and why the end of ``raw`` was not
+    read ("" when it was). The stream is None when it inflates past ``MAX_INFLATED_TAR_BYTES``:
+    decompressed here, with a bound, so that a small file cannot make ``tarfile`` read gigabytes.
+    Every compressed part counts, as for ``gzip``, ``bzip2``, ``xz`` and ``tar``."""
     if raw.startswith(b"\x1f\x8b"):
-        plain = zlib.decompressobj(wbits=31).decompress(raw, limit)
+        magic, start = b"\x1f\x8b", lambda: zlib.decompressobj(wbits=31)
     elif raw.startswith(b"BZh"):
-        plain = bz2.BZ2Decompressor().decompress(raw, limit)
+        magic, start = b"BZh", bz2.BZ2Decompressor
     elif raw.startswith(b"\xfd7zXZ\x00"):
-        plain = lzma.LZMADecompressor(memlimit=64 * 1024 * 1024).decompress(raw, limit)
+        magic = b"\xfd7zXZ\x00"
+
+        def start() -> lzma.LZMADecompressor:
+            return lzma.LZMADecompressor(memlimit=64 * 1024 * 1024)
     else:
-        plain = raw
-    return plain if len(plain) < limit else None
+        return (raw, "") if len(raw) <= MAX_INFLATED_TAR_BYTES else (None, "")
+    out: list[bytes] = []
+    size = at = 0  # `at`: how much of `raw` has been handed over
+    pending = b""
+    for _ in range(MAX_COMPRESSED_PARTS):
+        engine = start()
+        while not engine.eof:
+            if not pending:
+                pending = raw[at:at + _INFLATE_CHUNK]
+                at += len(pending)
+                if not pending:
+                    return b"".join(out), "past the point where a tarball is cut short"
+            piece = engine.decompress(pending, MAX_INFLATED_TAR_BYTES + 1 - size)
+            out.append(piece)
+            size += len(piece)
+            if size > MAX_INFLATED_TAR_BYTES:
+                return None, ""
+            # Nothing is held back below the bound: all of `pending` went in.
+            pending = b""
+        # Zero bytes pad a part to a block; the rest of `raw` is looked at only as needed.
+        pending = engine.unused_data.lstrip(b"\0")
+        while not pending and at < len(raw):
+            pending = raw[at:at + _INFLATE_CHUNK].lstrip(b"\0")
+            at += _INFLATE_CHUNK
+        if not pending:
+            return b"".join(out), ""
+        if len(pending) < len(magic):
+            pending += raw[at:at + _INFLATE_CHUNK]
+            at += _INFLATE_CHUNK
+        if not pending.startswith(magic):
+            return b"".join(out), "after the end of the compressed data of a tarball"
+    return b"".join(out), "in a tarball of too many compressed parts"
 
 
 def _document_text(xml: str) -> str:

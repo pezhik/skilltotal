@@ -1,4 +1,4 @@
-"""What a ``.skilltotal.toml`` found in or above the scanned folder keeps out of the report.
+"""What a ``.skilltotal.toml`` found in the current folder keeps out of the report.
 
 ``skilltotal scan .`` applies the config of the current folder. In a person's own repository that
 file is theirs: it may exclude test samples, ignore a rule or name a baseline. In a component
@@ -76,11 +76,12 @@ class Hiding:
         return bool(self.exclude or self.ignore or self.policy or self.baseline)
 
 
-def hiding_of(config: Config, source: str, baseline: Iterable[str] = ()) -> Hiding | None:
-    """What ``config`` can hide when it lies in or above the folder ``source``; None when it lies
-    elsewhere (then it is not the scanned repository's own) or hides nothing. ``baseline``: the
-    fingerprints of the baseline the config names, when that one is applied."""
-    if config.path is None or not _same_tree(Path(config.path), source):
+def hiding_of(config: Config, baseline: Iterable[str] = ()) -> Hiding | None:
+    """What ``config``, found in the current folder, can hide; None when it hides nothing. Whose
+    folder that is cannot be told: ``cd their-repo && skilltotal scan their.zip`` applies their
+    config to an archive, a file or a folder elsewhere just as to the folder itself.
+    ``baseline``: the fingerprints of the baseline the config names, when that one is applied."""
+    if config.path is None:
         return None
     hiding = Hiding(
         path=str(config.path), exclude=tuple(config.exclude), ignore=frozenset(config.ignore),
@@ -88,19 +89,6 @@ def hiding_of(config: Config, source: str, baseline: Iterable[str] = ()) -> Hidi
         baseline=frozenset(baseline),
     )
     return hiding or None
-
-
-def _same_tree(config: Path, source: str) -> bool:
-    """Whether the config's folder is the scanned one, inside it or above it. Above counts:
-    ``cd their-repo && skilltotal scan skills/x`` applies their config too."""
-    try:
-        root = Path(source).expanduser().resolve()
-        # The folder the config is found in: the file itself may be a link to anywhere.
-        folder = config.parent.resolve()
-    except (OSError, RuntimeError):
-        return False
-    return root.is_dir() and (
-        folder == root or root in folder.parents or folder in root.parents)
 
 
 @dataclass

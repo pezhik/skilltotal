@@ -20,13 +20,12 @@ import posixpath
 import re
 from collections.abc import Iterable, Iterator
 from itertools import islice
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 
 from skilltotal import bounded_json
 from skilltotal.concat_normalize import fold_string_concats
 from skilltotal.file_index import (
     SKIP_BUILD_OUTPUT,
-    SKIP_VCS,
     FileIndex,
     IndexedFile,
     _matches_any,
@@ -44,6 +43,7 @@ from skilltotal.path_literals import (
     starting_folders,
     working_folders,
 )
+from skilltotal.untrusted_path import inside_by_name as _inside_by_name
 
 # A relative module a script loads with a literal specifier: require('./x'), import('./x'),
 # `import x from './x'`, `export * from './x'`, a template literal with nothing to fill in, and a
@@ -137,23 +137,6 @@ _JS_LIKE = frozenset({".js", ".cjs", ".mjs", ".jsx", ".ts", ".tsx", ".mts", ".ct
 _PY = frozenset({".py", ".pyw"})
 # What a component loads is a handful of files; this only bounds a pathological import graph.
 MAX_LOADED_FILES = 300
-
-
-def _inside_by_name(base: Path, start: Path, spec: str) -> bool:
-    """True when ``spec`` from ``start`` names a path inside ``base`` by its text alone.
-
-    Checked before anything touches the file system: on Windows resolving `//host/share/x.js` (or
-    the same with backslashes, a drive, a device path) opens a network connection to that host,
-    so a command in a scanned package.json could make the scanner send the user's NTLM
-    credentials to a host of the package author's choosing (security review, 2026-10-15).
-    """
-    if not spec or "\x00" in spec:
-        return False
-    if spec.startswith(("/", "\\")) or PureWindowsPath(spec).anchor or ":" in spec:
-        return False
-    joined = posixpath.normpath(posixpath.join(start.as_posix(), spec.replace("\\", "/")))
-    root = posixpath.normpath(base.as_posix())
-    return joined == root or joined.startswith(root.rstrip("/") + "/")
 
 
 def module_file(
@@ -343,12 +326,13 @@ def follow_skipped_references(
     # Build output a repository sets aside is a copy of its own source, read where it is written;
     # following `main: dist/index.js` there would count every finding twice.
     prefixes = tuple(
-        rel + "/" for rel, kind in index.skipped_dirs if kind not in (SKIP_VCS, SKIP_BUILD_OUTPUT)
+        rel + "/" for rel, kind in index.skipped_dirs if kind != SKIP_BUILD_OUTPUT
     )
     if not prefixes:
         return index, []
     base = index.root.resolve()
-    known = {f.relpath for f in index.files} | set(index.minified)
+    # `.git/config` may hold the user's own token and has its own check (index.git_config).
+    known = {f.relpath for f in index.files} | set(index.minified) | {".git/config"}
     extra: list[IndexedFile] = []
     minified: list[str] = []
     unread: list[str] = []

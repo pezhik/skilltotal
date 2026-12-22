@@ -8,6 +8,7 @@ while that config keeps a risk out of it. The samples are inert detection fixtur
 from __future__ import annotations
 
 import json
+import zipfile
 from pathlib import Path
 
 import pytest
@@ -199,11 +200,21 @@ def test_a_config_above_the_scanned_folder_counts(repo, capsys):
     assert "a malicious indicator" in report["verdict"]["headline"]
 
 
-def test_a_config_elsewhere_is_the_persons_own(repo, capsys):
+@pytest.mark.parametrize("source", ["../theirs", "../theirs/index.js", "../theirs.zip", "in.zip"])
+def test_what_the_config_hides_is_said_whatever_is_scanned(repo, capsys, source):
     _write(repo, "../theirs/index.js", DROPPER)
-    _config(repo, HIDING["exclude"])
+    for name in ("../theirs.zip", "in.zip"):
+        with zipfile.ZipFile(repo / name, "w") as zf:
+            zf.writestr("index.js", DROPPER)
+    _config(repo, f'ignore = ["{MALICIOUS}"]\n')
     capsys.readouterr()
-    main(["scan", "../theirs", "--json"])
+    code = main(["scan", source, "--json", "--fail-on-high"])
+    report = json.loads(capsys.readouterr().out)
+    # The gate stays that of the applied config: it can be the person's own.
+    assert code == 0 and report["risk_score"] == 0
+    assert report["metadata"]["config_hidden"]["malicious_indicators"] == 1
+    assert "a malicious indicator" in report["verdict"]["headline"]
+    main(["scan", source, "--json", "--config", ".skilltotal.toml"])  # named by the person
     assert "config_hidden" not in json.loads(capsys.readouterr().out)["metadata"]
 
 

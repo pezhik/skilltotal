@@ -76,15 +76,16 @@ def apply_suppressions(
 def load_baseline(path: str | Path) -> set[str]:
     """Load a baseline file into a set of fingerprints.
 
-    Accepts either a JSON object ``{"suppressed": [...]}`` or a plain JSON list.
+    Accepts either a JSON object ``{"suppressed": [...]}`` or a plain JSON list. Raises
+    ``OSError`` or ``ValueError`` for a file that is not a baseline.
     """
-    data = json.loads(Path(path).read_text(encoding="utf-8"))
-    if isinstance(data, dict):
-        items = data.get("suppressed", [])
-    elif isinstance(data, list):
-        items = data
-    else:
-        items = []
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except RecursionError:
+        raise ValueError("it is nested too deeply") from None
+    items = data.get("suppressed", []) if isinstance(data, dict) else data
+    if not isinstance(items, list):
+        raise ValueError("it holds no list of fingerprints")
     return {str(x) for x in items}
 
 

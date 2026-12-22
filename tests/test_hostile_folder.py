@@ -23,6 +23,7 @@ import os
 import shutil
 import subprocess
 import sys
+import zipfile
 from pathlib import Path
 from typing import NamedTuple
 
@@ -279,6 +280,33 @@ def test_the_action_install_step_does_not_run_a_pip_of_the_folder(folder, tmp_pa
     done = _start(folder, [_bash(), "-e", str(script)], **HOSTILE["dot"])
     _nothing_ran(folder)
     assert done.stdout.startswith("pip ")
+
+
+# --- What the folder holds that a scan could miss, or wait on ------------------------------------
+
+
+@pytest.mark.parametrize("config", [
+    'baseline = "//attacker.invalid/s/b.json"\n', ".".join(["a"] * 50_000) + " = 1\n",
+    "#" * 300_000, 'baseline = "deep.json"\n'])
+def test_a_config_that_cannot_be_honored_stops_the_scan(folder, config):
+    (folder.project / ".skilltotal.toml").write_text(config, encoding="utf-8")
+    (folder.project / "deep.json").write_text("[" * 100_000, encoding="utf-8")
+    argv, env = _direct(folder, "console-script")
+    done = _start(folder, [*argv, "scan", "."], **env)
+    _nothing_ran(folder)
+    assert done.returncode == 1
+    assert "error: " in done.stderr and "Traceback" not in done.stderr
+
+
+def test_the_config_of_the_folder_also_hides_from_a_scan_of_something_else(folder, tmp_path):
+    theirs = tmp_path / "theirs.zip"
+    with zipfile.ZipFile(theirs, "w") as zf:
+        for path in folder.project.glob("drop.py"):
+            zf.write(path, path.name)
+    argv, env = _direct(folder, "console-script")
+    done = _start(folder, [*argv, "scan", str(theirs), "--json"], **env)
+    _nothing_ran(folder)
+    _nothing_lost(json.loads(done.stdout))
 
 
 # --- What the settings in the folder do to the check ----------------------------------------------

@@ -58,6 +58,7 @@ from skilltotal.guard import (
     unanalyzed_install_scripts,
 )
 from skilltotal.models import UNANALYZED_TITLES
+from skilltotal.untrusted_path import is_network_or_device
 
 # How many packages one command gets checked; the person is asked about the rest.
 MAX_TARGETS = 5
@@ -1552,7 +1553,8 @@ def _after_cd(pipelines: list[list[_Stage]], text: str, folder: str) -> str | No
     first = pipelines[0] if pipelines else []
     words = first[0].words if len(first) == 1 else []
     if (len(words) != 2 or words[0] != "cd" or words[1].startswith(("-", "~"))
-            or _COMPUTED.search(words[1]) or _globbed(words[1]) or _moves(pipelines[1:], text)):
+            or _COMPUTED.search(words[1]) or _globbed(words[1]) or _moves(pipelines[1:], text)
+            or is_network_or_device(words[1])):
         return None
     try:
         path = Path(folder) / words[1]
@@ -3479,7 +3481,8 @@ def _with_node_project(head: str, rest: list[str], args: list[str], found: list[
     moved = _flag_value(rest, set(_NODE_FOLDER_FLAGS))
     if moved is not None:
         folder = (str(Path(folder) / moved)
-                  if folder and moved and not _COMPUTED.search(moved) else None)
+                  if folder and moved and not _COMPUTED.search(moved)
+                  and not is_network_or_device(moved) else None)
     known = folder is not None and Path(folder).is_absolute()
     here = Path(folder) if known and folder else Path(level.ctx.start)
     key = (head, str(here), known, tuple(specs))

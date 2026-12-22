@@ -152,7 +152,7 @@ skilltotal scan ./services/agent --sarif --output agent.sarif --sarif-uri-prefix
 | `--fail-on LEVEL` | Exit 2 on a risk finding at or above `low`, `medium`, `high` or `critical` ([gate semantics](#gates)). `none` turns off every gate the config sets |
 | `--fail-on-high` | Same as `--fail-on high` |
 | `--fail-on-score N` | Exit 2 when the risk score is `N` (0-100) or more |
-| `--fail-on-unanalyzed` | Exit 2 when part of the component could not be analyzed: a file too large, minified, unreadable or unparseable, or code in a language whose behavior is not analyzed. Binaries and dependency folders do not count |
+| `--fail-on-unanalyzed` | Exit 2 when part of the component could not be analyzed: a file too large, minified, unreadable or unparseable, code in a language whose behavior is not analyzed, a file missing from the scanned copy, a submodule or Git LFS file that was not fetched. Binaries and dependency folders do not count |
 | `--fail-on-default LEVEL` | The `--fail-on` level to use only when no gate flag is given and the config sets no `fail_on` or `fail_on_score`; for wrappers such as the GitHub Action |
 | `--exclude GLOB` | Skip matching paths (repeatable; added to the config's `exclude`) |
 | `--staged` | Scan what the next commit will contain (git's index), not the working tree; untracked and ignored files are left out. The pre-commit hook uses it |
@@ -165,8 +165,8 @@ skilltotal scan ./services/agent --sarif --output agent.sarif --sarif-uri-prefix
 `--json` and `--sarif` exclude each other, and so do `--config` and `--no-config`. A
 `.skilltotal.toml` in the current directory is applied unless you pass `--no-config`, and the
 report names it ([Configuration](configuration.md#project-config)). In somebody else's repository
-that file is theirs: pass `--no-config`. When a config found this way lies in or above the
-scanned folder, the report says which findings it hides
+that file is theirs: pass `--no-config`. Whatever you scan, the report says which findings
+a config found this way hides
 ([details](configuration.md#a-config-that-comes-with-the-component)). Inline
 `skilltotal:ignore[ST-ID]` markers count when the source is a local folder
 ([Accepting findings](accepting-findings.md#inline-marker)).

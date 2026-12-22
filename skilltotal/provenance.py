@@ -26,6 +26,7 @@ from skilltotal.collector import (
     _open,
     _origin,
     _registry_base,
+    _send,
     npm_package_spec,
     pypi_package_spec,
 )
@@ -194,7 +195,7 @@ def _fetch(url: str) -> dict:
             opened = _open(url, timeout=_HTTP_TIMEOUT)
         else:
             req = urllib.request.Request(url, headers={"User-Agent": "skilltotal-scanner"})
-            opened = urllib.request.urlopen(req, timeout=_HTTP_TIMEOUT)  # nosec B310 - https
+            opened = _send(req, _HTTP_TIMEOUT)
         with opened as resp:
             data = bounded_json.loads(resp.read(_MAX_METADATA_BYTES))
     except (OSError, ValueError, CollectionError) as exc:

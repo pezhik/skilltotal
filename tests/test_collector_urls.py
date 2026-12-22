@@ -124,9 +124,7 @@ class _FakeResp:
 
 def _mock_github_size(monkeypatch, size_kb: int):
     payload = json.dumps({"size": size_kb}).encode()
-    monkeypatch.setattr(
-        collector.urllib.request, "urlopen", lambda *_a, **_k: _FakeResp(payload)
-    )
+    monkeypatch.setattr(collector, "_send", lambda *_a, **_k: _FakeResp(payload))
 
 
 def test_pre_check_rejects_oversized_repo(monkeypatch):
@@ -161,7 +159,7 @@ def test_pre_check_silent_on_api_error(monkeypatch):
     def boom(*_a, **_k):
         raise OSError("rate limited")
 
-    monkeypatch.setattr(collector.urllib.request, "urlopen", boom)
+    monkeypatch.setattr(collector, "_send", boom)
     collector._reject_if_too_large("https://github.com/o/r.git")  # swallowed -> watchdog covers
 
 

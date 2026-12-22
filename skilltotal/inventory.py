@@ -26,6 +26,7 @@ from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 
 from skilltotal import bounded_json
+from skilltotal.untrusted_path import inside_by_name, is_network_or_device
 
 # MCP server command launchers -> package ecosystem.
 _NPM_LAUNCHERS = {"npx", "npm", "pnpm", "pnpx", "bunx", "yarn"}
@@ -57,6 +58,8 @@ class DiscoveredComponent:
 # The notes for a remote server and for SkillTotal's own MCP server (see DiscoveredComponent).
 REMOTE_NOTE = "remote server (not scannable)"
 THIS_TOOL_NOTE = "this scanner (skilltotal mcp)"
+_NETWORK_NOTE = "not scanned: it is on a network share or a device path"
+_WIDE_FOLDER_NOTE = "not scanned: its folder is the home folder or a disk's root"
 # How SkillTotal's own MCP server is started: the console script, `python -m`, or the published
 # package run by a launcher (`uvx skilltotal mcp`, `npx -y skilltotal@1.2.3 mcp`).
 _OWN_PACKAGE = re.compile(r"(?:npm|pypi):skilltotal(?:@[\w.+-]+)?", re.IGNORECASE)
@@ -90,6 +93,7 @@ class _Location:
     host: str
     path: Path
     keys: tuple[str, ...] = ("mcpServers",)  # where servers sit in the file; dots go deeper
+    own: bool = True  # the person's (or their administrator's) file, not a repository's
 
 
 def _config_locations(home: Path, project: Path | None,
@@ -113,9 +117,9 @@ def _config_locations(home: Path, project: Path | None,
             locs.append(_Location("VS Code", user / "settings.json", ("mcp.servers",)))
     if project is not None:
         locs += [
-            _Location("Claude Code (project)", project / ".mcp.json"),
-            _Location("Cursor (project)", project / ".cursor" / "mcp.json"),
-            _Location("VS Code (project)", project / ".vscode" / "mcp.json", vscode),
+            _Location("Claude Code (project)", project / ".mcp.json", own=False),
+            _Location("Cursor (project)", project / ".cursor" / "mcp.json", own=False),
+            _Location("VS Code (project)", project / ".vscode" / "mcp.json", vscode, own=False),
         ]
     return locs
 
@@ -197,9 +201,11 @@ def derive_source(server: dict, config_dir: Path, plugin_root: Path | None = Non
     return source, note
 
 
-def _derive(server: object, config_dir: Path, plugin_root: Path | None = None
-            ) -> tuple[str | None, str, bool]:
-    """(source, note, risky) for one server entry."""
+def _derive(server: object, config_dir: Path, plugin_root: Path | None = None, *,
+            own: bool = False) -> tuple[str | None, str, bool]:
+    """(source, note, risky) for one server entry. Unless the config is the person's ``own``, a
+    path in it that names a network share or a device is not looked up: a project's ``.mcp.json``
+    is read when a session starts, before anyone agreed to anything."""
     if not isinstance(server, dict):
         return None, "unrecognized entry", False
     # Remote transports (SSE/HTTP) — nothing local to scan.
@@ -230,15 +236,31 @@ def _derive(server: object, config_dir: Path, plugin_root: Path | None = None
     if base in _PYPI_LAUNCHERS:
         return None, "no pypi package in args", False
     if base in _SCRIPT_RUNNERS:
-        script = _first_local_path(args, config_dir)
-        return (str(script.parent), "", False) if script else (
-            None, "no local script in args", False)
+        remote = [] if own else [a for a in args if _path_like(a) and is_network_or_device(a)]
+        script = _first_local_path([a for a in args if a not in remote], config_dir)
+        if script is None:
+            return None, _NETWORK_NOTE if remote else "no local script in args", False
+        return _local_source(script, script.parent)
 
     # A direct path to an executable/script.
+    if not own and is_network_or_device(command):
+        return None, _NETWORK_NOTE, False
     p = _resolve(command, config_dir)
     if p is not None and p.exists():
-        return str(p if p.is_dir() else p.parent), "", False
+        return _local_source(p, p if p.is_dir() else p.parent)
     return None, f"unsupported launcher '{command}'", False
+
+
+def _local_source(path: Path, folder: Path) -> tuple[str | None, str, bool]:
+    """The source for a server at ``path``: its ``folder``, or the file alone when that folder is
+    the home folder, one above it, or a disk's root, none of which is one component."""
+    try:
+        real, home = folder.resolve(), Path.home().resolve()
+    except (OSError, RuntimeError):
+        return None, "not scanned: its folder cannot be resolved", False
+    if real != real.parent and real != home and real not in home.parents:
+        return str(folder), "", False
+    return (str(path), "", False) if path.is_file() else (None, _WIDE_FOLDER_NOTE, False)
 
 
 def _resolve(token: str, config_dir: Path) -> Path | None:
@@ -249,11 +271,15 @@ def _resolve(token: str, config_dir: Path) -> Path | None:
     return p if p.is_absolute() else (config_dir / p)
 
 
+def _path_like(tok: str) -> bool:
+    return any(sep in tok for sep in ("/", "\\")) or tok.endswith((".js", ".py", ".ts", ".mjs"))
+
+
 def _first_local_path(args: list[str], config_dir: Path) -> Path | None:
     for tok in args:
         if tok.startswith("-") or tok in _SKIP_ARG_TOKENS:
             continue
-        if any(sep in tok for sep in ("/", "\\")) or tok.endswith((".js", ".py", ".ts", ".mjs")):
+        if _path_like(tok):
             p = _resolve(tok, config_dir)
             if p is not None and p.exists():
                 return p
@@ -374,10 +400,10 @@ def _servers_at(data: object, key: str) -> dict | None:
 
 
 def _servers(host: str, servers: dict, config: Path, *, label: str = "",
-             plugin_root: Path | None = None) -> list[DiscoveredComponent]:
+             plugin_root: Path | None = None, own: bool = False) -> list[DiscoveredComponent]:
     out: list[DiscoveredComponent] = []
     for name, server in servers.items():
-        source, note, risky = _derive(server, config.parent, plugin_root)
+        source, note, risky = _derive(server, config.parent, plugin_root, own=own)
         out.append(DiscoveredComponent(
             host=host, name=str(name), kind="mcp_server", source=source,
             scannable=source is not None, note=note, config=label or str(config), risky=risky,
@@ -394,7 +420,7 @@ def _parse_config(location: _Location) -> list[DiscoveredComponent]:
     for key in location.keys:
         servers = _servers_at(data, key)
         if servers is not None:
-            found.extend(_servers(location.host, servers, location.path))
+            found.extend(_servers(location.host, servers, location.path, own=location.own))
             break
     return found
 
@@ -407,14 +433,14 @@ def _parse_claude_json(path: Path) -> list[DiscoveredComponent]:
     found: list[DiscoveredComponent] = []
     servers = _servers_at(data, "mcpServers")
     if servers is not None:
-        found.extend(_servers("Claude Code", servers, path))
+        found.extend(_servers("Claude Code", servers, path, own=True))
     projects = data.get("projects")
     if isinstance(projects, dict):
         for where, settings in projects.items():
             local = _servers_at(settings, "mcpServers")
             if local:
                 found.extend(_servers(f"Claude Code (local: {where})", local, path,
-                                      label=f"{path} (projects.{where})"))
+                                      label=f"{path} (projects.{where})", own=True))
     return found
 
 
@@ -468,8 +494,9 @@ def _plugin_servers(name: str, root: Path) -> list[DiscoveredComponent]:
     elif manifest.is_file():
         data = _load(manifest)
         named = data.get("mcpServers") if isinstance(data, dict) else None
-        if isinstance(named, str):  # a path to a servers file, relative to the plugin
-            path = (root / named.replace("${CLAUDE_PLUGIN_ROOT}", ".")).resolve()
+        named = named.replace("${CLAUDE_PLUGIN_ROOT}", ".") if isinstance(named, str) else ""
+        if inside_by_name(root, root, named):  # a path to a servers file, relative to the plugin
+            path = (root / named).resolve()
             if path.is_file() and path.is_relative_to(root.resolve()):
                 configs.append((path, _load(path)))
     for path, data in configs:

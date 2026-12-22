@@ -168,7 +168,7 @@
         },
         "config_hidden": {
           "type": "object",
-          "description": "Added in 1.13. Present only when a .skilltotal.toml that scan found by itself in or above the scanned folder keeps findings out of the report: what it hides. The score, the level, the findings and the exit codes are those of the applied config; the verdict headline names a hidden malicious indicator or a hidden risk of medium severity or above.",
+          "description": "Added in 1.13. Present only when a .skilltotal.toml that scan found by itself in the current folder keeps findings out of the report: what it hides. The score, the level, the findings and the exit codes are those of the applied config; the verdict headline names a hidden malicious indicator or a hidden risk of medium severity or above.",
           "required": ["config", "findings", "capabilities", "malicious_indicators", "excluded_files", "unchecked_files", "complete", "rules"],
           "additionalProperties": false,
           "properties": {

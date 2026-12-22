@@ -44,11 +44,21 @@ try:  # Python 3.11+
 except ModuleNotFoundError:  # pragma: no cover
     tomllib = None  # type: ignore[assignment]
 
+from skilltotal.untrusted_path import is_network_or_device
+
 CONFIG_NAME = ".skilltotal.toml"
 _LEVELS = frozenset({"low", "medium", "high", "critical"})
 _POLICY_ACTIONS = frozenset({"block", "warn", "ignore"})
 _KEYS = ("fail_on", "fail_on_score", "fail_on_unanalyzed", "exclude", "ignore", "baseline",
          "policy")
+
+
+# A config is a few lines; the parsers take quadratic time on some crafted ones (a 100 KB dotted
+# key: a minute), and the file may come with the repository being scanned. The Python 3.10
+# fallback is a set of regexes, slow on long blank runs too, so it reads less.
+_MAX_CONFIG_BYTES = 256 * 1024 if tomllib is not None else 16 * 1024
+_MAX_LINE_DOTS = 16
+_TOML_TEXT = re.compile(r'''"(?:[^"\\\n]|\\.)*"?|'[^'\n]*'?|#[^\n]*''')
 
 
 class ConfigError(ValueError):
@@ -72,9 +82,14 @@ class Config:
     path: Path | None = None
 
     def baseline_path(self) -> Path | None:
-        """``baseline`` resolved against the folder of the config file that names it."""
+        """``baseline`` resolved against the folder of the config file that names it. A config can
+        be somebody else's file, so a network share or a device in it is a ``ConfigError`` before
+        anything looks there: on Windows a look connects to the host."""
         if not self.baseline:
             return None
+        if is_network_or_device(self.baseline):
+            raise ConfigError(f"{self.path}: baseline is on a network share or a device, which a "
+                              "config cannot name; copy it to a local path, or pass --baseline")
         baseline = Path(self.baseline).expanduser()
         if self.path is not None and not baseline.is_absolute():
             return Path(self.path).parent / baseline
@@ -119,9 +134,14 @@ def load_config(path: Path) -> Config:
     # utf-8-sig strips a leading BOM if present (Windows editors / PowerShell often add one);
     # tomllib rejects a BOM, which would otherwise silently void the whole config (fail-open).
     try:
-        text = Path(path).read_text(encoding="utf-8-sig", errors="replace")
+        with Path(path).open("rb") as handle:
+            raw = handle.read(_MAX_CONFIG_BYTES + 1)
     except OSError as exc:
         raise ConfigError(f"cannot read config {path}: {exc.strerror or exc}") from exc
+    if len(raw) > _MAX_CONFIG_BYTES:
+        raise ConfigError(f"{path}: larger than {_MAX_CONFIG_BYTES // 1024} KB, too large for a "
+                          "config")
+    text = raw.decode("utf-8-sig", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
     data = _parse(text, path)
     unknown = sorted(k for k in data if k not in _KEYS)
     if unknown:
@@ -163,6 +183,9 @@ def _check_rule_ids(config: Config, path: Path) -> None:
 
 
 def _parse(text: str, path: Path) -> dict[str, object]:
+    # No key of the config has a dot, so a line with many outside strings and comments is no config.
+    if any(line.count(".") > _MAX_LINE_DOTS for line in _TOML_TEXT.sub("", text).split("\n")):
+        raise ConfigError(f"{path}: a key nested too deeply")
     if tomllib is not None:
         try:
             data = tomllib.loads(text)

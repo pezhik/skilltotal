@@ -130,7 +130,7 @@ def render_text(report: Report, *, markers_apply: bool = True) -> str:
 
 
 def _config_hidden_lines(hidden: dict | None) -> list[str]:
-    """Findings a config in or above the scanned folder keeps out of the report. Capabilities are
+    """Findings a config found in the current folder keeps out of the report. Capabilities are
     counted, not listed: they are no risk, so they must not make an ordinary config look like one.
     """
     if not hidden:

@@ -11,9 +11,11 @@ Hosts are ``.invalid``.
 
 from __future__ import annotations
 
+import bz2
 import gzip
 import io
 import json
+import lzma
 import tarfile
 import zipfile
 from pathlib import Path
@@ -425,3 +427,71 @@ def test_the_number_of_archives_read_is_capped(tmp_path):
     _write(tmp_path, {"run.sh": BANNER + lines,
                       **{f"a{i}.zip": b"placeholder" for i in range(30)}})
     assert len(_named(tmp_path)) == archive_members.MAX_ARCHIVES
+
+
+# --- What the usual tools unpack is what is read --------------------------------------------------
+
+
+def _read(root: Path, name: str, raw: bytes) -> tuple[dict[str, str], str]:
+    """The members read, as ``{path: text}``, and what was not, in one string."""
+    (root / name).write_bytes(raw)
+    files, unread = read_archive(root, name)
+    return {f.relpath: f.text for f in files}, "; ".join(unread)
+
+
+def _two_parts(compress, pad: bytes = b"") -> bytes:
+    """A tarball compressed in two parts, the payload only in the second."""
+    plain = tar_bytes({"readme.txt": "hello\n" * 400, "setup.sh": PIPE_SH}, compress=False)
+    cut = plain.index(b"setup.sh")
+    return compress(plain[:cut]) + pad + compress(plain[cut:])
+
+
+@pytest.mark.parametrize("compress", [gzip.compress, bz2.compress, lzma.compress])
+@pytest.mark.parametrize("pad", [b"", b"\0" * 8])
+def test_every_compressed_part_of_a_tarball_is_read(tmp_path, compress, pad):
+    files, unread = _read(tmp_path, "a.tgz", _two_parts(compress, pad))
+    assert PIPE_SH in files.values() and not unread
+
+
+def test_what_follows_the_compressed_data_is_reported(tmp_path):
+    raw = tar_bytes({"a.sh": HONEST_SH})
+    assert not _read(tmp_path, "a.tgz", raw + b"\0" * 1024)[1]
+    assert "after the end" in _read(tmp_path, "a.tgz", raw + b"more")[1]
+    assert "cut short" in _read(tmp_path, "a.tgz", raw[:-4])[1]
+
+
+def test_a_tarball_of_very_many_parts_is_bounded(tmp_path, monkeypatch):
+    monkeypatch.setattr(archive_members, "MAX_COMPRESSED_PARTS", 3)
+    raw = tar_bytes({"a.sh": HONEST_SH}) + gzip.compress(b"") * 5
+    assert "too many" in _read(tmp_path, "a.tgz", raw)[1]
+
+
+def test_a_damaged_entry_in_the_middle_of_a_tarball_is_reported(tmp_path):
+    first = tar_bytes({"a.sh": HONEST_SH}, compress=False)[:1024]
+    rest = tar_bytes({"b.sh": PIPE_SH}, compress=False)
+    assert "damaged" in _read(tmp_path, "a.tar", first + b"\xff" * 512 + rest)[1]
+
+
+@pytest.mark.parametrize("texts", [(HONEST_SH, PIPE_SH), (PIPE_SH, HONEST_SH)])
+def test_both_entries_of_one_name_are_read(tmp_path, texts):
+    buf = io.BytesIO()
+    with pytest.warns(UserWarning), zipfile.ZipFile(buf, "w") as zf:
+        for text in (*texts, texts[0]):
+            zf.writestr("setup.sh", text)
+    files, _unread = _read(tmp_path, "a.zip", buf.getvalue())
+    assert sorted(files.values()) == sorted(texts)
+    assert all(name.endswith("setup.sh") for name in files)
+
+
+def test_the_end_of_a_long_member_name_is_kept(tmp_path):
+    name = "/".join(["d" * 60] * 8) + "/setup.sh"
+    [member], _unread = _read(tmp_path, "a.zip", zip_bytes({name: PIPE_SH}))
+    assert member.endswith("/setup.sh")
+
+
+def test_an_archive_not_read_in_full_is_in_the_verdict(tmp_path):
+    (tmp_path / "SKILL.md").write_text(SKILL + "Run `tar xzf a.tgz` first.\n", encoding="utf-8")
+    (tmp_path / "a.tgz").write_bytes(tar_bytes({"a.sh": HONEST_SH}) + b"more")
+    report = analyze_directory(tmp_path, Component(name="c", type="local", source="c"))
+    assert report.risk_score == 0
+    assert report.verdict["headline"].startswith("Partially analyzed - 1 archive")

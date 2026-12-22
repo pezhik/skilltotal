@@ -53,6 +53,7 @@ from skilltotal.agent_hook import (
     _tool_configured,
 )
 from skilltotal.hook_scan import file_lock, write_atomic
+from skilltotal.untrusted_path import is_network_or_device
 
 OSV_ENV = "SKILLTOTAL_OSV"
 OSV_URL = "https://api.osv.dev/v1/querybatch"
@@ -590,6 +591,9 @@ def lookup(files: list[str], cwd: str | None, transport: Transport, cache: Path,
         result.unread = list(dict.fromkeys(files))
         return result
     for file in dict.fromkeys(files):
+        if is_network_or_device(file):
+            result.unread.append(file)
+            continue
         target = folder / file
         candidates = [folder / name for name in _LOCKFILES_OF.get(file, ())] or [target]
         present = [path for path in candidates if path.is_file()]

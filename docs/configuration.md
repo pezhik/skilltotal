@@ -25,6 +25,8 @@ baseline = ".skilltotal-baseline.json"   # relative to this file; write it first
 "ST-SENS-WORD" = "ignore"        # suppressed entirely (same effect as `ignore`)
 ```
 
+A `baseline` path cannot name a network share or a device; pass one with `--baseline` instead.
+
 The config is read from the directory you run `skilltotal` in (not from the scanned folder), or
 from the file `--config` names; `--no-config` ignores it. A config it cannot honor stops the scan
 with exit code 1, so a typo can't turn a gate off: invalid TOML, an unknown key, a value of the
@@ -67,9 +69,8 @@ what you are looking for.
 
 SkillTotal cannot tell the two cases apart, so the config is applied either way, with the same
 score, gates and exit codes. The report also says what the config hides through `exclude`,
-`ignore`, `[policy]` `ignore` and `baseline`. It does so when SkillTotal found the config in the
-current directory (you did not name it with `--config`) and the config's folder is the scanned
-folder, a folder inside it or a folder above it:
+`ignore`, `[policy]` `ignore` and `baseline`. It does so whenever SkillTotal found the config in
+the current directory (you did not name it with `--config`), whatever you scan from there:
 
 - A `Hidden by .skilltotal.toml` section lists the hidden rules with their file and line. Hidden
   capabilities are only counted.

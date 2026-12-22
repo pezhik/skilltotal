@@ -40,6 +40,7 @@ from skilltotal import bounded_json
 from skilltotal.drift import component_key, detect, record
 from skilltotal.hook_scan import write_atomic
 from skilltotal.inventory import DiscoveredComponent
+from skilltotal.untrusted_path import inside_by_name
 
 # How often a component a launcher fetches has its release looked up.
 RELEASE_CHECK_S = 24 * 3600
@@ -92,7 +93,8 @@ def _manifest_entries(root: str) -> list[str]:
     if not isinstance(data, dict):
         return []
     found = [data[key] for key in _ENTRY_KEYS if isinstance(data.get(key), str)]
-    return [entry for entry in found if ".." not in entry and not os.path.isabs(entry)]
+    here = Path(root)
+    return [entry for entry in found if inside_by_name(here, here, entry)]
 
 
 def _local_lines(root: str) -> list[str]:
@@ -117,6 +119,8 @@ def fingerprint(component: DiscoveredComponent) -> str:
     source = component.source or ""
     if source and not source.startswith(_REGISTRY_PREFIXES) and os.path.isdir(source):
         parts.extend(_local_lines(source))
+    elif source and not _NOT_A_PATH.match(source) and os.path.isfile(source):
+        parts.append(_stat_line(source, ""))
     return hashlib.sha256("\0".join(parts).encode("utf-8", "replace")).hexdigest()
 
 

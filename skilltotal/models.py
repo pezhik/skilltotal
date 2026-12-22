@@ -209,6 +209,16 @@ COMPILED_WITHOUT_SOURCE = "Compiled code shipped without source"
 # nested too deep, a format that is not read). Its text members were read; the rest runs unseen.
 UNANALYZED_ARCHIVE = "Archive contents not analyzed"
 
+# The needs_review title for files whose content is in the source and was not in the copy that was
+# scanned: names that are one file on this system (`Setup.sh`, `setup.sh`), a staged object that
+# is missing, a name the system cannot store.
+LOST_FILES = "Files missing from the scanned copy"
+
+# The needs_review titles for what git leaves out of a checkout: the content of a submodule, and a
+# file kept in Git LFS, of which the repository holds a pointer.
+SUBMODULES_NOT_FETCHED = "Git submodules not analyzed"
+LFS_NOT_FETCHED = "Git LFS files not analyzed"
+
 # The needs_review titles that say a file, or a part of one, was not analyzed: what
 # `scan --fail-on-unanalyzed` fails on. Every other note is a signal to read, not a gap in the scan.
 UNANALYZED_TITLES = frozenset({
@@ -216,6 +226,9 @@ UNANALYZED_TITLES = frozenset({
     NOTHING_READ,
     COMPILED_WITHOUT_SOURCE,
     UNANALYZED_ARCHIVE,
+    LOST_FILES,
+    SUBMODULES_NOT_FETCHED,
+    LFS_NOT_FETCHED,
     "Files could not be read",
     "Files too large to analyze",
     "Links not followed",

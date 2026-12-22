@@ -49,7 +49,19 @@ SkillTotal is built to be pointed at code you do not trust. What it does and doe
   `SKILLTOTAL_MAX_READABLE_MB` (same as the clone limit) and `SKILLTOTAL_CLONE_TIMEOUT` (300 seconds).
   Registry and download requests time out after 60 seconds, and JSON is parsed with size and depth
   bounds. Regular expressions that ran superlinearly on crafted input are bounded and tested on
-  200,000-character inputs.
+  200,000-character inputs. An archive entry's name is limited to 4,096 characters and 256 levels,
+  and a `.skilltotal.toml` to 256 KB (16 KB on Python 3.10).
+- **Paths somebody else wrote.** A path in a scanned file, a project's MCP config or a
+  `.skilltotal.toml` is judged by its text before the disk is touched: network shares (`//host/x`
+  with any mix of slashes), device paths, device names on Windows and `file://` addresses are never
+  looked up, because on Windows a look connects to the host. Not covered: a drive letter that is
+  mapped to a share, a symbolic link in your own configuration, and what `git` itself opens.
+- **Redirects.** A download follows a redirect only to HTTPS, and never from a public registry to a
+  private, loopback or link-local address. A registry mirror you configure may redirect inside its
+  network. The address is checked when the redirect arrives; it is not pinned for the connection.
+- **What is missing from the scanned copy.** Files whose names are one file on your system
+  (`Setup.sh` and `setup.sh` on Windows and macOS), staged objects the repository lacks, submodules
+  and Git LFS files that were not fetched are named in the report, not analyzed.
 - **Archives and links.** Archive entries are checked before anything is written: symbolic and
   hard links, devices and FIFOs are left out, a path that would land outside the extraction folder
   stops the scan, password-protected archives are refused, and stored permissions are not applied.

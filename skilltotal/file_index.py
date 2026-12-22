@@ -384,6 +384,15 @@ def _entry_is_link(entry: os.DirEntry) -> bool:
     return os.name == "nt" and _stat_is_link(entry.stat(follow_symlinks=False))
 
 
+def _is_plain_file(entry: os.DirEntry) -> bool:
+    """A regular file, other than the ``.git`` file of a submodule or a linked work tree."""
+    try:
+        return entry.name != ".git" and not _entry_is_link(entry) and entry.is_file(
+            follow_symlinks=False)
+    except OSError:
+        return False
+
+
 def walk_files(
     root: Path,
     *,
@@ -397,8 +406,9 @@ def walk_files(
 
     A symbolic link or a Windows junction can point anywhere on the machine that runs the scan --
     the home directory of whoever runs it -- so neither is entered nor read: its relative path
-    goes to ``links`` instead. A directory or file whose name ``skip`` rejects is passed over
-    without being entered, so a skipped ``node_modules`` (where package managers plant links) is
+    goes to ``links`` instead. A directory or link whose name ``skip`` rejects is passed over
+    without being entered (a file is not: ``vendored-setup.sh`` is no vendored tree), so a skipped
+    ``node_modules`` (where package managers plant links) is
     never walked at all. ``skip_dir`` judges a real directory by its relative path and location
     (a virtual environment is one by its contents, not its name). Each entry passed over is
     reported to ``on_skip``. A directory that cannot be listed goes to ``unreadable`` with a
@@ -418,7 +428,7 @@ def walk_files(
             continue
         for entry in entries:
             rel = (*parts, entry.name)
-            if skip is not None and skip(entry.name):
+            if skip is not None and skip(entry.name) and not _is_plain_file(entry):
                 if on_skip is not None:
                     on_skip(rel, entry)
                 continue
@@ -1940,7 +1950,8 @@ def is_binary_content(name: str, head: bytes) -> bool:
 
 
 # CR characters right before a newline: a Windows (CRLF) line end, or a run of CRs ending a line.
-_CR_LINE_END = re.compile(r"\r+\n")
+# Only from the start of a run: tried from each CR of a long one, the match was quadratic.
+_CR_LINE_END = re.compile(r"(?<!\r)\r+\n")
 
 
 def _one_line_end(text: str) -> str:

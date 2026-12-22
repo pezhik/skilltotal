@@ -73,6 +73,7 @@ from typing import TYPE_CHECKING, NamedTuple
 
 from skilltotal import RULESET_DATE, RULESET_VERSION, __version__, parallel
 from skilltotal.guard import BLOCK_LEVELS, DEFAULT_BLOCK_LEVEL, evaluate, evaluate_installed
+from skilltotal.untrusted_path import is_network_or_device
 
 # The engine, the collector and the scanners are imported inside the commands that use them:
 # the Claude Code hook starts this CLI before every install-like Bash command the agent runs, and
@@ -663,10 +664,11 @@ class StagedError(Exception):
 
 
 @contextlib.contextmanager
-def _staged_snapshot(source: str):
+def _staged_snapshot(source: str, lost: list[str] | None = None):
     """A temporary copy of what the next commit would contain under ``source`` (a folder in a git
     work tree): the staged blobs, read with ``git cat-file`` and written by path. The copy keeps
-    the repository's own name, so the component reads as itself; it is removed afterwards."""
+    the repository's own name, so the component reads as itself; it is removed afterwards. The
+    staged files that could not be written there are added to ``lost``."""
     import subprocess  # nosec B404 - runs git with fixed arguments, never a shell
     import tempfile
 
@@ -701,12 +703,24 @@ def _staged_snapshot(source: str):
                 raise StagedError(error or f"git {argv[0]} failed")
             return done.stdout
 
-        top = Path(os.fsdecode(run("rev-parse", "--show-toplevel")).strip()).resolve()
+        here = folder.resolve()
+        # `core.worktree` in the repository's own config can name any other place, a network
+        # share among them: that is judged by its name first.
+        shown = os.fsdecode(run("rev-parse", "--show-toplevel")).strip()
+        elsewhere = StagedError(f"the work tree of the repository of {source} is somewhere else "
+                                "(core.worktree in its git config)")
+        if is_network_or_device(shown) and not is_network_or_device(str(here)):
+            raise elsewhere
+        top = Path(shown).resolve()
+        if not here.is_relative_to(top):
+            raise elsewhere
         copy = Path(tmp) / "copy" / (top.name or "repo")
-        target = copy / folder.resolve().relative_to(top)
+        target = copy / here.relative_to(top)
         target.mkdir(parents=True)
         # Run inside `source`, ls-files lists only what is staged under it, relative to it.
-        _write_blobs(base, env, run("ls-files", "--stage", "-z"), target)
+        missing = _write_blobs(base, env, run("ls-files", "--stage", "-z"), target)
+        if lost is not None:
+            lost.extend(missing)
         yield target
 
 
@@ -728,53 +742,62 @@ def _staged_parts(path: str) -> list[str] | None:
     return parts
 
 
-def _write_blobs(base: list[str], env: dict[str, str], listing: bytes, root: Path) -> None:
+def _write_blobs(base: list[str], env: dict[str, str], listing: bytes, root: Path) -> list[str]:
     """Write each staged regular file of ``listing`` (``git ls-files --stage -z``) under ``root``,
     its content read raw with ``git cat-file --batch``. A link (mode 120000), a submodule and an
     unmerged entry are left out, as the scan of a folder skips links; nothing is ever created
-    except plain folders and files, so no write can be redirected out of ``root``."""
+    except plain folders and files, so no write can be redirected out of ``root``. Returns the
+    regular files that are not there: a name this system cannot store or takes for that of a file
+    already written, and an object the repository does not have."""
     import subprocess  # nosec B404 - runs git with fixed arguments, never a shell
 
     entries = []
+    lost: list[str] = []
     for record in listing.split(b"\0"):
         meta, _, raw_path = record.partition(b"\t")
         fields = meta.split(b" ")
         if len(fields) != 3 or fields[0] not in (b"100644", b"100755") or fields[2] != b"0":
             continue
-        parts = _staged_parts(os.fsdecode(raw_path))
-        if parts is not None:
-            entries.append((fields[1], fields[0] == b"100755", root.joinpath(*parts)))
+        name = raw_path.decode("utf-8", "replace")
+        parts = _staged_parts(raw_path.decode("utf-8", "surrogateescape"))
+        if parts is None:
+            lost.append(name)
+        else:
+            entries.append((fields[1], fields[0] == b"100755", root.joinpath(*parts), name))
     if not entries:
-        return
+        return lost
     with subprocess.Popen(  # nosec B603 - fixed git arguments, no shell
             [*base, "cat-file", "--batch"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL, env=env) as proc:
         assert proc.stdin is not None and proc.stdout is not None  # nosec B101 - set by PIPE
         try:
             # One object at a time: each answer is read whole before the next is asked for.
-            for sha, executable, dest in entries:
+            for sha, executable, dest, name in entries:
                 proc.stdin.write(sha + b"\n")
                 proc.stdin.flush()
                 header = proc.stdout.readline().split()
                 if len(header) != 3 or header[1] != b"blob":
                     if not header:
                         raise StagedError("git cat-file stopped answering")
-                    continue  # missing: nothing to write
+                    lost.append(name)  # missing: nothing to write
+                    continue
                 size = int(header[2])
                 data = proc.stdout.read(size + 1)[:size]  # each object ends with a newline
                 if len(data) != size:
                     raise StagedError("git cat-file stopped answering")
                 try:
                     dest.parent.mkdir(parents=True, exist_ok=True)
-                    dest.write_bytes(data)
+                    with dest.open("xb") as handle:  # never over `Setup.sh` when it is `setup.sh`
+                        handle.write(data)
                     if executable and os.name != "nt":
                         dest.chmod(0o755)
                 except OSError:
-                    continue  # a path this file system cannot hold
+                    lost.append(name)  # a path this file system cannot hold, or holds already
         finally:
             proc.stdin.close()
             proc.stdout.read()
             proc.wait()
+    return lost
 
 
 # Once a day at most, a scan removes the temporary folders of scans that were killed (a CI job
@@ -819,7 +842,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
     from skilltotal.collector import CollectionError, classify_source
     from skilltotal.config import ConfigError
     from skilltotal.config_hides import FirstScan, add_to_report, find_hidden, hiding_of
-    from skilltotal.engine import analyze
+    from skilltotal.engine import add_lost_files, analyze
     from skilltotal.report import render_json, render_summary_text, render_text
     from skilltotal.sarif import render_sarif
 
@@ -839,10 +862,14 @@ def _cmd_scan(args: argparse.Namespace) -> int:
                   file=sys.stderr)
             return EXIT_ERROR
 
-    # A config found in the current folder may be the scanned component's own: what it hides is
-    # worked out after the scan and said in the report. One named with --config is the person's.
+    # A config found in the current folder may be somebody else's: what it hides is worked out
+    # after the scan and said in the report. One named with --config is the person's.
     hiding = None
-    baseline_path = args.baseline or config.baseline_path()
+    try:
+        baseline_path = args.baseline or config.baseline_path()
+    except ConfigError as exc:
+        print(f"error: {_diagnostic(str(exc))}", file=sys.stderr)
+        return EXIT_ERROR
     suppress: set[str] = set()
     if baseline_path:
         # A device (`CON`, a FIFO) is never a baseline: reading one waits for input forever.
@@ -853,13 +880,13 @@ def _cmd_scan(args: argparse.Namespace) -> int:
             return EXIT_ERROR
         try:
             suppress = load_baseline(baseline_path)
-        except (OSError, json.JSONDecodeError) as exc:
+        except (OSError, ValueError) as exc:
             print(f"error: cannot read baseline {_one_line(str(baseline_path))}: "
                   f"{_diagnostic(str(exc))}", file=sys.stderr)
             return EXIT_ERROR
 
     if not args.config:
-        hiding = hiding_of(config, args.source, () if args.baseline else suppress)
+        hiding = hiding_of(config, () if args.baseline else suppress)
     # A report the last run of a pipeline wrote into the scanned folder is not excluded by its
     # name, which a file of the component can carry too: file_index.is_skilltotal_output knows it
     # by its content, and the report lists it.
@@ -872,26 +899,32 @@ def _cmd_scan(args: argparse.Namespace) -> int:
     # able to silence its own findings.
     markers_apply = (classify_source(args.source) == "local"
                      and Path(args.source).expanduser().is_dir())
+    first = FirstScan() if hiding else None
+
+    def add_hidden(root: Path, report) -> None:
+        if hiding and first:
+            hidden = find_hidden(
+                root, report, hiding, first, exclude=args.exclude,
+                suppress=suppress if args.baseline else None,
+                inline_ignores=markers_apply, progress=progress,
+            )
+            if hidden:
+                add_to_report(report, hidden)
+
+    lost: list[str] = []
     try:
         with contextlib.ExitStack() as stack:
             target = args.source
             if args.staged:
-                target = str(stack.enter_context(_staged_snapshot(args.source)))
+                target = str(stack.enter_context(_staged_snapshot(args.source, lost)))
             if progress is not None:
                 progress("Fetching")
             report = analyze(
                 target, suppress=suppress, ignore_rules=config.ignored_rules(), exclude=exclude,
                 inline_ignores=markers_apply, progress=progress,
-                scan_cache=(first := FirstScan()) if hiding else None,
+                scan_cache=first, then=add_hidden,
             )
-            if hiding:
-                hidden = find_hidden(
-                    Path(target), report, hiding, first, exclude=args.exclude,
-                    suppress=suppress if args.baseline else None,
-                    inline_ignores=markers_apply, progress=progress,
-                )
-                if hidden:
-                    add_to_report(report, hidden)
+            add_lost_files(report, lost)
             report.component.source = args.source  # not the snapshot's temporary path
     except StagedError as exc:
         print(f"error: --staged: {_diagnostic(str(exc))}", file=sys.stderr)
@@ -1041,7 +1074,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
 
 
 def _warn_config_hides(hidden: dict | None) -> None:
-    """Name on stderr what a config in or above the scanned folder keeps out of the report."""
+    """Name on stderr what a config found in the current folder keeps out of the report."""
     from skilltotal.config_hides import describe, is_notable
 
     if hidden and is_notable(hidden):
@@ -1124,7 +1157,7 @@ def _cmd_diff(args: argparse.Namespace) -> int:
     except CollectionError as exc:
         print(f"error: {_diagnostic(str(exc))}", file=sys.stderr)
         return EXIT_ERROR
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError) as exc:
         print(f"error: cannot read report: {_diagnostic(str(exc))}", file=sys.stderr)
         return EXIT_ERROR
 
@@ -1200,19 +1233,25 @@ def _resolve_diff_side(source: str, config: Config, args: argparse.Namespace) ->
 
     path = Path(source)
     if path.is_file() and path.suffix.lower() == ".json":
-        data = json.loads(path.read_text(encoding="utf-8"))
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except RecursionError:
+            raise ValueError("it is nested too deeply") from None
         if isinstance(data, dict) and {"component", "risk_score", "findings"} <= data.keys():
             return data, True
         # A .json file that is not a saved report (e.g. a bare package.json) is scanned
         # like any other single-file source.
-    hiding = None if args.config else hiding_of(config, source)
+    hiding = None if args.config else hiding_of(config)
     first = FirstScan() if hiding else None
+
+    def add_hidden(root: Path, report) -> None:
+        if hiding and first:
+            hidden = find_hidden(root, report, hiding, first, exclude=args.exclude)
+            if hidden:
+                add_to_report(report, hidden)
+
     report = analyze(source, ignore_rules=config.ignored_rules(),
-                     exclude=[*config.exclude, *args.exclude], scan_cache=first)
-    if hiding and first:
-        hidden = find_hidden(Path(source), report, hiding, first, exclude=args.exclude)
-        if hidden:
-            add_to_report(report, hidden)
+                     exclude=[*config.exclude, *args.exclude], scan_cache=first, then=add_hidden)
     return report.to_dict(), False
 
 

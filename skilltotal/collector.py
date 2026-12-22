@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import hashlib
 import io
+import ipaddress
 import json
 import os
 import re
 import shutil
+import socket
 import stat
 import subprocess  # nosec B404
 import tarfile
@@ -24,7 +26,7 @@ import urllib.error
 import urllib.request
 import zipfile
 import zlib
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import BinaryIO, NamedTuple
@@ -215,6 +217,8 @@ class SourceContext:
     mirror_note: str | None = None
     # Set when binary files of a downloaded package were left packed (see _safe_extract_zip).
     unpacked_note: str | None = None
+    # Files of a repository whose names are one file on this system (see _colliding_files).
+    lost_files: tuple[str, ...] = ()
 
     def __enter__(self) -> SourceContext:
         return self
@@ -652,9 +656,9 @@ def _github_api(url: str) -> dict | None:
         token = os.environ.get("SKILLTOTAL_GITHUB_TOKEN", "").strip()
         if token and urlparse(url).hostname == "api.github.com":
             req.add_unredirected_header("Authorization", f"Bearer {token}")
-        with urllib.request.urlopen(req, timeout=_HTTP_TIMEOUT) as resp:  # nosec B310 - https
+        with _send(req, _HTTP_TIMEOUT) as resp:
             data = bounded_json.loads(resp.read(_MAX_ARCHIVE_BYTES + 1))
-    except (OSError, ValueError):
+    except (OSError, ValueError, CollectionError):
         return None
     return data if isinstance(data, dict) else None
 
@@ -927,6 +931,66 @@ def _clone(clone_url: str, ref: str | None, subpath: str | None, dest: Path, env
             raise CollectionError(f"commit '{ref}' not found in {clone_url}") from exc
 
 
+def _colliding_files(dest: Path, subpath: str | None, env: dict) -> tuple[str, ...]:
+    """Files of the checkout whose names differ only in letter case or Unicode composition and are
+    one file on this system: git writes one over the other, so a harmless ``setup.sh`` can stand
+    where another system has the ``Setup.sh`` that runs. Empty where the system keeps them apart.
+    """
+    if not (dest / ".git").exists():
+        return ()  # nothing was checked out here by git
+    argv = [_git_program(), *_GIT_LONG_PATHS, "-C", str(dest), "ls-tree", "-r", "-z", "HEAD"]
+    if subpath:
+        argv += ["--", subpath.strip("/")]
+    try:
+        done = subprocess.run(  # nosec B603 - fixed git arguments, no shell
+            argv, capture_output=True, timeout=60, check=False, creationflags=_NO_WINDOW,
+            env={**env, "GIT_NO_LAZY_FETCH": "1"})
+    except subprocess.TimeoutExpired:
+        raise CollectionError("could not list the files of the repository") from None
+    if done.returncode != 0:
+        if all(entry.name == ".git" for entry in dest.iterdir()):
+            return ()  # a repository with no commit
+        raise CollectionError("could not list the files of the repository")
+    paths = [
+        path.decode("utf-8", "replace") for meta, _, path in (
+            record.partition(b"\t") for record in done.stdout.split(b"\0"))
+        if meta.startswith(b"100")
+    ]
+    return tuple(sorted(
+        path for group in same_name_groups(paths) for path in group
+        if _is_one_file([dest / p for p in group])))
+
+
+def same_name_groups(paths: Iterable[str]) -> list[list[str]]:
+    """The groups of ``paths`` that a system which folds case or Unicode composition takes for one:
+    files of one name, and a file named like a folder of another."""
+    groups: dict[str, dict[str, None]] = {}
+    folders: dict[str, str] = {}
+    for path in paths:
+        key = unicodedata.normalize("NFC", path).casefold()
+        groups.setdefault(key, {})[path] = None
+        at = key.rfind("/")
+        while at > 0 and key[:at] not in folders:
+            folders[key[:at]] = path
+            at = key.rfind("/", 0, at)
+    for key, group in groups.items():
+        if key in folders:
+            group[folders[key]] = None
+    return [list(group) for group in groups.values() if len(group) > 1]
+
+
+def _is_one_file(paths: list[Path]) -> bool:
+    """Whether fewer files are on disk than ``paths`` names."""
+    found = set()
+    for path in paths:
+        try:
+            info = os.lstat(path)
+        except OSError:
+            return True
+        found.add((info.st_dev, info.st_ino))
+    return len(found) < len(paths)
+
+
 _URL_USERINFO = re.compile(r"(?i)\b((?:git\+)?https?://)[^/?#\s]*@")
 _SSH_PASSWORD = re.compile(r"(?i)\b((?:git\+)?ssh://[^/?#\s:@]*):[^/?#\s]*@")
 
@@ -960,6 +1024,7 @@ def _collect_remote(
     # repository's own .lfsconfig points, and the scan reads source, not large binaries.
     try:
         _clone(clone_url, ref, subpath, dest, noninteractive_git_env(), url)
+        lost = _colliding_files(dest, subpath, noninteractive_git_env())
     except CollectionError:
         tmp.cleanup()
         raise
@@ -985,7 +1050,8 @@ def _collect_remote(
     component = detect_component(
         root, source=without_credentials(url), default_name=default_name
     )
-    return SourceContext(root=root, component=component, _tempdir=tmp, note=note)
+    return SourceContext(root=root, component=component, _tempdir=tmp, note=note,
+                         lost_files=lost)
 
 
 def _repo_name(clone_url: str) -> str | None:
@@ -1099,10 +1165,32 @@ def _fetchable(url: str, origins: set[str]) -> bool:
                                               and _origin(url) in origins)
 
 
+def _internal_address(url: str) -> bool:
+    """Whether ``url`` is on this machine or its own network: an address that is private, loopback,
+    link-local or reserved, or a name that resolves to one. Behind a proxy the proxy resolves
+    names, so only an address written out is judged there."""
+    host = (urlsplit(url).hostname or "").rstrip(".")
+    try:
+        found = [ipaddress.ip_address(host)]
+    except ValueError:
+        if "https" in urllib.request.getproxies() and not urllib.request.proxy_bypass(host):
+            return host.lower() == "localhost" or host.lower().endswith(".localhost")
+        try:
+            answers = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+        except (OSError, UnicodeError):
+            return False  # no such host: the request itself says so
+        found = [ipaddress.ip_address(str(a[4][0]).split("%", 1)[0]) for a in answers]
+    return any(
+        a.is_private or a.is_loopback or a.is_link_local or a.is_reserved or a.is_multicast
+        or a.is_unspecified for a in (getattr(f, "ipv4_mapped", None) or f for f in found))
+
+
 class _MirrorRedirects(urllib.request.HTTPRedirectHandler):
     """Follows a redirect only to an https URL (or a configured http mirror on this machine), and
     carries the token only to a configured mirror's own scheme and host: a mirror that sends a
-    download on to cloud storage does not hand that storage the token."""
+    download on to cloud storage does not hand that storage the token. A public registry cannot
+    send the request to this machine or its network; a configured mirror, which lives there, can.
+    """
 
     def __init__(self, origins: set[str]) -> None:
         super().__init__()
@@ -1111,6 +1199,9 @@ class _MirrorRedirects(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):  # noqa: D102
         if not _fetchable(newurl, self._origins):
             raise CollectionError("refusing to follow a redirect to a non-https URL")
+        if not {_origin(req.full_url), _origin(newurl)} & self._origins and (
+                _internal_address(newurl)):
+            raise CollectionError("refusing to follow a redirect to a private or local address")
         new = super().redirect_request(req, fp, code, msg, headers, newurl)
         token = _token_for(newurl, self._origins)
         if new is not None and token:
@@ -1121,21 +1212,25 @@ class _MirrorRedirects(urllib.request.HTTPRedirectHandler):
 def _open(url: str, *, timeout: float = _HTTP_TIMEOUT):
     """Open an https URL (scheme enforced) with a timeout.
 
-    With no mirror configured this is a plain https request, as it always was. A URL on a
-    configured mirror may also be http to this machine, and gets the registry token; the token
-    is an unredirected header, so it never follows a redirect to another host.
+    Redirects are held to _MirrorRedirects. A URL on a configured mirror may also be http to this
+    machine, and gets the registry token; the token is an unredirected header, so it never follows
+    a redirect to another host.
     """
     origins = _mirror_origins()
     if not _fetchable(url, origins):
         raise CollectionError(f"refusing to fetch non-https URL: {url}")
-    if not origins:
-        return urllib.request.urlopen(url, timeout=timeout)  # nosec B310 - https enforced above
     request = urllib.request.Request(url)
     token = _token_for(url, origins)
     if token:
         request.add_unredirected_header("Authorization", f"Bearer {token}")
-    opener = urllib.request.build_opener(_MirrorRedirects(origins))
-    return opener.open(request, timeout=timeout)  # nosec B310 - scheme checked above
+    return _send(request, timeout, origins)
+
+
+def _send(request: urllib.request.Request, timeout: float, origins: Collection[str] = ()):
+    """One request whose redirects are checked (see _MirrorRedirects). The caller has checked the
+    URL's own scheme."""
+    opener = urllib.request.build_opener(_MirrorRedirects(set(origins)))
+    return opener.open(request, timeout=timeout)  # nosec B310 - scheme checked by the caller
 
 
 def _http_get(url: str) -> bytes:
@@ -1182,6 +1277,16 @@ _WINDOWS_ILLEGAL = frozenset('<>:"|?*')
 _ZIP_WINDOWS_NAME = str.maketrans({c: "_" for c in _WINDOWS_ILLEGAL})
 
 
+# Longer or deeper than any path a system can store: refused before anything is worked out of it.
+_MAX_NAME_CHARS = 4096
+_MAX_NAME_LEVELS = 256
+
+
+def _refuse_endless_name(name: str) -> None:
+    if len(name) > _MAX_NAME_CHARS or name.count("/") + name.count("\\") > _MAX_NAME_LEVELS:
+        raise CollectionError("archive contains a file name too long or too deeply nested to store")
+
+
 class _PortableNames:
     """The member names of an archive, held to what extracts to the same files on every system.
 
@@ -1196,9 +1301,12 @@ class _PortableNames:
 
     def __init__(self, *, zip_names: bool) -> None:
         self._zip_names = zip_names
-        self._seen: dict[tuple[str, ...], tuple[tuple[str, ...], bool]] = {}
-        self._files: set[tuple[str, ...]] = set()
-        self._folders: set[tuple[str, ...]] = set()
+        # Every path of the archive as a number: (its folder's number, its own name) -> number, so
+        # that a member costs its depth and not the square of it.
+        self._numbers: dict[tuple[int, str], int] = {}
+        self._seen: dict[int, tuple[tuple[str, ...], bool]] = {}
+        self._files: set[int] = set()
+        self._folders: set[int] = set()
 
     def add(self, name: str, is_dir: bool) -> None:
         exact = tuple(p for p in name.split("/") if p not in ("", "."))
@@ -1222,21 +1330,27 @@ class _PortableNames:
                     "COM1, LPT1, ...), which Windows cannot store")
             # macOS stores names composed (NFC), so `café` spelled two ways is one file there.
             key_parts.append(unicodedata.normalize("NFC", part).casefold())
-        key = tuple(key_parts)
+        numbers = self._numbers
+        key, folders = 0, []
+        for part in key_parts:
+            key = numbers.setdefault((key, part), len(numbers) + 1)
+            folders.append(key)
         prior = self._seen.get(key)
         if prior is not None and prior[0] != exact and not (prior[1] and is_dir):
             raise _windows_collision()
         self._seen[key] = (exact, is_dir)
-        folders = {key[:i] for i in range(1, len(key))}
-        if is_dir:
-            folders.add(key)
-        else:
+        if not is_dir:
+            folders.pop()
             if key in self._folders:
                 raise _windows_collision()
             self._files.add(key)
-        if folders & self._files:
+        if not self._files.isdisjoint(folders):
             raise _windows_collision()
-        self._folders |= folders
+        self._folders.update(folders)
+        if len(self._folders) > _MAX_ARCHIVE_MEMBERS:  # folders no entry of the archive counts
+            raise SizeLimitError(
+                f"archive has too many entries: more than {_MAX_ARCHIVE_MEMBERS:,} folders.",
+                variable="SKILLTOTAL_MAX_ARCHIVE_MEMBERS")
 
 
 def _windows_collision() -> CollectionError:
@@ -1341,6 +1455,7 @@ def _safe_extract_tar(data: bytes, dest: Path) -> int:
                 if member.issym() or member.islnk() or member.isdev():
                     skipped += 1
                     continue
+                _refuse_endless_name(member.name)
                 if not _within(dest_resolved, member.name, dest):
                     raise CollectionError("archive contains an unsafe path")
                 names.add(member.name, member.isdir())
@@ -1406,6 +1521,7 @@ def _safe_extract_zip(data: bytes | Path | _RemoteZip, dest: Path, *,
                 if info.flag_bits & 0x1:
                     raise CollectionError(
                         "archive is password-protected, so its contents cannot be read")
+                _refuse_endless_name(info.filename)
                 if not _within(dest_resolved, info.filename, dest):
                     raise CollectionError("archive contains an unsafe path")
                 # The name as stored: on Windows zipfile has already turned `\` into `/`.
