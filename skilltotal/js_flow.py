@@ -30,11 +30,15 @@ _NAME = r"[A-Za-z_$][\w$]*"
 _INK = re.compile(r"\S")
 _STOP = re.compile(r"[()\[\]{},;\n]")
 _ASSIGN = re.compile(r"(?<![=!<>*/%&^-])(?:\?\?|\|\||\+)?=(?![=>])")
-_TARGET = re.compile(rf"({_NAME}(?:\s{{0,8}}\.\s{{0,8}}{_NAME}){{0,6}})\s{{0,40}}$")
+_TARGET = re.compile(rf"({_NAME}(?:\s{{0,8}}\.\s{{0,8}}#?{_NAME}){{0,6}})\s{{0,40}}$")
 _TYPED_TARGET = re.compile(rf"\b(?:const|let|var)\s+({_NAME})\s{{0,8}}[!?]?:[^=;\n]{{1,80}}$")
 _DECLARES = re.compile(r"(?<![\w$.])(const|let|var)\s+")
 _FUNCTION = re.compile(rf"(?<![\w$.])function\s{{0,8}}\*?\s{{0,8}}({_NAME})?\s{{0,8}}\(")
 _METHOD = re.compile(rf"(?<![\w$.])({_NAME})\s{{0,8}}\(")
+# `"lib/a.js"(exports, module) {...}`: how a bundler writes a module down.
+_QUOTED_METHOD = re.compile(r"[\"']\s{0,8}\(")
+_CLASS = re.compile(r"(?<![\w$.])class(?=[\s{])")
+_CLASS_HEAD = re.compile(r"[({\[]|[^\w$\s.,<>]")
 _ARROW = re.compile(r"=>")
 _ARROW_NAME = re.compile(rf"({_NAME})\s{{0,8}}$")
 _NAMED_BEFORE = re.compile(rf"({_NAME})\s{{0,8}}(=|:)\s{{0,8}}(?:async\s{{1,8}})?$")
@@ -50,6 +54,7 @@ _NOT_METHODS = frozenset({
 _HANDS_ON = re.compile(r"\.\s{0,8}(then|map|forEach|flatMap|on|once|reduce|finally)\s{0,8}\(")
 _COLLECTS = re.compile(
     rf"(?<![\w$.])({_NAME})\s{{0,8}}\.\s{{0,8}}(?:push|unshift|set|add)\s{{0,8}}\(")
+_COLLECTED_BEFORE = re.compile(rf"{_NAME}\s{{0,8}}\.\s{{0,8}}$")
 # `Buffer.from(x)` is not the `from` of a class in the file.
 _BUILT_IN = re.compile(
     r"(?<![\w$.])(?:Array|Buffer|Date|JSON|Math|Number|Object|Promise|Reflect|String|Symbol"
@@ -153,6 +158,7 @@ class Flow:
         self._words = [m.group() for m in words]
         self._scopes: dict[str, list[Span]] = {}
         self._parents: dict[str, list[int]] = {}
+        self._find_classes()
         self.functions: list[_Function] = []
         self._find_functions()
         self._declare()
@@ -224,6 +230,46 @@ class Flow:
             if self.view[opened] == "{":
                 return opened, self.closer[opened]
         return self._whole
+
+    def _find_classes(self) -> None:
+        bodies = []
+        for m in _CLASS.finditer(self.view):
+            at = m.end()
+            for _ in range(20):  # `class A extends mixin({...}) {`
+                head = _CLASS_HEAD.search(self.view, at, at + 1000)
+                if head is None or head.group() not in "([{":
+                    break
+                if head.group() == "{":
+                    bodies.append((head.start(), self.closer[head.start()]))
+                    break
+                at = self.closer[head.start()] + 1
+        self._classes = sorted(set(bodies))
+        self._class_starts = [start for start, _ in self._classes]
+        self._class_around = _enclosing(self._classes)
+
+    def _class_of(self, at: int) -> Span | None:
+        """The body of the innermost class around ``at``."""
+        k = bisect.bisect_left(self._class_starts, at) - 1
+        self.spend(2)
+        while k >= 0 and self._classes[k][1] < at:
+            self.spend(2)
+            k = self._class_around[k]
+        return self._classes[k] if k >= 0 else None
+
+    def _is_private(self, at: int) -> bool:
+        return self.view[at - 1:at] == "#"
+
+    def _private_method(self, name: str, at: int) -> str:
+        """What a private method goes by: `#run` of one class is not that of another."""
+        body = self._class_of(at)
+        return f"#{name}:{body[0] if body is not None else ''}"
+
+    def _names_a_field(self, at: int, after: str) -> bool:
+        """Whether the word at ``at`` declares a field (`#data;`, `data = 1;` in a class body)."""
+        if after not in (";", "=", "}", "") or not self._classes:
+            return False
+        body = self._class_of(at)
+        return body is not None and self._block(at) == body
 
     def _function_around(self, at: int) -> _Function | None:
         k = bisect.bisect_right(self._body_starts, at) - 1
@@ -308,8 +354,19 @@ class Flow:
             body = self._braced_body(close + 1)
             if body is None or view[max(0, m.start() - 12):m.start()].rstrip().endswith("function"):
                 continue
+            name = m.group(1)
+            if self._is_private(m.start()):
+                name = self._private_method(name, m.start())
             found.append(_Function(self._params(opened), body, True, (m.start(), body[1]),
-                                   method=m.group(1)))
+                                   method=name))
+        self._modules: dict[Span, _Function] = {}
+        for m in _QUOTED_METHOD.finditer(view):
+            opened = m.end() - 1
+            body = self._braced_body(self.closer.get(opened, self.end) + 1)
+            if body is not None:
+                f = _Function(self._params(opened), body, True, (m.start(), body[1]))
+                self._modules[f.whole] = f
+                found.append(f)
         for m in _ARROW.finditer(view):
             before = len(view[:m.start()].rstrip()) if m.start() < 40 else (
                 m.start() - 40 + len(view[m.start() - 40:m.start()].rstrip()))
@@ -396,6 +453,9 @@ class Flow:
         for f in self.functions:
             if f.name or f.method:
                 continue
+            if f.whole in self._modules:
+                self._name_module(f)
+                continue
             before = _NAMED_BEFORE.search(self.view, max(0, f.whole[0] - 160), f.whole[0])
             if before is None:
                 continue
@@ -411,16 +471,47 @@ class Flow:
             elif f.method:
                 self._by_method.setdefault(f.method, []).append(f)
 
+    def _name_module(self, f: _Function) -> None:
+        """`var load = wrap({ "a.js"(exports, module) {...} })`: `load()` gives what the function
+        puts in `exports`."""
+        around = self._parent.get(self._block(f.whole[0])[0], -1)
+        if around < 0 or self.view[around] != "(":
+            return
+        low = max(0, around - 160)
+        named = re.search(rf"({_NAME})\s{{0,8}}=[^=;(){{}}]{{0,100}}$", self.view[low:around])
+        if named is not None:
+            f.holder = self.variable(named.group(1), low + named.start())
+
+    def _exported_by(self, member: Variable) -> _Function | None:
+        """The bundled module that hands out ``member``, or None."""
+        path, scope = member
+        f = self._modules.get(scope)
+        if f is None or f.holder is None:
+            return None
+        parts = path.split(".")
+        k = next((k for k, names in enumerate(f.params[:2]) if parts[0] in names), None)
+        return f if k == 0 or k == 1 and parts[1] == "exports" else None
+
     def _member(self, path: str, at: int) -> Variable:
         """``path`` (`s.code`) with the scope of the object it is a member of: in a bundle every
         file has an `s`."""
+        if "#" in path:
+            # A private name means one field of the class around it, whatever holds the object.
+            body = self._class_of(at)
+            return "#" + path.rsplit("#", 1)[-1], self._whole if body is None else body
         owner = path.partition(".")[0]
         if owner != "this":
             return path, self.variable(owner, at)[1]
+        return path, self._this(at)
+
+    def _this(self, at: int) -> Span:
+        """The braces of the class or the object whose method ``at`` is in."""
         f = self._function_around(at)
         while f is not None and not f.method:
             f = self._function_around(f.whole[0] - 1) if f.whole[0] else None
-        return path, self._whole if f is None else self._block(f.whole[0])
+        scope = self._whole if f is None else self._block(f.whole[0])
+        body = self._class_of(at)
+        return body if body is not None and body[0] > scope[0] else scope
 
     def functions_named(self, name: str, at: int) -> list[_Function]:
         """The functions of the file that the word ``name`` means at ``at``."""
@@ -428,6 +519,8 @@ class Flow:
 
     def variable(self, name: str, at: int) -> Variable:
         """The variable ``name`` is at ``at``: the innermost scope around it that declares it."""
+        if name == "this":
+            return name, self._this(at)
         scopes = self._scopes.get(name)
         if not scopes:
             return name, self._whole
@@ -466,7 +559,7 @@ class Flow:
                 continue
             # Read back from the `=`: this runs for every assignment of a file.
             first = len(before)
-            while first and (before[first - 1].isalnum() or before[first - 1] in "_$."):
+            while first and (before[first - 1].isalnum() or before[first - 1] in "_$.#"):
                 first -= 1
             typed = _TYPED_TARGET.search(before) if ":" in before[max(0, first - 80):] and (
                 before[max(0, first - 1):first] != "{") else None
@@ -476,7 +569,11 @@ class Flow:
             path = before[first:].lstrip(".")
             if not path or path[0].isdigit():
                 continue
-            if "." in path:
+            if "." not in path and self._names_a_field(low + first, "="):
+                path = path if path[0] == "#" else f"this.{path}"
+                yield [], path, value
+                continue
+            if "." in path or "#" in path:
                 yield [], path, value
             else:
                 yield [self.variable(path, low + first)], "", value
@@ -511,8 +608,12 @@ class Flow:
         members = [(m.start(1), m.group(1), m.end() - 1) for m in re.finditer(
             rf"\.\s{{0,8}}({_NAME})\s{{0,8}}\(", self.view) if m.group(1) in self._by_method
             and self._is_own_method(m.group(1), m.start(1))]
+        for at, name, opened in calls:
+            if self._is_private(at) and (
+                    own := self._private_method(name, at)) in self._by_method:
+                members.append((at, own, opened))
         holders = {name for name, _ in self._by_holder}
-        calls = [c for c in calls if c[1] in holders]
+        calls = [c for c in calls if c[1] in holders and not self._is_private(c[0])]
         self._handed = [(m.start(), m.end() - 1) for m in islice(
             _HANDS_ON.finditer(self.view), _MAX_CALLS + 1)]
         if len(self._handed) > _MAX_CALLS:
@@ -535,8 +636,8 @@ class Flow:
         """The words (as positions in ``_words``) that may read a marked value: any other needs no
         lookup."""
         names = {name for name, _ in (*self.marked, *self._returning)}
-        names.update(self._returning_methods)
-        names.update(path.rsplit(".", 1)[-1] for path, _ in self._members)
+        names.update(m.strip("#").partition(":")[0] for m in self._returning_methods)
+        names.update(path.rsplit(".", 1)[-1].strip("#") for path, _ in self._members)
         return [k for k, word in enumerate(self._words) if word in names] if names else []
 
     def returns_it(self) -> set[str]:
@@ -599,6 +700,9 @@ class Flow:
                 continue
             if member is not None and not path.endswith(".length"):
                 self._mark(self._members, member, origin)
+                module = self._exported_by(member)
+                if module is not None and module.holder is not None:
+                    self._mark(self._returning, module.holder, origin)
             for v in variables:
                 self._mark(self.marked, v, origin)
         for f, value in self._returns:
@@ -638,7 +742,10 @@ class Flow:
         for m in self._collects:
             opened = m.end() - 1
             origin = self._origin(opened + 1, self.closer.get(opened, self.end))
-            if origin is not None:
+            if origin is not None and self._is_private(m.start()):
+                if _COLLECTED_BEFORE.search(self.view, max(0, m.start() - 80), m.start() - 1):
+                    self._mark(self._members, self._member(f"#{m.group(1)}", m.start()), origin)
+            elif origin is not None:
                 self._mark(self.marked, self.variable(m.group(1), m.start()), origin)
 
     def _pass_arguments(self, f: _Function, opened: int, method: str = "") -> None:
@@ -736,9 +843,16 @@ class Flow:
                 break
             self.spend(8)
             after = view[at + len(word):at + len(word) + 12].lstrip()[:1]
-            member = view[max(0, at - 8):at].rstrip()[-1:] == "."
+            private = self._is_private(at)
+            member = private or view[max(0, at - 8):at].rstrip()[-1:] == "."
             origin: int | None = None
-            if member:
+            if private and after == "(":
+                method = self._private_method(word, at)
+                origin = self._called(self._returning_methods.get(method), method)
+            elif private:
+                if view[max(0, at - 9):at - 1].rstrip()[-1:] == ".":
+                    origin = self._members.get(self._member(f"#{word}", at))
+            elif member:
                 if view[max(0, at - 8):at].rstrip().endswith("..."):
                     member = False
                 elif after == "(":
@@ -754,8 +868,12 @@ class Flow:
             if not member:
                 if after == ":" and view[max(0, at - 40):at].rstrip()[-1:] in ("{", ","):
                     continue  # a property key
+                if word == "this" and after == ".":
+                    continue  # its own members say what they hold
                 v = self.variable(word, at)
                 origin = self.marked.get(v)
+                if origin is not None and self._names_a_field(at, after):
+                    continue
                 if origin is None and after == "(":
                     origin = self._called(self._returning.get(v))
             if origin is not None and not self._in_nested_body(at, start) and not (

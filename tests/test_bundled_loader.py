@@ -765,3 +765,92 @@ def test_the_real_call_five_functions_away_is_found(tmp_path):
         f"const f{i} = () => f{i - 1}();\n" for i in range(1, 5)
     ) + "vm.runInThisContext(f4() + '');"
     assert UnpackedCodeScanner().scan(FileIndex.build(_write(tmp_path, {"a.js": text}))).findings
+
+
+# --- private fields, class bodies and a bundle's modules -----------------------------------------
+# A websocket library beside a code generator, as esbuild writes them into one file.
+_SOCKET = """class Extension {
+  #inflate; #options = {};
+  read(chunk, done) {
+    this.#inflate = zlib.createInflateRaw({ windowBits: 15 });
+    this.#inflate.on("data", (data) => { this.#parts.push(data); this.#size += data.length; });
+    this.#inflate.write(chunk);
+    done(null, Buffer.concat(this.#parts));
+  }
+  #parts = []; #size = 0;
+}"""
+_GENERATOR = """class Compiler {
+  constructor(opts) { this.opts = opts; this.#parts = []; this.parts = []; }
+  #parts;
+  compile(sch) {
+    let inflate = this.opts.inflate; const parts = this.#parts;
+    let sourceCode = this.opts.lines + parts.join("") + inflate + this.parts.join("");
+    if (this.opts.process) sourceCode = this.opts.process(sourceCode, sch);
+    return new Function("self", "scope", sourceCode);
+  }
+}"""
+_BUNDLE = """var require_symbols = wrap({ "lib/symbols.js"(exports2, module2) {
+  module2.exports = { kOpen: Symbol("open"), kList: Symbol("list") };
+} });
+var require_ext = wrap({ "lib/ext.js"(exports2, module2) {
+  var { kOpen, kList } = require_symbols();
+  var Extension = %s;
+  class Agent { constructor() { this[kOpen] = kList; this[kList] = new Extension(); } }
+  module2.exports = { Extension, Agent };
+} });
+var require_compile = wrap({ "lib/compile.js"(exports2, module2) {
+  module2.exports = { Compiler: %s };
+} });
+"""
+
+
+@pytest.mark.parametrize("text", [
+    _SOCKET + "\n" + _GENERATOR,
+    _BUNDLE % (_SOCKET, _GENERATOR),
+    # The key alone is what they share.
+    """class A { open(k) { this[k] = zlib.inflateSync(b); return this[k].length; } }
+    class B { make() { return new Function("a", this.opts.code); } }""",
+    """class A { #code; open() { this.#code = zlib.inflateSync(b); return this.#code.length; } }
+    class B { #code; make() { return new Function("a", this.#code); } }""",
+    """class A { #load() { return zlib.inflateSync(b); } n() { return this.#load().length; } }
+    class B { #load() { return "x"; } make() { return new Function("a", this.#load()); } }""",
+])
+def test_a_field_belongs_to_its_class(tmp_path, text):
+    read = UnpackedCodeScanner().scan(FileIndex.build(_write(tmp_path, {"a.js": CJS + text})))
+    assert not read.findings and not read.unfinished_files
+
+
+@pytest.mark.parametrize("text", [
+    "class A { #code; run(b) { this.#code = zlib.inflateRawSync(b).toString();"
+    " return new Function(this.#code)(); } }",
+    "class A { #code; load(b) { this.#code = zlib.inflateRawSync(b).toString(); }"
+    " run() { return new Function(this.#code)(); } }",
+    "class A { #code = zlib.inflateRawSync(X) + ''; run() { return Function(this.#code)(); } }",
+    "class A { code = zlib.inflateRawSync(X).toString(); run() { return Function(this.code)(); } }",
+    "class A { static #c; static load() { A.#c = zlib.inflateRawSync(X).toString(); }"
+    " static run() { eval(A.#c); } }",
+    "class A { #code; load(b) { const me = this; me.#code = zlib.inflateRawSync(b) + ''; }"
+    " run() { eval(this.#code); } }",
+    "class A { #code; load = (b) => { this.#code = zlib.inflateRawSync(b) + ''; };"
+    " run() { eval(this.#code); } }",
+    "class A { #parts = []; load(b) { this.#parts.push(zlib.inflateRawSync(b)); }"
+    " run() { eval(this.#parts.join('')); } }",
+    "class A { #load() { return zlib.inflateRawSync(X); } run() { eval(this.#load() + ''); } }",
+    "class A { #run(c) { eval(c); } go() { this.#run(zlib.inflateRawSync(X) + ''); } }",
+    "class A { load(k) { this[k] = zlib.inflateRawSync(X) + ''; } run(k) { eval(this[k]); } }",
+    "class A { #s; load(b) { this.#s = zlib.createInflateRaw();"
+    " this.#s.on('data', (d) => { this.#t += d; }); this.#s.end(b); } #t = '';"
+    " run() { vm.runInThisContext(this.#t); } }",
+    "const o = { load(b) { this.code = zlib.inflateRawSync(b) + ''; },"
+    " run() { eval(this.code); } };",
+    # Between two modules of one bundle.
+    'var require_a = wrap({ "a.js"(exports2, module2) {'
+    ' module2.exports = zlib.inflateRawSync(X); } });\n'
+    'var require_b = wrap({ "b.js"(exports2, module2) { var c = require_a(); eval(c + ""); } });',
+    'var require_a = wrap({ "a.js"(exports2) {'
+    ' exports2.code = zlib.inflateRawSync(X) + ""; } });\n'
+    'var require_b = wrap({ "b.js"() { var { code } = require_a(); eval(code); } });',
+])
+def test_unpacked_text_kept_in_a_field_is_found(tmp_path, text):
+    read = UnpackedCodeScanner().scan(FileIndex.build(_write(tmp_path, {"a.js": CJS + text})))
+    assert UNPACK in {f.id for f in read.findings}
