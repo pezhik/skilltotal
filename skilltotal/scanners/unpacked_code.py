@@ -21,7 +21,6 @@ from __future__ import annotations
 import posixpath
 import re
 from collections.abc import Callable, Iterable, Iterator, Sequence
-from itertools import islice
 
 from skilltotal.file_index import FileIndex, IndexedFile
 from skilltotal.js_flow import Flow, WorkLimit
@@ -307,7 +306,8 @@ class _Reading:
             return None
         if _LONG_BASE64.match(text, data.end()):
             return data.start()
-        for word in islice(_WORD.finditer(text, data.end(), end), 20):
+        for word in _WORD.finditer(text, data.end(), end):
+            self.flow.spend()
             at = self.constants.place(word.group())
             if at is not None and _LONG_BASE64.match(text, at):
                 return at
@@ -422,7 +422,7 @@ class UnpackedCodeScanner(Scanner):
                 places = reading.rewrites_itself()
                 if places is not None:
                     rewritten += [reading.evidence(at) for at in dict.fromkeys(places)]
-            if reading.flow.exhausted:
+            if reading.flow.exhausted or reading.constants.spent:
                 unfinished[f.relpath] = None
         if readings and not unpacked:
             unpacked, more = _across_files(readings, others)

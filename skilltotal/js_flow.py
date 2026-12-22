@@ -62,7 +62,8 @@ _MAX_CALLS = 5_000
 # to a regex or a string method. Real bundles stay under half of it (measured).
 _WORK_BASE = 500_000
 _WORK_PER_CHAR = 30
-_CHARS_PER_UNIT = 32
+_CHARS_PER_UNIT = 8
+_WORK_MOST = 16_000_000
 
 
 class WorkLimit(Exception):
@@ -90,7 +91,7 @@ class Flow:
     def __post_init__(self) -> None:
         self.end = len(self.view)
         self._whole: Span = (0, self.end)
-        self.left = _WORK_BASE + _WORK_PER_CHAR * self.end
+        self.left = min(_WORK_BASE + _WORK_PER_CHAR * self.end, _WORK_MOST)
         self.exhausted = False
         self._hot: set[str] = set()
         self._pair_brackets()

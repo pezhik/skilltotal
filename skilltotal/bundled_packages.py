@@ -50,7 +50,7 @@ from skilltotal.loaded_code import (
     loads_written_out,
     module_file,
 )
-from skilltotal.untrusted_path import inside_by_name
+from skilltotal.untrusted_path import inside_by_name, path_is_dir
 
 JS_SUFFIXES = frozenset({".js", ".cjs", ".mjs", ".jsx", ".ts", ".tsx", ".mts", ".cts"})
 _TYPESCRIPT = frozenset({".ts", ".tsx", ".mts", ".cts"})
@@ -205,7 +205,7 @@ class _Reader:
         while True:
             modules = folder / _FOLDER
             if modules not in self.has_folder:
-                self.has_folder[modules] = modules.is_dir()
+                self.has_folder[modules] = path_is_dir(modules)
             if self.has_folder[modules]:
                 places.append(modules)
             if folder == self.base or self.base not in folder.parents:
@@ -368,7 +368,7 @@ def _list_files(base: Path, package: _Package) -> None:
     root = base / package.folder
     if root.suffix.lower() in JS_SUFFIXES and is_regular_file(root):
         found: Iterable[Path] = [root]  # `node_modules/helper.js`, which Node loads by name too
-    elif root.is_dir():
+    elif path_is_dir(root):
         found = walk_files(root)
     else:
         return

@@ -227,6 +227,8 @@ def test_a_run_order_alone_scores_nothing(tmp_path):
     ESM + INFLATED + "new threads.Worker(s, {workerData: 1, eval:!0});",
     'const X = "' + "QUJD" * 80 + '";\nawait import("data:text/javascript;base64," + X);',
     'const X = "' + "QUJD" * 80 + '";\nawait import(`data:text/javascript;base64,${X}`);',
+    'const X = "' + "QUJD" * 80 + '";\nawait import("data:text/javascript;base64," + '
+    + "a + " * 30 + "X);",
     'await import("data:text/javascript;base64,' + "QUJD" * 80 + '");',
     ESM + 'const { a, b } = JSON.parse(zlib.inflateSync(Buffer.from(X, "base64")).toString());\n'
           "vm.runInThisContext(a)(b);",
@@ -402,6 +404,8 @@ def test_a_long_run_of_prefixes_ends(word):
     (_UNPACKS + "f(\n" * 100_000 + "1" + "){}" * 100_000 + "\n", True),
     (_UNPACKS + "for(const a\n" * 60_000, True),
     (_UNPACKS + "function f(a){return(\n" * 20_000, True),
+    ("s = inflateSync(b); // zlib\n" + "new Worker(a,\n" * 60_000 + "1" + ")" * 60_000, True),
+    ('import("data:text/javascript;base64,"+\n' * 40_000, True),
 ])
 def test_a_file_built_to_stall_the_flow(tmp_path, text, partial):
     report = _timed_scan(_write(tmp_path, {"SKILL.md": SKILL, "scripts/run.mjs": text}))
