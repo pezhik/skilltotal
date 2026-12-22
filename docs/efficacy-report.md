@@ -1,6 +1,6 @@
 # SkillTotal detection-efficacy report
 
-Engine 1.57.0 · ruleset 153 · Python 3.14 · offline corpus.
+Engine 1.58.0 · ruleset 154 · Python 3.14 · offline corpus.
 
 - **recall: 100.0%** (523/523 malicious samples flagged)
 - **precision: 100.0%** · false-positive rate 0.0% (0/443 benign samples wrongly flagged)

@@ -4,6 +4,23 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.58.0]
+
+### Changed
+- A NUL byte no longer makes the scanner skip a script or an instruction file as binary. PowerShell,
+  cmd, Windows Script Host and shells run such a file. Until now, one NUL in a comment hid an
+  `install.ps1`, a `.bat`, a `SKILL.md` or a script with no file extension from every rule. The
+  scanner now reads these files as text. In shell scripts and instruction files it drops a NUL inside
+  a word, as a shell does.
+- UTF-16 text saved without a byte-order mark is read as text. Windows Script Host runs such scripts.
+- `ST-MCP-LOOKALIKE-TOOL-NAME` (ruleset 154) reads tool names in more forms: Python character
+  escapes, raw strings and f-strings, JavaScript `\x` escapes, template literals, arrays named
+  `tools`, tools added with `tools.push` or `tools.append`, and JSON batches of `tools/list`
+  responses.
+
+### Fixed
+- `parse_skill_frontmatter` accepts text that starts with a UTF-8 byte-order mark.
+
 ## [1.57.0]
 
 ### Changed

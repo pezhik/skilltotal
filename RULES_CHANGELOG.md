@@ -4,6 +4,20 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
+## ruleset 154 (engine 1.58.0)
+
+Released 2026-12-22.
+
+- All rules now see scripts, instruction files and extensionless files that hold a NUL byte, and
+  UTF-16 text without a byte-order mark. These were skipped as binary. JSON, YAML and TOML files with
+  a NUL stay skipped, because their parsers refuse them. Compiled programs, bytecode and tar archives
+  also stay skipped.
+- `ST-MCP-LOOKALIKE-TOOL-NAME`: also reads tool names written with Python character escapes (`\u`,
+  `\U`, `\N{...}`, `\x`) or in raw strings and f-strings, with JavaScript `\x` escapes or as a template
+  literal without a substitution; tools a server keeps in an array named `tools` or adds with
+  `tools.push` or `tools.append`; JSON names with ordinary letters escaped beside the look-alike; and
+  every response in a JSON batch of `tools/list` results.
+
 ## ruleset 153 (engine 1.57.0)
 
 Released 2026-12-22.
