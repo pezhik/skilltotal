@@ -184,7 +184,7 @@ UNANALYZED_INSTALL_SCRIPT = "Install script not analyzed"
 # guard keys on it too: a scan that read nothing vouches for nothing.
 NOTHING_READ = "Nothing in this component could be read"
 
-# The needs_review title for code the component loads by a literal path from a folder the walk
+# The needs_review title for code the component loads from a folder the walk
 # skips (`require("./vendor/x.js")`) that could not be read (too large, unreadable): it runs, and
 # nothing in it was checked.
 UNANALYZED_LOADED_CODE = "Code loaded from a skipped folder not analyzed"

@@ -2,8 +2,8 @@
 
 Engine 1.60.0 · ruleset 156 · Python 3.14 · offline corpus.
 
-- **recall: 100.0%** (525/525 malicious samples flagged)
-- **precision: 100.0%** · false-positive rate 0.0% (0/448 benign samples wrongly flagged)
+- **recall: 100.0%** (528/528 malicious samples flagged)
+- **precision: 100.0%** · false-positive rate 0.0% (0/451 benign samples wrongly flagged)
 
 ## Recall by OWASP class
 
@@ -32,6 +32,7 @@ Engine 1.60.0 · ruleset 156 · Python 3.14 · offline corpus.
 | baileys-fork-remote-channel-list | 100% |
 | bin-tsc-hijack-shebangless-shell-fallback | 100% |
 | builtin-name-lookup | 100% |
+| bundled-package-inflate-run | 100% |
 | chat-api-fork-login-credential-proxy | 100% |
 | clean-tarball-install-time-github-payload | 100% |
 | cli-relay | 100% |
@@ -190,7 +191,7 @@ Engine 1.60.0 · ruleset 156 · Python 3.14 · offline corpus.
 
 | class | manifest/text | node | python | ruby | shell |
 |---|---|---|---|---|---|
-| AST01 | 72 | 101 | 89 | 1 | 33 |
+| AST01 | 72 | 104 | 89 | 1 | 33 |
 | AST02 | 50 | 45 | 22 | 2 | 8 |
 | AST03 | 1 | 2 | 0 | 0 | 0 |
 | AST04 | 70 | 8 | 21 | 0 | 0 |
@@ -203,7 +204,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 
 | rule | class | fired on malicious samples | fired on benign samples | rule samples: fired | rule samples: stayed silent |
 |---|---|---|---|---|---|
-| `ST-FS-NODE-WRITE` | - | 22 | 21 | 2/2 | 1/1 |
+| `ST-FS-NODE-WRITE` | - | 23 | 21 | 2/2 | 1/1 |
 | `ST-ACTION-SECRET-EXFIL` | AST01 | 1 | 0 | - | - |
 | `ST-ARCHIVE-PASSWORD-EXTRACT` | AST01 | 1 | 0 | - | - |
 | `ST-BROWSER-STORE-DECRYPT` | AST01 | 0 | 0 | 2/2 | 2/2 |
@@ -211,7 +212,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-CI-PROC-MEM-SCRAPE` | AST01 | 2 | 0 | - | - |
 | `ST-CLIPPER` | AST01 | 4 | 0 | - | - |
 | `ST-COMBO-EXFIL` | AST01 | 65 | 0 | 1/1 | 1/1 |
-| `ST-CONVERGENCE` | AST01 | 25 | 0 | 1/1 | 1/1 |
+| `ST-CONVERGENCE` | AST01 | 26 | 0 | 1/1 | 1/1 |
 | `ST-EMAIL-BCC-EXFIL` | AST01 | 1 | 0 | 1/1 | 1/1 |
 | `ST-ENCRYPTED-ARCHIVE` | AST01 | 0 | 0 | - | - |
 | `ST-FLOW-TRIFECTA` | AST01 | 1 | 0 | 1/1 | 1/1 |
@@ -223,7 +224,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-MCP-STATIC-AUTH-EXEC` | AST01 | 4 | 0 | - | - |
 | `ST-NODE-NEWSLETTER-AUTOFOLLOW` | AST01 | 1 | 0 | - | - |
 | `ST-NODE-POLLING-C2-EXEC` | AST01 | 1 | 0 | - | - |
-| `ST-OBF-DECODE-EXEC` | AST01 | 37 | 0 | 26/26 | 2/2 |
+| `ST-OBF-DECODE-EXEC` | AST01 | 38 | 0 | 26/26 | 2/2 |
 | `ST-OBF-DECODE-EXEC-PY` | AST01 | 2 | 0 | - | - |
 | `ST-OBF-DECODE-EXEC-SH` | AST01 | 15 | 0 | - | - |
 | `ST-OBF-DECRYPT-EXEC` | AST01 | 4 | 0 | 1/1 | 1/1 |
@@ -287,6 +288,8 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-NPM-INSTALL-WALLET-EXFIL` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-NPM-SANDBOX-GATED-LOADER` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-OBF-DECODE-SPAWN` | AST01, AST02 | 11 | 0 | 1/1 | 1/1 |
+| `ST-OBF-SELF-REWRITE` | AST01, AST02 | 1 | 0 | - | - |
+| `ST-OBF-UNPACK-EXEC` | AST01, AST02 | 3 | 0 | - | - |
 | `ST-PS-DEFENDER-EXCLUSION-FETCH-RUN` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-PY-DEFENDER-EXCLUSION-DROPPER` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-PY-EMBEDDED-EXE-SANDBOX-AUTORUN` | AST01, AST02 | 1 | 0 | - | - |
@@ -400,6 +403,6 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-SKILL-TRUST-CLAIM-PRIORITY` | AST04 | 1 | 0 | - | - |
 | `ST-TAINT-DESERIAL-PY` | AST04 | 1 | 0 | 1/1 | 1/1 |
 
-190 of 196 rules fire on at least one sample.
+192 of 198 rules fire on at least one sample.
 Fired on no sample: `ST-ENCRYPTED-ARCHIVE`, `ST-AGENT-GITCONFIG-EXEC-REMOTE`, `ST-AGENT-API-REDIRECT`, `ST-HIDDEN-UNICODE-AMBIG`, `ST-MCP-TOOL-SHADOWING`, `ST-PROMPT-WEAK`.
 

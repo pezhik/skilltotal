@@ -116,11 +116,17 @@ name and that nothing in the repository builds. This wording does not change the
 - **Dependency and environment folders are skipped:** `node_modules/`, `vendor/` (and
   `vendored-*`), Python virtual environments and installed `site-packages`, and in a repository
   (not a published package) the build output in `dist/` and `build/`. Code the component loads
-  from those folders by a literal path (a relative `require`/`import`, a Python import, a
-  `package.json` or `pyproject.toml` entry point) is read anyway. A package it loads by name (a
-  bundled dependency in its own `node_modules/`) is not. A loaded file that cannot be read there
-  (a native addon, a file over 2 MiB, one you excluded with `--exclude`) gets a `needs_review`
-  note saying it was not analyzed.
+  from those folders by a path (a relative `require`/`import`, a Python import, a
+  `package.json` or `pyproject.toml` entry point) is read anyway, also when the path is put
+  together from constants, a template, `path.join` or `new URL(..., import.meta.url)`.
+- **Packages in the component's own `node_modules/` are checked for malicious indicators only.**
+  This covers the packages its scripts load by name and, in a skill, a plugin or an MCP server,
+  the other packages committed there: those no manifest or lockfile declares first, up to 300 files
+  or 4 MiB. What else these packages can do (network, files, shell) is not reported. The
+  `Folders not analyzed` note says how much was read. A loaded file that cannot be read (a native
+  addon, a file over 2 MiB, one you excluded with `--exclude`) gets a `needs_review` note, and
+  when the component's instructions tell the agent to run its scripts, a low verdict reads
+  `Partially analyzed - code loaded by the component's scripts was not read`.
 - **Dependencies are not scanned.** A scan covers the component's own files, not what it installs.
 - **Code that is not in the files is not analyzed:** code fetched or generated at run time, and
   binaries or compiled artifacts (counted in `metadata.files_skipped_binary`).

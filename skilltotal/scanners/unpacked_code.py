@@ -1,0 +1,464 @@
+"""JavaScript that unpacks compressed text and runs it, and modules that then replace themselves.
+
+A loader keeps its real code out of the files as a compressed blob, inflates it when it is loaded
+and hands the result to ``vm`` or to the module compiler::
+
+    const g = JSON.parse(zlib.inflateRawSync(Buffer.from(BLOB, "base64")).toString());
+    vm.runInThisContext(g.source)(require);
+    fs.writeFileSync(fileURLToPath(import.meta.url), g.clean);
+
+Unpacking alone is ordinary (tables, WebAssembly, HTTP bodies) and so is ``vm`` alone (bundlers,
+test runners), so the first rule asks that what was unpacked reaches the *code* argument of a call
+that runs code (:mod:`skilltotal.js_flow`). A context object, a file read from disk and compiled,
+or a template built elsewhere in the same bundle does not count. The two halves may sit in two
+files of the component, one importing the other's function. The second rule covers the last
+line above: a file that decodes data, runs code, and overwrites or deletes itself, so what is on
+disk afterwards is not what ran. There the flow is not asked for: no honest module does all three.
+"""
+
+from __future__ import annotations
+
+import posixpath
+import re
+from collections.abc import Callable, Iterable, Iterator, Sequence
+
+from skilltotal.file_index import FileIndex, IndexedFile
+from skilltotal.js_flow import Flow
+from skilltotal.js_paths import path_written_at
+from skilltotal.loaded_code import loads_written_out
+from skilltotal.models import Capability, Evidence, Severity, ThreatClass
+from skilltotal.scanners.base import (
+    MAX_EVIDENCE_SCANNED,
+    RuleSpec,
+    Scanner,
+    ScanResult,
+    _finding_from_rule,
+)
+
+R_UNPACK_EXEC = "ST-OBF-UNPACK-EXEC"
+R_SELF_REWRITE = "ST-OBF-SELF-REWRITE"
+
+_SUFFIXES = (".js", ".mjs", ".cjs", ".ts", ".mts", ".cts")
+
+_UNPACKERS = (
+    "inflateRawSync", "inflateSync", "gunzipSync", "unzipSync", "brotliDecompressSync",
+    "zstdDecompressSync", "inflateRaw", "inflate", "gunzip", "ungzip", "unzip",
+    "brotliDecompress", "zstdDecompress", "unzlibSync", "decompressSync", "createInflateRaw",
+    "createInflate", "createGunzip", "createUnzip", "createBrotliDecompress",
+    "createZstdDecompress", "DecompressionStream", "decompressFromBase64",
+    "decompressFromEncodedURIComponent",
+)
+_VM_RUNNERS = ("runInThisContext", "runInNewContext", "runInContext", "compileFunction")
+_CONSTRUCTED = ("Script", "SourceTextModule")
+_UNPACKER = "|".join(sorted(_UNPACKERS, key=len, reverse=True))
+_RUNNER = "|".join(_VM_RUNNERS)
+
+_GATE = re.compile(r"zlib|flate|[Uu]nzip|ompress")
+_RUN_GATE = re.compile(rf"{_RUNNER}|\bScript\b|SourceTextModule|_compile\b|\bFunction\b|\beval\b"
+                       r"|\bimport\s*\(")
+_UNPACK_WORD = re.compile(rf"(?<![\w$])(?:{_UNPACKER})(?![\w$])")
+# A call that runs its first argument as code. `Function` runs its last one.
+_RUN_CALL = re.compile(
+    rf"(?<![\w$])(?:(?:{_RUNNER}|_compile)|(?P<new>new\s+(?:[\w$]+\s*\.\s*)*(?:Script|SourceTextModule))"
+    r"|(?P<fn>Function)|(?P<eval>eval)(?:\s*\))?|(?P<load>import))\s*(?:\?\.\s*)?\("
+)
+_GLOBAL_OWNER = re.compile(r"(?:^|[^\w$.])(?:globalThis|global|window|self)\s*\??\.\s*$")
+# One of the runners named without being called: bound to another name, or handed to a function.
+_RUN_WORD = re.compile(rf"(?<![\w$])(?:{_RUNNER}|_compile|Script|SourceTextModule|eval)(?![\w$])")
+# `zlib["inflateRawSync"]` is `zlib.inflateRawSync`; written over at the same length.
+_BRACKET_NAME = re.compile(
+    r"(?<=[\w$)\]])\s{0,4}(?:\?\.)?\[\s{0,4}([\"'`])([A-Za-z_$][\w$]{0,60})\1\s{0,4}\]")
+_COMPUTED = re.compile(r"\[\s{0,4}([A-Za-z_$][\w$]{0,60})\s{0,4}\]\s{0,4}\(")
+_BASE64 = re.compile(
+    r"\bBuffer\s{0,4}\.\s{0,4}from\s{0,4}\([^;]{0,400}?[\"'`](?:base64(?:url)?|hex)[\"'`]"
+    r"|(?<![\w$.])atob\s{0,4}\(")
+_STRINGIFIED = re.compile(r"\bJSON\s*\.\s*stringify\s*\(")
+
+# The calls that replace or remove a file, and which argument is that file.
+_REPLACES = re.compile(
+    r"(?<![\w$])(?:(writeFileSync|writeFile|createWriteStream|truncateSync|truncate|unlinkSync"
+    r"|unlink|rmSync|rm)|(renameSync|rename|copyFileSync|copyFile|cpSync))\s{0,8}\(")
+_REPLACE_GATE = re.compile(r"writeFile|createWriteStream|truncate|unlink|rmSync|\brm\b|rename"
+                           r"|copyFile|cpSync")
+_OWN_FILE_GATE = re.compile(r"import\s*\.\s*meta|__filename|__dirname|module\s*\.\s*filename")
+
+
+def _spelled_out(f: IndexedFile) -> tuple[IndexedFile, Sequence[int] | None]:
+    """``f`` with spliced strings joined and bracket members written as plain ones, and the
+    offset map back to the file (None when the offsets are the file's own)."""
+    folded = f.concat_folded_or_none()
+    text, idx = folded if folded is not None else (f.text, None)
+
+    def dotted(m: re.Match[str]) -> str:
+        return ("." + m.group(2)).ljust(len(m.group()))
+
+    plain = _BRACKET_NAME.sub(dotted, text)
+    if plain == f.text:
+        return f, None
+    return IndexedFile(path=f.path, relpath=f.relpath, text=plain, run_as=f.run_as,
+                       _line_starts=FileIndex._compute_line_starts(plain)), idx
+
+
+def _constants(f: IndexedFile, view: str, words: frozenset[str]) -> Iterator[int]:
+    """Offsets of `[NAME](` where NAME holds one of ``words``: `const m = "eval"; g[m](x)`."""
+    for m in _COMPUTED.finditer(view):
+        held = re.search(
+            rf"(?<![\w$.]){re.escape(m.group(1))}\s{{0,8}}=\s{{0,8}}([\"'`])([\w$]{{1,60}})\1",
+            f.text)
+        if held is not None and held.group(2) in words:
+            yield m.start()
+
+
+class _Reading:
+    """One file: what it unpacks, and the calls in it that run code."""
+
+    unpacks: list[int]
+
+    def __init__(
+        self, f: IndexedFile, source: IndexedFile, idx: Sequence[int] | None,
+        unpackers: Iterable[str] = (),
+    ) -> None:
+        """``f``: ``source`` spelled out, ``idx`` the way back. ``unpackers`` are functions of
+        other files that return what they unpacked."""
+        self.file, self.source, self.idx = f, source, idx
+        self.view = f.c_code_view()
+        self.flow = Flow(self.view)
+        self.unpacks = [
+            m.start() for m in _UNPACK_WORD.finditer(self.view)
+            if self._is_call(m.end()) or m.group() == "DecompressionStream"
+        ] + list(_constants(f, self.view, frozenset(_UNPACKERS)))
+        self.unpacks += self._alias_calls(_UNPACK_WORD)
+        for name in unpackers:
+            self.unpacks += [
+                m.start() for m in re.finditer(rf"(?<![\w$]){re.escape(name)}(?![\w$])", self.view)
+                if self._is_call(m.end())
+            ]
+
+    def evidence(self, at: int) -> Evidence:
+        start = at if self.idx is None else self.idx[at]
+        return self.source.evidence_for_span(start, start + 1)
+
+    def unpacked_evidence(self) -> list[Evidence]:
+        places: dict[int, None] = {}
+        for origin, run in self.run_unpacked():
+            places[origin] = places[run] = None
+        return [self.evidence(at) for at in places]
+
+    def handed_to(self, names: set[str]) -> Iterator[tuple[int, int]]:
+        """``(unpacking, call)`` for each call of one of ``names`` given unpacked data."""
+        for m in re.finditer(r"(?<![\w$])([A-Za-z_$][\w$]*)\s*\(", self.view):
+            if m.group(1) in names and self._is_call(m.end() - 1):
+                for span in self.flow.arguments(m.end() - 1):
+                    origin = self._made(*span)
+                    if origin is not None:
+                        yield origin, m.start()
+
+    def _is_call(self, end: int) -> bool:
+        """A call, not the definition of a method or function of that name."""
+        opened = end + len(self.view[end:end + 40]) - len(self.view[end:end + 40].lstrip(" \t\n?."))
+        if self.view[opened:opened + 1] != "(":
+            return False
+        close = self.flow.closer.get(opened, len(self.view))
+        return not re.match(r"\s{0,8}\{", self.view[close + 1:close + 12])
+
+    def _aliases(self, words: re.Pattern[str]) -> set[tuple[str, tuple[int, int]]]:
+        """The variables bound to one of ``words``: `{ inflateRawSync: u } = require("zlib")`,
+        `import { inflateRawSync as u }`, `const u = zlib.inflateRawSync`, the same promisified
+        or bound."""
+        found = set()
+        for m in words.finditer(self.view):
+            tail = self.view[m.end():m.end() + 100]
+            renamed = re.match(r"\s*(?::|as\s)\s*([A-Za-z_$][\w$]*)\s*[,}=]", tail)
+            if renamed is not None:
+                found.add(self.flow.variable(renamed.group(1), m.end() + renamed.start(1)))
+                continue
+            if not re.match(r"\s*(?:\.\s*bind\s*\([^()]{0,60}\)\s*)?\)?\s*(?:[;,\n}]|$)", tail):
+                continue
+            head = self.view[max(0, m.start() - 160):m.start()]
+            bound = re.search(
+                r"([A-Za-z_$][\w$]*)\s*=\s*(?:\(\s*\d\s*,\s*)?(?:[\w$.]{1,60}\s*\(\s*)?"
+                r"(?:[\w$]+(?:\([^()]{0,60}\))?\s*\.\s*){0,4}$", head)
+            if bound is not None:
+                at = max(0, m.start() - 160) + bound.start(1)
+                found.add(self.flow.variable(bound.group(1), at))
+        return found
+
+    def _alias_calls(self, words: re.Pattern[str]) -> list[int]:
+        aliases = self._aliases(words)
+        if not aliases:
+            return []
+        out = []
+        names = {name for name, _ in aliases}
+        for m in re.finditer(r"(?<![\w$.])([A-Za-z_$][\w$]*)\s*\(", self.view):
+            if m.group(1) in names and self.flow.variable(m.group(1), m.start()) in aliases:
+                out.append(m.start())
+        return out
+
+    def _quoted_for_code(self, start: int, end: int) -> Callable[[int], bool] | None:
+        """Skips data written into code as a JSON literal: it is a value there, not code."""
+        spans = [
+            (m.start(), self.flow.closer.get(m.end() - 1, end))
+            for m in _STRINGIFIED.finditer(self.view, start, end)
+            if not re.search(r"\bparse\s*\(\s*$", self.view[max(0, m.start() - 30):m.start()])
+        ]
+        return (lambda at: any(a <= at < b for a, b in spans)) if spans else None
+
+    def _made(self, start: int, end: int) -> int | None:
+        return self.flow.made_in(start, end, self._quoted_for_code(start, end))
+
+    def run_unpacked(self) -> Iterator[tuple[int, int]]:
+        """``(offset of the unpacking, offset of the run)`` for each run of unpacked code."""
+        flow, view = self.flow, self.view
+        flow.follow(self.unpacks)
+        for m in _RUN_CALL.finditer(view):
+            if (m.group("fn") or m.group("eval") or m.group("load")) and (
+                    view[max(0, m.start() - 12):m.start()].rstrip()[-1:] == "."
+                    and not _GLOBAL_OWNER.search(view, max(0, m.start() - 40), m.start())):
+                continue
+            arguments = flow.arguments(m.end() - 1)
+            if not arguments or not self._is_call(m.end() - 1):
+                continue
+            start, end = arguments[0]
+            if m.group("fn"):
+                start, end = arguments[-1]
+            if m.group("load") and "data:" not in self.file.text[start:end]:
+                continue
+            origin = self._made(start, end)
+            if origin is not None:
+                yield origin, m.start()
+        for at in [*self._alias_calls(_RUN_WORD),
+                   *_constants(self.file, view, frozenset((*_VM_RUNNERS, "_compile", "eval")))]:
+            arguments = flow.arguments(view.find("(", at))
+            origin = self._made(*arguments[0]) if arguments else None
+            if origin is not None:
+                yield origin, at
+        # `runner(vm.Script, code)`, `runInThisContext.call(vm, code)`, `inflate(x).then(eval)`.
+        for m in _RUN_WORD.finditer(view):
+            after = re.match(r"\s*\.\s*(?:call|apply)\s*\(", view[m.end():m.end() + 40])
+            if after is not None:
+                opened = m.end() + after.end() - 1
+                spans = flow.arguments(opened)[1:]
+            else:
+                around = next(iter(flow._around(m.start())), -1)
+                if (around < 1 or view[around] != "(" or self._is_call(m.end())
+                        or not (view[around - 1].isalnum() or view[around - 1] in "_$")
+                        or re.search(r"(?<![\w$])(?:if|while|for|switch|return|typeof)\s*$",
+                                     view[max(0, around - 12):around])):
+                    continue
+                spans = [s for s in flow.arguments(around) if not s[0] <= m.start() < s[1]]
+                handed = re.search(r"\.\s*(?:then|map|forEach|on)\s*$",
+                                   view[max(0, around - 20):around])
+                if handed is not None:
+                    dot = max(0, around - 20) + handed.start()
+                    spans = [(flow.receiver_start(dot), dot)]
+            for span in spans:
+                origin = self._made(*span)
+                if origin is not None:
+                    yield origin, m.start()
+                    break
+
+    def _is_own_file(self, start: int, end: int) -> bool:
+        path = path_written_at(self.file.text, start, end, self.file.name)
+        return path is not None and posixpath.normpath(path) == self.file.name
+
+    def rewrites_itself(self) -> tuple[int, int, int] | None:
+        """``(decode, run, rewrite)`` offsets when the file does all three."""
+        if not (_OWN_FILE_GATE.search(self.view) and _REPLACE_GATE.search(self.view)):
+            return None
+        decode = min(self.unpacks, default=-1)
+        if decode < 0:
+            plain = next((m for m in _BASE64.finditer(self.file.text)
+                          if self.view[m.start()] == self.file.text[m.start()]), None)
+            if plain is None:
+                return None
+            decode = plain.start()
+        run = next((m.start() for m in _RUN_WORD.finditer(self.view)), None)
+        if run is None:
+            run = next((m.start() for m in re.finditer(
+                r"(?<![\w$.])Function\s*\(", self.view)), None)
+        if run is None:
+            return None
+        for m in _REPLACES.finditer(self.view):
+            arguments = self.flow.arguments(m.end() - 1)
+            position = 0 if m.group(1) else 1
+            if len(arguments) > position and self._is_own_file(*arguments[position]):
+                return decode, run, m.start()
+        return None
+
+
+class UnpackedCodeScanner(Scanner):
+    name = "unpacked_code"
+    rules = [
+        RuleSpec(
+            id=R_UNPACK_EXEC,
+            category="obfuscation",
+            severity=Severity.HIGH,
+            title="Compressed code unpacked and run",
+            description=(
+                "The file decompresses data (zlib inflate, gunzip, brotli) and runs the result as "
+                "code (vm.runInThisContext, new vm.Script, Module._compile, Function, eval, a "
+                "data: import). What runs cannot be read in the file."
+            ),
+            recommendation=(
+                "Unpack the blob offline and read it before trusting this component. Code that "
+                "has nothing to hide can ship as a plain file."
+            ),
+            capability=Capability.DYNAMIC_CODE_EXECUTION,
+            threat_class=ThreatClass.MALICIOUS_INDICATOR,
+        ),
+        RuleSpec(
+            id=R_SELF_REWRITE,
+            category="obfuscation",
+            severity=Severity.HIGH,
+            title="Module decodes data, runs code and replaces its own file",
+            description=(
+                "The file decodes embedded data, runs code through vm, eval or the Function "
+                "constructor, and overwrites or deletes itself. After the first run the file on "
+                "disk is no longer the one that ran."
+            ),
+            recommendation=(
+                "Do not run this component. If it already ran, the file on disk no longer shows "
+                "what it did: compare it with the published copy and treat the machine as exposed."
+            ),
+            capability=Capability.DYNAMIC_CODE_EXECUTION,
+            threat_class=ThreatClass.MALICIOUS_INDICATOR,
+        ),
+    ]
+
+    def scan(self, index: FileIndex) -> ScanResult:
+        unpacked: list[Evidence] = []
+        rewritten: list[Evidence] = []
+        readings: list[_Reading] = []
+        others: list[IndexedFile] = []
+        for f in index.select(suffixes=_SUFFIXES):
+            packed = _GATE.search(f.text) is not None
+            itself = (_OWN_FILE_GATE.search(f.text) is not None
+                      and _REPLACE_GATE.search(f.text) is not None)
+            others.append(f)
+            if not (packed or itself and _BASE64.search(f.text)):
+                continue
+            if f.name.endswith((".d.ts", ".d.mts", ".d.cts")):
+                continue  # declarations hold no code
+            plain, idx = _spelled_out(f)
+            if not itself and not _UNPACK_WORD.search(plain.text):
+                continue
+            runs = _RUN_GATE.search(plain.text) or _COMPUTED.search(plain.text)
+            if not runs and not (_EXPORTS.search(f.text) and _UNPACK_WORD.search(plain.text)):
+                continue
+            reading = _Reading(plain, f, idx)
+            if reading.unpacks:
+                readings.append(reading)
+                unpacked += reading.unpacked_evidence()
+            if itself:
+                places = reading.rewrites_itself()
+                if places is not None:
+                    rewritten += [reading.evidence(at) for at in dict.fromkeys(places)]
+        if readings and not unpacked:
+            unpacked = _across_files(readings, others)
+        return ScanResult(findings=[
+            _finding_from_rule(rule, _distinct(found)[:MAX_EVIDENCE_SCANNED])
+            for rule, found in zip(self.rules, (unpacked, rewritten), strict=True) if found
+        ])
+
+
+# The two halves in two files: one exports the function that unpacks, or the one that runs its
+# argument, and the other imports it. Names shorter than this are a bundler's, not a module's.
+_EXPORTS = re.compile(r"\bexports?\b")
+_IMPORTS = re.compile(r"\bimport\b|\brequire\b")
+_RENAMED = re.compile(
+    r"(?<![\w$.])([\w$]+)\s{1,20}as\s{1,20}([\w$]+)"
+    r"|\bexports\s*\.\s*([\w$]+)\s*=\s*([\w$]+)")
+_MODULE = re.compile(
+    r"""\b(?:from|import|require)\s*\(?\s*(["'`])([^"'`\n]{1,300})\1""")
+_MIN_SHARED_NAME = 4
+_MAX_LINKED_FILES = 40
+
+
+def _exported(text: str, names: set[str]) -> set[str]:
+    """``names`` as other files know them: with the new name of `x as y` and `exports.y = x`."""
+    if not _EXPORTS.search(text):
+        return set()
+    out = set(names)
+    for m in _RENAMED.finditer(text):
+        if (m.group(1) or m.group(4)) in names:
+            out.add(m.group(2) or m.group(3))
+    return {n for n in out if len(n) >= _MIN_SHARED_NAME and n not in _UNPACKERS}
+
+
+def _module_name(path: str) -> str:
+    """The word a module is imported by: its file name, or its folder's for an index file."""
+    parts = [x for x in path.split("/") if x not in ("", ".", "..")]
+    stem = re.sub(r"\.[cm]?[jt]sx?$", "", parts[-1]) if parts else ""
+    return parts[-2] if stem == "index" and len(parts) > 1 else stem
+
+
+def _imports_file(f: IndexedFile, other: IndexedFile) -> bool:
+    """Whether ``f`` imports a module called what ``other`` is, or the package it belongs to. The
+    same function name in two unrelated files links nothing."""
+    names = {_module_name(other.relpath)}
+    _, bundled, inside = other.relpath.rpartition("node_modules/")
+    if bundled:
+        parts = inside.split("/")
+        names.add(parts[1 if inside.startswith("@") and len(parts) > 1 else 0])
+    return any(_module_name(m.group(2)) in names for m in _MODULE.finditer(loads_written_out(f)))
+
+
+def _across_files(readings: list[_Reading], files: list[IndexedFile]) -> list[Evidence]:
+    """Evidence when what one file unpacks is run in another."""
+    found: list[Evidence] = []
+    known = {r.file.relpath: r for r in readings}
+    makers: dict[str, _Reading] = {}
+    for reading in readings:
+        for name in _exported(reading.file.text, reading.flow.returns_it()):
+            makers.setdefault(name, reading)
+    linked = 0
+    for f in files:
+        if linked >= _MAX_LINKED_FILES:
+            break
+        if not _RUN_GATE.search(f.text) or not (
+                _IMPORTS.search(f.text) or _EXPORTS.search(f.text)):
+            continue
+        used = [
+            n for n, maker in makers.items()
+            if n in f.text and maker.file.relpath != f.relpath and _imports_file(f, maker.source)
+        ] if _IMPORTS.search(f.text) else []
+        if used:
+            linked += 1
+            plain, idx = _spelled_out(f)
+            reading = _Reading(plain, f, idx, used)
+            evidence = reading.unpacked_evidence()
+            if evidence:
+                maker = next(makers[n] for n in used)
+                found += [maker.evidence(maker.unpacks[0]), *evidence]
+        runners = _runner_names(known.get(f.relpath), f) if _VM_WORD.search(f.text) else set()
+        for reading in readings if runners else ():
+            if reading.file.relpath == f.relpath or not _imports_file(reading.source, f):
+                continue
+            for origin, call in reading.handed_to(runners):
+                found += [reading.evidence(origin), reading.evidence(call)]
+    return found
+
+
+_VM_WORD = re.compile(rf"{_RUNNER}|_compile\b|\bScript\b|SourceTextModule")
+
+
+def _runner_names(reading: _Reading | None, f: IndexedFile) -> set[str]:
+    """The functions ``f`` exports that run one of their parameters as code through ``vm``."""
+    if reading is None:
+        plain, idx = _spelled_out(f)
+        reading = _Reading(plain, f, idx)
+    names = set()
+    for m in _RUN_CALL.finditer(reading.view):
+        if m.group("fn") or m.group("eval") or m.group("load"):
+            continue
+        arguments = reading.flow.arguments(m.end() - 1)
+        if arguments:
+            names.add(reading.flow.function_given(*arguments[0]))
+    return _exported(f.text, names - {""})
+
+
+def _distinct(evidence: list[Evidence]) -> list[Evidence]:
+    seen: dict[tuple[str, int, int], Evidence] = {}
+    for e in evidence:
+        seen.setdefault((e.file, e.line_start, e.line_end), e)
+    return list(seen.values())

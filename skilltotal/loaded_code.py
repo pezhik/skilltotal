@@ -4,7 +4,7 @@ The walk sets aside dependency trees (``node_modules``, ``vendor/``), virtual en
 repository, build output (``skilltotal.file_index.skipped_dir_kind``): they hold code someone else
 wrote, or a copy of the component's own. A component can file its *own* code there too. An entry
 point that requires ``./lib/env/loader.js`` or ``./src/vendor/run.js`` ran that code while the scan
-read none of it and reported the package clean. So the files a component loads by a literal path
+read none of it and reported the package clean. So files a component loads by a path it spells out
 are read wherever they sit: the targets of relative ``require``/``import`` in its JavaScript and
 TypeScript, of its Python imports, and of its ``package.json`` / ``pyproject.toml`` entry points,
 transitively. Only what lies in a skipped folder is added (everything else is read already), and a
@@ -32,6 +32,7 @@ from skilltotal.file_index import (
     is_regular_file,
     is_test_path,
 )
+from skilltotal.js_paths import written_path
 from skilltotal.path_literals import (
     LOAD_CALLS,
     START_CALLS,
@@ -57,75 +58,84 @@ RELATIVE_MODULE = re.compile(
 BARE_MODULE = re.compile(
     r"""(?:\brequire\s*\(\s*|\bimport\s*\(\s*|\bfrom\s*|\bimport\s+)(["'])([A-Za-z0-9@_][^"'\s:]{0,200})\1"""
 )
-# A module path that is not one literal after `./`: spliced (`require("./src/ve" + "ndor/run")`),
-# built on the script's own folder (`require(__dirname + "/x")`, `require(path.join(__dirname,
-# "x"))`, the same in a template), or held in a name (`const m = "./x"; require(m)`).
-_OWN_FOLDER = r"(?:__dirname|import\.meta\.dirname)"
+# A module path that is not one plain literal: spliced (`require("./src/ve" + "ndor/run")`), built
+# on the script's own folder (`require(path.join(__dirname, "x"))`, `import(new URL("../x.js",
+# import.meta.url))`), filled in from a constant (`` import(`../node_modules/${PKG}/index.js`) ``),
+# or held in a name (`const m = "./x"; require(m)`). ``js_paths`` reads what it spells.
 _UNUSUAL_LOAD = re.compile(
-    r"\b(?:require|import)\s{0,8}\(\s{0,8}(?:(?P<name>[A-Za-z_$][\w$]{0,100})\s{0,8}\)"
-    r"|(?=[\"'][^\"'\n]{0,200}[\"']\s{0,8}\+|`|" + _OWN_FOLDER
-    + r"|(?:path\s{0,4}\.\s{0,4})?(?:join|resolve)\s{0,4}\(|[A-Za-z_$][\w$]{0,100}\s{0,8}\+))"
+    r"\b(?:require|import)\s{0,8}\(\s{0,8}"
+    r"(?![\"'][^\"'\n]{0,300}[\"']\s{0,8}[,)]|\))"
 )
-_JOINED_PATH = re.compile(
-    r"(?:\bpath\s{0,4}\.\s{0,4})?\b(?:join|resolve)\s{0,4}\(\s{0,8}" + _OWN_FOLDER
-    + r"(?P<parts>(?:\s{0,8},\s{0,8}(?:\"[^\"\n]{0,200}\"|'[^'\n]{0,200}'|`[^`$\n]{0,200}`)){1,12})"
-    + r"\s{0,8}\)"
+# `const req = createRequire(import.meta.url)`: `req(x)` loads like `require(x)`.
+_REQUIRE_MADE = re.compile(
+    r"(?<![\w$.])([A-Za-z_$][\w$]{0,60})\s{0,8}=\s{0,8}(?:[\w$]{1,60}\.)?createRequire\s{0,8}\("
 )
-_JOINED_PART = re.compile(r"[\"'`]([^\"'`\n]{0,200})[\"'`]")
-_ADDED_PATH = re.compile(_OWN_FOLDER + r"\s{0,8}\+\s{0,8}([\"'`])/?([^\"'`$\n]{1,200})\1")
-_TEMPLATE_PATH = re.compile(r"`\$\{" + _OWN_FOLDER + r"\}/([^`$\n]{1,200})`")
-_WHOLE_PATH = re.compile(r"\s{0,8}([\"'`])([^\"'`$\n]{1,300})\1\s{0,8}(?:[),;}\r\n]|$)")
-# How much of a file one load is read from, and how many unusual loads (and names) are read: each
-# costs a little, and a bundle holds thousands of `require(e)`.
-_LOAD_EXPRESSION = 600
+# A path built for something else that starts a file (a worker, `spawn(process.execPath, [p])`):
+# read only in a file that names `node_modules`, and only a path that leads there counts.
+_BUILT_PATH = re.compile(r"(?<![\w$])(?:new\s{1,8}URL|join|resolve)\s{0,8}\(")
+# How many unusual loads (and names) of a file are read: each costs a little, and a bundle holds
+# thousands of `require(e)`.
 _MAX_UNUSUAL_LOADS = 400
 _MAX_LOAD_NAMES = 40
+_MAX_BUILT_PATHS = 100
+_LOAD_NAME = re.compile(r"([A-Za-z_$][\w$]{0,100})\s{0,8}\)")
 
 
-def _literal_path(expression: str, suffix: str) -> str | None:
-    """The module path the start of ``expression`` spells out, or None."""
-    text = fold_string_concats(expression, suffix)[0]
+def unusual_loads(text: str, own_name: str = "index.js") -> tuple[list[str], int]:
+    """The module paths that JavaScript ``text`` spells in another way than one literal, and how
+    many of its loads that lead into ``node_modules`` spell a path only the program knows."""
+    found: dict[str, None] = {}
+    names: set[str] = set()
+    held: dict[str, str | None] = {}
+    starts = [m.end() for m in islice(_UNUSUAL_LOAD.finditer(text), _MAX_UNUSUAL_LOADS)]
+    made = [m.group(1) for m in islice(_REQUIRE_MADE.finditer(text), 4)] if (
+        "createRequire" in text) else []
+    for name in {*made} - {"require"}:
+        starts += [
+            m.end() for m in islice(
+                re.finditer(rf"(?<![\w$.]){re.escape(name)}\s{{0,8}}\(\s{{0,8}}", text),
+                _MAX_LOAD_NAMES)
+        ]
+    unknown = 0
+    for at in starts:
+        named = _LOAD_NAME.match(text, at)
+        if named is not None:
+            if named.group(1) in names:
+                continue
+            if len(names) >= _MAX_LOAD_NAMES:
+                continue
+            names.add(named.group(1))
+        path, _ = written_path(text, at, own_name, held)
+        if path:
+            found[path] = None
+        elif "node_modules" in text[at:at + 200]:
+            unknown += 1
+    if "node_modules" in text:
+        for m in islice(_BUILT_PATH.finditer(text), _MAX_BUILT_PATHS):
+            path, _ = written_path(text, m.start(), own_name, held)
+            if path and path.startswith(".") and "node_modules/" in path:
+                found[path] = None
+    return [p for p in found if '"' not in p and "\\" not in p], unknown
 
-    def joined(m: re.Match[str]) -> str:
-        parts = [p.removeprefix("./").strip("/") for p in _JOINED_PART.findall(m.group("parts"))]
-        return '"./' + "/".join(p for p in parts if p) + '"'
 
-    text = _JOINED_PATH.sub(joined, text)
-    text = _ADDED_PATH.sub(lambda m: f'"./{m.group(2)}"', text)
-    text = _TEMPLATE_PATH.sub(lambda m: f'"./{m.group(1)}"', text)
-    m = _WHOLE_PATH.match(text)
-    return m.group(2) if m else None
-
-
-def _named_path(text: str, name: str, suffix: str) -> str | None:
-    """The path ``name`` holds, when the file gives it a value exactly once."""
-    values = re.finditer(rf"(?<![\w$.]){re.escape(name)}\s{{0,8}}=(?![=>])", text)
-    first = next(values, None)
-    if first is None or next(values, None) is not None:
-        return None
-    return _literal_path(text[first.end():first.end() + _LOAD_EXPRESSION], suffix)
-
-
-def module_paths_written_out(text: str, suffix: str) -> str:
+def module_paths_written_out(text: str, suffix: str, own_name: str = "index.js") -> str:
     """JavaScript ``text``, followed by one plain ``require("...")`` line for each module path it
     spells another way, for :data:`RELATIVE_MODULE` and :data:`BARE_MODULE`."""
-    suffix = suffix or ".js"
-    found: dict[str, None] = {}
-    names: dict[str, None] = {}
-    for m in islice(_UNUSUAL_LOAD.finditer(text), _MAX_UNUSUAL_LOADS):
-        if m.group("name"):
-            names[m.group("name")] = None
-            continue
-        path = _literal_path(text[m.end():m.end() + _LOAD_EXPRESSION], suffix)
-        if path:
-            found[path] = None
-    for name in islice(names, _MAX_LOAD_NAMES):
-        path = _named_path(text, name, suffix)
-        if path:
-            found[path] = None
+    found, _ = unusual_loads(text, own_name)
     if not found:
         return text
     return text + "".join(f'\nrequire("{path}");' for path in found)
+
+
+_WRITTEN_KEY = "loaded_code.unusual_loads"
+
+
+def loads_written_out(f: IndexedFile) -> str:
+    """``module_paths_written_out`` for ``f``, whose unusual loads are worked out once."""
+    found = f.scanner_cache.get(_WRITTEN_KEY)
+    if not isinstance(found, list):
+        found = f.scanner_cache[_WRITTEN_KEY] = unusual_loads(f.text, f.name)[0]
+    return f.text + "".join(f'\nrequire("{path}");' for path in found) if found else f.text
 
 
 LOADING_SUFFIXES = frozenset({".js", ".cjs", ".mjs", ""})
@@ -391,7 +401,7 @@ def follow_skipped_references(
         if f.suffix in _JS_LIKE:
             folder = posixpath.dirname(f.relpath)
             suffixes = MODULE_SUFFIXES if f.suffix in LOADING_SUFFIXES else _TS_MODULE_SUFFIXES
-            for m in RELATIVE_MODULE.finditer(module_paths_written_out(f.text, f.suffix)):
+            for m in RELATIVE_MODULE.finditer(loads_written_out(f)):
                 spec = m.group(2)
                 joined = posixpath.normpath(posixpath.join(folder, spec)) if folder else (
                     posixpath.normpath(spec)
@@ -467,7 +477,7 @@ def _loads(
         suffixes = MODULE_SUFFIXES if f.suffix in LOADING_SUFFIXES else _TS_MODULE_SUFFIXES
         folder = posixpath.dirname(f.relpath)
         # The paths spelled another way follow the file's own text, so they have no place in it.
-        for m in RELATIVE_MODULE.finditer(module_paths_written_out(f.text, f.suffix)):
+        for m in RELATIVE_MODULE.finditer(loads_written_out(f)):
             rel = _indexed_module(paths, folder, m.group(2), suffixes)
             if rel is None and index.links:
                 # A link inside the component is not walked, but Node follows it.

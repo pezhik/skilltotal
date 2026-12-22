@@ -75,6 +75,7 @@ from skilltotal.scanners.skill_directives import SkillDirectivesScanner
 from skilltotal.scanners.skill_fetch_exec import SkillFetchExecScanner
 from skilltotal.scanners.stdlib_shadow import StdlibShadowScanner
 from skilltotal.scanners.trojan_runtime import TrojanRuntimeScanner
+from skilltotal.scanners.unpacked_code import UnpackedCodeScanner
 from skilltotal.scanners.workflow_exfil import WorkflowExfilScanner
 from skilltotal.scanners.yaml_exec import YamlExecScanner
 
@@ -94,6 +95,7 @@ SCANNERS: list[Scanner] = [
     InstallPayloadScanner(),
     DynamicCodeScanner(),
     ObfuscationScanner(),
+    UnpackedCodeScanner(),
     PthExecScanner(),
     McpScanner(),
     PromptSurfaceScanner(),

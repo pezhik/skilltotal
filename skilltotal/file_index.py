@@ -313,7 +313,7 @@ def skipped_dir_kind(path: Path, name: str, *, skip_build_output: bool = True) -
     A virtual environment counts only when it is one, and
     ``site-packages`` only where an interpreter installs into it; anywhere else those names are
     ordinary folders. Build output is skipped for a repository and read for a published package.
-    Code a component loads from a skipped folder by a literal path is read anyway (see
+    Code a component loads from a skipped folder by a path it spells out is read anyway (see
     ``skilltotal.loaded_code``).
     """
     if name in _VCS_DIRS:
@@ -3194,9 +3194,12 @@ class FileIndex:
         )
 
     @staticmethod
-    def read_file(root: Path, relpath: str) -> tuple[IndexedFile | None, str]:
+    def read_file(
+        root: Path, relpath: str, *, keep_minified: bool = False
+    ) -> tuple[IndexedFile | None, str]:
         """Read one file under ``root`` the way the walk does: ``(file, "")`` when it is text,
-        else ``(None, why)`` with why in "large", "binary", "minified", "unreadable"."""
+        else ``(None, why)`` with why in "large", "binary", "minified", "unreadable".
+        ``keep_minified`` reads a minified one too."""
         path = root / relpath
         try:
             if path.stat().st_size > MAX_FILE_BYTES:
@@ -3208,7 +3211,7 @@ class FileIndex:
         if text is None:
             return None, "binary"
         text = text.removeprefix("\ufeff")
-        if _is_minified(path.name, text):
+        if not keep_minified and _is_minified(path.name, text):
             return None, "minified"
         return IndexedFile(path=path, relpath=relpath, text=text,
                            _line_starts=FileIndex._compute_line_starts(text)), ""

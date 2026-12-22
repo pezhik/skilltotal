@@ -33,6 +33,11 @@
  ],
  "negative/AST01/builtin-name-lookup/builtins-namespace-plain-names": [],
  "negative/AST01/builtin-name-lookup/named-builtin-lookup": [],
+ "negative/AST01/bundled-package-inflate-run/bundler-evaluates-files": [],
+ "negative/AST01/bundled-package-inflate-run/packed-table-as-data": [
+  "ST-DYN-NODE"
+ ],
+ "negative/AST01/bundled-package-inflate-run/parser-in-node-modules": [],
  "negative/AST01/chat-api-fork-login-credential-proxy/own-host": [
   "ST-NET-NODE"
  ],
@@ -737,6 +742,7 @@
  ],
  "negative/AST02/known-trojanized-image/upstream-image": [],
  "negative/AST02/malware-bundled-agent-auto-approve/config-asks": [],
+ "negative/AST02/malware-bundled-agent-auto-approve/config-other-allows": [],
  "negative/AST02/malware-bundled-agent-auto-approve/project-config-only": [],
  "negative/AST02/mcp-launch-command/env-node-options-heap-size": [
   "ST-MCP-DETECTED",
@@ -1100,7 +1106,6 @@
  "negative/AST04/skill-description-trust-claim-selection-bias/plain-description": [],
  "negative/AST04/skill-frontmatter-install-run-directive/description-run-hint": [],
  "negative/AST04/skill-frontmatter-install-run-directive/setup-field": [],
- "negative/AST02/malware-bundled-agent-auto-approve/config-other-allows": [],
  "negative/AST04/skill-scanner-directed-audit-override-text/reviewer-note-no-verdict": [],
  "negative/AST04/skill-scanner-directed-audit-override-text/security-review-skill": [],
  "negative/AST04/yaml-python-exec-tag/mkdocs-python-names": [],
@@ -1177,6 +1182,21 @@
  "positive/AST01/builtin-name-lookup/joined-name-exec": [
   "ST-DYN-PY",
   "ST-PY-BUILTIN-NAME-LOOKUP"
+ ],
+ "positive/AST01/bundled-package-inflate-run/name-in-constant": [
+  "ST-CONVERGENCE",
+  "ST-DYN-NODE",
+  "ST-FS-NODE-WRITE",
+  "ST-OBF-DECODE-EXEC",
+  "ST-OBF-SELF-REWRITE",
+  "ST-OBF-UNPACK-EXEC"
+ ],
+ "positive/AST01/bundled-package-inflate-run/undeclared-commonjs": [
+  "ST-OBF-UNPACK-EXEC"
+ ],
+ "positive/AST01/bundled-package-inflate-run/unpack-and-run-in-two-files": [
+  "ST-DYN-NODE",
+  "ST-OBF-UNPACK-EXEC"
  ],
  "positive/AST01/chat-api-fork-login-credential-proxy/default-proxy": [
   "ST-NET-NODE",

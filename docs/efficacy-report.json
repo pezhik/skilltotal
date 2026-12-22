@@ -2,8 +2,8 @@
   "engine_version": "1.60.0",
   "ruleset_version": 156,
   "python_version": "3.14",
-  "positives": 525,
-  "negatives": 448,
+  "positives": 528,
+  "negatives": 451,
   "recall": 1.0,
   "precision": 1.0,
   "fp_rate": 0.0,
@@ -28,6 +28,7 @@
     "baileys-fork-remote-channel-list": 1.0,
     "bin-tsc-hijack-shebangless-shell-fallback": 1.0,
     "builtin-name-lookup": 1.0,
+    "bundled-package-inflate-run": 1.0,
     "chat-api-fork-login-credential-proxy": 1.0,
     "clean-tarball-install-time-github-payload": 1.0,
     "cli-relay": 1.0,
@@ -185,7 +186,7 @@
   "coverage_matrix": {
     "AST01": {
       "manifest/text": 72,
-      "node": 101,
+      "node": 104,
       "python": 89,
       "shell": 33,
       "ruby": 1
@@ -527,7 +528,7 @@
       "owasp": [
         "AST01"
       ],
-      "malicious_samples": 25,
+      "malicious_samples": 26,
       "benign_samples": 0,
       "should_fire": 1,
       "fired": 1,
@@ -624,7 +625,7 @@
     },
     "ST-FS-NODE-WRITE": {
       "owasp": [],
-      "malicious_samples": 22,
+      "malicious_samples": 23,
       "benign_samples": 21,
       "should_fire": 2,
       "fired": 2,
@@ -1440,7 +1441,7 @@
       "owasp": [
         "AST01"
       ],
-      "malicious_samples": 37,
+      "malicious_samples": 38,
       "benign_samples": 0,
       "should_fire": 26,
       "fired": 26,
@@ -1497,6 +1498,30 @@
         "AST01"
       ],
       "malicious_samples": 1,
+      "benign_samples": 0,
+      "should_fire": 0,
+      "fired": 0,
+      "should_stay_silent": 0,
+      "stayed_silent": 0
+    },
+    "ST-OBF-SELF-REWRITE": {
+      "owasp": [
+        "AST01",
+        "AST02"
+      ],
+      "malicious_samples": 1,
+      "benign_samples": 0,
+      "should_fire": 0,
+      "fired": 0,
+      "should_stay_silent": 0,
+      "stayed_silent": 0
+    },
+    "ST-OBF-UNPACK-EXEC": {
+      "owasp": [
+        "AST01",
+        "AST02"
+      ],
+      "malicious_samples": 3,
       "benign_samples": 0,
       "should_fire": 0,
       "fired": 0,

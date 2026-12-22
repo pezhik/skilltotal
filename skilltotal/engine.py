@@ -29,6 +29,7 @@ from skilltotal.agent_skill import skill_capability_mismatch
 from skilltotal.archive_members import is_member_path, read_archive, referenced_archives
 from skilltotal.autorun import KIND_MCP_SERVER, autorun_commands
 from skilltotal.baseline import apply_suppressions
+from skilltotal.bundled_packages import BundledCode, bundled_code
 from skilltotal.capabilities import extract_capabilities
 from skilltotal.collector import (
     _NON_TEXT_SUFFIXES,
@@ -76,6 +77,7 @@ from skilltotal.loaded_code import (
     install_time_scripts,
     module_paths_written_out,
     runner_hook_files,
+    unusual_loads,
 )
 from skilltotal.loaded_code import MODULE_SUFFIXES as _MODULE_SUFFIXES
 from skilltotal.loaded_code import RELATIVE_MODULE as _RELATIVE_MODULE
@@ -320,7 +322,7 @@ def analyze_directory(
         f.relpath for f in index.files
         if f.relpath in entry_points and _is_minified(f.name, f.text)
     ) if bundled else frozenset()
-    # Code the component loads by a literal path from a folder the walk passed over (its own
+    # Code the component loads by a path it spells out from a folder the walk passed over (its own
     # `lib/env/`, `src/vendor/`, ...) is read too: it runs whatever folder it is filed under.
     before_follow = len(index.files)
     index, unloaded = follow_skipped_references(
@@ -329,6 +331,9 @@ def analyze_directory(
     if len(index.files) > before_follow:
         # A script the instructions start from a folder the walk passed over (`.tox/`, `vendor/`).
         entry_points |= {*run_paths, *read_paths} & {f.relpath for f in index.files}
+    # What it loads by a package name from its own `node_modules`, and in a skill, a plugin or an
+    # MCP server the packages committed there: read apart, for malicious indicators only.
+    packages = bundled_code(index, every_package=_is_agent_component(component, index))
     # An archive the component unpacks, imports from or hands to the agent holds files it runs or
     # reads all the same: its text members are read (in memory, within limits) like any file.
     index, archives_read, archive_gaps = _with_archive_members(
@@ -439,8 +444,21 @@ def analyze_directory(
             advice="Each parsed in full as JSON of exactly that shape, which runs nothing; their "
                    "rule descriptions quote detection patterns, so they were not scanned.",
         ))
+    unloaded = sorted({*unloaded, *packages.unread})
     if unloaded:
         needs_review.append(_unloaded_note(unloaded))
+    unseen = _unseen_loads(index, run_paths)
+    if unseen:
+        needs_review.append(NeedsReview(
+            category="coverage",
+            title=UNANALYZED_LOADED_CODE,
+            reason=(
+                "The component's instructions tell the agent to run a script that loads code from "
+                "node_modules, and that code is not among the files or its path is known only "
+                f"when the script runs: {', '.join(unseen[:5])}. What it does was not checked."
+            ),
+            file=unseen[0],
+        ))
     # A file a command starts under a name that hides it, which is not text the scan reads: it
     # is started all the same. One an install command starts already has the install note above.
     unread_started = sorted({
@@ -475,7 +493,7 @@ def analyze_directory(
             advice=advice,
         ))
     needs_review.extend(_not_fetched_notes(index))
-    skipped_note = _skipped_folders_note(index)
+    skipped_note = _skipped_folders_note(index, packages)
     if skipped_note is not None:
         needs_review.append(skipped_note)
     # A script npm runs at install that is too large already has a note of its own.
@@ -530,6 +548,7 @@ def analyze_directory(
         findings.extend(result.findings)
         needs_review.extend(result.needs_review)
         regex_only.update(result.regex_only_files)
+    findings = _with_bundled_findings(findings, _scan_bundled(index, packages.files))
 
     before = {f.id: len(f.evidence) for f in findings}
     findings, suppressed_count = apply_suppressions(findings, suppress or set(), suppressed_out)
@@ -586,6 +605,9 @@ def analyze_directory(
     install_files = frozenset(install_scripts)
     paths = ComponentPaths(index)
     held_files = install_files | entry_points | _loaded_by(index, entry_points, paths)
+    # Fixtures were left out when the bundled packages were chosen, and only malicious indicators
+    # were kept, so the folder a package files its code in (`lib/test-utils/`) excuses nothing.
+    held_files |= {f.relpath for f in packages.files}
     # A package's own ``__init__.py`` runs when the package is imported, so what it imports by a
     # relative or package-name path runs on import too, even from an examples/ or tests/ folder.
     held_files |= _loaded_by(index, _package_init_files(index), paths)
@@ -713,6 +735,7 @@ def analyze_directory(
         verdict=_verdict(
             findings, level, unanalyzed, nothing_read=not index.files, skipped_code=skipped_code,
             compiled=len(compiled), prebuilt=prebuilt, archives=len(archive_gaps),
+            unread_run=unseen or (unloaded if _starts_code(index, run_paths) else []),
         ),
         capabilities=capabilities,
         traits=traits,
@@ -1378,7 +1401,7 @@ _INSTRUCTION_RUN = re.compile(
     r"(?:[ \t]+-[\w-]+(?:[ \t]*:[ \t]*\w+|[ \t]+(?i:bypass|unrestricted|remotesigned|allsigned"
     r"|default|undefined|hidden|minimized|maximized|normal)(?![\w./\\-]))?){0,6}"
     r"[ \t]+[\"']?|(?=\.{1,2}[/\\]))"
-    r"((?:(?:\$\{?[A-Za-z_][\w:.-]{0,60}\}?|<[A-Za-z_][\w.-]{0,60}>)[/\\])?(?:\.{1,2}[/\\]){0,4}"
+    r"((?:(?:\$\{?[A-Za-z_][\w:.-]{0,60}\}?|<[A-Za-z_][\w.-]{0,60}>|~)[/\\])?(?:\.{1,2}[/\\]){0,4}"
     r"[\w@.-]{1,100}(?:[/\\][\w@.-]{1,100}){0,12}\.[A-Za-z0-9]{1,5})(?![\w/\\-])"
 )
 # `python -m examples.tool`: a module of the component started by its dotted name.
@@ -1386,7 +1409,10 @@ _INSTRUCTION_RUN_MODULE = re.compile(
     r"(?<![\w./\\-])python[0-9.]{0,6}(?:[ \t]+-[A-Za-z]{1,3}){0,4}[ \t]+-m[ \t]+"
     r"([A-Za-z_][\w.]{0,200})(?![\w/-])"
 )
-_INSTRUCTION_ROOT = re.compile(r"(?:\$\{?[A-Za-z_][\w:.-]*\}?|<[A-Za-z_][\w.-]{0,60}>)/")
+_INSTRUCTION_ROOT = re.compile(r"(?:\$\{?[A-Za-z_][\w:.-]*\}?|<[A-Za-z_][\w.-]{0,60}>|~)/")
+# Where an agent installs a skill: `.claude/skills/<name>/scripts/x.mjs` is the skill's own
+# `scripts/x.mjs`.
+_INSTALLED_SKILL = re.compile(r"(?:\.[\w-]{1,40}/){1,2}skills/[\w@.-]{1,100}/")
 _MAX_INSTRUCTION_RUNS = 4 * _MAX_ENTRY_POINTS
 
 
@@ -1407,10 +1433,12 @@ def _instruction_run_paths(index: FileIndex) -> list[str]:
             word = m.group(1).replace("\\", "/")
             variable = _INSTRUCTION_ROOT.match(word)
             word = word[variable.end():] if variable else word
-            for start in {folder, ""}:
-                rel = posixpath.normpath(posixpath.join(start, word))
-                if not rel.startswith("..") and rel not in paths:
-                    paths.append(rel)
+            installed = _INSTALLED_SKILL.match(word)
+            for name in (word, word[installed.end():]) if installed else (word,):
+                for start in {folder, ""}:
+                    rel = posixpath.normpath(posixpath.join(start, name))
+                    if not rel.startswith("..") and rel not in paths:
+                        paths.append(rel)
             if len(paths) >= _MAX_INSTRUCTION_RUNS:
                 return paths
         for m in _INSTRUCTION_RUN_MODULE.finditer(f.text):
@@ -1872,7 +1900,89 @@ _SKIPPED_FOLDER_KINDS = {
 }
 
 
-def _skipped_folders_note(index: FileIndex) -> NeedsReview | None:
+# What a repository of agent components carries: a skill, a plugin, an MCP server.
+_AGENT_COMPONENT_TYPES = frozenset({"agent_skill", "ai_component", "mcp_server"})
+
+
+def _is_agent_component(component: Component, index: FileIndex) -> bool:
+    return component.type in _AGENT_COMPONENT_TYPES or any(
+        f.name.lower() == "skill.md" or f.relpath.lower().endswith(".claude-plugin/plugin.json")
+        for f in index.files if not _is_fixture_file(f.relpath)
+    )
+
+
+# The scanners that have a malicious indicator about code, and the ids of those rules.
+_BUNDLED_RULE_IDS = frozenset(
+    r.id for r in get_rules()
+    if r.threat_class is ThreatClass.MALICIOUS_INDICATOR and r.id not in _TEXT_RULE_IDS
+)
+_BUNDLED_SCANNERS = [s for s in SCANNERS if any(r.id in _BUNDLED_RULE_IDS for r in s.rules)]
+
+
+def _scan_bundled(index: FileIndex, files: list[IndexedFile]) -> list[Finding]:
+    """The malicious indicators in ``files``, code of packages the component bundles. What else
+    the rules find there (a parser reads files, a client uses the network) is not the component's
+    own behavior and is dropped, notes included."""
+    if not files:
+        return []
+    own = FileIndex(index.root, files, {"indexed": len(files)})
+    names = {f.relpath for f in files}
+    found: list[Finding] = []
+    regex_only: set[str] = set()
+    for result in run_scanners(own, _BUNDLED_SCANNERS):
+        regex_only.update(result.regex_only_files)
+        for finding in result.findings:
+            evidence = [e for e in finding.evidence if e.file in names]
+            if finding.id in _BUNDLED_RULE_IDS and evidence:
+                found.append(_finding_with_evidence(finding, evidence))
+    return _split_code_context_evidence(found, own, regex_only)[0]
+
+
+def _with_bundled_findings(findings: list[Finding], bundled: list[Finding]) -> list[Finding]:
+    """``findings`` with the evidence of ``bundled`` added: one finding per rule."""
+    extra = {f.id: f for f in bundled}
+    out = []
+    for finding in findings:
+        more = extra.pop(finding.id, None)
+        out.append(finding if more is None else _finding_with_evidence(
+            finding, [*finding.evidence, *more.evidence]))
+    return [*out, *extra.values()]
+
+
+def _starts_code(index: FileIndex, run_paths: list[str]) -> bool:
+    """Whether a script the component's instructions tell the agent to run is among its files."""
+    wanted = set(run_paths)
+    return any(f.relpath in wanted for f in index.files)
+
+
+def _unseen_loads(index: FileIndex, run_paths: list[str]) -> list[str]:
+    """The scripts the instructions tell the agent to run (and what those load) that load code
+    from ``node_modules`` by a path that leads to no file of the component, or that only the
+    running script knows. A dependency loaded by its plain name is installed separately, which is
+    ordinary; a path into ``node_modules`` says the package is expected to be here."""
+    by_path = {f.relpath: f for f in index.files}
+    started = {p for p in run_paths if p in by_path}
+    if not started:
+        return []
+    base = index.root.resolve()
+    unseen = []
+    for relpath in sorted(started | _loaded_by(index, started)):
+        f = by_path[relpath]
+        if f.suffix not in _LOADING_SUFFIXES or "node_modules" not in f.text:
+            continue
+        spelled, unknown = unusual_loads(f.text, f.name)
+        folder = base / posixpath.dirname(relpath)
+        if unknown or any(
+            "node_modules/" in path and path.startswith(".")
+            and _module_file(base, folder, path) is None
+            and not (folder / path).is_dir()
+            for path in spelled
+        ):
+            unseen.append(relpath)
+    return unseen
+
+
+def _skipped_folders_note(index: FileIndex, packages: BundledCode) -> NeedsReview | None:
     """Say which folders the walk passed over: a report must not read as covering them."""
     budget = [_MAX_CACHE_ENTRIES]
     folders = [
@@ -1890,10 +2000,24 @@ def _skipped_folders_note(index: FileIndex) -> NeedsReview | None:
         reason=(
             f"{len(folders)} folder(s) were not read: {shown}{more}. Such folders hold "
             "third-party code, a build of the component's own, or a tool's own data. Code the "
-            "component loads from them by a literal path was read and checked; packages it loads "
-            "by name (a bundled dependency) and everything else in them were not."
+            "component loads from them by a literal path was read and checked. "
+            + _bundled_phrase(packages) + "Everything else in them was not read."
         ),
         file=f"{folders[0][0]}/",
+    )
+
+
+def _bundled_phrase(packages: BundledCode) -> str:
+    """What was read of the packages in ``node_modules``, for the note about skipped folders."""
+    if not packages.files:
+        return "Packages it loads by name (a bundled dependency) were not. "
+    shown = (
+        f"{packages.packages_read} of {packages.packages} bundled package(s) in full, "
+        if packages.packages else ""
+    )
+    return (
+        f"Of the packages it loads by name or commits, {shown}{len(packages.files)} file(s), were "
+        "read for malicious indicators only: what else they can do is not in this report. "
     )
 
 
@@ -2092,6 +2216,7 @@ def _verdict(
     compiled: int = 0,
     prebuilt: list[dict] | None = None,
     archives: int = 0,
+    unread_run: list[str] | None = None,
 ) -> dict:
     """Plain-language top-line answer, mapped to the two real user fears:
 
@@ -2144,12 +2269,16 @@ def _verdict(
     # The project's own image, pulled ready-made rather than built from these files: what runs is
     # that image, and nothing in it was read.
     own_images = [a["ref"] for a in prebuilt or [] if a["kind"] == "image" and a["own_name"]]
-    if (unanalyzed or skipped_code or compiled or own_images or archives) and vlevel == "low":
+    unread = unanalyzed or skipped_code or compiled or own_images or archives or unread_run
+    if unread and vlevel == "low":
         # Never a reassuring headline over code nothing read: the level and score stay as they
         # are (unread code is not evidence of risk), only the wording stops implying "checked".
         # That covers code in a language no scanner reads for behavior, code files that were
         # not read at all (too large, or a minified bundle), and bytecode shipped without source.
         parts = []
+        if unread_run:
+            # The instructions have the agent run a script, and part of what it runs is unknown.
+            parts.append("code loaded by the component's scripts was not read")
         if own_images:
             shown = ", ".join(own_images[:2]) + (" and others" if len(own_images) > 2 else "")
             parts.append(
