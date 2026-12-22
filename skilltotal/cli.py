@@ -387,6 +387,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     watch.add_argument("--quiet", action="store_true", help="Print only what is flagged.")
     watch.add_argument("--session", action="store_true", help=argparse.SUPPRESS)
+    # The directory's plugin passes its folder, which a CLI too old for that plugin refuses.
+    watch.add_argument("--plugin", metavar="DIR", help=argparse.SUPPRESS)
     watch.set_defaults(write_accept=None)
 
     rules = sub.add_parser("rules", help="Inspect the detection rules.")
@@ -420,6 +422,11 @@ def build_parser() -> argparse.ArgumentParser:
         "--protocol", metavar="N", type=int, default=0,
         help=f"The hook protocol the caller needs (this CLI speaks {HOOK_PROTOCOL}); a higher "
              f"one exits 1, so the plugin can tell a CLI older than itself.",
+    )
+    claude_code.add_argument(
+        "--plugin", metavar="DIR",
+        help="The folder of the plugin that runs this hook: the answer then says when this CLI is "
+             "older than that plugin, and an empty stdin exits 1 instead of passing in silence.",
     )
     for name, title in HOOK_AGENTS.items():
         answers = agents.add_parser(
@@ -1841,15 +1848,70 @@ def _cmd_hook(args: argparse.Namespace) -> int:
               f"{args.protocol}; {HOOK_UPDATE}", file=sys.stderr)
         return EXIT_ERROR
     strict_by = _hook_strict(os.environ)
+    raw = None
+    if args.plugin is not None:
+        raw = _hook_stdin()
+        if not raw.strip():  # an earlier try of the script read the event and died
+            print("error: no hook event on stdin", file=sys.stderr)
+            return EXIT_ERROR
     try:
-        answer = _hook_answer(strict_by)
+        answer = _hook_answer(strict_by, raw)
     except Exception:  # noqa: BLE001 - a failure of ours asks (in CI denies), never passes silently
         answer = _hook_failed(strict_by)
+    if raw is not None:
+        answer = _hook_behind_plugin(answer, raw, Path(args.plugin), strict_by)
     if os.environ.get(HOOK_VERSION_LINE_ENV):
         print(f"skilltotal {__version__}")
     if answer is not None:
         print(json.dumps(answer))
     return EXIT_OK
+
+
+_PLUGIN_VERSION = re.compile(r"[0-9][0-9A-Za-z.+-]{0,63}")
+
+
+def _hook_behind_plugin(answer: dict | None, raw: str, plugin: Path, strict_by: str) -> dict | None:
+    """The answer, with a line in front when this CLI is older than the plugin that asked: it
+    checks, but without what newer releases read. Its silence about a command that may install
+    something is then no verdict: said, and denied in CI strict mode. ``plugin/hooks/pretooluse.sh``
+    does the same in the shell, for the plugin whose script compares the versions itself."""
+    from skilltotal.agent_hook import strict_note
+    from skilltotal.hook_fast import cannot_install, shell_command
+
+    try:
+        manifest = json.loads((plugin / ".claude-plugin" / "plugin.json").read_text("utf-8"))
+        version = manifest["version"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return answer
+    if not isinstance(version, str) or not _PLUGIN_VERSION.fullmatch(version):
+        return answer
+    if _first_numbers(__version__) >= _first_numbers(version):
+        return answer
+    older = f"SkillTotal CLI {__version__} is older than the plugin {version}"
+    if answer is not None:
+        said = answer.get("systemMessage", "")
+        return {**answer, "systemMessage": f"{older}; {HOOK_UPDATE}. {said}".strip()}
+    command = shell_command("claude-code", _hook_event(raw))
+    if command is not None and cannot_install(command):
+        return None
+    if not strict_by:
+        return {"systemMessage": f"{older} and could not judge this command; {HOOK_UPDATE}."}
+    reason = (f"(CI rule) SkillTotal blocked this command: the skilltotal CLI {__version__} is "
+              f"older than the plugin {version}, so it could not be checked.")
+    return {
+        "systemMessage": f"{reason} To fix it, {HOOK_UPDATE}. {strict_note(strict_by)}",
+        "hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "deny",
+            "permissionDecisionReason": reason,
+        },
+    }
+
+
+def _first_numbers(version: str) -> tuple[int, ...]:
+    """The first three numbers of a version, to compare two (0.9.0 < 0.10.0)."""
+    found = [int(n) for n in re.findall(r"[0-9]+", version)[:3]]
+    return tuple(found + [0] * (3 - len(found)))
 
 
 def _cmd_hook_setup(args: argparse.Namespace) -> int:
@@ -2138,8 +2200,9 @@ def _print_reply(reply) -> int:
     return reply.code
 
 
-def _hook_answer(strict_by: str = "") -> dict | None:
-    raw = _hook_stdin()
+def _hook_answer(strict_by: str = "", raw: str | None = None) -> dict | None:
+    if raw is None:
+        raw = _hook_stdin()
     try:
         event = json.loads(raw or "{}")
     except json.JSONDecodeError:

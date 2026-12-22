@@ -4,7 +4,9 @@ An agent's hook runs before every shell command, and most of them (``git status`
 nothing. Importing the CLI costs more than Python's own start, so a command that cannot install
 anything is answered here, with nothing imported but ``json``. Claude Code's plugin does the same in
 ``plugin/hooks/pretooluse.sh``. These hooks cannot use that script: Cursor runs its hooks through
-PowerShell on Windows, and no ``sh`` is promised there.
+PowerShell on Windows, and no ``sh`` is promised there. The Claude directory's plugin
+(``plugin-directory/``) leaves the test to this module too, so that its script stays one the
+directory can read.
 
 The test is the wrapper's, and ``tests/test_plugin_prefilter.py`` holds both to the parser and to
 each other: only ASCII letters, digits, spaces, quotes and plain punctuation (nothing a shell can
@@ -89,10 +91,17 @@ def _skip(agent: str, raw: bytes, environ: dict[str, str] | os._Environ[str]) ->
     return command is not None and cannot_install(command)
 
 
+def _from_plugin(argv: list[str]) -> bool:
+    """Whether the Claude directory's plugin runs this. The other plugin's script made the test
+    itself, and what it hands over goes to the CLI."""
+    return (len(argv) == 6 and argv[:3] == ["hook", "claude-code", "--protocol"]
+            and argv[4] == "--plugin")
+
+
 def main() -> int:
     argv = sys.argv[1:]
-    if len(argv) >= 2 and argv[0] == "hook" and argv[1] in _AGENTS and argv[2:] in (
-            [], ["--fail-closed"]):
+    if _from_plugin(argv) or (len(argv) >= 2 and argv[0] == "hook" and argv[1] in _AGENTS
+                              and argv[2:] in ([], ["--fail-closed"])):
         raw = sys.stdin.buffer.read()
         if _skip(argv[1], raw, os.environ):
             if argv[1] != "cursor":

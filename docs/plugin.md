@@ -452,6 +452,21 @@ Templates for other agents, and `allowManagedHooksOnly`, are in
    verdicts are kept in the cache file (see
    [the verdict cache](#git-sources-the-verdict-cache-and-timing)); `SKILLTOTAL_CACHE_DIR` moves it.
 
+## The plugin for the Claude directory
+
+[`plugin-directory/`](../plugin-directory) holds the same plugin in the form the Claude plugin
+directory can read. Its hook script is short: the CLI does the pre-filter and the version comparison
+and prints every answer itself. What differs from the plugin on this page:
+
+- The MCP server is the hosted one, which needs a sign-in, instead of the local `skilltotal mcp`.
+- One message covers a CLI that is missing, older than the plugin or broken. It also comes at the
+  start of a session.
+- A CLI from before the `--plugin` option still checks installs, but the message follows every
+  command it says nothing about, and CI denies every command until the CLI is updated.
+- When Windows refuses to start `skilltotal.exe`, the hook uses the `python` on `PATH`.
+
+Install one of the two, not both: each would check every command.
+
 ## Troubleshooting
 
 To see the plugin stop a real install, install a neutered attack from

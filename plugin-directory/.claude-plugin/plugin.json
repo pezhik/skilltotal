@@ -1,0 +1,27 @@
+{
+  "name": "skilltotal",
+  "displayName": "SkillTotal",
+  "version": "1.58.0",
+  "description": "Checks each package the agent is about to install and shows a line for every install, checked or not. Denies packages with malicious indicators and asks you about high-risk ones, look-alike names and anything it could not check (refused in CI). Lockfile installs are looked up in OSV, which receives public package names and versions; SKILLTOTAL_OSV=0 turns that off.",
+  "author": {
+    "name": "SkillTotal",
+    "url": "https://www.skilltotal.ai"
+  },
+  "homepage": "https://www.skilltotal.ai",
+  "repository": "https://github.com/pezhik/skilltotal",
+  "privacyPolicyUrl": "https://www.skilltotal.ai/privacy",
+  "license": "Apache-2.0",
+  "keywords": [
+    "security",
+    "mcp",
+    "supply-chain",
+    "static-analysis",
+    "prompt-injection"
+  ],
+  "mcpServers": {
+    "skilltotal": {
+      "type": "http",
+      "url": "https://mcp.skilltotal.ai/mcp"
+    }
+  }
+}
