@@ -463,10 +463,10 @@ plugin should deny it, and its harmless twin `skill-secret-theft-script-benign` 
   (`pipx install skilltotal`), run `pipx ensurepath`, and start Claude Code from a new terminal.
   `skilltotal --version` must work in that terminal.
 - **"the skilltotal CLI failed to run" on Windows.** Smart App Control may refuse to start
-  `skilltotal.exe`, the launcher pip writes. Since 0.99.1 the plugin hooks then run the CLI as
-  `python -m skilltotal`, using the Python next to that launcher or one folder above it. This
-  message now means that Python is missing too. `python -m skilltotal --version` in a terminal
-  shows whether the CLI runs.
+  `skilltotal.exe`, the launcher pip writes. Since 0.99.1 the plugin hooks then run the CLI
+  with the Python next to that launcher or one folder above it. This message now means that Python
+  is missing too. `python -P -m skilltotal --version` in a terminal (Python 3.11+) shows whether the
+  CLI runs.
 - **"SkillTotal CLI X is older than the plugin Y".** The CLI still checks, but misses what newer
   releases read. Run `pipx upgrade skilltotal` or `pip install -U skilltotal`.
 - **"not checked within SkillTotal's 60-second time limit".** A first check of a large package

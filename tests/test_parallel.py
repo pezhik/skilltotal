@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -41,6 +43,8 @@ def _report(root: Path) -> dict:
 def small_gate(monkeypatch):
     monkeypatch.setattr(parallel, "MIN_FILES", 1)
     monkeypatch.setattr(parallel, "MIN_BYTES", 1)
+    if sys.version_info < (3, 11):  # no workers there outside the tests; the machinery is the same
+        monkeypatch.setattr(parallel, "_workers_import_safely", lambda: True)
 
 
 def test_workers_give_the_same_report_as_one_process(tmp_path, monkeypatch, small_gate):
@@ -184,3 +188,40 @@ def test_workers_in_a_virtual_environment_start_as_that_environment(
     _report(_component(tmp_path))
     assert told and all(value == sys.executable for value in told), told
     assert "__PYVENV_LAUNCHER__" not in os.environ
+
+
+@pytest.mark.parametrize("name", ["multiprocessing", "pickle", "runpy", "skilltotal"])
+def test_a_scan_started_in_the_component_never_imports_from_it(tmp_path, name):
+    """2026-12-22: a worker starts as `python -c`, which looks for modules in the current folder
+    first: `cd repo && skilltotal scan .` ran the repository's own multiprocessing.py."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / f"{name}.py").write_text(
+        "import os\nopen(os.environ['ST_MARK'], 'a').write(__name__)\n", encoding="utf-8")
+    for i in range(parallel.MIN_FILES + 1):
+        (repo / f"m{i}.js").write_text("const a = 1;\n", encoding="utf-8")
+    mark = tmp_path / "mark"
+    # Started as pip's console script starts: the current folder is not on this process's path.
+    start = ("import sys; sys.path[:] = [p for p in sys.path if p]; "
+             "from skilltotal.cli import main; sys.exit(main())")
+    done = subprocess.run(
+        [sys.executable, "-c", start, "scan", ".", "--json", "--output", str(tmp_path / "r.json")],
+        cwd=repo, capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL,
+        env={**os.environ, "PYTHONPATH": str(Path(parallel.__file__).parents[1]),
+             "ST_MARK": str(mark), "SKILLTOTAL_WORKERS": "2"})
+    assert done.returncode == 0, done.stderr
+    assert not mark.exists()
+
+
+def test_workers_need_a_python_that_can_leave_the_folder_out(monkeypatch):
+    monkeypatch.setattr(parallel.sys, "version_info", (3, 10, 0))
+    assert not parallel._workers_import_safely()
+
+
+def test_the_environment_is_put_back_after_the_workers(tmp_path, monkeypatch, small_gate):
+    monkeypatch.delenv("PYTHONSAFEPATH", raising=False)
+    for i in range(3):
+        (tmp_path / f"m{i}.js").write_text("const a = 1;\n", encoding="utf-8")
+    monkeypatch.setenv(parallel.WORKERS_ENV, "2")
+    _report(tmp_path)
+    assert "PYTHONSAFEPATH" not in os.environ

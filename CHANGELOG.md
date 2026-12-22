@@ -6,6 +6,17 @@ All notable changes to the SkillTotal engine. Format loosely follows
 
 ## [1.58.0]
 
+### Security
+- A scan started inside the component (`cd repo && skilltotal scan .`) could run the component's own
+  code. Affected: 0.66.0 to 1.57.0, on every system. The GitHub Action was not affected. Update the
+  CLI. Components of 200 files or more, or over 4 MB, are scanned in worker processes. Python looked
+  for the workers' modules in the current folder first, so a `multiprocessing.py` in that folder ran.
+  Workers no longer import from the current folder. Python 3.10 has no switch for this, so on 3.10
+  the scan runs in one process.
+- On a Windows computer where Smart App Control blocks `skilltotal.exe`, the Claude Code plugin ran
+  the CLI in a way that preferred a `skilltotal` folder of the open project. It no longer does.
+  Affected: 0.99.1 to 1.57.0. Update both the plugin and the CLI.
+
 ### Changed
 - A NUL byte no longer makes the scanner skip a script or an instruction file as binary. PowerShell,
   cmd, Windows Script Host and shells run such a file. Until now, one NUL in a comment hid an

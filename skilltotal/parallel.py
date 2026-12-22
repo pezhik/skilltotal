@@ -70,7 +70,7 @@ def run_scanners(
     workers = min(worker_count(), len(scanners))
     size = sum(len(f.text) for f in index.files)
     if (workers > 1 and (len(index.files) >= MIN_FILES or size >= MIN_BYTES)
-            and not multiprocessing.current_process().daemon):
+            and not multiprocessing.current_process().daemon and _workers_import_safely()):
         try:
             return _in_workers(index, scanners, workers, progress)
         except (BrokenProcessPool, OSError, PicklingError, RuntimeError):
@@ -81,6 +81,24 @@ def run_scanners(
             progress(number)
         results.append(scanner.scan(index))
     return results
+
+
+def _workers_import_safely() -> bool:
+    """Whether a worker can be kept from importing a file of the current folder.
+
+    multiprocessing starts a worker as ``python -c "from multiprocessing.spawn import ..."``, and
+    ``-c`` puts the current folder first on ``sys.path``: with a component as that folder
+    (``cd repo && skilltotal scan .``), its own ``multiprocessing.py`` would run. Python 3.11+
+    leaves the folder out when told so (_SAFE_PATH in _in_workers, or this process's own -P or -I,
+    which a worker inherits). An older one cannot be told, nor one that ignores the environment:
+    the scan then runs in this process.
+    """
+    if sys.version_info < (3, 11):
+        return False
+    return bool(sys.flags.safe_path) or not sys.flags.ignore_environment
+
+
+_SAFE_PATH = "PYTHONSAFEPATH"
 
 
 def _in_workers(
@@ -103,6 +121,8 @@ def _in_workers(
     # mode. The variable is the process's own for the life of the pool, then put back.
     launcher = os.environ.get(_VENV_LAUNCHER)
     stands_in = windowless is not None and sys.prefix != sys.base_prefix
+    safe_path = os.environ.get(_SAFE_PATH)
+    os.environ[_SAFE_PATH] = "1"  # see _workers_import_safely; put back with the rest
     if stands_in:
         os.environ[_VENV_LAUNCHER] = sys.executable
     try:
@@ -116,6 +136,10 @@ def _in_workers(
                     progress(done)
                 results[futures[future]] = future.result()
     finally:
+        if safe_path is None:
+            os.environ.pop(_SAFE_PATH, None)
+        else:
+            os.environ[_SAFE_PATH] = safe_path
         if stands_in:
             if launcher is None:
                 os.environ.pop(_VENV_LAUNCHER, None)

@@ -13,6 +13,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -283,7 +284,8 @@ exit 126
 """
 
 FALLBACK_PYTHON = """#!/bin/sh
-[ "$1" = "-m" ] && [ "$2" = "skilltotal" ] || exit 9
+[ "$1" = "-c" ] || exit 9
+case "$2" in *'run_module("skilltotal"'*) ;; *) exit 9 ;; esac
 shift 2
 exec sh "$ST_REAL_CLI" "$@"
 """
@@ -295,7 +297,7 @@ exec sh "$ST_REAL_CLI" "$@"
 def test_a_blocked_launcher_runs_the_cli_through_its_own_python(tmp_path, where, name):
     """2026-11-09: Smart App Control blocked skilltotal.exe after `pip install -U`; the hook could
     run nothing. The Python the launcher belongs to (its folder in a venv, the one above in a
-    system install) runs the same CLI as `python -m skilltotal`, with the same input."""
+    system install) runs the same CLI, with the same input."""
     if name.endswith(".exe") and os.name == "nt":
         pytest.skip("a script named .exe does not start on Windows; 'python' tests the same lookup")
     home = tmp_path / "py"
@@ -330,6 +332,46 @@ def test_a_blocked_launcher_runs_the_cli_through_its_own_python(tmp_path, where,
         f"hook claude-code --protocol {HOOK_PROTOCOL}")
     assert (tmp_path / "stdin").read_bytes().decode() == event
     assert done.stdout.decode().strip() == '{"answer": "from the cli"}'
+
+
+_PLANTED = "import os\nopen(os.environ['ST_MARK'], 'a').write(__name__)\n"
+
+
+@needs_sh
+@pytest.mark.parametrize("script", ["pretooluse.sh", "sessionstart.sh"])
+def test_the_fallback_python_never_runs_a_module_of_the_project(tmp_path, script):
+    """2026-12-22: `python -m` looks in the current folder first, and a hook's is the project: a
+    repository with a `skilltotal` folder had it run where Smart App Control blocks the launcher."""
+    project = tmp_path / "project"
+    for name in ("skilltotal", "runpy", "json", "argparse"):
+        (project / name).mkdir(parents=True)
+        for file in ("__init__.py", "__main__.py"):
+            (project / name / file).write_text(_PLANTED, encoding="utf-8")
+    scripts = tmp_path / "py"
+    scripts.mkdir()
+    (scripts / "skilltotal").write_text(BLOCKED, encoding="utf-8", newline="\n")
+    # The real interpreter, told where the engine is, as an installed one knows it.
+    (scripts / "python").write_text(
+        f'#!/bin/sh\necho ran >> "$ST_RAN"\nexec "{Path(sys.executable).as_posix()}" "$@"\n',
+        encoding="utf-8", newline="\n")
+    for file in ("skilltotal", "python"):
+        (scripts / file).chmod(0o755)
+    home = tmp_path / "home"
+    home.mkdir()
+    env = {**os.environ, "PATH": os.pathsep.join([str(scripts), str(Path(SH).parent)]),
+           "PYTHONPATH": str(ROOT), "ST_MARK": str(tmp_path / "mark"),
+           "ST_RAN": str(tmp_path / "ran"),
+           "HOME": str(home), "USERPROFILE": str(home), "LOCALAPPDATA": str(home),
+           "CLAUDE_CONFIG_DIR": str(home / ".claude")}
+    event = json.dumps({"session_id": "s", "cwd": str(project), "hook_event_name": "PreToolUse",
+                        "tool_name": "Bash", "tool_input": {"command": "npm --version && npx"}})
+    done = subprocess.run(  # noqa: S603 - fixed argv: the shell and our own script
+        [SH, str(WRAPPER.parent / script)], input=event.encode(), env=env, cwd=project,
+        capture_output=True, timeout=120)
+    assert done.returncode == 0
+    assert (tmp_path / "ran").exists()  # the fallback was reached
+    assert not (tmp_path / "mark").exists()
+    assert b"failed to run" not in done.stdout
 
 
 @needs_sh

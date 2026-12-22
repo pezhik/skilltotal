@@ -4,14 +4,16 @@
 # background: `skilltotal watch --session` returns without waiting for it. A missing CLI, or one
 # older than this plugin, must not get in the way of a session: the install hook says what is wrong.
 command -v skilltotal >/dev/null 2>&1 || exit 0
+# How the CLI is started without its launcher, see below.
+RUN='import sys; sys.path[:] = [p for p in sys.path if p]; import runpy; runpy.run_module("skilltotal", run_name="__main__", alter_sys=True)'
 skilltotal watch --session 2>/dev/null
 # 126: Windows Smart App Control refused pip's launcher; its own Python runs the same CLI
-# (pretooluse.sh, st).
+# (pretooluse.sh, st), never with the project's folder on its module path.
 if [ $? -eq 126 ]; then
   dir=$(dirname "$(command -v skilltotal)")
   for py in "$dir/python.exe" "$dir/../python.exe" "$dir/python" "$dir/../python"; do
     if [ -f "$py" ]; then
-      "$py" -m skilltotal watch --session 2>/dev/null
+      "$py" -c "$RUN" watch --session 2>/dev/null
       break
     fi
   done

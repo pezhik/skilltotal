@@ -29,8 +29,11 @@ FIX="To fix it, $UPDATE."
 # Runs the CLI. Windows Smart App Control, on by default on new Windows 11 installs, refuses to
 # start the unsigned launcher pip writes for a console script (skilltotal.exe): the shell answers
 # 126 and nothing runs, so every install would go unchecked. The Python that launcher belongs to is
-# signed and runs the same CLI as `python -m skilltotal`; it sits in the launcher's folder (a
-# virtual environment's Scripts) or the one above it (a system install's Scripts).
+# signed and runs the same CLI; it sits in the launcher's folder (a virtual environment's Scripts) or
+# the one above it (a system install's Scripts). Never plain `python -m`: that looks for the module
+# in the current folder first, which is the project, and a `skilltotal` folder in it would run. The
+# current folder is the empty entry of sys.path; it goes before anything but `sys` is imported.
+RUN='import sys; sys.path[:] = [p for p in sys.path if p]; import runpy; runpy.run_module("skilltotal", run_name="__main__", alter_sys=True)'
 st() {
   skilltotal "$@"
   st_rc=$?
@@ -38,7 +41,7 @@ st() {
   st_dir=$(dirname "$(command -v skilltotal)")
   for st_py in "$st_dir/python.exe" "$st_dir/../python.exe" "$st_dir/python" "$st_dir/../python"; do
     if [ -f "$st_py" ]; then
-      "$st_py" -m skilltotal "$@"
+      "$st_py" -c "$RUN" "$@"
       return $?
     fi
   done
