@@ -529,7 +529,7 @@
       "owasp": [
         "AST01"
       ],
-      "malicious_samples": 27,
+      "malicious_samples": 28,
       "benign_samples": 0,
       "should_fire": 1,
       "fired": 1,
@@ -819,7 +819,7 @@
         "AST01",
         "AST02"
       ],
-      "malicious_samples": 20,
+      "malicious_samples": 21,
       "benign_samples": 0,
       "should_fire": 1,
       "fired": 1,
@@ -2126,7 +2126,7 @@
       "owasp": [
         "AST02"
       ],
-      "malicious_samples": 13,
+      "malicious_samples": 14,
       "benign_samples": 0,
       "should_fire": 3,
       "fired": 3,

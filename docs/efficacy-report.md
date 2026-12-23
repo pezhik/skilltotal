@@ -213,7 +213,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-CI-PROC-MEM-SCRAPE` | AST01 | 2 | 0 | - | - |
 | `ST-CLIPPER` | AST01 | 4 | 0 | - | - |
 | `ST-COMBO-EXFIL` | AST01 | 65 | 0 | 1/1 | 1/1 |
-| `ST-CONVERGENCE` | AST01 | 27 | 0 | 1/1 | 1/1 |
+| `ST-CONVERGENCE` | AST01 | 28 | 0 | 1/1 | 1/1 |
 | `ST-EMAIL-BCC-EXFIL` | AST01 | 1 | 0 | 1/1 | 1/1 |
 | `ST-ENCRYPTED-ARCHIVE` | AST01 | 0 | 0 | - | - |
 | `ST-FLOW-TRIFECTA` | AST01 | 1 | 0 | 1/1 | 1/1 |
@@ -276,7 +276,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-GEM-EXTCONF-CRED-EXFIL` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-GEM-MKRF-CONF-RECON-SEND` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-INSTALL-MINER` | AST01, AST02 | 1 | 0 | - | - |
-| `ST-INSTALL-NPM-REMOTE-EXEC` | AST01, AST02 | 20 | 0 | 1/1 | 1/1 |
+| `ST-INSTALL-NPM-REMOTE-EXEC` | AST01, AST02 | 21 | 0 | 1/1 | 1/1 |
 | `ST-JS-CHARCODE-HIDDEN-HOST` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-JS-OFFSCREEN-CODE-TAIL` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-NODE-CI-GATED-NATIVE-DROPPER` | AST01, AST02 | 2 | 0 | - | - |
@@ -369,7 +369,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-PY-BUILD-BACKEND-NETWORK` | AST02 | 1 | 0 | - | - |
 | `ST-PY-DEP-PLAIN-HTTP-URL` | AST02 | 1 | 0 | - | - |
 | `ST-SHELL-PIPE-EXEC` | AST02 | 8 | 4 | 9/9 | 5/5 |
-| `ST-SHELL-PIPE-EXEC-NODE` | AST02 | 13 | 0 | 3/3 | 2/2 |
+| `ST-SHELL-PIPE-EXEC-NODE` | AST02 | 14 | 0 | 3/3 | 2/2 |
 | `ST-SHELL-PIPE-EXEC-PY` | AST02 | 10 | 3 | 5/5 | 2/2 |
 | `ST-SKILL-FETCH-EXEC` | AST02 | 6 | 5 | 1/1 | 2/2 |
 | `ST-TYPOSQUAT` | AST02 | 3 | 0 | 2/2 | 1/1 |
