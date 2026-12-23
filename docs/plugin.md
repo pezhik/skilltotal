@@ -308,7 +308,8 @@ it.
 
 The hook starts the CLI without `PYTHONPATH`, `PYTHONHOME` and `PYTHONPYCACHEPREFIX`, and without a
 relative `PYTHONUSERBASE` (the Claude directory's plugin drops any): with `.` or an empty element
-in them Python would load a `skilltotal` folder of the project in place of the CLI. A CLI that is
+in them Python would load a `skilltotal` folder of the project in place of the CLI. The plugin's MCP
+server starts with the first three empty, which Python reads as not set. A CLI that is
 found only through `PYTHONPATH` therefore counts as missing; install it with pipx or pip.
 
 Outside CI, a command that cannot install anything (no installer, interpreter, shell, download or

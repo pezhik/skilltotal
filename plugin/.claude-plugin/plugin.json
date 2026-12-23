@@ -22,7 +22,12 @@
       "command": "skilltotal",
       "args": [
         "mcp"
-      ]
+      ],
+      "env": {
+        "PYTHONPATH": "",
+        "PYTHONHOME": "",
+        "PYTHONPYCACHEPREFIX": ""
+      }
     }
   }
 }

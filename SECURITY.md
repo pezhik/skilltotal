@@ -80,8 +80,8 @@ SkillTotal is built to be pointed at code you do not trust. What it does and doe
   directory. Run the CLI as the `skilltotal` console script or `python -P -m skilltotal`: plain
   `python -m` imports from the current directory first, so a planted `json.py` would run.
   A `PYTHONPATH` that holds `.` or an empty element (`PYTHONPATH=$PYTHONPATH:/lib` when it was
-  unset) does the same to every Python program, whatever the flags. The plugin's hooks, the npm
-  runner and the GitHub Action start the CLI without it; when you or an MCP client start
+  unset) does the same to every Python program, whatever the flags. The plugin's hooks and
+  MCP server, the npm runner and the GitHub Action start the CLI without it; when you or an MCP client start
   `skilltotal` directly, keep it out of the environment. Likewise, `NODE_OPTIONS` and a project's
   `.npmrc` act on `npx` before the npm runner starts.
 - **Config discovery.** `.skilltotal.toml` is read from the directory the CLI runs in. In CI that

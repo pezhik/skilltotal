@@ -19,6 +19,7 @@ from skilltotal import bounded_json
 from skilltotal.file_index import FileIndex, IndexedFile
 from skilltotal.loaded_code import NPM_LIFECYCLE_SCRIPTS, install_time_scripts
 from skilltotal.models import Capability, Evidence, Severity, ThreatClass
+from skilltotal.scanners.alias_views import alias_view, span_on
 from skilltotal.scanners.base import (
     PatternScanner,
     RuleSpec,
@@ -27,7 +28,9 @@ from skilltotal.scanners.base import (
     alternation,
 )
 from skilltotal.scanners.fetch_tunnel_launcher import platform_fetch_evidence
+from skilltotal.scanners.node_fetch_exec import code_sink_heads, fetched_text_sinks
 from skilltotal.scanners.obfuscation import _DECODE_EXEC
+from skilltotal.scanners.shell_exec import _command_sink_heads
 from skilltotal.scanners.shell_script import (
     DECODE_EXEC_SH,
     REMOTE_EXEC,
@@ -577,9 +580,7 @@ class InstallScriptsScanner(PatternScanner):
             if f.is_shell_like or f.relpath in shell_run:
                 evidence += _remote_exec_lines(f)
             elif f.suffix in (".js", ".cjs", ".mjs") or f.relpath in node_run:
-                span = js_runs_fetched_body(f.text)
-                if span is not None and not f.in_c_comment(span[1] - 1):
-                    evidence.append(f.evidence_for_span(*span))
+                evidence += _js_fetched_code_evidence(f)
                 evidence += _js_command_evidence(f)
         evidence += platform_fetch_evidence(index)
         if evidence:
@@ -594,6 +595,22 @@ class InstallScriptsScanner(PatternScanner):
                 gyp = known.evidence + gyp
             result.findings.append(_finding_from_rule(rule, gyp))
         return result
+
+
+def _js_fetched_code_evidence(f: IndexedFile) -> list[Evidence]:
+    """An install-time script that runs what a server answers, as code or as a shell command, also
+    when it renames the modules it uses (`const h = require("https")`)."""
+    span = js_runs_fetched_body(f.text)
+    if span is not None and not f.in_c_comment(span[1] - 1):
+        return [f.evidence_for_span(*span)]
+    view = alias_view(f) if "http" in f.text else None
+    if view is not None:
+        span = js_runs_fetched_body(view.text)
+        if span is not None and not view.in_c_comment(span[1] - 1):
+            return [f.evidence_for_span(*span_on(f, view, span))]
+    links = (fetched_text_sinks(f, _command_sink_heads, whole_argument=True)
+             or fetched_text_sinks(f, code_sink_heads))
+    return [f.evidence_for_span(*part) for part in links[0]] if links else []
 
 
 # A command node-gyp runs for a target: `"action": ["sh", "-c", "..."]` in an `actions` or `rules`

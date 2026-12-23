@@ -137,6 +137,15 @@ def evidence_on(f: IndexedFile, found: list[Evidence]) -> list[Evidence]:
     return [f.evidence_for_lines(e.line_start, e.line_end) for e in found]
 
 
+def span_on(f: IndexedFile, view: IndexedFile, span: tuple[int, int]) -> tuple[int, int]:
+    """The whole lines of ``f`` that hold ``span``, a span of its alias view: a name written back
+    moves the offsets after it, never the lines."""
+    starts = [m.start() + 1 for m in re.finditer("\n", f.text)]
+    first, last = view.line_of_offset(span[0]), view.line_of_offset(max(span[0], span[1] - 1))
+    return (starts[first - 2] if first > 1 else 0,
+            starts[last - 1] - 1 if last <= len(starts) else len(f.text))
+
+
 def read_again(
     f: IndexedFile, rule: Callable[[IndexedFile], list[Evidence]]
 ) -> list[Evidence]:

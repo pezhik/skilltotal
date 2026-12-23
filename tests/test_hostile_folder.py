@@ -201,6 +201,23 @@ def test_the_mcp_server(folder, how):
 # --- Started by SkillTotal's own scripts, whatever PYTHONPATH says --------------------------------
 
 
+@pytest.mark.parametrize("variables", [
+    HOSTILE["dot"], {"PYTHONPATH": os.pathsep + str(ROOT / "docs")}, HOSTILE["home"],
+], ids=["dot", "empty-element", "home"])
+def test_the_plugins_own_mcp_server(folder, variables):
+    # Claude Code starts it from the manifest, in the project; `env` goes over the user's variables.
+    manifest = ROOT / "plugin" / ".claude-plugin" / "plugin.json"
+    server = json.loads(manifest.read_text(encoding="utf-8"))["mcpServers"]["skilltotal"]
+    argv, env = _direct(folder, "console-script")
+    ask = {"jsonrpc": "2.0", "id": 1, "method": "initialize",
+           "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                      "clientInfo": {"name": "t", "version": "1"}}}
+    done = _start(folder, [*argv, *server["args"]], json.dumps(ask) + "\n",
+                  **{**env, **variables, **server.get("env", {})})
+    _nothing_ran(folder)
+    assert json.loads(done.stdout.splitlines()[-1])["result"]["serverInfo"]
+
+
 @needs_sh
 @hostile
 @pytest.mark.parametrize("plugin", ["plugin", "plugin-directory"])

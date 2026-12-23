@@ -26,6 +26,7 @@ from itertools import islice
 
 from skilltotal.concat_normalize import assigned_once, bound_strings
 from skilltotal.file_index import IndexedFile
+from skilltotal.scanners.alias_views import alias_view, span_on
 from skilltotal.scanners.obfuscation import (
     _FLOW_REACH,
     _JS_ASSIGNMENT,
@@ -55,6 +56,7 @@ _SOURCE = re.compile(
     r"|got\s*(?:\.\s*(?:get|post)\s*)?\("
     r"|https?\s*\.\s*(?:get|request)\s*\("
     r"|require\(\s*[\"'](?:node:)?https?[\"']\s*\)\s*\.\s*(?:get|request)\s*\("
+    r"|require\(\s*[\"']axios[\"']\s*\)\s*(?:\.\s*(?:get|post|request)\s*)?\("
     r"|undici\s*\.\s*(?:request|fetch)\s*\("
 )
 _SOURCE_TOKENS = ("fetch", "axios", "got", "http", "undici")
@@ -97,6 +99,11 @@ _PUSH = re.compile(rf"(?<![\w$.])({_IDENT})\s*\.\s*push\s*\(")
 # the end of the match.
 _DESTRUCTURED = re.compile(r"(?:const|let|var)\s*\{([^{}]{1,200})\}\s*=\s*(?:await\s+)?\(?")
 _PLAIN_NAME = re.compile(_IDENT)
+# The encoding named in a decode of the whole response (`Buffer.from(d, "base64")`): the one quoted
+# string that adds nothing to a command.
+_ENCODING = re.compile(
+    r"([\"'`])(?:base64(?:url)?|hex|utf-?8|ascii|latin1|binary)\1", re.IGNORECASE
+)
 _OTHER_LINE_ENDS = re.compile("[  ]|\r(?!\n)")
 
 
@@ -331,9 +338,25 @@ def fetched_text_sinks(
     request the same file makes. ``heads`` names the sinks: it returns one regex alternation of
     call heads for a view of the file. With ``whole_argument`` the response must be the argument
     itself, not a value quoted into a longer string (a command line built around a version number
-    read from a registry is not the response run as a command)."""
+    read from a registry is not the response run as a command). A file that renames the modules it
+    uses (`const h = require("https")`) is read again under their usual names."""
     if f.suffix not in NODE_SUFFIXES:
         return []
+    found = _fetched_text_sinks(f, heads, whole_argument)
+    if found or "http" not in f.text:
+        return found
+    view = alias_view(f)
+    if view is None:
+        return []
+    return [(span_on(f, view, request), span_on(f, view, sink))
+            for request, sink in _fetched_text_sinks(view, heads, whole_argument)]
+
+
+def _fetched_text_sinks(
+    f: IndexedFile,
+    heads: Callable[[IndexedFile, str], str | None],
+    whole_argument: bool,
+) -> list[tuple[tuple[int, int], tuple[int, int]]]:
     text = f.interop_view()
     if not any(t in text for t in _SOURCE_TOKENS):
         return []
@@ -408,7 +431,7 @@ def _linked(
         argument = text[args:close]
         # A code sink runs the response however it is wrapped (`eval("(" + body + ")")` runs any
         # expression); a command line built around a value is a different thing from the value.
-        if whole_argument and any(q in argument for q in "'\"`"):
+        if whole_argument and any(q in _ENCODING.sub("", argument) for q in "'\"`"):
             continue
         origin = flow.reaches_launch(start, args, close)
         if origin is None:

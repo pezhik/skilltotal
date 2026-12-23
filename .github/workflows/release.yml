@@ -180,7 +180,6 @@ jobs:
           VENV="$RUNNER_TEMP/smoke-venv"
           python -m venv "$VENV"
           if [ "$RUNNER_OS" = "Windows" ]; then BIN="$VENV/Scripts"; else BIN="$VENV/bin"; fi
-          "$BIN/python" -m pip install --upgrade pip
           "$BIN/python" -m pip install "$ARTIFACT"
           # Run outside the checkout, so the installed package answers, not ./skilltotal.
           INSTALLED=$(cd "$RUNNER_TEMP" && "$BIN/skilltotal" --version | tr -d '\r')
