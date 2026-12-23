@@ -139,6 +139,11 @@ from skilltotal.scanners.invisible_unicode import _hidden_runs
 from skilltotal.scanners.mcp import is_mcp_listing
 from skilltotal.scanners.postex import regex_literal_is_pattern
 from skilltotal.scanners.skill_fetch_exec import _INSTRUCTION_FILE
+from skilltotal.scanners.started_children import (
+    MAX_START_DEPTH,
+    children_as_javascript,
+    started_files,
+)
 from skilltotal.scoring import compute_score, is_own_provider_read, risk_level
 from skilltotal.traits import build_trait_profile
 from skilltotal.typosquatting import TYPOSQUAT_FINDING_ID, package_name_typosquatting
@@ -431,6 +436,11 @@ def analyze_directory(
     } - index.install_scripts
     if fed_at_install:
         index = index.with_files([], install_scripts=fed_at_install)
+    # So is a file the component's JavaScript starts with Node (`fork(__dirname + '/w.dat')`):
+    # Node runs it whatever it is called. Whether it runs at install is the walk's to say.
+    children = children_as_javascript(index, entry_points | index.install_scripts | {
+        f.relpath for f in index.files if not _is_fixture_file(f.relpath)})
+    index = index.reading_as({p: lang for p, lang in children.items() if p not in languages})
     disguised_limits = list(dict.fromkeys(disguised_limits))
 
     findings: list[Finding] = []
@@ -927,6 +937,9 @@ def _install_script_files(root: Path, limits: list[str] | None = None) -> dict[s
     walked = {m.resolve() for m in manifests}
     known = set(walked)
     found: dict[str, str] = {}
+    # Files started with Node (`fork(__dirname + "/w.dat")`), and how many starts deep: each is
+    # JavaScript whatever it is called.
+    depths: dict[str, int] = {}
     pending = list(manifests)
     while pending:
         manifest = pending.pop(0)
@@ -975,7 +988,8 @@ def _install_script_files(root: Path, limits: list[str] | None = None) -> dict[s
             continue
         found[relpath] = script
         suffix = target.suffix.lower()
-        if suffix not in _LOADING_SUFFIXES and suffix not in _SHELL_SCRIPT_SUFFIXES:
+        javascript = suffix in _LOADING_SUFFIXES or relpath in depths
+        if not javascript and suffix not in _SHELL_SCRIPT_SUFFIXES:
             continue
         try:
             if target.stat().st_size > MAX_FILE_BYTES:
@@ -983,7 +997,7 @@ def _install_script_files(root: Path, limits: list[str] | None = None) -> dict[s
             text = target.read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
-        if suffix in _LOADING_SUFFIXES:
+        if javascript:
             modules = module_paths_written_out(text, suffix)
             for match in _RELATIVE_MODULE.finditer(modules):
                 loaded = _module_file(base, target.parent, match.group(2))
@@ -993,6 +1007,19 @@ def _install_script_files(root: Path, limits: list[str] | None = None) -> dict[s
                 loaded = _bundled_module_file(base, target.parent, match.group(2))
                 if loaded is not None:
                     queue.append((loaded, script, package))
+            script_file = IndexedFile(
+                path=target, relpath=relpath, text=text, run_as=".js",
+                _line_starts=FileIndex._compute_line_starts(text))
+            children, cut = started_files(script_file)
+            depth = depths.get(relpath, 0) + 1
+            if cut or (children and depth > MAX_START_DEPTH):
+                reached.append(f"the files {relpath} starts")
+            for path in children if depth <= MAX_START_DEPTH else ():
+                child = (_module_file(base, target.parent, path)
+                         or _module_file(base, package, path))
+                if child is not None:
+                    depths.setdefault(child.relative_to(base).as_posix(), depth)
+                    queue.append((child, script, package))
         # A file the script starts runs at install too: `sh ./stage2.sh` in a shell script,
         # `execSync("sh ./payload.sh")` or `spawn("bash", [__dirname + "/x.sh"])` in JavaScript.
         # It is looked up next to the script and from the package folder, where npm runs it.

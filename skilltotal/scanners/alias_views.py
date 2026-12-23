@@ -17,15 +17,15 @@ from skilltotal.models import Evidence
 
 _NAME = r"[A-Za-z_$][\w$]{0,40}"
 # The modules whose functions the rules know by their bare names (`execSync(`, `readFileSync(`).
-_BARE_MODULES = frozenset({"child_process", "fs"})
-_REQUIRE = r"""require\(\s{0,3}['"](?:node:)?(child_process|dns|fs|http|https)['"]\s{0,3}\)"""
+_BARE_MODULES = frozenset({"child_process", "fs", "worker_threads"})
+_REQUIRE = r"""require\(\s{0,3}['"](?:node:)?(child_process|dns|fs|http|https|worker_threads)['"]\s{0,3}\)"""  # noqa: E501
 _JS_DESTRUCTURED = re.compile(rf"(?:const|let|var)\s{{1,3}}\{{([^{{}}\n]{{1,300}})\}}\s{{0,3}}=\s{{0,3}}{_REQUIRE}")  # noqa: E501
 _JS_MODULE_NAME = re.compile(rf"(?:const|let|var)\s{{1,3}}({_NAME})\s{{0,3}}=\s{{0,3}}{_REQUIRE}")
 _JS_IMPORT_NAMED = re.compile(
-    r"""import\s{1,3}\{([^{}\n]{1,300})\}\s{1,3}from\s{1,3}['"](?:node:)?(child_process|dns|fs|http|https)['"]"""
+    r"""import\s{1,3}\{([^{}\n]{1,300})\}\s{1,3}from\s{1,3}['"](?:node:)?(child_process|dns|fs|http|https|worker_threads)['"]"""
 )
 _JS_IMPORT_MODULE = re.compile(
-    rf"""import\s{{1,3}}(?:\*\s{{1,3}}as\s{{1,3}})?({_NAME})\s{{1,3}}from\s{{1,3}}['"](?:node:)?(child_process|dns|fs|http|https)['"]"""
+    rf"""import\s{{1,3}}(?:\*\s{{1,3}}as\s{{1,3}})?({_NAME})\s{{1,3}}from\s{{1,3}}['"](?:node:)?(child_process|dns|fs|http|https|worker_threads)['"]"""
 )
 _JS_ENV_NAME = re.compile(rf"(?:const|let|var)\s{{1,3}}({_NAME})\s{{0,3}}=\s{{0,3}}process\.env\s{{0,3}}(?=[;\n])")  # noqa: E501
 _JS_MEMBER = re.compile(
@@ -126,7 +126,7 @@ def alias_view(f: IndexedFile) -> IndexedFile | None:
     if text != f.text:
         view = IndexedFile(
             path=f.path, relpath=f.relpath, text=text,
-            _line_starts=FileIndex._compute_line_starts(text),
+            _line_starts=FileIndex._compute_line_starts(text), run_as=f.run_as,
         )
     f.scanner_cache["alias_view"] = view
     return view
