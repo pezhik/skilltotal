@@ -215,10 +215,12 @@ agent that cannot ask you gets a denial that says how to go ahead.
 
 | Agent | Tier |
 |---|---|
-| Claude Code | verified against Claude Code 2.1.346 on 2026-12-14 (rechecked every week) |
+| Claude Code | verified against Claude Code 2.1.353 on 2026-12-21 (rechecked every week) |
 | Gemini CLI | hook tested in Gemini CLI 0.45.2 on 2026-10-31 with a stand-in model; not yet run with a live model |
 | Cursor, Windsurf, Devin, Codex, VS Code Copilot | preview: built to the agent's documented hook format, not yet run in the agent |
 
+The Claude Code version and date are from the run this line was last updated from. A weekly job
+repeats the check on the current Claude Code release.
 [docs/agent-hooks.md](https://github.com/pezhik/skilltotal/blob/main/docs/agent-hooks.md) has what
 each one can and cannot see, and the managed templates for a fleet.
 
@@ -290,8 +292,9 @@ or `openvsx:` source), `diff_components` (what changed between two versions) and
 forms and the path rules are in [docs/mcp-server.md](https://github.com/pezhik/skilltotal/blob/main/docs/mcp-server.md).
 
 If you would rather install nothing, add the hosted endpoint instead:
-`claude mcp add --transport http skilltotal https://mcp.skilltotal.ai/mcp`. It checks packages and
-public repositories, needs a free account (sign in when the client asks) and has rate limits; see
+`claude mcp add --transport http skilltotal https://mcp.skilltotal.ai/mcp`. It checks packages,
+public repositories and editor extensions, needs a free account (sign in when the client asks) and
+has rate limits; see
 [Hosted endpoint](https://github.com/pezhik/skilltotal/blob/main/docs/mcp-server.md#hosted-endpoint).
 
 ## Install

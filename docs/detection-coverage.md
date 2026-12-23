@@ -102,18 +102,20 @@ expectation.
 Detection depth varies by language (Python AST + Node/TS/shell regex + cross-language signals; Go/
 Rust/Java/Ruby/PHP semantic exec/network/deser is a documented gap). See `docs/language-scope.md`.
 
-## Known gaps (candidate rule improvements)
+## Known limits
 
-- **`exec(marshal.loads(<remote>))` / `exec(pickle.loads(...))`** — CLOSED (ruleset 14): the
-  remote-deserialize-then-exec dropper used to score only *low* (`ST-DESERIALIZE-PY` +
-  `ST-DYN-PY`, no malicious indicator). The new `ST-OBF-DECODE-EXEC-PY` malicious-indicator rule
-  (AST-based, alias-aware, non-literal-payload guard) now flags `exec`/`eval`/`compile` of a
-  `pickle`/`marshal`/`dill`/`jsonpickle` load and supersedes `ST-DESERIALIZE-PY` on the same node.
-  Fixture `py-marshal-loader`; calibrated benign FP = 0.
-- **Obfuscated natural-language injection** — CLOSED (ruleset 11): instruction-override and
-  tool-poisoning phrases hidden behind homoglyphs, full-width, diacritics, or zero-width-in-word
-  are now de-obfuscated before matching (`skilltotal.text_normalize`); the fold also covers the
-  other invisible format characters, small capitals, enclosed letters and stacked marks, and, in
-  instruction files, leetspeak and spaced-out letters. Still out of scope for the
-  free static engine: semantic paraphrase and arbitrary
-  *non-English* natural-language understanding — those need an LLM, not a keyword list.
+These follow from how the engine works:
+
+- **It reads files and runs nothing.** Code that is downloaded, generated or decrypted only at run
+  time is not in the files, so its behavior is not analyzed. A remote MCP server known only by its
+  URL has no files to read.
+- **It matches written rules.** A technique that no rule describes is not reported. Instruction
+  text is matched by its wording, after look-alike and invisible characters are folded. The engine
+  uses no language model, so it does not judge what a paraphrased instruction means, in English or
+  in any other language.
+- **Depth differs by language.** Python is parsed. JavaScript, TypeScript and shell scripts are
+  read with patterns. Go, Rust, Java, Ruby, PHP and C/C++ get little beyond the checks that apply
+  to any text: see [language-scope.md](language-scope.md).
+- **It covers the component's own files.** The code of its dependencies, native binaries and the
+  contents of container images are not analyzed. Size limits and skipped folders are listed in
+  [detection.md](detection.md#limitations).
