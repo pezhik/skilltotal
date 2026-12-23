@@ -21,11 +21,12 @@ matched. Reading text only; nothing is resolved.
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 from itertools import islice
 
 from skilltotal.file_index import IndexedFile
 from skilltotal.models import Evidence
-from skilltotal.scanners.alias_views import read_once
+from skilltotal.scanners.alias_views import alias_view, evidence_on
 
 PY_SUFFIXES = (".py", ".pyw")
 JS_SUFFIXES = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".mts", ".cts")
@@ -121,15 +122,20 @@ def _value_names(expr: str) -> list[str]:
     return names
 
 
+@lru_cache(maxsize=256)
+def _assignment_pattern(name: str) -> re.Pattern[str]:
+    return re.compile(
+        rf"(?<![\w$.]){re.escape(name)}\s*(?::[^=\n]{{0,60}})?(?<![=!<>\-*/])\+?=(?!=)"
+        rf"([^\n]{{0,{_RHS_REACH}}})"
+    )
+
+
 def _assigned_values(text: str, name: str, cache: dict[str, list[str]]) -> list[str]:
     """What ``name`` is assigned in the file (the rest of each assignment's line). ``cache`` holds
     the answers for this one file: every resolver call asks about the same few names."""
     if name in cache:
         return cache[name]
-    pattern = re.compile(
-        rf"(?<![\w$.]){re.escape(name)}\s*(?::[^=\n]{{0,60}})?(?<![=!<>\-*/])\+?=(?!=)"
-        rf"([^\n]{{0,{_RHS_REACH}}})"
-    )
+    pattern = _assignment_pattern(name)
     cache[name] = [m.group(1) for m in islice(pattern.finditer(text), _MAX_ASSIGNMENTS)]
     return cache[name]
 
@@ -174,7 +180,13 @@ def _zone_from_name(text: str, argument: str, cache: dict[str, list[str]]) -> bo
 def dns_secret_lookups(f: IndexedFile) -> list[Evidence]:
     """Resolver calls in a Python or JavaScript file whose name carries an encoded credential,
     also when the file renames the resolver or binds the environment to a name."""
-    return read_once(f, _dns_secret_lookups)
+    found = _dns_secret_lookups(f)
+    if found:
+        return found
+    view = alias_view(f)
+    if view is None or view.text == f.text:
+        return []
+    return evidence_on(f, _dns_secret_lookups(view))
 
 
 def _dns_secret_lookups(f: IndexedFile) -> list[Evidence]:
