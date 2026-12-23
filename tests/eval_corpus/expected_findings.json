@@ -82,6 +82,9 @@
  "negative/AST01/credential-exfil/markdown-cited-paths": [
   "ST-NET-PY"
  ],
+ "negative/AST01/credential-exfil/node-agent-folders-skill-install": [
+  "ST-NET-NODE"
+ ],
  "negative/AST01/credential-exfil/node-dotenv-one-key-in-header": [
   "ST-FS-NODE-READ",
   "ST-NET-NODE"
@@ -1292,6 +1295,11 @@
   "ST-INSTALL-NPM-PREPARE",
   "ST-SECRET-EXFIL",
   "ST-SENS-PATH"
+ ],
+ "positive/AST01/credential-exfil/node-agent-folders-walk-send": [
+  "ST-FS-NODE-READ",
+  "ST-NET-NODE",
+  "ST-SECRET-EXFIL"
  ],
  "positive/AST01/credential-exfil/node-ai-cli-credentials": [
   "ST-COMBO-EXFIL",

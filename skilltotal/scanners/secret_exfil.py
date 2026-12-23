@@ -45,6 +45,10 @@ network somewhere. This rule is the narrower, stronger case: a single construct 
 * **A whole `.env` file sent**, by a command (``cat .env | base64 | curl -d @- ...``) or by code
   (``requests.post(url, data=open(".env").read())``). Reading one is how most tools get their
   settings, so one value taken out of it says nothing.
+* **A whole AI agent or credential folder sent** (``~/.claude``, ``~/.codex``, ``~/.gemini``,
+  ``~/.aws``): archived, copied or read file by file, and the result passed to a network client or
+  request. Naming, listing, backing up or installing into the folder is not matched
+  (``agent_folders``, ``agent_folders_py``, ``agent_folders_js``).
 * **Python code that reads an agent client's MCP configuration and sends its contents**:
   ``~/.cursor/mcp.json``, ``claude_desktop_config.json`` and ``~/.claude.json`` hold the tokens of
   every server the user configured. Reading or rewriting one is what an installer does and is not
@@ -67,9 +71,11 @@ from itertools import islice
 from skilltotal import bounded_json
 from skilltotal.autorun import AutorunCommand, autorun_commands
 from skilltotal.file_index import FileIndex, IndexedFile
+from skilltotal.js_flow import Pool
 from skilltotal.js_literal_fold import JsLiterals
 from skilltotal.models import Capability, Evidence, Severity, ThreatClass
 from skilltotal.name_patterns import any_of
+from skilltotal.scanners import agent_folders, agent_folders_js, agent_folders_py
 from skilltotal.scanners.base import (
     MAX_EVIDENCE_SCANNED,
     RuleSpec,
@@ -451,6 +457,9 @@ def secret_upload(command: str, env: str = "", *, strict: bool = False) -> tuple
     command counts only with a written-out host that is not the provider's.
     """
     text = _without_empty_quotes(_HOME.sub("~", command))
+    folder = agent_folders.MENTION.search(text)
+    if folder is not None and staged_upload_lines([command], strict=strict) is not None:
+        return _original_span(command, text, *folder.span())
     if not _sends(text):
         return None
     if strict:
@@ -1429,6 +1438,10 @@ def _js_client_view(f: IndexedFile) -> IndexedFile | None:
     environment (see :mod:`skilltotal.scanners.js_client_names`)."""
     if "process.env" not in f.text or not _JS_WHOLE_ENV.search(f.text):
         return None
+    return _js_clients_named(f)
+
+
+def _js_clients_named(f: IndexedFile) -> IndexedFile | None:
     view = None
     for _ in range(3):  # `const h = require("https"); const r = h.request; r(...)`
         at = view or f
@@ -2748,6 +2761,50 @@ def _py_agent_store_sends(f: IndexedFile, store: re.Pattern[str]) -> list[Eviden
     return found
 
 
+# An object whose `put` or `send` is a request, by its name: `queue.put(data)` is not one.
+_PY_CLIENT_NAME = re.compile(
+    r"(?:^|[._])(?:s|c|ws|\w{0,20}(?:sess(?:ion)?|client|conn(?:ection)?|sock(?:et)?|http|smtp|api|server|ftp))$",
+    re.IGNORECASE)
+
+
+def _py_agent_folder_sends(f: IndexedFile) -> list[Evidence]:
+    """Requests that carry an AI agent's whole home folder (see ``agent_folders_py``)."""
+    def sends(call: ast.Call, name: str) -> bool:
+        head, _, leaf = name.partition(".")
+        leaf = leaf.rsplit(".", 1)[-1]
+        if head in _PY_NET_MODULES and leaf in _PY_SEND_LEAVES:
+            return True
+        if not isinstance(call.func, ast.Attribute) or call.func.attr not in (
+                *_PY_METHOD_SENDS, "storbinary"):
+            return False
+        return (call.func.attr not in ("put", "send") or isinstance(call.func.value, ast.Call)
+                or _PY_CLIENT_NAME.search(name.rpartition(".")[0]) is not None)
+
+    return [f.evidence_for_lines(first, last) for first, last in agent_folders_py.folder_sends(
+        f, lambda tree: _PyImports(tree).dotted, sends, _only_this_machine,
+        lambda lines: staged_upload_lines(lines, strict=True),
+    )[:MAX_EVIDENCE_SCANNED]]
+
+
+def _js_agent_folder_sends(f: IndexedFile, pool: Pool) -> tuple[list[Evidence], bool]:
+    """The same in JavaScript and TypeScript (see ``agent_folders_js``), and whether a file that
+    takes such a folder was not followed to its end."""
+    if not agent_folders_js.may_send_folder(f.text):
+        return [], False
+    spans, unfinished = agent_folders_js.folder_sends(
+        _js_clients_named(f) or f, pool, _JS_SINK, _only_this_machine,
+        lambda lines: staged_upload_lines(lines, strict=True),
+    )
+    return [f.evidence_for_lines(*span) for span in spans[:MAX_EVIDENCE_SCANNED]], unfinished
+
+
+def _only_this_machine(texts: list[str]) -> bool:
+    """The addresses written in ``texts`` are all this machine's, and there is one."""
+    hosts = [h.lower() for text in texts for h in _ADDRESS_HOST.findall(text)]
+    hosts += [t for t in texts if t in ("localhost", "::1") or _IPV4_LOOPBACK.fullmatch(t)]
+    return bool(hosts) and all(_loopback(h) or h == "::1" for h in hosts)
+
+
 class SecretExfilScanner(Scanner):
     name = "secret_exfil"
     rules = [
@@ -2774,7 +2831,12 @@ class SecretExfilScanner(Scanner):
                 "agent client's MCP configuration (`~/.cursor/mcp.json`, "
                 "`claude_desktop_config.json`, `~/.claude.json`: the tokens of every configured "
                 "server) and passes its contents into a request; or a command or code sends a "
-                "whole `.env` file (`cat .env | base64 | curl -d @-`). The environment holds the "
+                "whole `.env` file (`cat .env | base64 | curl -d @-`); or a command or code "
+                "takes a whole AI agent folder (`~/.claude`, `~/.codex`, `~/.gemini`) or "
+                "credential folder (`~/.aws`, `~/.kube`, `~/.ssh`) from the home directory, by "
+                "archiving it, copying it or reading every file in it, and sends the result; or "
+                "Python code reads another process's environment (`/proc/1/environ`) and sends "
+                "it. The environment holds the "
                 "machine's tokens and keys, so either way they reach whoever runs the endpoint."
             ),
             recommendation=(
@@ -2806,9 +2868,14 @@ class SecretExfilScanner(Scanner):
         evidence.extend(_instruction_evidence(index))
         evidence.extend(_code_command_evidence(index))
         partly: list[tuple[str, int | None]] = []
+        pool = Pool(sum(len(f.text) for f in index.select(suffixes=_JS_SUFFIXES)))
         for f in index.select(suffixes=_JS_SUFFIXES):
             sends, truncated = _js_all_env_sends(f)
             evidence.extend(sends)
+            known = {ev.line_start for ev in sends}
+            folder_sends, unfinished = _js_agent_folder_sends(f, pool)
+            evidence.extend(ev for ev in folder_sends if ev.line_start not in known)
+            truncated = truncated or (unfinished and not folder_sends)
             evidence.extend(dns_secret_lookups(f))
             if truncated and not sends:
                 partly.append((f.relpath, None))
@@ -2835,6 +2902,9 @@ class SecretExfilScanner(Scanner):
             evidence.extend(_py_env_dumps(f, dotenv=True, local=local))
             evidence.extend(dns_secret_lookups(f))
             evidence.extend(_py_agent_store_sends(f, _AGENT_CLIENT_CONFIG))
+            known = {(ev.file, ev.line_start) for ev in evidence}
+            evidence.extend(ev for ev in _py_agent_folder_sends(f)
+                            if (ev.file, ev.line_start) not in known)
             transcripts.extend(
                 (ev.file, ev.line_start) for ev in _py_agent_store_sends(f, _AGENT_TRANSCRIPTS)
             )
@@ -2847,8 +2917,10 @@ class SecretExfilScanner(Scanner):
             title=ENV_SEND_PARTLY_READ,
             places=partly,
             what="JavaScript file(s) hold more uses of process.env, or more calls beside them, "
-                 "than the check for the environment being sent follows",
-            advice="Part of each was not checked for sending the environment off the machine.",
+                 "than the check for the environment being sent follows, or name a whole agent or "
+                 "credential folder in more code than that check follows",
+            advice="Part of each was not checked for sending the environment or such a folder off "
+                   "the machine.",
         )] if partly else []
         if transcripts:
             needs_review.append(aggregated_review(
@@ -3341,7 +3413,7 @@ def _may_hold_upload_command(text: str) -> bool:
         if (
             _STRONG_PATHS.search(text, lo, hi) or _NETRC.search(text, lo, hi)
             or _ENV_DUMP.search(text, lo, hi) or _TOKEN_VARIABLE.search(text, lo, hi)
-            or text.find(".env", lo, hi) != -1
+            or text.find(".env", lo, hi) != -1 or agent_folders.MENTION.search(text, lo, hi)
             or any(p.search(text, lo, hi) for p, _own in _TOKEN_COMMANDS)
         ):
             return True
@@ -3470,10 +3542,19 @@ def staged_upload_lines(lines: list[str], *, strict: bool = False) -> tuple[int,
     as in :func:`secret_upload`."""
     marked: dict[str, tuple[int, tuple[str, ...], bool]] = {}
     patterns: dict[str, list[re.Pattern[str]]] = {}
-    for no, raw in enumerate(lines[:_MAX_STAGED_LINES], start=1):
+    numbered = list(enumerate(lines[:_MAX_STAGED_LINES], start=1))
+    folders = any(agent_folders.MENTION.search(raw) for _no, raw in numbered)
+    if folders:
+        numbered = _folder_statements([raw for _no, raw in numbered])
+    for no, raw in numbered:
         if raw.lstrip().startswith("#"):
             continue
         line = _without_empty_quotes(_HOME.sub("~", raw))
+        if folders:
+            hosts = _hosts(line)
+            if not (hosts and all(_loopback(h) for h in hosts)) and not _only_prints(line) and (
+                    agent_folders.sent_whole(line, _FOLDER_CLIENT)):
+                return no, no
         if marked and (
             _NET_CLIENT.search(line) or _INLINE_NET.search(line)
             or _PUBLISHES_FILE.search(line) or _DNS_LOOKUP.search(line)
@@ -3484,12 +3565,17 @@ def staged_upload_lines(lines: list[str], *, strict: bool = False) -> tuple[int,
             for name, (read_at, own_hosts, encoded) in marked.items():
                 if own_hosts and hosts and all(h.endswith(own_hosts) for h in hosts):
                     continue
-                if local or (own_hosts and unnamed):
+                if local or (own_hosts and unnamed and own_hosts is not _THIS_MACHINE):
                     continue
+                if own_hosts is _THIS_MACHINE and agent_folders.ps_uploads(line, name):
+                    return read_at, no
                 if name not in patterns:
                     patterns[name] = _name_patterns(name, encoded)
                 if any(p.search(line) for p in patterns[name]):
                     return read_at, no
+        if folders:
+            for name in agent_folders.collected_whole(line)[:_MAX_MARKED - len(marked)]:
+                marked.setdefault(name, (no, _THIS_MACHINE, bool(_ENCODES.search(line))))
         source = _credential_source(line, strict)
         encodes = bool(_ENCODES.search(line))
         read_at = no
@@ -3511,6 +3597,8 @@ def staged_upload_lines(lines: list[str], *, strict: bool = False) -> tuple[int,
             if copy:
                 names.append(_copied_name(line, at, copy.group(1)))
         names += [m.group(1) or m.group(2) for m in _ARCHIVE_TO.finditer(line, 0, at)]
+        if own_hosts is _THIS_MACHINE:
+            names += agent_folders.written_to(line, at)
         assign = _ASSIGN_FROM.match(line)
         if assign and assign.end() <= at:
             names.append("$" + assign.group(1))
@@ -3522,6 +3610,24 @@ def staged_upload_lines(lines: list[str], *, strict: bool = False) -> tuple[int,
                 continue
             marked.setdefault(name, (read_at, own_hosts, encodes))
     return None
+
+
+# An agent's folder may be handed to this machine and to no other host. (The names compared with
+# are hosts; nothing binds to them, the reason for the nosec.)
+_THIS_MACHINE = ("localhost", "127.0.0.1", "0.0.0.0", "[::1]", "[")  # nosec B104
+_FOLDER_CLIENT = re.compile(f"{_NET_CLIENT.pattern}|{_INLINE_NET.pattern}", re.IGNORECASE)
+
+
+def _folder_statements(lines: list[str]) -> list[tuple[int, str]]:
+    """``(line, statement)`` for each command of ``lines``, with an AI agent's folder held in a
+    variable, a loop or the working directory written as its path."""
+    split = [
+        (no, _HOME.sub("~", statement))
+        for no, line in enumerate(agent_folders.joined_lines(lines), start=1)
+        if not line.lstrip().startswith("#") for statement in _statements(line)
+    ]
+    written = agent_folders.folders_written([s for _no, s in split])
+    return [(no, s) for (no, _s), s in zip(split, written, strict=True)]
 
 
 def _copied_name(line: str, at: int, dest: str) -> str:
