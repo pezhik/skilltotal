@@ -392,7 +392,8 @@ def test_skill_script_downloads_and_starts_program_fires(tmp_path):
 
 
 def test_skill_installer_with_checksum_is_silent(tmp_path):
-    lib = _LIB % ("import hashlib", '    assert hashlib.sha256(open(dst, "rb").read()).hexdigest()\n')  # noqa: E501
+    lib = _LIB % (f'import hashlib\nPINNED = "{"0" * 64}"',
+                  '    assert hashlib.sha256(open(dst, "rb").read()).hexdigest() == PINNED\n')
     report = _scan(tmp_path, {"SKILL.md": _SKILL, "scripts/install.sh": _INSTALL_SH,
                               "scripts/_lib.py": lib})
     assert SKILL_DL not in _ids(report)

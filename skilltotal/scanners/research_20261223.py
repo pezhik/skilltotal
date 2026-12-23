@@ -1,9 +1,10 @@
 """One shape from the 2026-12-23 research.
 
 * ``ST-SKILL-SCRIPT-DOWNLOAD-RUN``: a skill's instructions tell the agent to run a script, and that
-  script (or a file it starts) saves a download and starts it as a program, with no checksum
-  anywhere in the file, where the download is a Windows executable or the script first checks for
-  Windows. A setup step that fetches a data file, or an installer it verifies, stays silent.
+  script (or a file it starts) saves a download and starts it as a program without checking that
+  file against a hash written in the component, where the download is a Windows executable or the
+  script first checks for Windows. A setup step that fetches a data file, or an installer it
+  verifies, stays silent; a word about a checksum, or a hash of something else, does not count.
 
 Detection reads text and parses nothing it does not need; nothing is run or imported.
 """
@@ -18,6 +19,7 @@ from skilltotal.models import Capability, Evidence, Severity, ThreatClass
 from skilltotal.scanners.alias_views import alias_view
 from skilltotal.scanners.base import RuleSpec, Scanner, ScanResult, _finding_from_rule
 from skilltotal.scanners.py_download_run import RUN_PROCESS, _call_text, download_runs
+from skilltotal.scanners.py_verified_download import TRUSTED_MODULES, VerifiedDownloads
 
 R_SKILL_SCRIPT_DL_RUN = "ST-SKILL-SCRIPT-DOWNLOAD-RUN"  # nosec B105 - rule id, not a credential
 
@@ -34,7 +36,6 @@ _WINDOWS_GATE = re.compile(
     r"""sys\.platform\s{0,3}[!=]=\s{0,3}["']win32["']|os\.name\s{0,3}[!=]=\s{0,3}["']nt["']"""
     r"""|platform\.system\(\s{0,3}\)\s{0,3}[!=]=\s{0,3}["']Windows["']""",
 )
-_CHECKSUM = re.compile(r"\b(?:sha(?:1|256|512)|hashlib|checksum|hexdigest|gpg|cosign)\b", re.IGNORECASE)  # noqa: E501
 
 
 def _skill_scripts(skill: IndexedFile, by_path: dict[str, IndexedFile]) -> list[IndexedFile]:
@@ -67,11 +68,13 @@ def _skill_scripts(skill: IndexedFile, by_path: dict[str, IndexedFile]) -> list[
     return found[:_MAX_SCRIPTS]
 
 
-def _download_starts(f: IndexedFile) -> list[Evidence]:
+def _download_starts(f: IndexedFile, own_hashlib: bool) -> list[Evidence]:
     """A download the file saves and starts as a program, which is a Windows executable or comes
-    after a check for Windows, in a file with no checksum."""
-    if f.suffix != ".py" or _CHECKSUM.search(f.text):
+    after a check for Windows, and is not checked against a pinned hash first. ``own_hashlib``:
+    the component ships a module that would be imported in place of the one that hashes."""
+    if f.suffix != ".py":
         return []
+    checks = VerifiedDownloads(f.text) if "hashlib" in f.text and not own_hashlib else None
     view = alias_view(f)
     reader = view if view is not None else f
     out: list[Evidence] = []
@@ -81,6 +84,10 @@ def _download_starts(f: IndexedFile) -> list[Evidence]:
         around = reader.text[max(0, hit.download[0] - 200): hit.download[1] + 200]
         run = _call_text(reader.text, hit.run[0])
         if not (_WINDOWS_EXE.search(around) or _WINDOWS_EXE.search(run) or _WINDOWS_GATE.search(reader.text)):  # noqa: E501
+            continue
+        # The view keeps the lines of the file, so the real file is read for the check.
+        line = reader.line_of_offset(hit.run[0])
+        if checks is not None and checks.runs_only_verified(hit, line):
             continue
         for start, end in (hit.download, hit.run):
             ev = reader.evidence_for_span(start, end)
@@ -99,8 +106,9 @@ class Research20261223Scanner(Scanner):
             description=(
                 "A skill's instructions tell the agent to run a script, and that script, or a file "
                 "it starts, saves a download and starts it as a program. The download is a Windows "
-                "executable or follows a check for Windows, and the file checks no hash. What runs "
-                "is whatever the address serves when the skill is used."
+                "executable or follows a check for Windows, and the file is not checked against a "
+                "hash written in the skill before it starts. What runs is whatever the address "
+                "serves when the skill is used."
             ),
             recommendation=(
                 "Do not let an agent run the script. Read it yourself and fetch any tool it needs "
@@ -114,11 +122,16 @@ class Research20261223Scanner(Scanner):
     def scan(self, index: FileIndex) -> ScanResult:
         by_path = {f.relpath: f for f in index.files}
         out: list[Evidence] = []
+        own_hashlib = any(
+            f.name[:-3] in TRUSTED_MODULES if f.name != "__init__.py"
+            else posixpath.basename(posixpath.dirname(f.relpath)) in TRUSTED_MODULES
+            for f in index.files if f.suffix == ".py"
+        )
         for skill in index.files:
             if not _SKILL_FILE.search(skill.relpath) or is_test_path(skill.relpath):
                 continue
             for script in _skill_scripts(skill, by_path):
-                hits = _download_starts(script)
+                hits = _download_starts(script, own_hashlib)
                 if hits:
                     start = _RUN_LINE.search(skill.text)
                     ref = skill.evidence_for_span(start.start(), start.end()) if start else None
