@@ -13,9 +13,9 @@ from skilltotal.file_index import FileIndex, is_ci_path, is_example_path, is_tes
 from skilltotal.loaded_code import module_file
 from skilltotal.scanners.shell_script import _ACTION_NAMES, _yaml_value
 
-# How many entry files of one repository's actions are read (some hold a dozen actions, each with
-# a bundle of a megabyte or more).
-MAX_ACTION_ENTRIES = 12
+# How many values one manifest is asked for: an action has three at most. How much of the files is
+# read is the caller's budget, and what is past it is named in the report.
+_MAX_PER_MANIFEST = 12
 
 _RUNS = re.compile(r"""(?:^|[{,][ \t\r\n]*)(["']?)runs\1[ \t]*:(?=[ \t\r\n{])""", re.MULTILINE)
 _NEXT_KEY = re.compile(r"^[^\s#{},]", re.MULTILINE)
@@ -55,10 +55,8 @@ def action_entry_files(index: FileIndex) -> list[str]:
     found: dict[str, None] = {}
     for manifest in manifests:
         folder = (base / manifest.relpath).parent
-        for spec in _declared(manifest.text):
+        for spec in _declared(manifest.text)[:_MAX_PER_MANIFEST]:
             target = module_file(base, folder, spec)
             if target is not None:
                 found[target.relative_to(base).as_posix()] = None
-            if len(found) >= MAX_ACTION_ENTRIES:
-                return list(found)
     return list(found)

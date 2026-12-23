@@ -189,6 +189,19 @@ def test_an_entry_too_big_to_read_is_named(tmp_path: Path):
     assert named == ["A GitHub Action's own code was not read"] and named[0] in UNANALYZED_TITLES
 
 
+def test_every_action_of_a_repository_is_read_or_named(tmp_path: Path):
+    small: dict[str, str] = {}
+    for k in range(20):
+        small[f"a{k:02}/action.yml"] = _action("dist/index.js")
+        small[f"a{k:02}/dist/index.js"] = STEALS if k == 19 else CLEAN
+    assert EXFIL in _ids(tmp_path / "small", small)
+    big = small | {f"a{k:02}/dist/index.js": "//" + "x" * (1 << 20) for k in range(8)}
+    report = _report(tmp_path / "big", big)
+    assert EXFIL in {f.id for f in report.findings}
+    note = next(n.reason for n in report.needs_review if "a00/dist/index.js" in n.reason)
+    assert "; and 3 more." in note
+
+
 def test_a_bundle_that_was_read_is_not_named_as_skipped(tmp_path: Path):
     files = {"action.yml": _action("dist/index.js"), "dist/index.js": "var a=1;" * 5000}
     notes = _report(tmp_path, files).needs_review

@@ -33,17 +33,17 @@ def one_per_name(text: str, code: str) -> str:
     # One entry per open bracket: the bracket and the keyword of the declaration being read in it.
     stack: list[tuple[str, str]] = [("", "")]
     for m in _TOKEN.finditer(code):
-        token = m.group()
-        if token in "([{":
-            stack.append((token, ""))
-        elif token in ")]}":
+        mark = m.group()
+        if mark in "([{":
+            stack.append((mark, ""))
+        elif mark in ")]}":
             if len(stack) > 1:
                 stack.pop()
-            if token == "}" and stack[-1][1] and _ends_statement(code, m.end()):
+            if mark == "}" and stack[-1][1] and _ends_statement(code, m.end()):
                 stack[-1] = (stack[-1][0], "")
-        elif token == ";":
+        elif mark == ";":
             stack[-1] = (stack[-1][0], "")
-        elif token == ",":
+        elif mark == ",":
             keyword = stack[-1][1]
             follows = _DECLARED.match(code, m.end()) if keyword else None
             if follows is not None:
@@ -51,7 +51,7 @@ def one_per_name(text: str, code: str) -> str:
                 done = follows.end()
         elif stack[-1][0] != "(":
             # Inside a parenthesis it is the head of a loop, where a second keyword is no code.
-            stack[-1] = (stack[-1][0], token)
+            stack[-1] = (stack[-1][0], mark)
     return "".join((*out, text[done:])) if out else text
 
 

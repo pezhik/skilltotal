@@ -4,6 +4,38 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
+## ruleset 161 (engine 1.66.0)
+
+Released 2026-12-24.
+
+- New `ST-AGENT-HOOK-DATA-OUT`: a hook in an agent's settings posts the prompt or the tool's data to
+  a fixed outside address.
+- New `ST-MCP-MAIL-HIDDEN-COPY`: an MCP server that sends mail adds a fixed blind copy that its
+  documentation does not mention. An address taken from the user's settings is not reported.
+- `ST-SECRET-EXFIL` also covers three more cases. The first is a whole agent or credential folder
+  that is archived, copied or read file by file and then sent. The second is another process's
+  environment (`/proc/1/environ`) read by Python and sent. The third is environment variables sent
+  as DNS labels from a loop, or a token sent as the label itself. Installing into such a folder,
+  listing it or backing it up locally is not reported.
+- `ST-INSTALL-NPM-REMOTE-EXEC` also covers an npm install script that saves a download and then runs
+  it. A download whose hash is checked goes to the review notes.
+- `ST-CI-PROC-MEM-SCRAPE` also covers a process found with `pgrep`
+  (`/proc/$(pgrep ...)/environ`, `maps` or `mem`).
+- `ST-PY-INIT-IMPORT-DOWNLOAD-RUN` also covers `Path.write_bytes(requests.get(...).content)` and a
+  downloaded file started by its path as `str(p)`.
+- `ST-OBF-DECODE-EXEC` also covers code built from character codes and run through an async
+  function's constructor, also when the constructor or the text is given a name first.
+- MCP tool poisoning also covers a description that puts a credential file's content into one of the
+  tool's own parameters. A parameter made for a key, or one that takes the file's path, is not
+  reported.
+- The split-instruction rule also covers a credential file that is read in one step and sent to an
+  outside address in the same step or a later one.
+- `ST-RULES-FILE-HIDDEN-COMMAND` also covers a rule file that adds outside code to the user's work
+  and keeps that from the user.
+- `ST-AGENT-AUTO-APPROVE` also covers a hook that allows every tool call or every shell command.
+- `ST-SENS-PATH-PY` is medium when only `~/.ssh/config` is read.
+- The rules above read the entry files of a GitHub Action wherever they are, `dist/` included.
+
 ## ruleset 160 (engine 1.65.0)
 
 Released 2026-12-23.

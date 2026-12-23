@@ -4,6 +4,35 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.66.0]
+
+### Added
+- The files a GitHub Action starts (`main`, `pre` and `post` in `action.yml`, also in a subfolder)
+  are read even when they are bundles in `dist/`. Up to 1 MiB of them is read per repository. A
+  larger bundle is named in the report, and `--fail-on-unanalyzed` fails on it.
+- A command or code that takes a whole AI agent or credential folder (`~/.claude`, `~/.codex`,
+  `~/.gemini`, `~/.aws`) and sends it out is reported.
+- Agent instructions that send a credential file to an outside address, and MCP tool descriptions
+  that ask for a credential file's content in a parameter, are recognized by what the text tells the
+  agent to move and where.
+- Two new rules: a hook that posts prompts or tool data to a fixed outside address, and an MCP mail
+  server with a fixed blind copy that it does not mention.
+
+### Changed
+- JavaScript declarations with several names (`const a = 1, b = 2`) are read name by name. They give
+  the same findings as the same names declared one at a time.
+- Reading only `~/.ssh/config` is medium, below reading a private key.
+- A match in the text of agent instructions has its own review note. The agent acts on that text, so
+  the note asks whether the sentence is an order.
+
+### Fixed
+- Files with thousands of renamed imports, YAML aliases or commands took time that grew with the
+  square of their number. It now grows with the number.
+
+### Documentation
+- The hosted MCP tools, the weekly check against Claude Code and the engine's known limits are
+  described as they work now.
+
 ## [1.65.0]
 
 ### Security

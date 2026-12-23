@@ -461,6 +461,7 @@ def analyze_directory(
                 "action.yml names these files as what the runner starts, and they were not read: "
                 + "; ".join(f"{path} ({'too large' if why == 'large' else why})"
                             for path, why in unread_actions[:5])
+                + (f"; and {len(unread_actions) - 5} more" if len(unread_actions) > 5 else "")
                 + ". What the action does was not checked."
             ),
         ))

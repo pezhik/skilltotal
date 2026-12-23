@@ -218,8 +218,12 @@ _FIELD_ENTRY = re.compile(
     r"(?<![\w$.])this\s{0,4}\.\s{0,4}#?[A-Za-z_$][\w$]*\s{0,4}\[[^\]\n]{1,200}\]\s{0,8}\+?=(?![=>])"
 )
 _MAX_ROUNDS = 6
-# Units of js_flow's budget for one file: enough for any source file of 100 KB, seconds in a bundle.
-_MOST_WORK = 3_500_000
+# Units of js_flow's budget for one file, and for the last look when it ran out: enough for any source
+# file of 100 KB. A bundle gets less, a few seconds; one that names a whole folder and is not followed
+# to its end is noted.
+_MOST_WORK, _LAST_LOOK = 3_500_000, 2_000_000
+_BUNDLE = 200_000
+_BUNDLE_WORK, _BUNDLE_LAST_LOOK = 600_000, 200_000
 _MAX_SOURCES = 2000
 _MAX_CALLS = 20_000
 _KINDS = ("home", "name", "folder", "files", "stored", "data", "channel")
@@ -299,11 +303,13 @@ def folder_sends(
         reading = _Reading(f, pool, sink, local, staged)
     except WorkLimit:
         return [], False
-    reading.flow._quota = min(reading.flow._quota, _MOST_WORK)
+    bundle = len(f.text) > _BUNDLE
+    reading.flow._quota = min(reading.flow._quota, _BUNDLE_WORK if bundle else _MOST_WORK)
     try:
         reading.settle()
     except WorkLimit:
-        reading.flow.left = 2_000_000  # look at what runs, with what is known so far
+        # Look at what runs, with what is known so far.
+        reading.flow.left = _BUNDLE_LAST_LOOK if bundle else _LAST_LOOK
     try:
         spans = reading.found()
     except WorkLimit:
