@@ -3218,10 +3218,13 @@ class FileIndex:
         files = sorted([*self.files, *extra], key=lambda f: f.relpath)
         stats = dict(self.stats)
         stats["indexed"] = stats.get("indexed", 0) + len(extra)
+        read = {f.relpath for f in extra}  # no longer among the files set aside
         return FileIndex(
-            self.root, files, stats, sorted({*self.minified, *(minified or [])}), self.git_config,
+            self.root, files, stats,
+            sorted({*self.minified, *(minified or [])} - read), self.git_config,
             links=self.links, unreadable=self.unreadable, skipped_dirs=self.skipped_dirs,
-            skip_build_output=self.skip_build_output, large=self.large,
+            skip_build_output=self.skip_build_output,
+            large=[p for p in self.large if p not in read],
             install_scripts=self.install_scripts | frozenset(install_scripts),
             own_outputs=self.own_outputs,
             exclude=self.exclude, compiled=self.compiled,

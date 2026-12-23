@@ -97,6 +97,7 @@ from skilltotal.loaded_code import package_inits as _package_inits
 from skilltotal.loaded_code import run_module_paths as _run_module_paths
 from skilltotal.mcp_tools import tool_definitions
 from skilltotal.models import (
+    ACTION_CODE_NOT_READ,
     COMMAND_FILES_NOT_ALL_READ,
     COMPILED_WITHOUT_SOURCE,
     ENTRY_POINT_TOO_LARGE,
@@ -454,10 +455,11 @@ def analyze_directory(
     if unread_actions:
         needs_review.append(NeedsReview(
             category="coverage",
-            title="A GitHub Action's own code was not read",
+            title=ACTION_CODE_NOT_READ,
             reason=(
                 "action.yml names these files as what the runner starts, and they were not read: "
-                + "; ".join(f"{path} ({why})" for path, why in unread_actions[:5])
+                + "; ".join(f"{path} ({'too large' if why == 'large' else why})"
+                            for path, why in unread_actions[:5])
                 + ". What the action does was not checked."
             ),
         ))
@@ -582,7 +584,9 @@ def analyze_directory(
         needs_review.append(skipped_note)
     # A script npm runs at install that is too large already has a note of its own.
     # So does a declared entry point: it is the code that runs, so it is named apart from the rest.
-    large_entries = [p for p in index.large if p in entry_points and p not in install_scripts]
+    # And so does a GitHub Action's own code.
+    noted = {path for path, _why in unread_actions}.union(install_scripts)
+    large_entries = [p for p in index.large if p in entry_points and p not in noted]
     if large_entries:
         cap = entry_cap // (1024 * 1024)
         needs_review.append(aggregated_review(
