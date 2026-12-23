@@ -33,6 +33,7 @@ import posixpath
 import re
 
 from skilltotal.file_index import FileIndex, IndexedFile, is_test_path
+from skilltotal.js_flow import Flow, WorkLimit
 from skilltotal.models import Capability, Evidence, Severity, ThreatClass
 from skilltotal.scanners.alias_views import read_again
 from skilltotal.scanners.base import RuleSpec, Scanner, ScanResult, _finding_from_rule
@@ -74,26 +75,58 @@ _REPLY_COMMAND = re.compile(
     rf"(?:\(\s{{0,3}})?([A-Za-z_$][\w$]{{0,40}})\s{{0,3}}\.\s{{0,3}}{_COMMAND_FIELD}\b\s{{0,3}}[,)]"
 )
 # The name holds a reply that was waited for or parsed: `const job = await post(...)`.
-_REPLY_ASSIGN = r"(?:const|let|var)\s{{1,3}}{name}\s{{0,3}}=\s{{0,3}}(?:await\b|JSON\.parse\(|[\w$.]{{1,40}}\.json\(\))"  # noqa: E501
+_REPLY_ASSIGN = (
+    r"(?<![\w$.]){name}\s{{0,3}}=\s{{0,3}}"
+    r"(?:await\b|JSON\.parse\(|[\w$.]{{1,40}}\.json\(\))"
+)
+# In a bundle the loop, the post-back and the host details of one program stand near its command;
+# somewhere in its megabytes there is always one of each.
+_WHOLE_PROGRAM = 60_000
+_PROGRAM_REACH = 30_000
 _NETWORK_CLIENT = re.compile(
     r"\bfetch\s{0,3}\(|\baxios\b|\bhttps?\s{0,3}\.\s{0,3}(?:get|request)\s{0,3}\(|\bgot\s{0,3}\("
 )
+
+
+def _polls(text: str) -> bool:
+    return all(p.search(text) for p in (_LOOP, _POST_BACK, _HOST_DETAILS, _NETWORK_CLIENT))
+
+
+def _same_variable(f: IndexedFile, name: str, use: int, replies: list[int], flows: list) -> bool:
+    """Whether ``name`` at ``use`` is the variable one of ``replies`` gives a value: a bundle has a
+    hundred one-letter names. ``flows`` keeps the file's scopes, read once."""
+    try:
+        if not flows:
+            flows.append(Flow(f.c_code_view()))
+        held = flows[0].variable(name, use)
+        return any(flows[0].variable(name, at) == held for at in replies)
+    except WorkLimit:
+        # Too tangled to read the scopes: the nearest value given to the name before its use.
+        values = re.compile(rf"(?<![\w$.]){re.escape(name)}\s{{0,3}}=(?![=>])")
+        last = max((m.start() for m in values.finditer(f.text, 0, use)), default=-1)
+        return last in replies
 
 
 def _polling_reply_command(f: IndexedFile) -> list[Evidence]:
     """The loop, the host details and the post-back are as in :func:`_polling_c2`; the command
     comes out of a field of a reply the loop waited for, however the request was wrapped."""
     text = f.text
-    if not (_LOOP.search(text) and _POST_BACK.search(text) and _HOST_DETAILS.search(text)):
-        return []
-    if not _NETWORK_CLIENT.search(text):
+    if not _polls(text):
         return []
     out: list[Evidence] = []
+    flows: list[Flow] = []
     for m in _REPLY_COMMAND.finditer(text):
-        name = re.escape(m.group(1))
-        if f.in_c_comment(m.start()) or not re.search(_REPLY_ASSIGN.format(name=name), text):
+        if len(text) > _WHOLE_PROGRAM and not _polls(
+            text[max(0, m.start() - _PROGRAM_REACH):m.end() + _PROGRAM_REACH]
+        ):
             continue
-        out.append(f.evidence_for_span(m.start(), m.end()))
+        name = m.group(1)
+        assigned = re.compile(_REPLY_ASSIGN.format(name=re.escape(name)))
+        replies = [r.start() for r in assigned.finditer(text)]
+        if not replies or f.in_c_comment(m.start()):
+            continue
+        if _same_variable(f, name, m.start(1), replies, flows):
+            out.append(f.evidence_for_span(m.start(), m.end()))
     return out[:_MAX_EVIDENCE]
 
 
