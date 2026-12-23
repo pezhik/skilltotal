@@ -4,6 +4,14 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
+## ruleset 159 (engine 1.63.0)
+
+Released 2026-12-23.
+
+- `ST-PROMPT-INJECTION` reads the quotes of a line once when it checks whether a phrase sits in a
+  markdown link title. Before, it read the line back from every phrase, which was slow on a long
+  line. The findings are the same.
+
 ## ruleset 158 (engine 1.62.0)
 
 Released 2026-12-23.

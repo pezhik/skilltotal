@@ -4,6 +4,12 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.63.0]
+
+### Fixed
+- A markdown file with thousands of injection phrases on one very long line took time that grew with
+  the square of the line's length. It now grows with the length. What is found does not change.
+
 ## [1.62.0]
 
 ### Added

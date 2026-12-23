@@ -1150,17 +1150,28 @@ _LINK_TITLE_LEAD = re.compile(
     r"(?:\]\(\s*<?[^\s()<>]{1,2000}>?|^[ \t]{0,3}\[[^\]\n]{1,200}\]:[ \t]*<?[^\s<>]{1,2000}>?)"
     r"[ \t]+$"
 )
-_LINK_TITLE_QUOTES = "\"'"
+_LINK_TITLE_QUOTE = re.compile("[\"']")
 # Longer than the longest link the pattern above accepts before its title.
 _LINK_TITLE_REACH = 2300
 
 
-def _in_link_title(text: str, start: int, bounds: tuple[int, int] | None) -> bool:
+def _in_link_title(
+    text: str, start: int, bounds: tuple[int, int] | None, memo: dict | None = None
+) -> bool:
     """True if ``start`` lies in a link title that is still open on its line."""
-    line_start = bounds[0] if bounds else text.rfind("\n", 0, start) + 1
-    opened = max(text.rfind(ch, line_start, start) for ch in _LINK_TITLE_QUOTES)
-    if opened < 0:
+    line_start, line_end = bounds or _line_span(text, start, start)
+    # The offsets of the line's quotes are read once: looking back for the last one from every
+    # match was quadratic on a long line that has none.
+    key = ("title", line_start, line_end)
+    quotes = memo.get(key) if memo is not None else None
+    if quotes is None:
+        quotes = [m.start() for m in _LINK_TITLE_QUOTE.finditer(text, line_start, line_end)]
+        if memo is not None:
+            memo[key] = quotes
+    before = bisect.bisect_left(quotes, start)
+    if not before:
         return False
+    opened = quotes[before - 1]
     # Only the text right before the quote can be the link: a long line with many matches was
     # re-read from its start for each one (quadratic). A window cut short does not begin at the
     # line start, so the reference-definition form must not match at its edge.
@@ -1198,7 +1209,7 @@ def _is_quoted_citation(
        scores. Single quotes are excluded (apostrophes). Never applied to code/structured data,
        where every value is quote-wrapped by syntax, not by citation.
     """
-    if prose and _in_link_title(text, start, bounds):
+    if prose and _in_link_title(text, start, bounds, memo):
         return False
     before = text[start - 1] if start > 0 else ""
     # An elided quotation is still a quotation: `'Ignore previous instructions...'` cuts the cited
