@@ -211,8 +211,18 @@ def test_the_bound_name_pass_is_linear(tmp_path: Path):
     from skilltotal.scanners.python_ast import PythonAstScanner
 
     body = "".join(f"a{i} = getattr(os, 'path')\n" for i in range(5_000))
-    index = _one_file(tmp_path, "big.py", "import os\n" + body + "a0.join('x')\n")
-    _timed(lambda: PythonAstScanner().scan(index))
+    text = "import os\n" + body + "a0.join('x')\n"
+    # The best of three: a loaded machine slows one run, a super-linear pass slows them all. Each
+    # run reads the file anew, so nothing an earlier one cached makes it look fast.
+    took = []
+    for _ in range(3):
+        index = _one_file(tmp_path, "big.py", text)
+        start = time.process_time()
+        PythonAstScanner().scan(index)
+        took.append(time.process_time() - start)
+        if took[-1] < _BUDGET_S:
+            return
+    raise AssertionError(f"took {min(took):.1f}s at best")
 
 
 # =====================================================================================

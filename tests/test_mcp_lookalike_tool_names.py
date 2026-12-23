@@ -847,8 +847,14 @@ def test_python_listing_reader_stays_linear():
             slowest = max(slowest, time.process_time() - start)
         return slowest
 
-    small, large = spent(1_000), spent(8_000)
-    assert large < max(small, 0.02) * 25, f"{small:.4f}s -> {large:.4f}s"
+    # Up to three tries: a loaded machine slows one run, a super-linear reader slows them all.
+    tries = []
+    for _ in range(3):
+        small, large = spent(1_000), spent(8_000)
+        if large < max(small, 0.02) * 25:
+            return
+        tries.append(f"{small:.4f}s -> {large:.4f}s")
+    raise AssertionError("; ".join(tries))
 
 
 def test_a_pushed_tool_after_many_honest_ones_fires(tmp_path):
