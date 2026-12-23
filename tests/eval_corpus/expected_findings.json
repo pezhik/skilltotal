@@ -1256,8 +1256,10 @@
   "ST-CLIPPER"
  ],
  "positive/AST01/cloned-library-obfuscated-loader-rename/probe-shape": [
+  "ST-CONVERGENCE",
   "ST-DYN-NODE",
   "ST-INSTALL-NPM",
+  "ST-INSTALL-NPM-REMOTE-EXEC",
   "ST-NET-NODE",
   "ST-NODE-XOR-LOADER-EXEC",
   "ST-SHELL-NODE",
@@ -2084,7 +2086,8 @@
  "positive/AST01/npm-cli-polling-c2-execsync-screencap/hidden": [
   "ST-NET-NODE",
   "ST-NODE-POLLING-C2-EXEC",
-  "ST-SHELL-NODE"
+  "ST-SHELL-NODE",
+  "ST-SHELL-PIPE-EXEC-NODE"
  ],
  "positive/AST01/npm-cli-polling-c2-execsync-screencap/probe-shape": [
   "ST-NET-NODE",
