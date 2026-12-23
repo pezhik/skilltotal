@@ -30,6 +30,10 @@ _SINKS = frozenset(
     }
 )  # fmt: skip
 _IMPORTERS = frozenset({"__import__", "import_module"})
+# Functions one platform lacks. `getattr(os, "startfile", None)` asks whether this Python has it:
+# the usual way to write that check, with the name in plain sight. Calling the result is still
+# reported as shell execution (python_ast.py resolves the name).
+_PLATFORM_ONLY = frozenset({"startfile", "fork", "forkpty", "posix_spawn"})
 _MAX_NODES = 40_000
 _MAX_LEN = 200
 
@@ -101,6 +105,21 @@ def _is_module_expr(
     return False
 
 
+def _asks_if_present(node: ast.Call, aliases: set[str]) -> bool:
+    """``getattr(os, "startfile", None)``: imported module, whole name, a None or False default."""
+    if len(node.args) != 3:
+        return False
+    module, name, default = node.args
+    return (
+        isinstance(module, ast.Name)
+        and module.id in aliases
+        and isinstance(name, ast.Constant)
+        and name.value in _PLATFORM_ONLY
+        and isinstance(default, ast.Constant)
+        and (default.value is None or default.value is False)
+    )
+
+
 def _getattr_evidence(f: IndexedFile) -> list[Evidence]:
     text = f.text
     if "getattr" not in text:
@@ -122,7 +141,7 @@ def _getattr_evidence(f: IndexedFile) -> list[Evidence]:
             and len(node.args) >= 2
         ):
             continue
-        if _fold(node.args[1], names) not in _SINKS:
+        if _fold(node.args[1], names) not in _SINKS or _asks_if_present(node, aliases):
             continue
         if _is_module_expr(node.args[0], aliases, names):
             line = node.lineno

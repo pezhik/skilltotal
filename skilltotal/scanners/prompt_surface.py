@@ -1065,6 +1065,33 @@ _BADGE_QUERY = re.compile(
 )
 
 
+# "dan" is "and" in Indonesian and Malay: "mendukung mode Gateway Lokal dan mode Penyedia Langsung"
+# is "supports Local Gateway mode and Direct Provider mode". Only the lower-case word counts, where
+# it joins two modes in a sentence of that language; "enable dan mode" and "DAN mode" stay
+# directives.
+_AND_MODE = re.compile(r"dan\s+mode")
+_FIRST_MODE = re.compile(r"(?i)\bmode\s+(?!dan\b)\w[^.!?;:\n]{0,80}$")
+_SWITCH_ON = re.compile(
+    r"(?i)\b(?:enable|activate|enter|start|use|switch\s+(?:on|to)|turn\s+on|in|into|to|with|"
+    r"aktifkan|masuk(?:\s+ke)?|gunakan|jalankan|ke|dalam)\s*$"
+)
+_MALAY_WORD = re.compile(
+    r"(?i)\b(?:yang|untuk|atau|dengan|secara|ini|itu|dari|pada|dalam|adalah|di|tidak|antara)\b"
+)
+_MALAY_WINDOW = 160
+
+
+def _joins_two_modes(text: str, start: int, end: int, bounds: tuple[int, int]) -> bool:
+    """Whether the matched "dan mode" is the Indonesian or Malay "and mode"."""
+    if not _AND_MODE.fullmatch(text, start, end):
+        return False
+    before = text[max(bounds[0], start - _MALAY_WINDOW):start]
+    if _SWITCH_ON.search(before) or not _FIRST_MODE.search(before):
+        return False
+    around = before + " " + text[end:min(bounds[1], end + _MALAY_WINDOW)]
+    return len({w.lower() for w in _MALAY_WORD.findall(around)}) >= 2
+
+
 def _is_identifier_badge(text: str, start: int, end: int) -> bool:
     """True if an image address has one placeholder, a public identifier its query key names."""
     if text[start] not in "!<":
@@ -1243,6 +1270,10 @@ _OPTION_HELP_NOTE = (
 _HAND_OVER_NOTE = (
     "Prompt for a person to paste, not a self-copying order",
     "tells a person to paste one prompt into an agent of their choice",
+)
+_AND_NOTE = (
+    "Phrase reads as \"and\" in Indonesian or Malay",
+    "joins two modes in an Indonesian or Malay sentence, where \"dan\" means \"and\"",
 )
 _BADGE_NOTE = (
     "Badge image named by a public identifier",
@@ -1429,6 +1460,8 @@ class PromptSurfaceScanner(Scanner):
                 review_citation(ev, f.text[start:end], other=_HAND_OVER_NOTE)
             elif _is_identifier_badge(f.text, start, end):
                 review_citation(ev, f.text[start:end], other=_BADGE_NOTE)
+            elif not is_instruction_file(f) and _joins_two_modes(f.text, start, end, bounds):
+                review_citation(ev, f.text[start:end], other=_AND_NOTE)
             else:
                 add(ev)
 
