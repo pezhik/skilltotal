@@ -217,11 +217,13 @@ def test_a_variable_sent_as_a_dns_label(tmp_path: Path, script: str):
 
 
 @pytest.mark.parametrize("script", [
-    "dns.resolve4(process.env.BL_ACCESS_KEY + '.' + ip + '.dnsbl.httpbl.org', () => {});\n",
-    "const h = process.env.API_TOKEN ? 'a' : 'b';\ndns.lookup(h + '.api.service.test', () => {});\n",
+    "dns.resolve4(process.env.BL_ACCESS_KEY + '.' + q + '.dnsbl.httpbl.org', () => {});\n",
+    "dns.resolve4(process.env.BL_ACCESS_KEY + '.' + rev + '.bl.service.test', () => {});\n",
+    "const h = process.env.API_TOKEN ? 'a' : 'b';\n"
+    "dns.lookup(h + '.api.service.test', () => {});\n",
     "dns.lookup(process.env.REGION + '.api.service.test', () => {});\n",
     "for (const h of hosts) dns.lookup(h + '.api.service.test', () => {});\n",
-], ids=["blocklist key", "only tested", "not a secret", "loop over hosts"])
+], ids=["blocklist key", "key and address", "only tested", "not a secret", "loop over hosts"])
 def test_an_ordinary_lookup_is_not_one(tmp_path: Path, script: str):
     assert EXFIL not in _js(tmp_path, "const dns = require('dns');\n" + script)
 

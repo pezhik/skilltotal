@@ -89,6 +89,9 @@ _SECRET_READ = re.compile(
 _KEYED_BLOCKLIST = re.compile(
     r"\.(?:spamhaus\.net|httpbl\.org|abusix\.zone|surbl\.org|uribl\.com)['\"`]", re.IGNORECASE
 )
+# A blocklist query puts the reversed address between the key and the zone.
+_ADDRESS_NAME = re.compile(r"(?:rev(?:ersed?)?|ip|addr(?:ess)?|octets)(?:_?(?:ip|addr\w*|v?[46]))?",
+                           re.IGNORECASE)
 
 _ARG_REACH = 400
 _MAX_CALLS = 200
@@ -226,11 +229,12 @@ def _zone_from_name(text: str, argument: str, cache: dict[str, list[str]]) -> bo
 
 def _is_the_secret(text: str, argument: str, cache: dict[str, list[str]]) -> bool:
     """The label is a variable named like a secret, as it is or through one name."""
-    if _KEYED_BLOCKLIST.search(argument):
+    names = _value_names(argument)
+    if _KEYED_BLOCKLIST.search(argument) or any(_ADDRESS_NAME.fullmatch(n) for n in names):
         return False
     return _SECRET_READ.search(argument) is not None or any(
         _SECRET_READ.match(value.strip())
-        for name in _value_names(argument)
+        for name in names
         for value in _assigned_values(text, name, cache)
     )
 
