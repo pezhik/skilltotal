@@ -4,6 +4,17 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
+## ruleset 160 (engine 1.65.0)
+
+Released 2026-12-23.
+
+- `ST-SKILL-SCRIPT-DOWNLOAD-RUN` stays silent only when the script checks the download before it starts
+  it: a SHA-2 or SHA-3 hash is compared with a value written in the script, and a mismatch stops the
+  run. MD5, SHA-1, a hash that is only printed, and a hash fetched from the network do not count.
+- `ST-SHELL-PIPE-EXEC` needs a check that runs as a command between the download and the start, and
+  whose failure stops the script (`&&`, `|| exit`, `if` or `set -e`). A checksum tool named in a
+  comment or in printed text does not count.
+
 ## ruleset 159 (engine 1.63.0)
 
 Released 2026-12-23.

@@ -4,6 +4,13 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.65.0]
+
+### Changed
+- Two rules for code that downloads a file and runs it now look for a real check of that file: a hash
+  that is compared, where a mismatch stops the run. A word such as `sha256` in a comment no longer
+  counts as a check. See `RULES_CHANGELOG.md`, ruleset 160.
+
 ## [1.64.0]
 
 ### Added

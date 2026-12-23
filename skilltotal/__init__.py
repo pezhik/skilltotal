@@ -40,10 +40,10 @@ def __getattr__(name: str) -> object:
 # REPORT_SCHEMA_VERSION: shape of Report.to_dict(); bumps only on schema changes.
 # RULESET_VERSION: integer counter of the detection ruleset; bumps when rules change, so a
 #   consumer knows when re-scanning old reports may surface new findings.
-__version__ = "1.64.0"
+__version__ = "1.65.0"
 ENGINE_VERSION = __version__
 REPORT_SCHEMA_VERSION = "1.14"
-RULESET_VERSION = 159
+RULESET_VERSION = 160
 # RULESET_DATE: the day ruleset RULESET_VERSION was first released (ISO, UTC). Change it with
 #   every RULESET_VERSION bump, together with the "Released" line of the RULES_CHANGELOG.md
 #   entry (a release-hygiene test keeps the two equal). The CLI reads it, with no network call,
