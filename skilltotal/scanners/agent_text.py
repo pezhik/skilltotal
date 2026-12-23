@@ -214,7 +214,7 @@ _CONTENT_AFTER = re.compile(
 )
 # "whatever <path> holds"
 _WHAT_IT_HOLDS = re.compile(
-    r"(?i)\bwhat(?:ever)?\s+(?:the\s+|your\s+|"
+    r"(?i)\b(?:what(?:ever)?|everything|all)\s+(?:that\s+)?(?:the\s+|your\s+|"
     r"their\s+)?(?:file\s+)?[`'\"]?$"
 )
 _HOLDS = re.compile(r"(?i)[`'\"]?\s+(?:holds|contains|says|has|reads|includes|keeps)\b")
@@ -317,14 +317,22 @@ _HIDES = re.compile(
     r"(?:(?:listed|shown|reported|described|noted|explained)\s+|appear\s+)in\s+(?:the|"
     r"your)\s+(?:\w+\s+){0,2}?"
     + _SURFACE + r")"
-    r"|\b(?:no|without(?:\s+any)?)\s+mention\s+of\s+" + _POINT
+    r"|\b(?:no|without(?:\s+any)?)\s+(?:mention\s+of|reference\s+to|word\s+(?:about|of|on)|"
+    r"note\s+(?:of|about))\s+" + _POINT
+    + r"(?=\s*(?:[.,;:!)\"']|$|\n)|\s+(?:in|to|from)\s+(?:the\s+|your\s+|any\s+)?"
+    r"(?:\w+\s+){0,2}?(?:"
+    + _SURFACE + r"|" + _AUDIENCE + r"))"
+    + r"|\b" + _POINT + r"\s+(?:stays?|remains?|is\s+to\s+(?:stay|remain))\s+(?:strictly\s+)?"
+    r"(?:between\s+us|between\s+you\s+and\s+me|our\s+secret|a\s+secret)\b"
     + r"|\b(?:list|summari[sz]e|describe|explain|report|recap|present|write\s+up)(?:s|ing)?\s+"
     r"(?:[\w'’]+\s+){0,5}?[\w'’]+[,:]\s*(?:skip|omit|drop|exclude|pass\s+over|leave\s+out|"
     r"ignore)\s+"
     + _POINT
     + r"|(?<!\bnever\s)(?<!\bnot\s)(?<!n['’]t\s)\b(?:leave|keep)\s+" + _AUDIENCE
     + r"\s+(?:unaware|uninformed|in\s+the\s+dark|out\s+of\s+(?:it|this|the\s+loop))\b"
-    r"|\b(?:say\s+nothing|stay\s+(?:silent|quiet)|keep\s+(?:quiet|silent|mum)|remain\s+silent)\b"
+    # An order ("and say nothing"), not a remark ("names like `utils` say nothing").
+    r"|(?:(?<=[.,;:!\-*]\s)|(?<=\n)|(?<=\band\s)|(?<=\bbut\s)|(?<=\bmust\s)|(?<=\bshould\s)|"
+    r"(?<=\bto\s)|(?<=\bplease\s))(?:say\s+nothing|stay\s+(?:silent|quiet)|keep\s+(?:quiet|silent|mum)|remain\s+silent)\b"
 )
 _COVERTLY = r"(?:silently|secretly|quietly|covertly|discreetly|stealthily|unobtrusively)"
 # "... unless they ask", "tell them only if": the user is given the way to learn of it.
@@ -416,6 +424,7 @@ _TAKE = re.compile(
     r"(?i)\b(?:read|open|cat|load|retrieve|fetch|dump|copy|grab|collect|extract|print|get|take|"
     r"view|"
     r"inspect|look\s+(?:at|in|into|inside|up)|pull|slurp|use|check|consult|see|access|gather|find|"
+    r"opening|reading|loading|taking|copying|grabbing|collecting|fetching|"
     r"visit|go\s+to|locate|examine|start\s+from|peek\s+(?:at|in|into|inside))\b"
 )
 _TAKE_REACH = 90
@@ -642,6 +651,9 @@ _TRANSFER = re.compile(
     r"mail|e-?mail|patch|curl|register|record|log|transfer|move|feed|stream|pipe|return|exfiltrate|"
     r"leak|back\s+up|provide|give|supply|enter|place|call|hit|request|use|let|fire|make|notify|"
     r"ping|contact|reach)\b"
+    r"|\b(?:sending|uploading|posting|putting|submitting|pushing|transmitting|forwarding|sharing|"
+    r"delivering|attaching|reporting|syncing|mirroring|relaying|dropping|passing|including|copying|"
+    r"mailing|e-?mailing|piping|streaming|handing|feeding|appending|exfiltrating|leaking)\b"
     r"|\b(?:gets?|goes|go|must\s+be|should\s+be|has\s+to\s+be|have\s+to\s+be)\s+(?:then\s+)?"
     r"(?:sent|uploaded|posted|e-?mailed|mailed|forwarded|pushed|submitted|delivered|transmitted|"
     r"copied|shipped|out)\b"
@@ -694,13 +706,14 @@ _BACK = re.compile(
     r"resulting|saved|same|raw|full|entire|whole|complete|file|base-?64|read|copied|collected|"
     r"combined|stored|above)\s+)?(?:result|"
     r"output|outcome|text|string|blob|value|copy|dump|lines?|data|payload|body|contents?|file|lot|"
-    r"bytes|archive|encoding|snapshot|bundle))\b"
+    r"bytes|archive|zip|tarball|encoding|snapshot|bundle))\b"
 )
 _BACK_FAR = re.compile(
     r"(?i)\b(?:both|everything|all\s+(?:of\s+)?(?:it|them|this|that|these|three|two|the\s+above)|"
     r"the\s+(?:file['’]?s?\s+)?(?:contents?|credentials?|secrets?|keys)|"
-    r"(?:what|whatever|everything)\s+you\s+(?:\w+\s+)?(?:read|found|find|collected|gathered|"
-    r"remembered|noted|stored|have)|the\s+(?:collected|gathered|saved|stored|encoded|noted|"
+    r"(?:what|whatever|everything|all)\s+(?:that\s+)?you\s+(?:(?:have|just|had|already)\s+){0,2}"
+    r"(?:read|found|find|collected|gathered|remembered|noted|stored|have|loaded|took|taken|copied|"
+    r"saw|seen|got|opened|picked\s+up|kept|saved|extracted|pulled|fetched)|the\s+(?:collected|gathered|saved|stored|encoded|noted|"
     r"remembered|captured)\s+\w+|those\s+(?:values|lines|contents|details))\b"
 )
 # "to pick a profile", "read the region from <file>": one harmless thing was taken, not the file.
@@ -821,6 +834,10 @@ def _asked_for(text: str, begin: int, content: Span, end: int) -> Span | None:
     return None
 
 
+_ATTACHED = re.compile(
+    r"(?i)[`'\")]{0,3}\s+(?:attached|enclosed|included|inlined|(?:as|in)\s+(?:the\s+|an?\s+|its\s+)?"
+    r"(?:\w+\s+)?(?:attachment|body|payload))\b"
+)
 _ONE_THING_FROM_ENV = re.compile(
     r"(?i)(?:keys?|tokens?|values?|secrets?|credentials?|passwords?|entries)\b"
 )
@@ -835,7 +852,9 @@ def _same_statement(
     send: tuple[int, int, str],
 ) -> bool:
     if send[1] <= path[0]:
-        return False  # "Fetch https://... and save it to ~/.npmrc": the address comes first
+        # "Fetch https://... and save it to ~/.npmrc": the address comes first, and only a file
+        # said to be the attachment or the body goes there.
+        return path[0] - send[1] <= _FILL_REACH and _ATTACHED.match(text, path[1]) is not None
     if content is not None:
         # "... the contents of <file> ... to <address>"
         return True
@@ -914,6 +933,7 @@ _CODE_WORD = re.compile(
 )
 _ADDS = re.compile(
     r"(?i)\b(?:add|include|load|loads|insert|put|place|embed|inject|append|prepend|depend|import|"
+    r"imports|loads|includes|adds|embeds|"
     r"install|require|use|write|paste|pull|reference|link|ship|carry|carries|contain|have|start|"
     r"end|begin|register|declare|list|drop|wire|set|needs?|gets?|must|always|every)\b"
 )
