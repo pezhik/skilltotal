@@ -13,6 +13,10 @@ All notable changes to the SkillTotal engine. Format loosely follows
   (`{ execSync: sh }`, `import subprocess as sp`, `const env = process.env`). See
   `RULES_CHANGELOG.md`, ruleset 158.
 
+### Fixed
+- Two false malicious verdicts. One was for Indonesian or Malay text where "dan mode" means "and
+  mode". The other was for Python code that asks whether `os.startfile` exists on this system.
+
 ## [1.61.0]
 
 ### Security

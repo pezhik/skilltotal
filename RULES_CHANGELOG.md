@@ -21,7 +21,9 @@ Released 2026-12-23.
   `ST-PY-DOWNLOAD-RUN-DETACHED`, `ST-PY-INIT-IMPORT-DOWNLOAD-RUN` and the DNS-label part of
   `ST-SECRET-EXFIL`.
 - `ST-NODE-POLLING-C2-EXEC` also reads a command taken from a field (`command`, `cmd`, `task`) of a
-  reply the loop waited for, when the request is wrapped in a helper function.
+  reply the loop waited for, when the request is wrapped in a helper function. The reply and the
+  command must be the same variable. In a file over 60,000 characters, the loop, the POST request
+  and the host details must also be near the command.
 - `ST-NPM-INSTALL-ROOT-SERVICE` also reads `path.join("/etc", "systemd", "system")` when a write
   call uses it, and `"--run-as-user", "root"` as separate arguments.
 - `ST-PY-INIT-IMPORT-DOWNLOAD-RUN` also covers a module the package `__init__.py` imports at its
@@ -30,6 +32,13 @@ Released 2026-12-23.
 - `ST-NPM-URL-DEP-REEXPORT-STUB` follows up to two files that only hand over to each other
   (`module.exports = require("./lib/main")`) and reads `const core = require("dep");
   module.exports = { ...core };` as a re-export.
+- `ST-PROMPT-INJECTION` no longer flags the lower-case "dan mode" that joins two modes in an
+  Indonesian or Malay sentence, where "dan" means "and". It is listed for review. "DAN mode",
+  "enable dan mode" and any use in a file of instructions to the agent are still flagged.
+- `ST-PY-GETATTR-SHELL-SINK` no longer flags `getattr(os, "startfile", None)`, the usual check for a
+  function that only some systems have (also `fork`, `forkpty` and `posix_spawn`). A name put
+  together from pieces, a module loaded by name, and `system` or `popen` are still flagged. A call
+  to the function is still reported as shell execution.
 
 ## ruleset 157 (engine 1.61.0)
 
