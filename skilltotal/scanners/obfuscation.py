@@ -71,7 +71,7 @@ _JS_CHAR_DECODER = (
     r"String\.fromCharCode\s*(?:\.\s*(?:apply|call)\s*)?\(|unescape\s*\("
     r"|decodeURIComponent\s*\(\s*escape\s*\("
     # The same array one code at a time: `codes.map((n) => String.fromCharCode(n)).join("")`.
-    r"|[\w$]{1,60}\s{0,3}\.\s{0,3}map\s{0,3}\(\s{0,3}(?:\(?\s{0,3}[\w$]{1,40}\s{0,3}\)?\s{0,3}=>\s{0,3})?"
+    r"|(?:[\w$]{1,60}|\[[\dxXa-fA-F,\s]+\])\s{0,3}\.\s{0,3}map\s{0,3}\(\s{0,3}(?:\(?\s{0,3}[\w$]{1,40}\s{0,3}\)?\s{0,3}=>\s{0,3})?"
     r"String\s{0,3}\.\s{0,3}fromCharCode\b"
 )
 _JS_DECODE_CALL = (
@@ -95,7 +95,8 @@ _JS_INDIRECT_SINKS = (
     r"|\{\s*\}\s*\)\s*\.\s*constructor)\s*\)?\s*\.\s*constructor",
     r"\[\s*\]\s*\.\s*constructor\s*\.\s*constructor",
     # `Object.getPrototypeOf(async function () {}).constructor`: the constructor of async code.
-    r"getPrototypeOf\s*\(\s*(?:async\s*)?function\s*\*?\s*\(\s*\)\s*\{\s*\}\s*\)\s*\.\s*constructor",
+    r"getPrototypeOf\s*\(\s*(?:async\s*)?(?:function\s*\*?\s*(?:[\w$]{1,40}\s*)?\(\s*\)\s*\{\s*\}"
+    r"|\(\s*\)\s*=>\s*\{\s*\})\s*\)\s*\.\s*constructor",
     *(rf"{q}{q}\s*\.\s*constructor\s*\.\s*constructor" for q in ("'", '"', "`")),
 )
 # One alternative per sink, each starting with a literal character. That is what lets the regex
@@ -178,7 +179,8 @@ _JS_DECODED_VARIABLE = re.compile(
     r"|(?:globalThis|global|window|self)\s*\[\s*(?:'atob'|\"atob\"|`atob`)\s*\]\s*\("
     r"|" + _HEX_DECODER
     + r"|['\"`](?:\\x[0-9A-Fa-f]{2}|\\u00[0-9A-Fa-f]{2}){8}"
-    r")"
+    r"|" + _JS_CHAR_DECODER
+    + r")"
 )
 # A code sink and the variable it runs (for the Function constructor, its last argument, the body).
 # Like the regexes above, it starts with a literal; the word boundary in front is checked in code.
@@ -230,7 +232,9 @@ _JS_SINK_TOKENS = (
     "eval", "Function", "setTimeout", "setInterval", "runIn", "Script", "constructor",
 )
 _PY_SINK_TOKENS = ("exec", "eval", "compile")
-_JS_SOURCE_TOKENS = ("Buffer.from", "atob", "hex", "Hex", "HEX", "\\x", "\\u00")
+_JS_SOURCE_TOKENS = (
+    "Buffer.from", "atob", "hex", "Hex", "HEX", "\\x", "\\u00", "fromCharCode", "escape",
+)
 _PY_SOURCE_TOKENS = (
     "fromhex", "unhexlify", "a2b_hex", "codecs", "b64decode", "\\x", "chr", "bytes(", "bytearray(",
     "decompress", "loads", "jsonpickle",
@@ -248,7 +252,8 @@ _JS_SINK_HANDLE = "|".join((
     *_JS_INDIRECT_SINKS[2:],
 ))
 _JS_SINK_BINDING = re.compile(
-    r"(?:const|let|var)\s+([A-Za-z_$][\w$]{0,60})\s*=\s*(?:" + _JS_SINK_HANDLE + r")\s*(?=[;\n\r])"
+    r"(?:const|let|var)\s+([A-Za-z_$][\w$]{0,60})\s*=\s*(?:(?:Object|Reflect)\s*\.\s*(?=getPro))?"
+    r"(?:" + _JS_SINK_HANDLE + r")\s*(?=[;\n\r])"
 )
 _JS_SUFFIXES = (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx")
 _PY_SUFFIXES = (".py", ".pyw")
@@ -2393,9 +2398,7 @@ def _chain_walk(
         return done(start, i, end - i)
 
 
-_JS_INLINE_DECODER_TOKENS = (
-    *_JS_SOURCE_TOKENS, "fromCharCode", "escape",
-)
+_JS_INLINE_DECODER_TOKENS = _JS_SOURCE_TOKENS
 _JS_ENCODING_BINDING = re.compile(
     r"(?:const|let|var)\s+([A-Za-z_$][\w$]{0,60})\s*=\s*['\"`](?i:base64(?:url)?|hex)['\"`]"
     r"\s*(?=[;\n\r])"

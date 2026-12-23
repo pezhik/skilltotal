@@ -6,6 +6,7 @@ Samples are inert: hosts are `.invalid`, nothing is run and no real token appear
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 
 import pytest
@@ -255,6 +256,50 @@ def test_code_built_from_character_codes_one_at_a_time(tmp_path: Path):
     direct = f"const t = [99, 111];\nnew Function({text})();\n"
     assert "ST-OBF-DECODE-EXEC" in _js(tmp_path / "a", direct)
     assert "ST-OBF-DECODE-EXEC" not in _js(tmp_path / "b", build + "module.exports = s;\n")
+
+
+_CODES = "t.map((n) => String.fromCharCode(n)).join('')"
+_ASYNC_MAKER = "Object.getPrototypeOf(async function () {}).constructor"
+
+
+@pytest.mark.parametrize("text", [
+    f"const mk = {_ASYNC_MAKER};\nmk({_CODES})();\n",
+    f"const mk = {_ASYNC_MAKER};\nnew mk({_CODES})();\n",
+    f"const mk = {_ASYNC_MAKER};\nconst s = {_CODES};\nmk(s)();\n",
+    "const mk = Object.getPrototypeOf(async () => {}).constructor;\n" + f"mk({_CODES})();\n",
+    f"const mk = {_ASYNC_MAKER};\nmk(atob('YWJj'))();\n",
+    f"const s = {_CODES};\nnew Function(s)();\n",
+    "const s = String.fromCharCode(...t);\neval(s);\n",
+    "const s = String.fromCharCode.apply(null, t);\neval(s);\n",
+    "eval([99, 111, 0x6e].map(n => String.fromCharCode(n)).join(''));\n",
+    "const s = [99, 111, 110].map(n => String.fromCharCode(n)).join('');\neval(s);\n",
+])
+def test_character_codes_run_through_a_name(tmp_path: Path, text: str):
+    assert "ST-OBF-DECODE-EXEC" in _js(tmp_path, "const t = [99, 111, 110];\n" + text)
+
+
+@pytest.mark.parametrize("text", [
+    # A template engine compiles the code it is given; what it decodes is something else.
+    f"const Make = {_ASYNC_MAKER};\nconst icon = Buffer.from(raw, 'base64');\n"
+    "module.exports = (code) => [new Make('ctx', code), icon];\n",
+    f"const s = {_CODES};\nconst root = new Function('return this')();\nroot.label = s;\n",
+    "function show(s) { return s; }\nconst s = String.fromCharCode(...t);\nshow(s);\n",
+])
+def test_character_codes_that_run_nothing(tmp_path: Path, text: str):
+    assert "ST-OBF-DECODE-EXEC" not in _js(tmp_path, "const t = [99, 111, 110];\n" + text)
+
+
+def test_long_lists_of_character_codes_are_read_in_one_pass(tmp_path: Path):
+    def cost(rows: int) -> float:
+        folder = tmp_path / str(rows)
+        row = "[" + "99, 0x6f, " * 40 + "1].map(f);\n"
+        start = time.process_time()
+        _js(folder, "eval(x);\nString.fromCharCode;\n" + row * rows)
+        return time.process_time() - start
+
+    cost(50)
+    small = max(cost(300), 0.05)
+    assert cost(1200) < small * 12
 
 
 @pytest.mark.parametrize(("line", "severity"), [
