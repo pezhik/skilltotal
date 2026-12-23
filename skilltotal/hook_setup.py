@@ -44,7 +44,7 @@ _OURS = re.compile(r"""skilltotal(?:\.exe|\.cmd)?["']?\s+hook\s+(?P<agent>[a-z-]
 # What has been run in the agent itself, not only built to its documentation. A line here is added
 # by running the agent, with the version and the date.
 TESTED = {
-    "claude-code": "verified against Claude Code 2.1.346 on 2026-12-14 (rechecked every week)",
+    "claude-code": "verified against Claude Code 2.1.353 on 2026-12-21 (rechecked every week)",
     "gemini": "hook tested in Gemini CLI 0.45.2 on 2026-10-31 with a stand-in model; not yet run "
               "with a live model",
 }
