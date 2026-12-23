@@ -48,7 +48,7 @@ RULESET_VERSION = 157
 #   every RULESET_VERSION bump, together with the "Released" line of the RULES_CHANGELOG.md
 #   entry (a release-hygiene test keeps the two equal). The CLI reads it, with no network call,
 #   to say when the installed rules are old.
-RULESET_DATE = "2026-12-22"
+RULESET_DATE = "2026-12-23"
 
 __all__ = [
     "__version__",

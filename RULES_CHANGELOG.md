@@ -6,7 +6,7 @@ re-scan to pick up newer findings. See `docs/contributing-rules.md` for the proc
 
 ## ruleset 157 (engine 1.61.0)
 
-Released 2026-12-22.
+Released 2026-12-23.
 
 - New `ST-OBF-UNPACK-EXEC` (high, malicious indicator): JavaScript or TypeScript that decompresses
   data and runs the result as code. It knows zlib inflate, gunzip, brotli and `DecompressionStream`.
