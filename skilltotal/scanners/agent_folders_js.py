@@ -218,9 +218,9 @@ _FIELD_ENTRY = re.compile(
     r"(?<![\w$.])this\s{0,4}\.\s{0,4}#?[A-Za-z_$][\w$]*\s{0,4}\[[^\]\n]{1,200}\]\s{0,8}\+?=(?![=>])"
 )
 _MAX_ROUNDS = 6
-# Units of js_flow's budget for one file, and for the last look when it ran out: enough for any source
-# file of 100 KB. A bundle gets less, a few seconds; one that names a whole folder and is not followed
-# to its end is noted.
+# Units of js_flow's budget for one file, and for the last look when it ran out: enough for any
+# source file of 100 KB. A bundle gets less, a few seconds; one that names a whole folder and is
+# not followed to its end is noted.
 _MOST_WORK, _LAST_LOOK = 3_500_000, 2_000_000
 _BUNDLE = 200_000
 _BUNDLE_WORK, _BUNDLE_LAST_LOOK = 600_000, 200_000
