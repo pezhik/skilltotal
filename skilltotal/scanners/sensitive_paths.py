@@ -24,6 +24,7 @@ from collections.abc import Iterator
 
 from skilltotal.file_index import FileIndex, IndexedFile
 from skilltotal.models import Capability, Evidence, Finding, NeedsReview, Severity, ThreatClass
+from skilltotal.name_patterns import any_of
 from skilltotal.scanners.base import (
     MAX_EVIDENCE_SCANNED,
     RuleSpec,
@@ -690,7 +691,9 @@ def joined_js_paths(f: IndexedFile) -> Iterator[tuple[int, int, str]]:
     if not any(token in text for token in _JS_HOME_TOKENS):
         return
     names = {m.group(1) for m in _JS_HOME_VAR.finditer(text)}
-    home_alts = [_JS_HOME_EXPR] + [rf"(?<![\w$.]){re.escape(n)}(?![\w$])" for n in sorted(names)]
+    home_alts = [_JS_HOME_EXPR]
+    if names:
+        home_alts.append(rf"(?<![\w$.])(?:{any_of(sorted(names))})(?![\w$])")
     home = re.compile("|".join(f"(?:{a})" for a in home_alts))
     # Rooted at the home directory, as `~/…` is: the first argument must be it (or a `~` string).
     # A base the scanner cannot name -- an SDK's own `getHomeDir()`, a parameter -- could be any

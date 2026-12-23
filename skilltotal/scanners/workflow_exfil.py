@@ -64,6 +64,7 @@ from skilltotal.scanners.shell_script import (
     _NET_CLIENT,
     _URL_HOST,
     _action_commands,
+    _alias_at,
     _command_segments,
     _indent,
     _to_github,
@@ -559,11 +560,17 @@ def _mask_bypass_target(statement: str, values: _Values) -> str | None:
 def _artifact_paths(text: str) -> list[str]:
     """The ``path:`` patterns of every ``actions/upload-artifact`` step of the workflow."""
     paths: list[str] = []
+    read: set[str] = set()
     steps = _step_starts(text)
     for m in _UPLOAD_ARTIFACT.finditer(text):
         key = _PATH_KEY.search(text, m.end(), _step_span(text, steps, m)[1])
         if key is None:
             continue
+        alias = _alias_at(text, key.end())
+        if alias in read:
+            continue
+        if alias is not None:
+            read.add(alias)
         chars, _idx = _yaml_value(text, key.end(), len(key.group(1)))
         for line in "".join(chars).splitlines():
             line = line.strip().strip("\"'")

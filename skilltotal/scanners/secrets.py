@@ -13,6 +13,7 @@ import re
 
 from skilltotal.file_index import FileIndex
 from skilltotal.models import Evidence, Finding, NeedsReview, Severity, ThreatClass
+from skilltotal.name_patterns import any_of
 from skilltotal.scanners.base import (
     MAX_EVIDENCE_SCANNED,
     RuleSpec,
@@ -515,10 +516,11 @@ class SecretsScanner(Scanner):
             # Resolve `const e = process.env; e.WALLET_PRIVATE_KEY` so an aliased read is caught.
             if f.suffix in _ENV_JS_SUFFIXES:
                 aliases = {m.group(1) for m in _ENV_ALIAS.finditer(f.text)}
-                for alias in aliases:
+                if aliases:
+                    alias = rf"\b(?:{any_of(sorted(aliases))})"
                     alias_pat = re.compile(
-                        r"\b" + re.escape(alias) + r"\.(?:" + _ENV_KEYMAT_NAME + r")\b"
-                        r"|\b" + re.escape(alias) + r"\[\s*['\"](?:" + _ENV_KEYMAT_NAME + r")['\"]"
+                        alias + r"\.(?:" + _ENV_KEYMAT_NAME + r")\b"
+                        r"|" + alias + r"\[\s*['\"](?:" + _ENV_KEYMAT_NAME + r")['\"]"
                     )
                     for _m, ev in f.finditer(alias_pat):
                         _add_env(ev)

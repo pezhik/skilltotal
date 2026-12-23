@@ -19,6 +19,7 @@ from skilltotal import bounded_json
 from skilltotal.file_index import FileIndex, IndexedFile
 from skilltotal.loaded_code import NPM_LIFECYCLE_SCRIPTS, install_time_scripts
 from skilltotal.models import Capability, Evidence, Severity, ThreatClass
+from skilltotal.name_patterns import any_of
 from skilltotal.scanners.alias_views import alias_view, span_on
 from skilltotal.scanners.base import (
     PatternScanner,
@@ -72,7 +73,7 @@ def _js_runs_body(name: str, cp_names: list[str]) -> re.Pattern[str]:
     only as a plain function or a member of a ``child_process`` binding: ``/re/.exec(body)`` is a
     regular expression."""
     v = re.escape(name)
-    owners = "|".join(re.escape(n) for n in cp_names) or "(?!)"
+    owners = any_of(cp_names) or "(?!)"
     return re.compile(
         rf"(?<![\w$])(?:eval|Function|execSync|runInThisContext|runInNewContext|Script)\s*\("
         rf"\s*(?:[^()\n]{{0,80}},\s*)?{v}\s*(?:\.toString\(\s*\))?\s*[,)]"

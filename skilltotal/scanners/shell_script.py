@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 import string
 from bisect import bisect_left
+from functools import lru_cache
 from itertools import islice
 
 from skilltotal.file_index import FileIndex, IndexedFile
@@ -478,6 +479,11 @@ _TRAILING_COMMENT = re.compile(r"[ \t]#")
 # A following line that opens a nested mapping or list: the key holds a structure, not a command.
 _NESTED_START = re.compile(r"""(?:-(?:[ \t]|$)|["']?[\w.-]{1,200}["']?[ \t]*:(?:[ \t]|$))""")
 _ALIAS_NAME = re.compile(r"[*&]([\w.-]+)")
+_ANCHOR = re.compile(r"&([\w.-]+)(?=[\s,\]}]|$)")
+_MAX_YAML_HOPS = 4
+# Characters of commands read again through an alias. Past it an alias already read is skipped; the
+# first use of every alias is always read.
+_MAX_REPEATED = 500_000
 # YAML double-quoted escapes that stand for one character.
 _DQ_ESCAPES = {
     '"': '"', "\\": "\\", "/": "/", "n": "\n", "t": "\t", " ": " ", "0": "\0", "a": "\a",
@@ -513,6 +519,23 @@ def _next_content_line(text: str, pos: int) -> int | None:
     return None
 
 
+@lru_cache(maxsize=4)
+def _anchors(text: str) -> dict[str, tuple[int, int]]:
+    """The first ``&name`` of every anchor name of the file."""
+    found: dict[str, tuple[int, int]] = {}
+    for m in _ANCHOR.finditer(text):
+        found.setdefault(m.group(1), m.span())
+    return found
+
+
+def _alias_at(text: str, pos: int) -> str | None:
+    """The anchor name when the YAML value that starts at ``pos`` is an alias (``*name``)."""
+    while pos < len(text) and text[pos] in " \t":
+        pos += 1
+    name = _ALIAS_NAME.match(text, pos) if text[pos:pos + 1] == "*" else None
+    return name.group(1) if name else None
+
+
 def _yaml_value(text: str, pos: int, key_indent: int, depth: int = 0) -> _Text:
     """The string the runner gets for the YAML value that starts at ``pos`` (after ``key:``).
 
@@ -527,16 +550,16 @@ def _yaml_value(text: str, pos: int, key_indent: int, depth: int = 0) -> _Text:
     if head.startswith("&"):  # `run: &cmd …`: the anchor itself, then the value
         name = _ALIAS_NAME.match(head)
         if name is not None:
-            return _yaml_value(text, pos + name.end(), key_indent, depth)
+            if depth >= _MAX_YAML_HOPS:
+                return [], []
+            return _yaml_value(text, pos + name.end(), key_indent, depth + 1)
     if head.startswith("*"):
         name = _ALIAS_NAME.match(head)
-        if name is None or depth >= 3:
+        anchor = _anchors(text).get(name.group(1)) if name is not None else None
+        if anchor is None or depth >= _MAX_YAML_HOPS:
             return [], []
-        anchor = re.search(rf"&{re.escape(name.group(1))}(?=[\s,\]}}]|$)", text)
-        if anchor is None:
-            return [], []
-        anchor_line = text.rfind("\n", 0, anchor.start()) + 1
-        return _yaml_value(text, anchor.end(), _indent(text, anchor_line), depth + 1)
+        anchor_line = text.rfind("\n", 0, anchor[0]) + 1
+        return _yaml_value(text, anchor[1], _indent(text, anchor_line), depth + 1)
     if _BLOCK_HEADER.match(head):
         return _block_scalar(text, _line_end(text, pos) + 1, key_indent, head[0] == ">")
     if head.startswith('"'):
@@ -735,7 +758,12 @@ def _action_commands(text: str) -> list[tuple[str, list[int]]]:
     """The shell command of each ``run:`` step of a composite action, as the runner's shell
     receives it, with every character's offset in ``text`` (so evidence points at the file)."""
     commands: list[tuple[str, list[int]]] = []
+    read: set[str] = set()
+    repeated = 0
     for m in _RUN_KEY.finditer(text):
+        alias = _alias_at(text, m.end())
+        if alias in read and repeated > _MAX_REPEATED:
+            continue
         key_line = text.rfind("\n", 0, m.start()) + 1
         # `- run: cmd` opens a mapping at the column of `run`: a following line at that column
         # (`  env:`) is the next key of the step, not more of the command.
@@ -743,6 +771,9 @@ def _action_commands(text: str) -> list[tuple[str, list[int]]]:
         key_indent = _indent(text, key_line) if flow else m.start(1) - key_line
         chars, idx = _without_shell_comments(_yaml_value(text, m.end(), key_indent))
         command = "".join(chars)
+        if alias is not None:
+            repeated += len(command) if alias in read else 0
+            read.add(alias)
         if command.strip():
             commands.append((command, idx))
     return commands

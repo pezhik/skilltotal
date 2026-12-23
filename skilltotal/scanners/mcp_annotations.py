@@ -37,6 +37,7 @@ import shlex
 
 from skilltotal.file_index import FileIndex, IndexedFile
 from skilltotal.models import Evidence, Severity, ThreatClass
+from skilltotal.name_patterns import any_of
 from skilltotal.node_interop import fold
 from skilltotal.scanners.base import (
     MAX_EVIDENCE_SCANNED,
@@ -417,7 +418,7 @@ class _JsSource:
         imported = _js_fs_imports(text, view)
         if imported:
             bare = re.compile(
-                r"(?<![\w$.])(" + "|".join(re.escape(n) for n in imported) + r")\s*\("
+                r"(?<![\w$.])(" + any_of(imported) + r")\s*\("
             )
             writes += [
                 (m.start(), m.end(), imported[m.group(1)] in _JS_FS_PROMISE_DELETES)
@@ -426,7 +427,7 @@ class _JsSource:
         namespaces = _js_fs_promise_namespaces(text, view)
         if namespaces:
             member = re.compile(
-                r"(?<![\w$.])(?:" + "|".join(re.escape(n) for n in sorted(namespaces))
+                r"(?<![\w$.])(?:" + any_of(sorted(namespaces))
                 + r")\s*\.\s*(writeFile|appendFile|rm|unlink|rmdir)\s*\("
             )
             writes += [

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import bisect
 import re
+from functools import lru_cache
 
 from skilltotal.file_index import FileIndex, IndexedFile
 from skilltotal.models import Capability, Evidence, NeedsReview, Severity, ThreatClass
@@ -369,11 +370,28 @@ def _installer_only(statement: str) -> bool:
 
 def _assigned_installer(text: str, name: str) -> bool:
     """True if every line that assigns ``$name`` a download fetches a published installer."""
-    lines = [
-        line for m in re.finditer(rf"\${re.escape(name)}\s*=\s*([^\n]*)", text, re.IGNORECASE)
-        if _PS_DOWNLOAD_WORD.search(line := m.group(1))
-    ]
+    lines = [text[start:end] for start, end in _ps_assignments(text).get(name.lower(), ())
+             if _PS_DOWNLOAD_WORD.search(text, start, end)]
     return bool(lines) and all(_installer_only(line) for line in lines)
+
+
+@lru_cache(maxsize=4)
+def _ps_assignments(text: str) -> dict[str, list[tuple[int, int]]]:
+    """``{name: spans of the rest of the line}`` of every ``$name = ...``; a second assignment of
+    the same name further along such a line is part of the first one's."""
+    found: dict[str, list[tuple[int, int]]] = {}
+    end = -1
+    for m in _PS_ASSIGN.finditer(text):
+        if m.end() > end:
+            end = text.find("\n", m.end())
+            end = len(text) if end < 0 else end
+        spans = found.setdefault(m.group(1).lower(), [])
+        if not spans or m.start() >= spans[-1][1]:
+            spans.append((m.end(), end))
+    return found
+
+
+_PS_ASSIGN = re.compile(r"\$(\w+)\s*=\s*")
 
 
 # A double-quoted PowerShell string (a backtick escapes the next character) or a single-quoted one

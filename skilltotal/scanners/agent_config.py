@@ -62,6 +62,7 @@ from skilltotal.file_index import (
     is_test_path,
 )
 from skilltotal.models import Capability, Evidence, NeedsReview, Severity, ThreatClass
+from skilltotal.name_patterns import any_of
 from skilltotal.scanners.base import (
     MAX_EVIDENCE_SCANNED,
     TACTIC_COMMAND_AND_CONTROL,
@@ -633,7 +634,9 @@ class _WriteChecker:
 
 def _js_home_pattern(text: str) -> re.Pattern[str]:
     names = {m.group(1) for m in _JS_HOME_VAR.finditer(text)}
-    alts = [_JS_HOME_EXPR] + [rf"(?<![\w$.]){re.escape(n)}(?![\w$])" for n in sorted(names)]
+    alts = [_JS_HOME_EXPR]
+    if names:
+        alts.append(rf"(?<![\w$.])(?:{any_of(sorted(names))})(?![\w$])")
     return re.compile("|".join(f"(?:{a})" for a in alts))
 
 

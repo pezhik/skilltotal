@@ -24,6 +24,7 @@ from skilltotal.file_index import (
     _offset_in_spans,
 )
 from skilltotal.models import Capability, Evidence, Finding, NeedsReview, Severity, ThreatClass
+from skilltotal.name_patterns import any_of as _names
 from skilltotal.scanners.base import (
     MAX_EVIDENCE_SCANNED,
     RuleSpec,
@@ -385,7 +386,7 @@ def _decoded_then_executed(index: FileIndex) -> list[Evidence]:
                 rf"(?:exec|eval|compile|{_names(aliases)})\s*\(\s*([A-Za-z_]\w{{0,60}})\b"
             )
         elif aliases or named:
-            heads = "|".join([*(re.escape(a) for a in aliases), _JS_SINK_HEADS])
+            heads = "|".join([*_one_head(aliases), _JS_SINK_HEADS])
             plain = _js_code_sink(heads)
             sink = _js_code_sink(heads, "|".join([_JS_TIMER_HEADS, *named]))
         runs: dict[str, list[re.Match[str]]] = {}
@@ -1379,33 +1380,9 @@ def _span(idx: Sequence[int] | None, start: int, end: int) -> tuple[int, int]:
     return (start, end) if idx is None else original_span(idx, start, end)
 
 
-def _names(names: list[str]) -> str:
-    """An alternation of ``names``. A long list is written as a trie (`s(?:0|1(?:0)?)`): the
-    regex engine tries the alternatives one by one at each offset, and a bundle can bind a
-    thousand names."""
-    if len(names) <= _TRIE_FROM:
-        return "|".join(re.escape(n) for n in names)
-    trie: dict = {}
-    for name in names:
-        node = trie
-        for ch in name:
-            node = node.setdefault(ch, {})
-        node[""] = {}
-    return _trie_pattern(trie)
-
-
-_TRIE_FROM = 16
-
-
-def _trie_pattern(node: dict) -> str:
-    """The regex of the words below ``node`` of a trie (the key "" marks a word's end)."""
-    branches = [re.escape(ch) + _trie_pattern(child) for ch, child in node.items() if ch]
-    if not branches:
-        return ""
-    body = "(?:" + "|".join(branches) + ")"
-    if len(branches) == 1 and "" not in node:
-        body = branches[0]
-    return body + "?" if "" in node else body
+def _one_head(names: list[str]) -> list[str]:
+    """``names`` as one call head of an alternation (none for no names)."""
+    return [f"(?:{_names(names)})"] if names else []
 
 
 def _sink_aliases(f: IndexedFile, text: str) -> list[str]:
@@ -2461,14 +2438,12 @@ def _indirect_decode_exec(index: FileIndex) -> list[Evidence]:
         if not fixed and not named:
             continue
         if py:
-            decode, heads = _PY_DECODE_CALL, [re.escape(a) for a in aliases]
+            decode, heads = _PY_DECODE_CALL, _one_head(aliases)
         else:
             decode = _JS_DECODE_CALL
             if encodings:
                 decode += rf"|Buffer\.from\s*\([^)]*,\s*(?:{_names(encodings)})\s*\)"
-            heads = [
-                r"eval", r"Function", *_JS_INDIRECT_SINKS, *(re.escape(a) for a in aliases)
-            ]
+            heads = [r"eval", r"Function", *_JS_INDIRECT_SINKS, *_one_head(aliases)]
         plain = alternation(*(rf"{h}\s*\(\s*(?:{decode})" for h in heads))
         patterns = [plain] if fixed else []
         if named:

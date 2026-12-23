@@ -39,7 +39,10 @@ _PY_FROM_AS = re.compile(
 _PY_MODULES = frozenset(
     {"urllib.request", "subprocess", "os", "shutil", "requests", "runpy", "tempfile", "stat"}
 )
-_MAX_ALIASES = 40
+# Every name of the file is looked up in one pass: a pass per renamed import let a 200 KB file of
+# renamed imports hold a scan for two minutes, and a limit on their number would hide the next one.
+_ANY_NAME = re.compile(r"(?<![\w$.])([\w$]{1,41})(?![\w$])(?!\s{0,3}=(?!=))")
+_ANY_OWNER = re.compile(r"(?<![\w$.])([\w$]{1,41})(?=\s{0,3}\.)")
 
 
 def _swap(text: str, names: dict[str, str]) -> str:
@@ -47,11 +50,14 @@ def _swap(text: str, names: dict[str, str]) -> str:
     replaced by its usual spelling."""
     if not names:
         return text
-    pattern = re.compile(
-        r"(?<![\w$.])(" + "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True))
-        + r")(?![\w$])(?!\s{0,3}=(?!=))"
-    )
-    return pattern.sub(lambda m: names[m.group(1)], text)
+    return _ANY_NAME.sub(lambda m: names.get(m.group(1), m.group(1)), text)
+
+
+def _swap_owners(text: str, modules: dict[str, str]) -> str:
+    """``text`` with each module name in ``modules`` replaced where a member of it is read."""
+    if not modules:
+        return text
+    return _ANY_OWNER.sub(lambda m: modules.get(m.group(1), m.group(1)), text)
 
 
 def _js_names(text: str) -> tuple[dict[str, str], dict[str, str]]:
@@ -81,15 +87,12 @@ def _js_names(text: str) -> tuple[dict[str, str], dict[str, str]]:
             names[m.group(1)] = usual(owner, member)
     env = [m.group(1) for m in _JS_ENV_NAME.finditer(text)]
     names.update({e: "process.env" for e in env})
-    return dict(list(names.items())[:_MAX_ALIASES]), modules
+    return names, modules
 
 
 def _js_view(text: str) -> str:
     names, modules = _js_names(text)
-    out = _swap(text, names)
-    for alias, module in modules.items():
-        out = re.sub(rf"(?<![\w$.]){re.escape(alias)}\s{{0,3}}\.", f"{module}.", out)
-    return out
+    return _swap_owners(_swap(text, names), modules)
 
 
 def _py_view(text: str) -> str:
@@ -105,10 +108,7 @@ def _py_view(text: str) -> str:
             parts = entry.split()
             if len(parts) == 3 and parts[1] == "as":
                 names[parts[2]] = f"{m.group(1)}.{parts[0]}"
-    out = _swap(text, dict(list(names.items())[:_MAX_ALIASES]))
-    for alias, module in list(modules.items())[:_MAX_ALIASES]:
-        out = re.sub(rf"(?<![\w.]){re.escape(alias)}\s{{0,3}}\.", f"{module}.", out)
-    return out
+    return _swap_owners(_swap(text, names), modules)
 
 
 def alias_view(f: IndexedFile) -> IndexedFile | None:

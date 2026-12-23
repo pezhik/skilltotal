@@ -25,6 +25,7 @@ from collections.abc import Sequence
 
 from skilltotal.file_index import FileIndex, IndexedFile
 from skilltotal.models import Capability, Evidence, Severity, ThreatClass
+from skilltotal.name_patterns import any_of
 from skilltotal.scanners.base import (
     MAX_EVIDENCE_SCANNED,
     RuleSpec,
@@ -94,7 +95,7 @@ def _call_prefixes(f: IndexedFile, text: str | None = None) -> list[str]:
         prefixes.append(_BARE)
         aliases = _aliases(text)
         if aliases:
-            prefixes.append(_BARE + "(?:" + "|".join(re.escape(a) for a in aliases) + r")\.")
+            prefixes.append(_BARE + "(?:" + any_of(aliases) + r")\.")
     return prefixes
 
 
@@ -106,7 +107,7 @@ def _calls(f: IndexedFile, text: str, names: str) -> str:
     heads = rf"(?:{prefixes}){names}"
     aliases = _aliases(text) if _IMPORTS_CP.search(text) else []
     if aliases:
-        receivers = "|".join(re.escape(a) for a in [*aliases, "child_process"])
+        receivers = any_of([*aliases, "child_process"])
         heads += rf"|{_BARE}(?:{receivers})\s*\[\s*['\"`]{names}['\"`]\s*\]"
     return heads
 
@@ -133,7 +134,7 @@ def _command_sink_heads(f: IndexedFile, text: str) -> str | None:
     heads = _calls(f, text, r"(?:execSync|exec)")
     renamed = sorted({n for m in _EXEC_RENAMES.finditer(text) for n in m.groups() if n})
     if renamed:
-        heads += rf"|{_BARE}(?:" + "|".join(re.escape(n) for n in renamed) + ")"
+        heads += rf"|{_BARE}(?:" + any_of(renamed) + ")"
     return heads
 
 

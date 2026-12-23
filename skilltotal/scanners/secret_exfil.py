@@ -69,6 +69,7 @@ from skilltotal.autorun import AutorunCommand, autorun_commands
 from skilltotal.file_index import FileIndex, IndexedFile
 from skilltotal.js_literal_fold import JsLiterals
 from skilltotal.models import Capability, Evidence, Severity, ThreatClass
+from skilltotal.name_patterns import any_of
 from skilltotal.scanners.base import (
     MAX_EVIDENCE_SCANNED,
     RuleSpec,
@@ -1135,7 +1136,7 @@ def _js_env_sends(
     for name, scope in tainted:
         scopes.setdefault(name, []).append(scope)
     names = re.compile(
-        rf"{_JS_NAME_START}(?:{'|'.join(re.escape(n) for n in sorted(scopes))})(?![\w$])"
+        rf"{_JS_NAME_START}(?:{any_of(sorted(scopes))})(?![\w$])"
     ) if scopes else None
     opens_channel = bool(_JS_OPENS_CHANNEL.search(text))
     # Where the environment, or a name holding it, appears: a call whose arguments hold none of
@@ -1550,7 +1551,7 @@ def _js_dotenv_view(f: IndexedFile) -> IndexedFile | None:
             names.add(taker.group(1) or taker.group(2))
     path = _JS_DOTENV_TEXT
     if names:
-        path += rf"|(?<![\w$.])(?:{'|'.join(re.escape(n) for n in sorted(names))})(?![\w$])"
+        path += rf"|(?<![\w$.])(?:{any_of(sorted(names))})(?![\w$])"
     last_of_first = re.compile(rf"(?:{path})[\s)]*$")
     edits: list[tuple[int, int, str]] = []
 
@@ -3078,7 +3079,7 @@ def _function_output_used(text: str) -> bool:
     names = {a or b for a, b in islice(_SH_FUNCTION.findall(text), _MAX_SH_FUNCTIONS)}
     if not names:
         return False
-    name = "(?:" + "|".join(re.escape(n) for n in sorted(names)) + r")(?![\w-])"
+    name = "(?:" + any_of(sorted(names)) + r")(?![\w-])"
     return re.search(
         rf"(?<![\w$-]){name}[^;\n]*?{_SH_DIVERT}|(?:\$\(|`|<\()\s*{name}", text
     ) is not None

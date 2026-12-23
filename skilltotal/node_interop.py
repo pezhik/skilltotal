@@ -25,6 +25,8 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 
+from skilltotal.name_patterns import any_of
+
 # Module -> the name the detection patterns spell it with. child_process has none: an import of it
 # makes a bare `exec(` count (see scanners.shell_exec), and a bare call fits in any span.
 _SPELLING = {
@@ -74,7 +76,7 @@ def _bindings(text: str) -> list[tuple[str, str, int]]:
 
 
 def _site_pattern(names: list[str]) -> re.Pattern[str]:
-    receiver = "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True))
+    receiver = any_of(sorted(names, key=len, reverse=True))
     return re.compile(
         r"(?P<wrap>(?<![\w$)\]])\([ \t]*0[ \t]*,[ \t]*)?"
         rf"(?<![\w$.])(?P<name>{receiver})(?![\w$])"

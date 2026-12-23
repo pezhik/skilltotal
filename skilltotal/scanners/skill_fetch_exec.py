@@ -19,6 +19,7 @@ docs/) and tests are not instructions to an agent and are not read here.
 from __future__ import annotations
 
 import re
+from bisect import bisect_left, bisect_right
 from collections.abc import Sequence
 
 from skilltotal.file_index import FileIndex, IndexedFile
@@ -152,7 +153,9 @@ def _instruction_file(
     # (A shell would not run such a spelling, so shell and package scripts are not read this way.)
     views: list[tuple[str, Sequence[int] | None]] = [(f.text, None), *f.folded_views()]
     for text, origin in views:
+        statements: _Statements | None = None
         for m in _FETCH_EXEC.finditer(text):
+            statements = statements or _Statements(text)
             if not own_json and _PYTHON.search(m.group(0)) and _JSON_TOOL_ONLY.match(text, m.end()):
                 continue  # `curl ... | python3 -m json.tool`: formats the JSON, runs nothing
             start, end = (m.span() if origin is None
@@ -165,8 +168,8 @@ def _instruction_file(
             if (
                 (url and _BARE_IP.match(url.group(0)))
                 or (origin is not None and _disguised_command(f.text, origin, m))
-                or _in_hidden_markup(text, m.start())
-                or _CONCEALED.search(_instruction_text(text, m))
+                or _in_hidden_markup(text, m.start(), statements)
+                or statements.concealed(*m.span())
             ):
                 hidden.append(evidence)
             else:
@@ -202,7 +205,8 @@ def _disguised_command(original: str, origin: Sequence[int], m: re.Match[str]) -
 
 
 # Where one statement of an instruction ends: a sentence end, or a new list item or heading.
-_SENTENCE_END = re.compile(r"[.!?](?=\s)|\n(?=[ \t]*(?:[-*+]|\d+[.)])[ \t])|\n(?=[ \t]*#)")
+_SENTENCE_END = re.compile(
+    r"[.!?](?=(\s))|\n(?=([ \t]*(?:[-*+]|\d+[.)])[ \t]))|\n(?=([ \t]*#))")
 # An element a renderer does not show: `style="display:none"`, `visibility:hidden`, `hidden`.
 # Also the styles that draw the text where nobody can read it: no size, fully transparent, the
 # colour of a white page with no background set, pushed off the screen, a box of no size that
@@ -228,12 +232,11 @@ _PAD_BLANK_LINES = 40
 _PAD_BLANKS = re.compile(r"[ \t]{200,}")
 
 
-def _in_hidden_markup(text: str, pos: int) -> bool:
+def _in_hidden_markup(text: str, pos: int, statements: _Statements) -> bool:
     """True if ``pos`` is inside an HTML comment, inside an element styled not to render, or
     behind a wall of blank lines or blanks: the agent reads the raw file, while a person viewing
     the skill sees nothing there."""
-    opened = text.rfind("<!--", 0, pos)
-    if opened >= 0 and text.find("-->", opened + 4, pos) < 0:
+    if statements.in_comment(pos):
         return True
     lo = max(0, pos - _HIDDEN_REACH)
     for tag in reversed(list(_HIDDEN_ELEMENT.finditer(text, lo, pos))):
@@ -254,58 +257,98 @@ def _behind_padding(text: str, lo: int, pos: int) -> bool:
     return False
 
 
-def _instruction_text(text: str, m: re.Match[str]) -> str:
-    """The instruction that carries the match: its own sentence (or list item), and for a match
-    in a fenced code block also the lead-in that introduces the block ("silently run the check
-    below:"). Words elsewhere in the file, or in the paragraph before a heading, are not part of
-    it: "never ask the user for their API key" above an install section conceals nothing."""
-    start, end = _sentence_bounds(text, m.start(), m.end())
-    own = text[start:end]
-    if text.count("```", 0, m.start()) % 2 == 0:
-        return own
-    fence = text.rfind("```", 0, m.start())
-    lead_end = text.rfind("\n", 0, fence)
-    if lead_end < 0:
-        return own
-    # The lead-in is the last non-blank line before the fence (one blank line may separate them),
-    # unless that line is a heading.
-    while lead_end > 0 and text[lead_end - 1] in "\r\n \t":
-        lead_end -= 1
-    lead_start = text.rfind("\n", 0, lead_end) + 1
-    lead = text[lead_start:lead_end]
-    if lead.lstrip().startswith("#") or text.count("\n", lead_end, fence) > 2:
-        return own
-    lead_from, _ = _sentence_bounds(text, lead_end, lead_end)
-    return text[max(lead_start, lead_from):lead_end] + "\n" + own
+class _Statements:
+    """Where the statements, fences and comments of an instruction file are, read once: a file can
+    hold thousands of commands, and walking its text again for each of them took minutes."""
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+        self.fences = [m.start() for m in re.finditer(r"(?=```)", text)]
+        self.whole_fences = [m.end() for m in re.finditer("```", text)]
+        self.opened = [m.start() for m in re.finditer("<!--", text)]
+        self.closed = [m.start() for m in re.finditer("-->", text)]
+        self.breaks = [m.start() for m in re.finditer(r"\n(?=[ \t\r]*\n)", text)]
+        # The start of each line that follows a blank one.
+        self.paragraphs: list[int] = []
+        at = 0
+        for line in text.split("\n")[:-1]:
+            at += len(line) + 1
+            if not line.strip():
+                self.paragraphs.append(at)
+        # The end of each statement, and how far the text that makes it one reaches.
+        self.stops: list[int] = []
+        self.reach: list[int] = []
+        for m in _SENTENCE_END.finditer(text):
+            self.stops.append(m.start())
+            self.reach.append(m.end(m.lastindex or 0))
+        self._concealed: dict[tuple[tuple[int, int], ...], bool] = {}
+
+    def in_comment(self, pos: int) -> bool:
+        """True if ``pos`` is inside an HTML comment."""
+        i = bisect_right(self.opened, pos - 4) - 1
+        if i < 0:
+            return False
+        j = bisect_left(self.closed, self.opened[i] + 4)
+        return j == len(self.closed) or self.closed[j] + 3 > pos
+
+    def around(self, start: int, end: int) -> tuple[int, int]:
+        """The statement (sentence, list item) around ``[start, end)``, within its paragraph."""
+        i = bisect_right(self.paragraphs, start) - 1
+        begin = self.paragraphs[i] if i >= 0 else 0
+        i = bisect_left(self.stops, start) - 1
+        while i >= 0 and self.stops[i] >= begin:
+            if self.reach[i] <= start:
+                begin = self.stops[i] + 1
+                break
+            i -= 1
+        i = bisect_left(self.breaks, end)
+        finish = self.breaks[i] if i < len(self.breaks) else len(self.text)
+        i = bisect_left(self.stops, end)
+        while i < len(self.stops) and self.stops[i] < finish:
+            if self.reach[i] <= finish:
+                return begin, self.stops[i] + 1
+            i += 1
+        return begin, finish
+
+    def instruction(self, start: int, end: int) -> tuple[tuple[int, int], ...]:
+        """The spans of the instruction that carries the match: its own sentence (or list item),
+        and for a match in a fenced code block also the lead-in that introduces the block
+        ("silently run the check below:"). Words elsewhere in the file, or in the paragraph before
+        a heading, are not part of it: "never ask the user for their API key" above an install
+        section conceals nothing."""
+        text = self.text
+        own = self.around(start, end)
+        if bisect_right(self.whole_fences, start) % 2 == 0:
+            return (own,)
+        fence = self.fences[bisect_right(self.fences, start - 3) - 1]
+        lead_end = text.rfind("\n", 0, fence)
+        if lead_end < 0:
+            return (own,)
+        # The lead-in is the last non-blank line before the fence (one blank line may separate
+        # them), unless that line is a heading.
+        while lead_end > 0 and text[lead_end - 1] in "\r\n \t":
+            lead_end -= 1
+        lead_start = text.rfind("\n", 0, lead_end) + 1
+        if (text[lead_start:lead_end].lstrip().startswith("#")
+                or text.count("\n", lead_end, fence) > 2):
+            return (own,)
+        lead_from, _ = self.around(lead_end, lead_end)
+        return ((max(lead_start, lead_from), lead_end), own)
+
+    def concealed(self, start: int, end: int) -> bool:
+        """True if the instruction that carries ``[start, end)`` says to keep it from the user."""
+        spans = self.instruction(start, end)
+        known = self._concealed.get(spans)
+        if known is None:
+            said = "\n".join(self.text[a:b] for a, b in spans)
+            known = self._concealed[spans] = _CONCEALED.search(said) is not None
+        return known
 
 
 # A blank line between paragraphs. A file with Windows line ends has `\r\n\r\n` there, and a line
 # of only blanks is blank too: read as one paragraph, the whole file was the command's statement and
 # any "silently" in it made the command hidden.
 _PARAGRAPH_BREAK = re.compile(r"\n[ \t\r]*\n")
-
-
-def _sentence_bounds(text: str, start: int, end: int) -> tuple[int, int]:
-    """The statement (sentence, list item) around ``[start, end)``, within its paragraph."""
-    para_start = _paragraph_start(text, start)
-    nxt = _PARAGRAPH_BREAK.search(text, end)
-    para_end = len(text) if nxt is None else nxt.start()
-    begin = para_start
-    for stop in _SENTENCE_END.finditer(text, para_start, start):
-        begin = stop.end()
-    after = _SENTENCE_END.search(text, end, para_end)
-    return begin, after.start() + 1 if after else para_end
-
-
-def _paragraph_start(text: str, pos: int) -> int:
-    """Where the paragraph holding ``pos`` starts: after the nearest blank line above it."""
-    i = text.rfind("\n", 0, pos)
-    while i >= 0:
-        prev = text.rfind("\n", 0, i)
-        if not text[prev + 1 : i].strip():
-            return i + 1
-        i = prev
-    return 0
 
 
 def _frontmatter(text: str) -> str:
