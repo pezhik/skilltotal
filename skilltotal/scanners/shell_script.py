@@ -938,7 +938,7 @@ class ShellScriptScanner(Scanner):
                         # one run it, so they are also read as one script.
                         text, origin = one_script(actions[f.relpath])
                         for s, e in two_step(text):
-                            if rule.id == R_PIPE_EXEC and _VERIFIES.search(text, s, e):
+                            if rule.id == R_PIPE_EXEC and _checked_first(text[s:e], errexit=True):
                                 continue
                             ev = f.evidence_for_span(origin[s], origin[e - 1] + 1)
                             key = (ev.file, ev.line_start, ev.line_end)
@@ -1013,7 +1013,9 @@ class ShellScriptScanner(Scanner):
                         continue
                     # Download, check the file against a checksum or a signature, then run it:
                     # what this rule's own recommendation asks for.
-                    if rule.id == R_PIPE_EXEC and _VERIFIES.search(f.text, start, end):
+                    if rule.id == R_PIPE_EXEC and _checked_first(
+                        f.text[start:end], errexit=_stops_on_error(f)
+                    ):
                         continue
                     spans.append((start, end))
         return sorted(set(spans))
@@ -1049,11 +1051,87 @@ class ShellScriptScanner(Scanner):
 
 
 _RECIPE_FILES = frozenset({"makefile", "gnumakefile", "justfile", ".justfile"})
+# A checksum or signature tool; the groups tell a tool that only prints a hash from a check.
 _VERIFIES = re.compile(
-    r"\b(?:sha(?:1|224|256|384|512)sum|shasum|md5sum|b2sum|cksum)\b|\bgpgv?\b[^\n]{0,80}--verify\b"
-    r"|\b(?:cosign|minisign|signify|openssl\s+dgst)\b",
+    r"\b(?:(?P<sum>sha(?:1|224|256|384|512)sum|shasum|md5sum|b2sum|cksum)"
+    r"|(?P<dgst>openssl\s{1,8}dgst)|gpgv\b|gpg\b[^\n;|&]{0,80}--verify"
+    r"|cosign\s{1,8}verify[\w-]{0,12}|(?:minisign|signify)\s{1,8}-V)\b[^\n]{0,400}",
     re.IGNORECASE,
 )
+_CHECK_OPTION = re.compile(r"\s(?:-[a-z]*c[a-z]*|--check|-verify)(?=[\s=]|$)")
+# Where the shell reads a command name.
+_AT_COMMAND = re.compile(
+    r"(?:^|[;&|(`!{@]|\b(?:if|then|do|else|elif|sudo|command)\s)\s*(?:[\w./-]{1,60}/)?$")
+_IN_COMMENT = re.compile(r"(?:^|[\s;&|(])#")
+_SUBSTITUTED = re.compile(r"(?:\$\(|`)\s*(?:[\w./-]{1,60}/)?$")
+_HELD_IN = re.compile(r"([A-Za-z_]\w{0,60})=[\"']?(?:\$\(|`)\s*(?:[\w./-]{1,60}/)?$")
+_TESTS = re.compile(r"\[|\btest\s")
+_GIVES_UP = re.compile(r"\b(?:exit|return|die|fail\w*|abort|error|false)\b")
+_IGNORED = re.compile(r"\|\|\s*(?:true\b|:|echo\b|printf\b)")
+_PRINTS_SUM = re.compile(r"\b(?:echo|printf)\b|<<<")
+_ERREXIT = re.compile(
+    r"^[ \t]*set[ \t]+(?:-[a-zA-Z]*e|[^\n#;]{0,40}-o[ \t]+errexit)|\A#![^\n]{0,80}\s-[a-z]*e",
+    re.MULTILINE,
+)
+
+
+def _stops_on_error(f) -> bool:
+    """A failed command ends the script: ``set -e``, or a recipe of a Makefile."""
+    if "shell_errexit" not in f.scanner_cache:
+        f.scanner_cache["shell_errexit"] = (
+            f.suffix == ".mk" or f.relpath.rsplit("/", 1)[-1].lower() in _RECIPE_FILES
+            or _ERREXIT.search(f.text) is not None
+        )
+    return bool(f.scanner_cache["shell_errexit"])
+
+
+def _checked_first(script: str, *, errexit: bool) -> bool:
+    """``script`` runs from a download to the command that starts the saved file. Whether between
+    them a command (not a comment, not printed text) checks that file, and a failed check keeps
+    it from starting. ``errexit``: a failed command ends the script by itself."""
+    script = _CONTINUATION.sub(" ", script)
+    fetch = _FETCH_COMMAND.match(script)
+    target = _saved_download(fetch.group(1), fetch.group(2)) if fetch else None
+    if fetch is None or target is None:
+        return False
+    name = target.rsplit("/", 1)[-1]
+    for m in islice(_VERIFIES.finditer(script, fetch.end()), 20):
+        line_start = script.rfind("\n", 0, m.start()) + 1
+        before, command = script[line_start:m.start()], m.group()
+        substituted = _SUBSTITUTED.search(before) is not None
+        if _IN_COMMENT.search(before) or not _AT_COMMAND.search(before):
+            continue
+        if not substituted and (before.count('"') % 2 or before.count("'") % 2):
+            continue  # inside a text that is printed
+        after = script[m.start():]
+        if _IGNORED.search(command) and not _GIVES_UP.search(command):
+            continue
+        hashes = m.group("sum") or m.group("dgst")
+        if not hashes or _CHECK_OPTION.search(command.split("|", 1)[0]):
+            # A list of sums on disk is taken to be about the download; one written here says.
+            if hashes and _PRINTS_SUM.search(before + command) and name not in before + command:
+                continue
+            if errexit or "&&" in command or _GIVES_UP.search(command) \
+                    or re.match(r"\s*(?:if|elif)\b", before):
+                return True
+            continue
+        # A hash that is only computed: of this file, and compared before the start.
+        if name not in command or not substituted:
+            continue
+        held = _HELD_IN.search(before)
+        if held is not None:
+            use = re.compile(rf"\$\{{?{held.group(1)}\b")
+            compared = any(
+                use.search(line) and _TESTS.search(line) and not _IN_COMMENT.match(line.lstrip())
+                for line in after.split("\n")[1:]
+            )
+        else:
+            compared = _TESTS.search(before) is not None
+        if compared and ("&&" in after or _GIVES_UP.search(after) or "then" in after):
+            return True
+    return False
+
+
 # The two-step forms of a rule: the first step on one line, the step that runs it on a later one.
 _TWO_STEP = {
     R_DECODE_EXEC_SH: decode_then_run_spans,
