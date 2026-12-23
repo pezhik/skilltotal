@@ -58,7 +58,8 @@ from skilltotal.guard import (
     evaluate,
     unanalyzed_install_scripts,
 )
-from skilltotal.models import UNANALYZED_TITLES
+from skilltotal.models import SKIPPED_FOLDERS, UNANALYZED_TITLES
+from skilltotal.not_analyzed import folders_skipped
 from skilltotal.untrusted_path import is_network_or_device
 
 # How many packages one command gets checked; the person is asked about the rest.
@@ -5580,6 +5581,8 @@ def hook_response(
             if gaps:  # a low score says nothing about what was not read
                 entry += f", partly analyzed ({'; '.join(gaps)})"
                 partial.append(f"{label} was only partly analyzed ({'; '.join(gaps)})")
+            elif folders_skipped(report.get("verdict")):  # said, and no reason to stop an install
+                entry += f", partly analyzed ({SKIPPED_FOLDERS})"
             clean.append(entry)
 
     osv_listed: list[str] = []

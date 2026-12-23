@@ -3,8 +3,9 @@
 A code file over the size cap (MAX_FILE_BYTES) or a minified bundle is not read, yet the headline
 said "No significant risks found" and only `--fail-on-unanalyzed` caught it. Now a low verdict
 says "Partially analyzed", and `verdict.unanalyzed_files` counts those files by reason. Scores do
-not change: unread code is not evidence of risk. Data and assets (a large JSON file), test code,
-and a minified copy shipped next to its readable source are not counted.
+not change: unread code is not evidence of risk. Test code and a minified copy shipped next to its
+readable source are not counted. Schema 1.14 says why in ``verdict.not_analyzed`` and counts large
+data files, folders of vendored code or build output, and what git left out.
 """
 
 from __future__ import annotations
@@ -59,7 +60,7 @@ def test_languages_and_skipped_files_are_both_named(tmp_path):
 def test_data_test_code_and_minified_copies_do_not_count(tmp_path):
     report = _scan(tmp_path, {
         "main.py": "x = 1\n",
-        "data/rows.json": LARGE_JSON,
+        "tests/fixtures/rows.json": LARGE_JSON,
         "tests/fixtures/bundle.js": MINIFIED,
         "lib/widget.js": "export const widget = 1;\n",
         "lib/widget.min.js": MINIFIED,

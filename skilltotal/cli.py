@@ -1058,12 +1058,17 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         return EXIT_OK
 
     gate = _scan_gate(args, config)
+    from skilltotal.models import SKIPPED_FOLDERS
+    from skilltotal.not_analyzed import folders_skipped
+
     gaps = _unanalyzed(report)
-    if gaps:
+    # Skipped folders are said here and in the verdict, and fail no gate.
+    said = gaps + ([SKIPPED_FOLDERS] if folders_skipped(report.verdict) else [])
+    if said:
         # Always said in the log, whether or not a gate counts it: with --json or --sarif the
         # report is all stdout carries (SARIF has no needs_review), and a file the scan did not
         # read must never pass in silence. Only failing on it is opt-in.
-        print(f"Not everything was analyzed: {'; '.join(gaps)}.", file=sys.stderr)
+        print(f"Not everything was analyzed: {'; '.join(said)}.", file=sys.stderr)
     failures = _gate_failures(report, gate.level, gate.score, gate.policy,
                               level_label=gate.level_label, score_label=gate.score_label)
     if gaps and gate.unanalyzed:

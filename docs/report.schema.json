@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://www.skilltotal.ai/schemas/report-1.13.json",
+  "$id": "https://www.skilltotal.ai/schemas/report-1.14.json",
   "title": "SkillTotal Report",
-  "description": "Machine-readable contract for skilltotal.models.Report.to_dict(). Report schema version 1.13 (1.12 + metadata.config_hidden); each field notes the version that added it. Consumers (e.g. the web app) should validate against this; a breaking change here corresponds to a major engine version bump.",
+  "description": "Machine-readable contract for skilltotal.models.Report.to_dict(). Report schema version 1.14 (1.13 + verdict.not_analyzed; 1.13 = 1.12 + metadata.config_hidden); each field notes the version that added it. Consumers (e.g. the web app) should validate against this; a breaking change here corresponds to a major engine version bump.",
   "type": "object",
   "required": [
     "component",
@@ -57,6 +57,20 @@
           "description": "Findings of threat class exposure: shipped credentials, reported and never scored (added in 1.6)."
         },
         "capabilities": { "type": "integer", "minimum": 0 },
+        "not_analyzed": {
+          "type": "array",
+          "description": "Why the scan is partial, one entry per kind of gap: what was not read and the reason. Fixed wording and counts, never a name from the component. Present only when there is a gap; a low-level headline then starts with \"Partially analyzed\" or \"Not analyzed\" (added in 1.14).",
+          "items": {
+            "type": "object",
+            "required": ["reason", "text", "why"],
+            "additionalProperties": false,
+            "properties": {
+              "reason": { "type": "string", "description": "Stable id of the kind of gap, e.g. skipped_folders. New ids may be added." },
+              "text": { "type": "string" },
+              "why": { "type": "string" }
+            }
+          }
+        },
         "unanalyzed_code": {
           "type": "object",
           "description": "Shipped source files per language whose behavior (shell, network, file access, dynamic code) is not analyzed yet, e.g. {\"Go\": 12}. Present only when such files exist; a low-level headline then says the analysis was partial (added in 1.7).",

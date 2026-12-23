@@ -398,6 +398,10 @@ runs:
             else:
                 if verdict.get('headline'):
                     blocks.append('**Verdict:** ' + md(verdict['headline']))
+                unread = [r for r in verdict.get('not_analyzed') or [] if isinstance(r, dict)]
+                if unread:
+                    blocks.append('**Not analyzed, and why:**')
+                    blocks.append('\n'.join('- %s. %s' % (md(r.get('text', '')), md(r.get('why', ''))) for r in unread))
                 blocks.append('**Risk:** %s (%s/100) · **Gate:** %s' % (md(level.upper()), md(score if score is not None else '?'), gate))
                 if gate_lines:
                     blocks.append('\n'.join('- ' + code(line, cell=False) for line in gate_lines))

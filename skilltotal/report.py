@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import re
 
+from skilltotal import not_analyzed
 from skilltotal.config_hides import is_notable
 from skilltotal.diff import DiffReport
 from skilltotal.file_index import neutralize_hidden
@@ -215,6 +216,7 @@ def _header_lines(report: Report) -> list[str]:
             + (f" ({'; '.join(reasons)})" if verdict.get("has_malicious_indicators") and reasons
                else "")
         )
+        lines.extend(f"{_INDENT}- {one_line(why)}" for why in not_analyzed.lines(verdict))
     hidden = report.metadata.get("baseline_suppressed_count")
     if hidden is not None:
         # Next to the verdict: a clean verdict after a baseline is clean of what it did not hide.
@@ -399,6 +401,7 @@ def render_guard_text(source: str, report: dict, decision: GuardDecision,
     ]
     if verdict.get("headline"):
         lines.append(f"Verdict   : {one_line(str(verdict['headline']))}")
+        lines.extend(f"{_INDENT}- {one_line(why)}" for why in not_analyzed.lines(verdict))
     caps = sorted(report.get("capabilities", {}))
     if caps:
         lines.append(f"Capabilities: {', '.join(one_line(str(cap)) for cap in caps)}")

@@ -18,7 +18,13 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
-from skilltotal import REPORT_SCHEMA_VERSION, RULESET_VERSION, __version__, bounded_json
+from skilltotal import (
+    REPORT_SCHEMA_VERSION,
+    RULESET_VERSION,
+    __version__,
+    bounded_json,
+    not_analyzed,
+)
 from skilltotal.agent_reading import (
     Handed,
     handed_files,
@@ -90,7 +96,9 @@ from skilltotal.loaded_code import package_inits as _package_inits
 from skilltotal.loaded_code import run_module_paths as _run_module_paths
 from skilltotal.mcp_tools import tool_definitions
 from skilltotal.models import (
+    COMMAND_FILES_NOT_ALL_READ,
     COMPILED_WITHOUT_SOURCE,
+    ENTRY_POINT_TOO_LARGE,
     LFS_NOT_FETCHED,
     LOST_FILES,
     NOTHING_READ,
@@ -190,9 +198,10 @@ def add_source_notes(report: Report, ctx: SourceContext) -> None:
     way. For a caller that runs ``analyze_directory`` on a ``collect`` of its own; ``analyze`` does
     this itself."""
     if ctx.lost_files:
-        mark_partial(report, _lost_files_phrase(len(ctx.lost_files)))
+        mark_partial(report, not_analyzed.LOST, _lost_files_phrase(len(ctx.lost_files)))
     if ctx.cut_short:
-        mark_partial(report, "the archive goes on after a damaged entry")
+        mark_partial(
+            report, not_analyzed.ARCHIVE, "the archive goes on after a damaged entry")
     report.needs_review.extend(source_notes(ctx))
 
 
@@ -246,12 +255,13 @@ def add_lost_files(report: Report, paths: Collection[str]) -> None:
     """Say in the report and its verdict that ``paths`` were not in the copy it analyzed."""
     if paths:
         report.needs_review.append(_lost_files_note(paths))
-        mark_partial(report, _lost_files_phrase(len(paths)))
+        mark_partial(report, not_analyzed.LOST, _lost_files_phrase(len(paths)))
 
 
-def mark_partial(report: Report, phrase: str) -> None:
+def mark_partial(report: Report, reason: str, phrase: str) -> None:
     """Word a low verdict as partial, for a gap found outside the analysis itself. The level and
     the score stay: unread code is no evidence of risk."""
+    report.verdict.setdefault("not_analyzed", []).append(not_analyzed.reason(reason, phrase))
     headline = str(report.verdict.get("headline", ""))
     if report.verdict.get("level") != "low" or headline.startswith("Not analyzed"):
         return
@@ -464,7 +474,7 @@ def analyze_directory(
         # past it may run and was not read as code.
         needs_review.append(NeedsReview(
             category="coverage",
-            title="Files named by commands not all read",
+            title=COMMAND_FILES_NOT_ALL_READ,
             reason=(
                 "Reading the files the component's hooks, install commands and instructions "
                 "start or name stopped at a limit (" + "; ".join(disguised_limits[:5]) + "). A "
@@ -551,7 +561,7 @@ def analyze_directory(
         cap = entry_cap // (1024 * 1024)
         needs_review.append(aggregated_review(
             category="coverage",
-            title="Entry point too large to analyze",
+            title=ENTRY_POINT_TOO_LARGE,
             places=[(p, None) for p in large_entries],
             what=f"declared entry point(s) larger than {cap} MiB were not read",
             advice="This is the code the component runs, and nothing in it was checked. Read it, "
@@ -793,6 +803,7 @@ def analyze_directory(
                     f in held_files or not _is_fixture_file(f) for f in unfinished),
                 bool(unseen or set(unloaded) - idle), packages.undeclared_unread,
                 bool(install_limits)),
+            unread=_unread_parts(index, needs_review),
         ),
         capabilities=capabilities,
         traits=traits,
@@ -2097,18 +2108,59 @@ _MAX_LOAD_ROUNDS = 4
 
 def _loading_gaps(
     unfinished: bool, unread: bool, undeclared: list[str], install_limits: bool
-) -> list[str]:
+) -> list[tuple[str, str]]:
     """What a low verdict says about code that runs, or may run, and was not read."""
-    gaps = ["code that runs at install was read in part"] if install_limits else []
+    gaps = []
+    if install_limits:
+        gaps.append((not_analyzed.INSTALL_CODE, "code that runs at install was read in part"))
     if unread:
-        gaps.append("code loaded by the component's scripts was not read")
+        gaps.append((not_analyzed.LOADED_CODE,
+                     "code loaded by the component's scripts was not read"))
     if undeclared:
-        gaps.append(
-            f"{len(undeclared)} bundled package{'s' if len(undeclared) != 1 else ''} that no "
-            "manifest declares not read in full")
+        gaps.append((
+            not_analyzed.UNDECLARED_PACKAGES,
+            f"{not_analyzed.plural(len(undeclared), 'bundled package')} that no "
+            "manifest declares not read in full"))
     if unfinished:
-        gaps.append("JavaScript that takes too long to follow was read in part")
+        gaps.append((not_analyzed.UNFOLLOWED,
+                     "JavaScript that takes too long to follow was read in part"))
     return gaps
+
+
+# The notes whose gap a low verdict names as well, with the words it uses.
+_UNREAD_NOTES = {
+    COMMAND_FILES_NOT_ALL_READ: (
+        not_analyzed.COMMAND_FILES, "files named by the component's commands not all read"),
+    SUBMODULES_NOT_FETCHED: (not_analyzed.SUBMODULES, "git submodules not fetched"),
+    LFS_NOT_FETCHED: (not_analyzed.LFS, "Git LFS files not fetched"),
+}
+
+
+def _unread_parts(index: FileIndex, notes: list[NeedsReview]) -> list[tuple[str, str]]:
+    """Parts of the component a low verdict must not read as covering: files too large that are
+    not code (those are counted in ``unanalyzed_files``), what git left out, and folders of
+    vendored code or build output. Installed dependencies and virtual environments are not
+    counted: a checkout where the project was installed has them, and no scan covers
+    dependencies."""
+    parts = []
+    large = [p for p in index.large if not _is_code_file(index, p) and not _is_fixture_file(p)]
+    if large:
+        parts.append((not_analyzed.LARGE_FILES,
+                      f"{not_analyzed.plural(len(large), 'file')} over "
+                      f"{MAX_FILE_BYTES // (1024 * 1024)} MiB not read"))
+    titles = {n.title for n in notes}
+    parts += [part for title, part in _UNREAD_NOTES.items() if title in titles]
+    kinds = [kind for rel, kind in index.skipped_dirs
+             if kind in (SKIP_VENDORED, SKIP_BUILD_OUTPUT) and not _is_fixture_file(f"{rel}/x")]
+    if kinds:
+        named = " and ".join(_SKIPPED_FOLDER_KINDS[k] for k in dict.fromkeys(kinds))
+        parts.append((not_analyzed.FOLDERS,
+                      f"{not_analyzed.plural(len(kinds), 'folder')} not read ({named})"))
+    return parts
+
+
+def _is_code_file(index: FileIndex, relpath: str) -> bool:
+    return Path(relpath).suffix.lower() in _CODE_SUFFIXES or relpath in index.install_scripts
 
 
 def _with_bundled_findings(findings: list[Finding], bundled: list[Finding]) -> list[Finding]:
@@ -2238,8 +2290,7 @@ def _skipped_code_files(index: FileIndex) -> dict[str, int]:
     indexed = {f.relpath for f in index.files}
     too_large = {
         p for p in index.large
-        if (Path(p).suffix.lower() in _CODE_SUFFIXES or p in index.install_scripts)
-        and not is_test_path(p)
+        if _is_code_file(index, p) and not is_test_path(p)
     }
     for p in index.install_scripts - indexed:  # one in a skipped folder is not in index.large
         try:
@@ -2385,7 +2436,8 @@ def _verdict(
     compiled: int = 0,
     prebuilt: list[dict] | None = None,
     archives: int = 0,
-    gaps: list[str] | None = None,
+    gaps: list[tuple[str, str]] | None = None,
+    unread: list[tuple[str, str]] | None = None,
 ) -> dict:
     """Plain-language top-line answer, mapped to the two real user fears:
 
@@ -2438,40 +2490,41 @@ def _verdict(
     # The project's own image, pulled ready-made rather than built from these files: what runs is
     # that image, and nothing in it was read.
     own_images = [a["ref"] for a in prebuilt or [] if a["kind"] == "image" and a["own_name"]]
-    unread = unanalyzed or skipped_code or compiled or own_images or archives or gaps
-    if unread and vlevel == "low":
+    # (reason, words of the headline): code in a language no scanner reads for behavior, code files
+    # that were not read at all (too large, or a minified bundle), bytecode shipped without
+    # source, and what the walk left out.
+    parts = list(gaps or [])
+    if own_images:
+        shown = ", ".join(own_images[:2]) + (" and others" if len(own_images) > 2 else "")
+        parts.append((
+            not_analyzed.PREBUILT_IMAGE,
+            f"runs the prebuilt image{'s' if len(own_images) != 1 else ''} {shown}, "
+            "whose contents were not checked"))
+    if unanalyzed:
+        parts.append((
+            not_analyzed.LANGUAGE,
+            f"{_language_list(unanalyzed)} code not checked for shell, network or file access"))
+    if skipped_code:
+        parts.append((not_analyzed.CODE_FILES, _skipped_code_phrase(skipped_code)))
+    if compiled:
+        parts.append((
+            not_analyzed.COMPILED,
+            f"{not_analyzed.plural(compiled, 'compiled code file')} shipped without source "
+            "not read"))
+    if archives:
+        parts.append((
+            not_analyzed.ARCHIVE,
+            f"{not_analyzed.plural(archives, 'archive')} the component uses not read in full"))
+    parts += unread or []
+    if parts and vlevel == "low":
         # Never a reassuring headline over code nothing read: the level and score stay as they
         # are (unread code is not evidence of risk), only the wording stops implying "checked".
-        # That covers code in a language no scanner reads for behavior, code files that were
-        # not read at all (too large, or a minified bundle), and bytecode shipped without source.
-        parts = list(gaps or [])
-        if own_images:
-            shown = ", ".join(own_images[:2]) + (" and others" if len(own_images) > 2 else "")
-            parts.append(
-                f"runs the prebuilt image{'s' if len(own_images) != 1 else ''} {shown}, "
-                "whose contents were not checked"
-            )
-        if unanalyzed:
-            parts.append(
-                f"{_language_list(unanalyzed)} code not checked for shell, network or file access"
-            )
-        if skipped_code:
-            parts.append(_skipped_code_phrase(skipped_code))
-        if compiled:
-            parts.append(
-                f"{compiled} compiled code file{'s' if compiled != 1 else ''} shipped without "
-                "source not read"
-            )
-        if archives:
-            parts.append(
-                f"{archives} archive{'s' if archives != 1 else ''} the component uses not read "
-                "in full"
-            )
-        headline = "Partially analyzed - " + "; ".join(parts)
+        headline = "Partially analyzed - " + "; ".join(text for _, text in parts)
     if nothing_read and vlevel == "low":
         # Nothing was read, so nothing could be found: the level and score stay as they are, and
         # the headline does not word an empty scan as a clean one.
         headline = "Not analyzed - nothing in this component could be read"
+        parts = [(not_analyzed.NOTHING, "nothing in this component could be read")]
 
     verdict = {
         "level": vlevel,
@@ -2483,6 +2536,13 @@ def _verdict(
         "exposed_secrets": by_class[ThreatClass.EXPOSURE],
         "capabilities": by_class[ThreatClass.CAPABILITY],
     }
+    if parts:
+        # The image's name is the component's own words: it stays in the headline and in
+        # unverified_artifacts, not here.
+        verdict["not_analyzed"] = [
+            not_analyzed.reason(code, text if code != not_analyzed.PREBUILT_IMAGE else
+                                "the project's own prebuilt container image not checked")
+            for code, text in parts]
     if unanalyzed:
         verdict["unanalyzed_code"] = dict(unanalyzed)
     if skipped_code:

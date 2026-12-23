@@ -48,7 +48,9 @@ from skilltotal.collector import (
 from skilltotal.diff import diff_reports
 from skilltotal.engine import analyze
 from skilltotal.guard import install_action
-from skilltotal.models import UNANALYZED_TITLES
+from skilltotal.models import SKIPPED_FOLDERS, UNANALYZED_TITLES
+from skilltotal.not_analyzed import folders_skipped
+from skilltotal.not_analyzed import lines as not_analyzed_lines
 from skilltotal.report import one_line
 from skilltotal.rules import get_rules
 
@@ -846,8 +848,9 @@ def summarize_report(report: dict[str, Any]) -> dict[str, Any]:
     for finding in findings:
         klass = str(finding.get("threat_class", ""))
         counts[klass] = counts.get(klass, 0) + 1
-    unanalyzed = [n for n in needs_review if n.get("title") in UNANALYZED_TITLES]
-    to_read = [n for n in needs_review if n.get("title") not in UNANALYZED_TITLES]
+    gaps = UNANALYZED_TITLES | ({SKIPPED_FOLDERS} if folders_skipped(verdict) else set())
+    unanalyzed = [n for n in needs_review if n.get("title") in gaps]
+    to_read = [n for n in needs_review if n.get("title") not in gaps]
     return {
         "component": _identity(report),
         "verdict": {
@@ -857,6 +860,7 @@ def summarize_report(report: dict[str, Any]) -> dict[str, Any]:
         },
         **_action(report),
         "partly_analyzed": bool(unanalyzed),
+        "why_partly": not_analyzed_lines(verdict),
         "decision": _decision_line(verdict),
         "risk_score": report.get("risk_score"),
         "risk_level": report.get("risk_level"),

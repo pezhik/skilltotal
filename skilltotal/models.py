@@ -228,6 +228,11 @@ LOST_FILES = "Files missing from the scanned copy"
 SUBMODULES_NOT_FETCHED = "Git submodules not analyzed"
 LFS_NOT_FETCHED = "Git LFS files not analyzed"
 
+# The needs_review titles for a declared entry point over the size limit, and for a walk of the
+# files the component's commands start or name that stopped at a bound.
+ENTRY_POINT_TOO_LARGE = "Entry point too large to analyze"
+COMMAND_FILES_NOT_ALL_READ = "Files named by commands not all read"
+
 # The needs_review titles that say a file, or a part of one, was not analyzed: what
 # `scan --fail-on-unanalyzed` fails on. Every other note is a signal to read, not a gap in the scan.
 UNANALYZED_TITLES = frozenset({
@@ -238,6 +243,8 @@ UNANALYZED_TITLES = frozenset({
     LOST_FILES,
     SUBMODULES_NOT_FETCHED,
     LFS_NOT_FETCHED,
+    ENTRY_POINT_TOO_LARGE,
+    COMMAND_FILES_NOT_ALL_READ,
     "Files could not be read",
     "Files too large to analyze",
     "Links not followed",
