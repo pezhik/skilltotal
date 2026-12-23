@@ -32,7 +32,8 @@ _STOP = re.compile(r"[()\[\]{},;\n]")
 _ASSIGN = re.compile(r"(?<![=!<>*/%&^-])(?:\?\?|\|\||\+)?=(?![=>])")
 _TARGET = re.compile(rf"({_NAME}(?:\s{{0,8}}\.\s{{0,8}}#?{_NAME}){{0,6}})\s{{0,40}}$")
 _TYPED_TARGET = re.compile(rf"\b(?:const|let|var)\s+({_NAME})\s{{0,8}}[!?]?:[^=;\n]{{1,80}}$")
-_DECLARES = re.compile(r"(?<![\w$.])(const|let|var)\s+")
+_DECLARES = re.compile(r"(?<![\w$.])(const|let|var)(?:\s+|(?=[{\[]))")
+_CATCH = re.compile(r"(?<![\w$.])catch\s{0,8}\(")
 _FUNCTION = re.compile(rf"(?<![\w$.])function\s{{0,8}}\*?\s{{0,8}}({_NAME})?\s{{0,8}}\(")
 _METHOD = re.compile(rf"(?<![\w$.])({_NAME})\s{{0,8}}\(")
 # `"lib/a.js"(exports, module) {...}`: how a bundler writes a module down.
@@ -43,8 +44,9 @@ _ARROW = re.compile(r"=>")
 _ARROW_NAME = re.compile(rf"({_NAME})\s{{0,8}}$")
 _NAMED_BEFORE = re.compile(rf"({_NAME})\s{{0,8}}(=|:)\s{{0,8}}(?:async\s{{1,8}})?$")
 _RETURN = re.compile(r"(?<![\w$.])(?:return|yield)(?![\w$])")
-_FOR_OF = re.compile(r"(?<![\w$.])for\s{0,8}(?:await\s{0,8})?\(\s{0,8}(?:const|let|var)\s+")
-_OF = re.compile(r"\s+of\s")
+_FOR_OF = re.compile(r"(?<![\w$.])for\s{0,8}(?:await\s{0,8})?\(\s{0,8}(?:const|let|var)"
+                     r"(?:\s+|(?=[{\[]))")
+_OF = re.compile(r"(?:\s|(?<=[\]}]))of(?![\w$])")
 _IMPORT = re.compile(r"(?<![\w$.])import\s([^;()\"'`]{1,2000}?)\sfrom(?![\w$])")
 _NOT_METHODS = frozenset({
     "if", "for", "while", "switch", "catch", "with", "function", "return", "typeof", "await",
@@ -419,6 +421,12 @@ class Flow:
         for f in self.functions:
             for names in f.params:
                 add(names, f.whole)
+        for m in _CATCH.finditer(self.view):
+            opened = m.end() - 1
+            body = self._braced_body(self.closer.get(opened, self.end) + 1)
+            if body is not None:
+                for names in self._params(opened):
+                    add(names, (m.start(), body[1]))
         for m in _DECLARES.finditer(self.view):
             if m.group(1) == "var":
                 around = self._function_around(m.start())

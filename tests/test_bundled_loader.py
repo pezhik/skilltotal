@@ -814,8 +814,15 @@ var require_compile = wrap({ "lib/compile.js"(exports2, module2) {
     class B { #code; make() { return new Function("a", this.#code); } }""",
     """class A { #load() { return zlib.inflateSync(b); } n() { return this.#load().length; } }
     class B { #load() { return "x"; } make() { return new Function("a", this.#load()); } }""",
+    # Minified: nothing between `let` and a pattern, and a name only a `catch` declares.
+    "function a(e){let{salt:n}=e,l=zlib.createGunzip();return e.pipe(l).size}\n"
+    'function b(l){return l}function c(){let[n]=q(),k=l+n;return new Function("a",k)}',
+    "function a(e){try{q()}catch(l){l=zlib.inflateSync(e);w(l.size)}}\n"
+    'function c(){return new Function("a",l)}',
+    "function a(e){for(let[l,n]of zlib.inflateSync(e))w(n)}\n"
+    'function c(){return new Function("a",l)}',
 ])
-def test_a_field_belongs_to_its_class(tmp_path, text):
+def test_a_name_belongs_to_its_scope(tmp_path, text):
     read = UnpackedCodeScanner().scan(FileIndex.build(_write(tmp_path, {"a.js": CJS + text})))
     assert not read.findings and not read.unfinished_files
 
@@ -843,6 +850,9 @@ def test_a_field_belongs_to_its_class(tmp_path, text):
     " run() { vm.runInThisContext(this.#t); } }",
     "const o = { load(b) { this.code = zlib.inflateRawSync(b) + ''; },"
     " run() { eval(this.code); } };",
+    "function a(e){let{salt:n}=e,l=zlib.inflateRawSync(e);return new Function(l)}",
+    "function a(e){for(let[l,n]of zlib.unzipSync(e))eval(n+'')}",
+    "try{throw zlib.inflateRawSync(X)}catch(l){l=zlib.inflateRawSync(X)+'';eval(l)}",
     # Between two modules of one bundle.
     'var require_a = wrap({ "a.js"(exports2, module2) {'
     ' module2.exports = zlib.inflateRawSync(X); } });\n'
