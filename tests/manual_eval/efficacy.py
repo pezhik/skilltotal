@@ -392,7 +392,7 @@ def _rule_coverage_markdown(coverage: dict[str, dict], misses: list[str]) -> lis
     ]
     lines += [
         "",
-        f"{len(rows) - len(unexercised)} of {len(rows)} rules with an OWASP class fire on a sample.",
+        f"{len(rows) - len(unexercised)} of {len(rows)} rules mapped to OWASP fire on a sample.",
     ]
     if unexercised:
         lines.append("Fired on no sample: " + ", ".join(f"`{r}`" for r in unexercised) + ".")
