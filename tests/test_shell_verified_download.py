@@ -66,6 +66,33 @@ def test_a_decoy_check_stays_flagged(tmp_path, decoy):
     assert _hits(tmp_path, GET + decoy + RUN)
 
 
+RUNNER = 'run() {\n  local line="$*"\n  out=$(eval "$line" 2>&1) || code=$?\n' \
+         '  if [ "${code:-0}" -ne 0 ]; then\n    exit $code\n  fi\n}\n'
+WRAPPED = ('F="$(mktemp)"\nrun "curl -fsSL \\"$URL\\" -o \\"$F\\""\n'
+           'run "{check}"\nrun "bash \\"$F\\""\n')
+SUM_CHECK = 'echo \\"$SUM  $F\\" | sha256sum -c -'
+
+
+@pytest.mark.parametrize("runner", [
+    RUNNER, 'run() {\n  bash -c "$1" || exit 1\n}\n',
+    'function run() {\n  eval "$@" || exit 1\n}\n'])
+def test_a_check_run_through_the_scripts_own_function_is_silent(tmp_path, runner):
+    assert not _hits(tmp_path, runner + WRAPPED.replace("{check}", SUM_CHECK))
+
+
+@pytest.mark.parametrize("runner, check", [
+    ('run() {\n  echo "$*"\n}\n', SUM_CHECK),  # prints it
+    ('run() {\n  true  # eval "$*" || exit 1\n}\n', SUM_CHECK),
+    ('run() {\n  eval "$OTHER" || exit 1\n}\n', SUM_CHECK),
+    ('run() {\n  eval "$*" || true\n}\n', SUM_CHECK),  # a failed check changes nothing
+    ("", SUM_CHECK),  # not a function of the script
+    (RUNNER, "echo sha256sum -c - ok"),
+    (RUNNER, 'echo \\"$SUM  /etc/hostname\\" | sha256sum -c -'),
+])
+def test_a_decoy_function_or_check_stays_flagged(tmp_path, runner, check):
+    assert _hits(tmp_path, runner + WRAPPED.replace("{check}", check))
+
+
 def test_a_check_of_the_download_replaced_afterwards_stays_flagged(tmp_path):
     check = 'echo "$SUM  /tmp/i.sh" | sha256sum -c - || exit 1\n'
     assert _hits(tmp_path, GET + check + GET + RUN)

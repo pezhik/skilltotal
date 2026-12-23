@@ -1007,6 +1007,7 @@ class ShellScriptScanner(Scanner):
         if two_step is not None:
             for text, origin in views:
                 for start, end in two_step(text):
+                    at = (start, end)
                     if origin is not None:
                         start, end = origin[start], origin[end - 1] + 1
                     if f.in_shell_comment(end - 1):  # the step that runs it is commented out
@@ -1014,7 +1015,7 @@ class ShellScriptScanner(Scanner):
                     # Download, check the file against a checksum or a signature, then run it:
                     # what this rule's own recommendation asks for.
                     if rule.id == R_PIPE_EXEC and _checked_first(
-                        f.text[start:end], errexit=_stops_on_error(f)
+                        _unwrapped(f, text, *at), errexit=_stops_on_error(f)
                     ):
                         continue
                     spans.append((start, end))
@@ -1083,6 +1084,53 @@ def _stops_on_error(f) -> bool:
             or _ERREXIT.search(f.text) is not None
         )
     return bool(f.scanner_cache["shell_errexit"])
+
+
+# A function of the script that runs the command line it is given: `run() { eval "$*" || exit 1; }`.
+_FUNCTION = re.compile(
+    r"^[ \t]*(?:function[ \t]+)?([A-Za-z_][\w-]{0,60})[ \t]*\(\)[ \t]*\{([^\0]{1,2000}?)^\}",
+    re.MULTILINE)
+_RUNS_ARGUMENT = re.compile(
+    r"^[^#\n]{0,200}?(?<![\w-])(?:eval|(?:ba|z|da)?sh[ \t]+-c)[ \t]+"
+    r"[\"']?\$\{?([*@1]|[A-Za-z_]\w{0,60})",
+    re.MULTILINE)
+_ENDS_SCRIPT = re.compile(r"^[^#\n]{0,200}?(?<![\w$-])exit[ \t]+(?!0\b)", re.MULTILINE)
+
+
+def _runners(f) -> dict[str, bool]:
+    """The functions of ``f`` that run their argument as a command line, and whether each ends the
+    script when that command fails."""
+    if "shell_runners" not in f.scanner_cache:
+        found: dict[str, bool] = {}
+        for m in islice(_FUNCTION.finditer(f.text), 200):
+            body = m.group(2)
+            for run in _RUNS_ARGUMENT.finditer(body):
+                held = run.group(1)
+                if held in "*@1" or re.search(rf"\b{held}=[\"']?\$\{{?[*@1]", body):
+                    found[m.group(1)] = _ENDS_SCRIPT.search(body) is not None
+        f.scanner_cache["shell_runners"] = found
+    return f.scanner_cache["shell_runners"]
+
+
+def _unwrapped(f, text: str, start: int, end: int) -> str:
+    """``text[start:end]``, from a download on, with each `run "command line"` whose `run` is such a
+    function written as the command line itself."""
+    runners = _runners(f)
+    if not runners:
+        return text[start:end]
+    call = re.compile(
+        rf"^[ \t]*({'|'.join(map(re.escape, runners))})[ \t]+"
+        r"\"((?:[^\"\\\n]|\\.)*)\"[ \t]*$", re.MULTILINE)
+
+    def command(m: re.Match[str]) -> str:
+        line = re.sub(r'\\(["$`\\])', r"\1", m.group(2))
+        return f"{line} || exit 1" if runners[m.group(1)] else line
+
+    first = text.rfind("\n", 0, start) + 1
+    stop = text.find("\n", end)
+    lines = call.sub(command, text[first:stop if stop >= 0 else len(text)])
+    fetch = _FETCH_COMMAND.search(lines)
+    return lines[fetch.start():] if fetch else text[start:end]
 
 
 def _checked_first(script: str, *, errexit: bool) -> bool:
