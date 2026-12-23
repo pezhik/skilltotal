@@ -49,19 +49,25 @@ _WORD = re.compile(r"[A-Za-z_][\w.]*")
 _FETCHED = re.compile(r"\burlopen\(|\b(?:requests|httpx)\.")
 _STOPS = re.compile(r"raise\b|(?:sys\.exit|os\._exit|exit|quit)\(")
 _LEAVES = re.compile(rf"{_STOPS.pattern}|return\b|continue\b")
-_MAX_CHECKED_TEXT = 50_000  # characters: a longer script counts as not checked
+_MAX_CHECKED_TEXT = 20_000  # characters: a longer script counts as not checked
 _MAX_CHECKED = 3  # downloads of one script that are looked at
 
 
 def _checked_first(text: str, line: int) -> bool:
+    """:func:`_check_before`, where code it cannot follow counts as not checked. The script is the
+    attacker's to write, so nothing in it may end the scan of the file."""
+    try:
+        return _check_before(text, line)
+    except Exception:
+        return False
+
+
+def _check_before(text: str, line: int) -> bool:
     """Whether the start on ``line`` comes after a check of the download: a SHA-2 or SHA-3 digest
     compared with a value written in the file, where a mismatch stops the script. Names are
     followed by name only. This tells a check from a word about one, not a sound check from a
     faulty one: whoever writes the script can pin the hash of anything."""
-    try:
-        nodes = list(ast.walk(ast.parse(text)))
-    except (SyntaxError, ValueError, RecursionError, MemoryError):
-        return False
+    nodes = list(ast.walk(ast.parse(text)))
     parent = {c: p for p in nodes for c in ast.iter_child_nodes(p)}
     calls: dict[str, list] = defaultdict(list)
     held: dict[str, list] = defaultdict(list)  # what each name is made from, anywhere in the file

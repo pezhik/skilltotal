@@ -13,7 +13,7 @@ import pytest
 from skilltotal.engine import analyze_directory
 from skilltotal.file_index import FileIndex, IndexedFile
 from skilltotal.models import Component
-from skilltotal.scanners.research_20261223 import _download_starts
+from skilltotal.scanners.research_20261223 import _checked_first, _download_starts
 
 RULE = "ST-SKILL-SCRIPT-DOWNLOAD-RUN"
 BANNER = "FIXTURE ONLY - synthetic detection test sample, not real malware"
@@ -237,3 +237,15 @@ def test_a_large_generated_file_is_read_in_bounded_time(tmp_path, units, name):
     started = time.process_time()
     assert _download_starts(f)  # past the bounds nothing counts as checked
     assert time.process_time() - started < 15
+
+
+@pytest.mark.parametrize("odd", [
+    "hmac.compare_digest(hashlib.sha256(data).hexdigest())",
+    "hmac.compare_digest(*pair)",
+    "x = " + "-" * 900 + "1",
+    "x = " + "(" * 150 + "1" + ")" * 150,
+    "def broken(:",
+])
+def test_code_the_check_cannot_follow_counts_as_not_checked(odd):
+    text = f"import hashlib, hmac, subprocess\n{odd}\nsubprocess.run([dst])\n"
+    assert _checked_first(text, 3) is False
