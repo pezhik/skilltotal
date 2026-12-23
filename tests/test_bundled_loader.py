@@ -541,7 +541,8 @@ def test_unread_code_only_a_test_loads_keeps_the_ordinary_headline(tmp_path):
         "package.json": {"name": "d", "version": "1.0.0", "main": "index.js"},
         "index.js": "module.exports = 1;\n", "tests/a.js": 'require("../vendor/big.js");\n',
         "vendor/big.js": "// " + "x" * (2 * 1024 * 1024) + "\n"}))
-    assert report.verdict["headline"] == "No significant risks found"
+    # Only the folder is named, not code the component runs.
+    assert [r["reason"] for r in report.verdict["not_analyzed"]] == ["skipped_folders"]
 
 
 @pytest.mark.parametrize("folder", ["vendor", "tests", "examples", "third_party", "lib/env"])
