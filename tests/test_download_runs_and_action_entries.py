@@ -183,7 +183,7 @@ def test_a_clean_action_stays_clean_and_a_missing_entry_is_no_error(tmp_path: Pa
 
 
 def test_an_entry_too_big_to_read_is_named(tmp_path: Path):
-    files = {"action.yml": _action("dist/index.js"), "dist/index.js": "//" + "x" * (4 << 20)}
+    files = {"action.yml": _action("dist/index.js"), "dist/index.js": "//" + "x" * (1 << 20)}
     report = _report(tmp_path, files)
     assert any("dist/index.js" in n.reason for n in report.needs_review
                if n.title == "A GitHub Action's own code was not read")

@@ -1226,23 +1226,31 @@ _MAX_PACKAGES = 2000
 _MAX_ENTRY_POINTS = 32
 
 
+# How much of a repository's bundled action code is read: a minute of work or so. A bundle past it
+# is named in the report.
+_MAX_ACTION_ENTRY_BYTES = 1024 * 1024
+
+
 def _with_action_entries(
     index: FileIndex, paths: list[str]
 ) -> tuple[FileIndex, list[tuple[str, str]]]:
-    """``index`` with the entry files of the component's GitHub Actions read whatever their folder,
-    shape or size (up to the cap of an entry point), and ``(path, why)`` of those that were not."""
+    """``index`` with the entry files of the component's GitHub Actions read whatever their folder
+    or shape, up to ``_MAX_ACTION_ENTRY_BYTES`` together, and ``(path, why)`` of those that were
+    not."""
     known = {f.relpath for f in index.files}
     extra: list[IndexedFile] = []
     unread: list[tuple[str, str]] = []
+    left = _MAX_ACTION_ENTRY_BYTES
     for path in paths:
         if path in known or _matches_any(path, index.exclude):
             continue
         read, why = FileIndex.read_file(
-            index.root, path, keep_minified=True, max_bytes=MAX_DECLARED_ENTRY_POINT_BYTES)
+            index.root, path, keep_minified=True, max_bytes=left)
         if read is None:
             unread.append((path, why))
         else:
             extra.append(read)
+            left -= len(read.text)
     return (index.with_files(extra) if extra else index), unread
 
 
