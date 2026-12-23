@@ -236,11 +236,11 @@ def test_a_path_object_given_a_download_and_started_on_import(tmp_path: Path):
         "subprocess.Popen([sys.executable, str(p)])\n"
     )
     manifest = '[project]\nname = "x"\nversion = "1"\n'
-    assert "ST-PY-FETCH-EXEC" in _ids(
+    assert "ST-PY-INIT-IMPORT-DOWNLOAD-RUN" in _ids(
         tmp_path / "a", {"pyproject.toml": manifest, "x/__init__.py": text})
     inside = text.replace("p = ", "def run():\n    p = ").replace("\np.w", "\n    p.w").replace(
         "\nsub", "\n    sub")
-    assert "ST-PY-FETCH-EXEC" not in _ids(
+    assert "ST-PY-INIT-IMPORT-DOWNLOAD-RUN" not in _ids(
         tmp_path / "b", {"pyproject.toml": manifest, "x/__init__.py": inside})
 
 

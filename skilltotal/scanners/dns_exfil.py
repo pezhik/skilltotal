@@ -169,14 +169,21 @@ _EACH = re.compile(
 )
 
 
+@lru_cache(maxsize=2)
+def _callbacks(text: str) -> list[tuple[frozenset[str], str]]:
+    """The parameters of each callback of a file and the text in front of its call, read once."""
+    found = []
+    for m in islice(_EACH.finditer(text), _MAX_CALLS):
+        line = text.rfind("\n", 0, m.start()) + 1
+        found.append((frozenset(_NAME.findall(m.group(1))),
+                      text[max(line, m.start() - _RHS_REACH):m.start()]))
+    return found
+
+
 def _loop_values(text: str, name: str) -> list[str]:
     found = [m.group(1) or m.group(2) or ""
              for m in islice(_loop_pattern(name).finditer(text), _MAX_ASSIGNMENTS)]
-    for m in islice(_EACH.finditer(text), _MAX_CALLS):
-        if name in _NAME.findall(m.group(1)):
-            line = text.rfind("\n", 0, m.start()) + 1
-            found.append(text[max(line, m.start() - _RHS_REACH):m.start()])
-    return found
+    return found + [before for names, before in _callbacks(text) if name in names]
 
 
 def _assigned_values(text: str, name: str, cache: dict[str, list[str]]) -> list[str]:

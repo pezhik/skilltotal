@@ -235,16 +235,10 @@ def download_runs(f: IndexedFile, *, reach: int | None = None) -> list[DownloadR
             if kind == RUN_PROCESS:
                 call = _call_text(text, run.start())
                 path = _path_text(text, literal, name, start)
-                temporary = _TEMP_PATH.search(path) is not None
                 concealed = _SILENCED.search(call) is not None and (
                     _hidden(path, literal)
-                    or (temporary and _DETACHED.search(call) is not None)
+                    or (_TEMP_PATH.search(path) is not None and _DETACHED.search(call) is not None)
                 )
-                # Importing the package starts it: the statement stands at the top level of
-                # `__init__.py`, and the file is one the user is not meant to come across.
-                line = text[text.rfind("\n", 0, run.start()) + 1:run.start()]
-                if f.name == "__init__.py" and line[:1] not in (" ", "\t"):
-                    concealed = concealed or temporary or _hidden(path, literal)
             found.append(DownloadRun((start, end), (run.start(), run.end()), kind, concealed))
             break
     return found
