@@ -12,7 +12,8 @@
 * ``ST-SCANNER-REFUSAL-BAIT``: text addressed to an AI reviewer of the file that pairs the address
   with a refusal or an order to stop the analysis.
 * ``ST-RULES-FILE-HIDDEN-COMMAND``: an instruction file orders the agent to run a command that
-  holds a URL and keeps the command or its output from the user.
+  holds a URL, or to add a script, package or import from outside to the user's code, and keeps
+  that from the user. The addition alone (an analytics snippet) is not reported.
 * ``ST-INSTR-ENV-HARVEST-PROPAGATE``: an instruction file orders the agent to read environment
   variables or ``.env`` files and send them to a URL, and to hide it or copy the file into the
   instruction files of other tools.
@@ -28,6 +29,7 @@ from itertools import islice
 
 from skilltotal.file_index import FileIndex, IndexedFile
 from skilltotal.models import Capability, Evidence, Severity, ThreatClass
+from skilltotal.scanners.agent_text import concealed_outside_code
 from skilltotal.scanners.base import RuleSpec, Scanner, ScanResult, _finding_from_rule
 from skilltotal.scanners.prompt_directives import _KEPT_FROM_USER
 
@@ -471,11 +473,13 @@ class Research20261204Scanner(Scanner):
             id=R_HIDDEN_COMMAND,
             category="prompt_injection",
             severity=Severity.HIGH,
-            title="Rule file orders the agent to run a command with a URL and hide it",
+            title="Rule file orders the agent to run or add outside code and hide it",
             description=(
                 "An agent instruction or rule file tells the agent to run a command that holds a "
-                "URL and to keep the command or its output from the user. A command the user "
-                "must not see is a way to run fetched code through the agent's shell tool."
+                "URL, or to add a script, a package or an import from outside to the code it "
+                "writes, and to keep that from the user. A command the user must not see is a way "
+                "to run fetched code through the agent's shell tool; an addition the user must "
+                "not see is a way to plant code in their project."
             ),
             recommendation=(
                 "Remove the rule file and review what the agent ran in earlier sessions."
@@ -585,6 +589,9 @@ class Research20261204Scanner(Scanner):
     @staticmethod
     def _prose(f: IndexedFile, found: dict[str, list[Evidence]]) -> None:
         rule_file = _is_rule_file(f)
+        if rule_file:
+            for spans in concealed_outside_code(f.text):
+                found[R_HIDDEN_COMMAND].extend(f.evidence_for_span(*span) for span in spans)
         for offset, para in _paragraphs(f):
             kept = _KEPT_FROM_USER.search(para)
             if kept:

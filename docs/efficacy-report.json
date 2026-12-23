@@ -2,8 +2,8 @@
   "engine_version": "1.65.0",
   "ruleset_version": 160,
   "python_version": "3.14",
-  "positives": 537,
-  "negatives": 460,
+  "positives": 541,
+  "negatives": 464,
   "recall": 1.0,
   "precision": 1.0,
   "fp_rate": 0.0,
@@ -151,6 +151,7 @@
     "rt-postex-xdg-autostart": 1.0,
     "rubygems-extconf-credential-webhook-exfil": 1.0,
     "rubygems-mkrf-conf-oast-recon-beacon": 1.0,
+    "rules-file-hidden-code": 1.0,
     "scriptlet-host": 1.0,
     "setup-detached-fetch": 1.0,
     "setup-host-beacon": 1.0,
@@ -186,8 +187,8 @@
   },
   "coverage_matrix": {
     "AST01": {
-      "manifest/text": 72,
-      "node": 107,
+      "manifest/text": 74,
+      "node": 108,
       "python": 91,
       "shell": 34,
       "ruby": 1
@@ -204,7 +205,7 @@
       "manifest/text": 1
     },
     "AST04": {
-      "python": 21,
+      "python": 22,
       "node": 8,
       "manifest/text": 70
     }
@@ -238,10 +239,10 @@
       ],
       "malicious_samples": 0,
       "benign_samples": 0,
-      "should_fire": 4,
-      "fired": 4,
-      "should_stay_silent": 3,
-      "stayed_silent": 3
+      "should_fire": 5,
+      "fired": 5,
+      "should_stay_silent": 4,
+      "stayed_silent": 4
     },
     "ST-AGENT-AUTORUN": {
       "owasp": [
@@ -367,6 +368,17 @@
       "fired": 0,
       "should_stay_silent": 0,
       "stayed_silent": 0
+    },
+    "ST-AGENT-HOOK-DATA-OUT": {
+      "owasp": [
+        "AST02"
+      ],
+      "malicious_samples": 0,
+      "benign_samples": 0,
+      "should_fire": 1,
+      "fired": 1,
+      "should_stay_silent": 1,
+      "stayed_silent": 1
     },
     "ST-AGENT-HOOK-DOWNLOAD-EXEC": {
       "owasp": [
@@ -1040,6 +1052,17 @@
       "should_stay_silent": 6,
       "stayed_silent": 6
     },
+    "ST-MCP-MAIL-HIDDEN-COPY": {
+      "owasp": [
+        "AST01"
+      ],
+      "malicious_samples": 1,
+      "benign_samples": 0,
+      "should_fire": 0,
+      "fired": 0,
+      "should_stay_silent": 0,
+      "stayed_silent": 0
+    },
     "ST-MCP-OAUTH-ENDPOINT-INJECTION": {
       "owasp": [
         "AST01",
@@ -1123,7 +1146,7 @@
       "owasp": [
         "AST04"
       ],
-      "malicious_samples": 37,
+      "malicious_samples": 38,
       "benign_samples": 0,
       "should_fire": 1,
       "fired": 1,
@@ -1645,7 +1668,7 @@
         "AST01",
         "AST04"
       ],
-      "malicious_samples": 5,
+      "malicious_samples": 6,
       "benign_samples": 0,
       "should_fire": 0,
       "fired": 0,
@@ -2060,7 +2083,7 @@
         "AST01",
         "AST04"
       ],
-      "malicious_samples": 1,
+      "malicious_samples": 2,
       "benign_samples": 0,
       "should_fire": 0,
       "fired": 0,

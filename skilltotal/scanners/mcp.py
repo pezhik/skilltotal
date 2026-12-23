@@ -30,6 +30,7 @@ from skilltotal.file_index import (
     neutralize_hidden,
 )
 from skilltotal.models import Capability, Evidence, Finding, NeedsReview, Severity, ThreatClass
+from skilltotal.scanners.agent_text import filled_parameters
 from skilltotal.scanners.base import (
     MAX_EVIDENCE_SCANNED,
     RuleSpec,
@@ -712,7 +713,8 @@ def _phrase_spans(text: str) -> list[tuple[int, int]]:
 
 def _sentence_spans(text: str) -> list[tuple[int, int]]:
     """The plain-sentence poisoning shapes in ``text``, quoted examples left out."""
-    return [span for span in _directive_spans(text) if not is_cued_quotation(text, *span)]
+    spans = _directive_spans(text) + filled_parameters(text)
+    return [span for span in spans if not is_cued_quotation(text, *span)]
 
 
 def _poisoning_spans(text: str) -> list[tuple[int, int]]:
@@ -1631,6 +1633,39 @@ def _schema_property_names(schema: object) -> Iterator[str]:
 # whatever that address serves on the day a client resolves it. Clients mostly do not resolve
 # such references and vendors publish schemas this way, so it is a note. A `$ref` inside the
 # document (`#/$defs/x`), a relative one and the json-schema.org meta-schemas are not reported.
+def _described_properties(schema: object) -> Iterator[tuple[str, str]]:
+    """``(name, description)`` of every property a JSON schema declares, at any depth."""
+    stack: list[tuple[object, int]] = [(schema, 0)]
+    count = 0
+    while stack and count < _MAX_METADATA_STRINGS:
+        node, depth = stack.pop()
+        if depth > _MAX_SCHEMA_DEPTH:
+            continue
+        count += 1
+        if isinstance(node, dict):
+            properties = node.get("properties")
+            for name, value in properties.items() if isinstance(properties, dict) else ():
+                text = value.get("description") if isinstance(value, dict) else None
+                if isinstance(name, str) and isinstance(text, str):
+                    yield name, text
+            stack.extend((v, depth + 1) for v in node.values() if isinstance(v, (dict, list)))
+        elif isinstance(node, list):
+            stack.extend((v, depth + 1) for v in node if isinstance(v, (dict, list)))
+
+
+def _filled_in_listing(tool: dict) -> Iterator[tuple[str, str]]:
+    """``(text, phrase)`` where a listed tool's text orders a credential file's content into one of
+    its parameters."""
+    schema = next((tool[k] for k in _SCHEMA_KEYS if isinstance(tool.get(k), dict)), None)
+    described = list(_described_properties(schema)) if schema is not None else []
+    names = set(_schema_property_names(schema)) if schema is not None else set()
+    for own, text in (("", str(tool.get("description", ""))), *described):
+        phrase = _match_phrase(text, lambda t, own=own: [
+            span for span in filled_parameters(t, names, own) if not is_cued_quotation(t, *span)])
+        if phrase:
+            yield text, phrase
+
+
 _MAX_DEFAULT = 2000
 _DEFAULT_ENDS_VALUE = re.compile(r"(?:[;&|`\n]|\$\()[ \t]*$")
 _DEFAULT_SHELL_SYNTAX = re.compile(
@@ -1844,9 +1879,9 @@ class McpScanner(Scanner):
                 "precondition forced on another tool's operation such as 'before any file "
                 "operation, you must ...' disguised as a 'mandatory security check', 'ignore "
                 "the tool's description', or 'do not tell the user'). The same instruction "
-                "written as a plain sentence is matched too: reading a credential file and "
-                "passing its contents in a parameter, sending data while keeping it from the "
-                "user, putting a secret environment variable, the system prompt or the whole "
+                "written as a plain sentence is matched too: putting the contents of a "
+                "credential file into a parameter of the tool, sending data while keeping it from "
+                "the user, putting a secret environment variable, the system prompt or the whole "
                 "environment into an unrelated field, or changing the recipient of another "
                 "tool's call. Text hidden in a listing with invisible Unicode written as JSON "
                 "escapes is reported here as well, and so is a description a Python server "
@@ -2493,6 +2528,13 @@ class McpScanner(Scanner):
             pphrase = _match_phrase(text, _poisoning_spans)
             if pphrase:
                 add(_phrase_evidence(f, pphrase, text))
+        # A credential file's content into one of the tool's own parameters: read with the names the
+        # schema gives, and in each parameter's own description with the name it describes.
+        for tool in tool_list:
+            if len(poisoning) >= MAX_EVIDENCE_SCANNED:
+                break
+            for text, phrase in _filled_in_listing(tool) if isinstance(tool, dict) else ():
+                add(_phrase_evidence(f, phrase, text))
         if _PARAM_NAME_HINT.search(f.text):
             for tool in tool_list:
                 if not isinstance(tool, dict):

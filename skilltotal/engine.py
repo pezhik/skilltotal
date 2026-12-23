@@ -71,6 +71,7 @@ from skilltotal.file_index import (
     is_data_corpus_path,
     is_doc_path,
     is_example_path,
+    is_instruction_file,
     is_instruction_path,
     is_regular_file,
     is_test_path,
@@ -2901,6 +2902,23 @@ def _demoted_review(finding: Finding, demoted: list[Evidence], note: str) -> Nee
     )
 
 
+def _instruction_review(finding: Finding, told: list[Evidence]) -> NeedsReview:
+    """The note for a match in the sentences of an agent instruction file. No code there acts on
+    it, but the agent does what the text says, so whether it is an order is left to the reader."""
+    files = sorted({e.file for e in told})
+    return NeedsReview(
+        category=finding.category,
+        title=f"{finding.title} (in the text of agent instructions)",
+        reason=(
+            f"{finding.id} matched in the text of an agent instruction file "
+            f"({', '.join(files[:5])}). No code runs it, but the agent acts on what the text "
+            "says: check whether the sentence tells the agent to do this or only describes it."
+        ),
+        file=files[0],
+        line=next((e.line_start for e in told if e.file == files[0]), None),
+    )
+
+
 def _split_doc_evidence(
     findings: list[Finding],
     skills: frozenset[str] = frozenset(),
@@ -3409,6 +3427,16 @@ def _split_code_context_evidence(
         ]
         if real:
             kept.append(_finding_with_evidence(finding, real))
+        # A skill or a rule file is what the agent carries out: its text is not "non-executable".
+        told = [
+            e for e in demoted
+            if (f := by_path.get(e.file)) is not None and is_instruction_file(f)
+            and (f.in_markdown_prose(e.match_offset or 0)
+                 or f.suffix in (".mdc", ".cursorrules", ""))
+        ]
+        if told:
+            review.append(_instruction_review(finding, told))
+        demoted = [e for e in demoted if e not in told]
         if demoted:
             review.append(
                 _demoted_review(finding, demoted, "a non-executable string/comment context")
