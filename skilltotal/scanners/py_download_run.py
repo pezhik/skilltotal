@@ -100,8 +100,6 @@ class DownloadRun:
     kind: str  # RUN_PROCESS, RUN_MODULE or RUN_TEXT
     # A hidden file, or a temporary one started detached, and the run discards its output.
     concealed: bool
-    target: str = ""  # the saved file: its path, or the name that holds the path
-    literal: bool = False  # ``target`` is the path itself
 
 
 def _py_downloads(f: IndexedFile) -> list[tuple[int, int, str | None, str | None]]:
@@ -235,7 +233,6 @@ def download_runs(f: IndexedFile, *, reach: int | None = None) -> list[DownloadR
                     _hidden(path, literal)
                     or (_TEMP_PATH.search(path) is not None and _DETACHED.search(call) is not None)
                 )
-            found.append(DownloadRun((start, end), (run.start(), run.end()), kind, concealed,
-                                     target, literal is not None))
+            found.append(DownloadRun((start, end), (run.start(), run.end()), kind, concealed))
             break
     return found

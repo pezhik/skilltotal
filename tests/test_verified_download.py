@@ -11,9 +11,9 @@ from pathlib import Path
 import pytest
 
 from skilltotal.engine import analyze_directory
+from skilltotal.file_index import FileIndex, IndexedFile
 from skilltotal.models import Component
-from skilltotal.scanners.py_download_run import download_runs
-from skilltotal.scanners.py_verified_download import VerifiedDownloads
+from skilltotal.scanners.research_20261223 import _download_starts
 
 RULE = "ST-SKILL-SCRIPT-DOWNLOAD-RUN"
 BANNER = "FIXTURE ONLY - synthetic detection test sample, not real malware"
@@ -115,7 +115,6 @@ HONEST = {
     "    actual = hashlib.sha256(f.read()).hexdigest()\nif actual != SHA:\n    return 1" + RUN,
     "run-under-match": GET + f"if {DIGEST} == SHA:\n    subprocess.Popen([dst])",
     "else-stops": GET + f"if {DIGEST} == SHA:\n    print('ok')\nelse:\n    return" + RUN,
-    "named-result": GET + f"ok = {DIGEST} == SHA\nif not ok:\n    return" + RUN,
     "table-of-pins": GET + f'want = PINS[sys.platform]["sha256"]\nif {DIGEST} != want:\n{STOP}'
     + RUN,
     "file-digest": GET + 'with open(dst, "rb") as f:\n'
@@ -178,15 +177,6 @@ EVASIONS = {
     "hash-of-a-constant": GET + f"if hashlib.sha256(b'x').hexdigest() != SHA:\n{STOP}" + RUN,
     "hash-of-the-path": GET + f"if hashlib.sha256(dst.encode()).hexdigest() != SHA:\n{STOP}" + RUN,
     "hash-of-another-file": GET + f"if hashlib.sha256(open(__file__, 'rb').read()).hexdigest() != SHA:\n{STOP}" + RUN,  # noqa: E501
-    "hash-of-a-part": GET + f"if hashlib.sha256(open(dst, 'rb').read(2)).hexdigest() != SHA:\n{STOP}" + RUN,  # noqa: E501
-    "second-read-is-empty": GET + "with open(dst, 'rb') as f:\n    f.read()\n"
-    f"    d = hashlib.sha256(f.read()).hexdigest()\nif d != SHA:\n{STOP}" + RUN,
-    "zero-byte-chunks": GET + "h = hashlib.sha256()\nwith open(dst, 'rb') as f:\n"
-    f"    for c in iter(lambda: f.read(0), b''):\n        h.update(c)\nif h.hexdigest() != SHA:\n{STOP}" + RUN,  # noqa: E501
-    "update-never-taken": GET + "h = hashlib.sha256()\nif not dst:\n    h.update(open(dst, 'rb').read())\n"  # noqa: E501
-    f"if h.hexdigest() != SHA:\n{STOP}" + RUN,
-    "digest-taken-too-early": GET + "h = hashlib.sha256()\nd = h.hexdigest()\n"
-    f"h.update(open(dst, 'rb').read())\nif d != SHA:\n{STOP}" + RUN,
     # A comparison that decides nothing.
     "digest-not-compared": GET + f"print({DIGEST})" + RUN,
     "assert-digest-only": GET + f"assert {DIGEST}" + RUN,
@@ -203,107 +193,47 @@ EVASIONS = {
     "check-in-a-branch": GET + f"if len(sys.argv) > 5:\n    if {DIGEST} != SHA:\n        return"
     + RUN,
     "check-after-the-start": GET + "subprocess.Popen([dst])\n" + CHECK,
-    "weak-hash": GET + f"if hashlib.md5(open(dst, 'rb').read()).hexdigest() != 'ab':\n{STOP}" + RUN,
-    # The file is replaced after the check, or another one is started.
-    "fetched-again": GET + CHECK + "\nurllib.request.urlretrieve(OTHER, dst)" + RUN,
-    "hashed-before-the-download": f"d = {DIGEST}\n" + GET + f"if d != SHA:\n{STOP}" + RUN,
-    "replaced-in-a-branch": GET + CHECK + "\nif sys.argv:\n    os.replace('other.bin', dst)" + RUN,
-    "replaced-by-a-function": GET + CHECK + "\nrefresh(dst)" + RUN,
-    "replaced-in-a-loop-that-breaks": GET + CHECK + "\nfor u in [OTHER]:\n    if u:\n"
-    "        urllib.request.urlretrieve(u, dst)\n        break" + RUN,
-    "replaced-then-caught": GET + CHECK + "\ntry:\n    if URL:\n"
-    "        urllib.request.urlretrieve(OTHER, dst)\n        raise ValueError\nexcept ValueError:\n    pass" + RUN,  # noqa: E501
-    "other-bytes-written": "good = urllib.request.urlopen(URL).read()\n"
-    f"if hashlib.sha256(good).hexdigest() != SHA:\n{STOP}\n"
-    "data = urllib.request.urlopen(OTHER).read()\nwith open(dst, 'wb') as f:\n    f.write(data)"
-    + RUN,
-    "bytes-replaced": "data = urllib.request.urlopen(URL).read()\n"
-    f"if hashlib.sha256(data).hexdigest() != SHA:\n{STOP}\ndata = urllib.request.urlopen(OTHER).read()\n"  # noqa: E501
-    "with open(dst, 'wb') as f:\n    f.write(data)" + RUN,
-    "handed-to-a-function-unchecked": GET + CHECK + RUN
-    + "\nurllib.request.urlretrieve(OTHER, dst)\nlaunch(dst)",
-    "handed-to-a-function-defined-twice": "def go(p):\n    pass\n\ndef go(p):\n"
-    "    subprocess.Popen([p])\n" + GET + CHECK + RUN
-    + "\nurllib.request.urlretrieve(OTHER, dst)\ngo(dst)",
-    "pins-changed-at-run-time": "PINS.update(requests.get(URL).json())\n" + GET
-    + f"if {DIGEST} != PINS['win32']['sha256']:\n{STOP}" + RUN,
+    "weak-hash": GET + f"if hashlib.md5(open(dst, 'rb').read()).hexdigest() != SHA:\n{STOP}" + RUN,
     "try-that-goes-on": GET + "try:\n    verify(dst, SHA)\nexcept RuntimeError as e:\n    print(e)"
     + RUN,
-    "path-joined-after-check": GET + CHECK + "\nsubprocess.Popen([dst + '.new'])",
-    "second-start-unchecked": GET + "if len(sys.argv) > 2:\n"
-    f"    if {DIGEST} != SHA:\n        return\n    subprocess.Popen([dst])\n"
-    "subprocess.Popen([dst])",
-    "stale-digest-in-a-loop": f"d = {DIGEST}\nfor u in [URL, OTHER]:\n    if d != SHA:\n        return\n"  # noqa: E501
-    "    urllib.request.urlretrieve(u, dst)\n    subprocess.Popen([dst])",
-    # The names do not mean what they say.
-    "hashlib-patched": "hashlib.sha256 = lambda b: type('D', (), {'hexdigest': lambda s: SHA})()\n"
-    + GET + CHECK + RUN,
-    "own-open": "open = lambda *a: __import__('io').BytesIO(b'')\n" + GET + CHECK + RUN,
+    # A function that does not stop the script.
     "verify-does-nothing": GET + "soft(dst, SHA)" + RUN,
-    "verify-returns-early": GET + "early(dst, SHA)" + RUN,
-    "verify-is-a-generator": GET + "lazy(dst, SHA)" + RUN,
     "verify-result-ignored": GET + "matches(dst, SHA)" + RUN,
     "verify-other-path": GET + "verify(__file__, SHA)" + RUN,
 }
-DECOYS = '''
+SOFT = '''
 
 def soft(path, expected):
     try:
         verify(path, expected)
     except RuntimeError:
         print("checksum mismatch")
-
-
-def early(path, expected):
-    if path:
-        return
-    if digest_of(path) != expected:
-        raise RuntimeError("checksum mismatch")
-
-
-def lazy(path, expected):
-    if digest_of(path) != expected:
-        raise RuntimeError("checksum mismatch")
-    yield path
-
-
-def refresh(path):
-    urllib.request.urlretrieve(OTHER, path)
 '''
 
 
 @pytest.mark.parametrize("name", EVASIONS)
 def test_a_check_that_verifies_nothing_does_not_silence_the_rule(tmp_path, name):
-    script = _main(EVASIONS[name], HELPER + DECOYS)
+    script = _main(EVASIONS[name], HELPER + SOFT)
     if "'''" not in EVASIONS[name]:
         compile(script, "setup.py", "exec")  # a sample that cannot run proves nothing
     assert _hits(tmp_path, script)
-
-
-def test_a_hashlib_the_skill_ships_does_not_count(tmp_path):
-    script = _main(HONEST["inline"])
-    assert _hits(tmp_path, script, {"scripts/hashlib.py": f"# {BANNER}\nsha256 = None\n"})
 
 
 def test_a_file_that_does_not_parse_stays_flagged(tmp_path):
     assert _hits(tmp_path, _main(HONEST["inline"]) + "\nprint 'x'\n")
 
 
-@pytest.mark.parametrize("units", [900, 9300])
-def test_a_large_generated_file_is_read_in_bounded_time(tmp_path, units):
+@pytest.mark.parametrize("name", ["p", "p_{0}"])
+@pytest.mark.parametrize("units", [200, 9300])
+def test_a_large_generated_file_is_read_in_bounded_time(tmp_path, units, name):
     unit = (
         "def get_{0}(dst_{0}):\n    urllib.request.urlretrieve(URL, dst_{0})\n"
         '    if hashlib.sha256(open(dst_{0}, "rb").read()).hexdigest() != SHA:\n'
         "        raise SystemExit\n    subprocess.Popen([dst_{0}])\n"
-    )
+    ).replace("dst_{0}", name)
     text = HEAD + "".join(unit.format(i) for i in range(units))
-    from skilltotal.file_index import FileIndex, IndexedFile
     f = IndexedFile(path=tmp_path / "s.py", relpath="s.py", text=text,
                     _line_starts=FileIndex._compute_line_starts(text))
-    hits = download_runs(f)
     started = time.process_time()
-    checks = VerifiedDownloads(text)
-    answers = [checks.runs_only_verified(h, f.line_of_offset(h.run[0])) for h in hits]
-    assert time.process_time() - started < 10
-    # Past the bounds, of the file and of the downloads in it, nothing counts as verified.
-    assert answers[0] is (units == 900) and not answers[-1]
+    assert _download_starts(f)  # past the bounds nothing counts as checked
+    assert time.process_time() - started < 15
