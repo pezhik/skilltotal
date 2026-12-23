@@ -61,7 +61,7 @@ skilltotal scan npm:express     # or pypi:name, a git URL, a folder, an archive
 ([full example with permissions](https://github.com/pezhik/skilltotal/blob/main/docs/ci.md)):
 
 ```yaml
-      - uses: pezhik/skilltotal@v1.63.0
+      - uses: pezhik/skilltotal@v1.64.0
         with: { source: ., fail-on: high }
 ```
 
@@ -240,7 +240,7 @@ Jenkins and rolling out on an existing repository. Anywhere else Python 3.10+ ru
 on the exit code (0 passed, 2 a gate tripped, 1 the scan could not run):
 
 ```bash
-pip install skilltotal==1.63.0      # in a virtual environment outside the checkout
+pip install skilltotal==1.64.0      # in a virtual environment outside the checkout
 skilltotal scan . --fail-on high
 ```
 
@@ -313,7 +313,7 @@ With npx (it needs uv, pipx, or Python 3.11+ with `skilltotal` installed), name 
 `--package` so npx does not run a `skilltotal` from the scanned repository's `node_modules/.bin`:
 
 ```bash
-npx -y --package=skilltotal@1.63.0 -- skilltotal scan https://github.com/owner/repo
+npx -y --package=skilltotal@1.64.0 -- skilltotal scan https://github.com/owner/repo
 ```
 
 ## Measured, not asserted
@@ -338,8 +338,8 @@ npx -y --package=skilltotal@1.63.0 -- skilltotal scan https://github.com/owner/r
 
 - **Files over 2 MiB are not read.** Minified JavaScript/TypeScript bundles are listed but not
   analyzed, except the scripts npm runs at install and the entry points a `package.json` names.
-  A VS Code extension's entry points are read up to 8 MiB. A low verdict over unread code reads
-  "Partially analyzed".
+  A VS Code extension's entry points are read up to 8 MiB. When part of the component was not
+  read, a low verdict says "Partially analyzed" and lists what was not read and why.
 - **Dependencies are not scanned.** `node_modules/`, `vendor/` and virtual environments are skipped.
 - **Code fetched or generated at run time is not analyzed**, nor are binaries and compiled artifacts.
 - **Languages.** Shell execution, network access, file access and dynamic code are analyzed in

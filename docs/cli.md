@@ -50,7 +50,7 @@ repository you are about to scan can ship one (with `--package`, npx runs only t
 `uvx` does not look in the folder at all).
 
 ```bash
-npx -y --package=skilltotal@1.63.0 -- skilltotal scan https://github.com/owner/repo
+npx -y --package=skilltotal@1.64.0 -- skilltotal scan https://github.com/owner/repo
 ```
 
 From source (development):
@@ -66,7 +66,7 @@ would run instead of the standard library or the engine.
 
 **Offline.** A local folder, archive or file is scanned without any network request, so the CLI
 works air-gapped: download a pinned wheel on a connected machine
-(`pip download skilltotal==1.63.0 --no-deps`), copy it over and `pip install` the file. `npm:`,
+(`pip download skilltotal==1.64.0 --no-deps`), copy it over and `pip install` the file. `npm:`,
 `pypi:` and git sources need the network, or a [registry mirror](configuration.md#scanning-through-a-registry-mirror).
 `vscode:` and `openvsx:` sources need the network too.
 
@@ -152,7 +152,7 @@ skilltotal scan ./services/agent --sarif --output agent.sarif --sarif-uri-prefix
 | `--fail-on LEVEL` | Exit 2 on a risk finding at or above `low`, `medium`, `high` or `critical` ([gate semantics](#gates)). `none` turns off every gate the config sets |
 | `--fail-on-high` | Same as `--fail-on high` |
 | `--fail-on-score N` | Exit 2 when the risk score is `N` (0-100) or more |
-| `--fail-on-unanalyzed` | Exit 2 when part of the component could not be analyzed: a file too large, minified, unreadable or unparseable, code in a language whose behavior is not analyzed, a file missing from the scanned copy, a submodule or Git LFS file that was not fetched. Binaries and dependency folders do not count |
+| `--fail-on-unanalyzed` | Exit 2 when part of the component could not be analyzed: a file too large, minified, unreadable or unparseable, code in a language whose behavior is not analyzed, a file missing from the scanned copy, a submodule or Git LFS file that was not fetched. Binaries and skipped folders (dependencies, vendored code, build output) do not count |
 | `--fail-on-default LEVEL` | The `--fail-on` level to use only when no gate flag is given and the config sets no `fail_on` or `fail_on_score`; for wrappers such as the GitHub Action |
 | `--exclude GLOB` | Skip matching paths (repeatable; added to the config's `exclude`) |
 | `--staged` | Scan what the next commit will contain (git's index), not the working tree; untracked and ignored files are left out. The pre-commit hook uses it |

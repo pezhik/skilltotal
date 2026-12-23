@@ -103,7 +103,21 @@ language whose behavior is not analyzed, or code files that were not read
 component could be read` when nothing could be read. It also reads `Partially analyzed - runs the
 prebuilt image <name>, whose contents were not checked` when a compose file, manifest, dev
 container, Dockerfile or MCP launch command runs a ready-made image that has the project's own
-name and that nothing in the repository builds. This wording does not change the score.
+name and that nothing in the repository builds. Since 1.64.0 it also reads `Partially analyzed` when
+a data or text file over 2 MiB was not read, a folder of vendored code or build output was skipped,
+a git submodule or Git LFS file was not fetched, or reading the files that the component's commands
+name stopped at a limit. Installed dependencies and virtual environments do not count. This wording does not change
+the score.
+
+`verdict.not_analyzed` lists each gap with its reason. The console prints it under the verdict:
+
+```
+Verdict   : LOW - Partially analyzed - 1 folder not read (vendored code)
+  - 1 folder not read (vendored code). Vendored code and build output are skipped, except files the component loads by a fixed path.
+```
+
+These lines hold fixed wording and counts, never a name from the component. The `needs_review`
+notes name the files and folders.
 
 ## Limitations
 

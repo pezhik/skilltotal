@@ -4,6 +4,21 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.64.0]
+
+### Added
+- A partial scan now says what was not read and why. The reasons are printed under the verdict in
+  the console, listed in the GitHub Action's job summary and returned by the MCP server
+  (`why_partly`). The JSON report has them in `verdict.not_analyzed` (report schema 1.14).
+
+### Changed
+- A low verdict reads "Partially analyzed" in four more cases: a data or text file over 2 MiB was
+  not read, a folder of vendored code or build output was skipped, a git submodule or Git LFS file
+  was not fetched, or reading the files that the component's commands name stopped at a limit.
+  Scores do not change. Installed dependencies (`node_modules`, virtual environments) do not count.
+- `--fail-on-unanalyzed` now also fails when an entry point is over the size limit or when the files
+  named by the component's commands were not all read. Skipped folders do not fail it.
+
 ## [1.63.0]
 
 ### Fixed

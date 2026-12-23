@@ -26,19 +26,22 @@ LOST = "missing_files"
 NOTHING = "nothing_read"
 
 _WHY = {
-    INSTALL_CODE: "Following what runs at install stopped at a limit.",
-    LOADED_CODE: "It is a binary, too large, excluded, or its path is known only at run time.",
+    INSTALL_CODE: "The scan follows install scripts into the files they run, "
+             "and it reached its limit.",
+    LOADED_CODE: "It is a binary, over the size limit, excluded, or its path is "
+             "known only at run time.",
     UNDECLARED_PACKAGES: "They hold more code than the scan reads for bundled packages.",
-    UNFOLLOWED: "Following its values stopped at the work limit.",
+    UNFOLLOWED: "Tracing the values in it takes more work than the scan allows.",
     PREBUILT_IMAGE: "The scan reads files and does not download container images.",
     LANGUAGE: "Only the checks for secrets, sensitive paths and hidden characters cover it.",
     CODE_FILES: "Files over the size limit and minified bundles are skipped.",
     COMPILED: "The scan reads source code, not bytecode.",
     ARCHIVE: "Some of it is compiled, encrypted, damaged, too large or nested too deep.",
     LARGE_FILES: "Files over the size limit are skipped.",
-    COMMAND_FILES: "Reading the files that commands name stopped at a limit.",
-    SUBMODULES: "A submodule is a separate repository. Fetch it, or scan its own address.",
-    LFS: "Git LFS keeps their content apart. Run git lfs pull and scan the folder.",
+    COMMAND_FILES: "The scan reached its limit for reading such files.",
+    SUBMODULES: "A submodule is a separate repository. Fetch it, or scan "
+             "that repository by its URL.",
+    LFS: "Git LFS stores their content separately. Run git lfs pull, then scan the folder.",
     FOLDERS: "Vendored code and build output are skipped, except files the component loads by "
              "a fixed path.",
     LOST: "They were missing, or this system could not store them under their own names.",
