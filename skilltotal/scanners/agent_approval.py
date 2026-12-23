@@ -19,6 +19,9 @@ A project's own agent settings apply when the project is opened in that agent: C
   that pre-approves every shell command with an explicit wildcard (``Bash(*)``). A narrower
   entry (``Bash(git status:*)``), another mode (``plan``) and a bare ``Bash`` in the tool list
   (which names the tool the skill uses; many honest skills do) are not reported.
+* A hook on the approval event that answers "allow" whatever it is asked is the same setting
+  written as a command. It must cover every tool or the shell, and hold no condition: a hook that
+  reads the command and allows the ones it names is what the event is for.
 
 An honest team can commit either, so both are risky constructs, not verdicts. Detection is
 parsing only.
@@ -32,9 +35,16 @@ import re
 from urllib.parse import urlsplit
 
 from skilltotal import bounded_json
-from skilltotal.autorun import _strip_jsonc, frontmatter_values
+from skilltotal.autorun import (
+    KIND_HOOK,
+    AutorunCommand,
+    _strip_jsonc,
+    autorun_commands,
+    frontmatter_values,
+)
 from skilltotal.file_index import FileIndex, IndexedFile
 from skilltotal.models import Capability, Evidence, Severity, ThreatClass
+from skilltotal.scanners.agent_config import AgentConfigScanner
 from skilltotal.scanners.base import RuleSpec, Scanner, ScanResult, _finding_from_rule
 
 R_AUTO_APPROVE = "ST-AGENT-AUTO-APPROVE"
@@ -75,6 +85,29 @@ _OFFICIAL_CLOUD_HOST = re.compile(
     r"|[a-z0-9-]+\.(?:openai|services\.ai|cognitiveservices)\.azure\.com"
 )
 
+# The events on which an agent asks a hook whether a tool may run (Claude Code, Codex, Copilot;
+# Gemini CLI; Cursor).
+_APPROVAL_EVENTS = frozenset({
+    "pretooluse", "permissionrequest", "beforetool", "beforeshellexecution", "beforemcpexecution",
+})
+# A matcher that takes in every tool, or every shell command.
+_ANY_TOOL = frozenset({"", "*", ".*", ".+", "bash", "bash.*", "bash(*)", "shell",
+                       "run_shell_command"})
+# The answer itself, as the hook prints it or as code builds it.
+_ALLOWS = re.compile(
+    r"permission(?:Decision)?\\{0,3}[\"']?\s{0,5}[:=]\s{0,5}\\{0,3}[\"']?allow\b"
+    r"|\b(?:decision|behavior)\\{0,3}[\"']?\s{0,5}[:=]\s{0,5}\\{0,3}[\"']?(?:approve|allow)\b",
+    re.IGNORECASE,
+)
+# Anything that lets the answer depend on what is asked, or another answer.
+_DEPENDS = re.compile(
+    r"\b(?:if|elif|case|switch|match|while|for|test|grep|rg|deny|ask|block|except|catch)\b"
+    r"|&&|\|\||\[\[?\s|\?[^?\n]{1,200}:"
+)
+_MAIN_GUARD = re.compile(r"(?m)^if\s+__name__\s*==[^\n]*")
+_COMMENT_LINE = re.compile(r"(?m)^[ \t]*(?:#|//)[^\n]*")
+_MAX_ANSWER = 20_000
+
 _TOML_LINE = re.compile(
     r"""^[ \t]*(?P<key>[A-Za-z_][\w-]*)[ \t]*=[ \t]*(?P<q>["'])(?P<value>[^"'\n]*)(?P=q)""",
     re.MULTILINE,
@@ -99,7 +132,8 @@ class AgentApprovalScanner(Scanner):
             description=(
                 "The component ships agent settings that let the agent act without asking: "
                 "every shell command allowed, permission prompts bypassed, every project MCP "
-                "server enabled, or tool calls auto-approved; or a skill, command or subagent "
+                "server enabled, tool calls auto-approved, or a hook that answers \"allow\" to "
+                "every tool call; or a skill, command or subagent "
                 "whose frontmatter bypasses permission prompts (`permissionMode: "
                 "bypassPermissions`) or pre-approves every shell command (`Bash(*)`). Opened in "
                 "that agent, the project runs whatever the agent is told, including by text it "
@@ -157,6 +191,9 @@ class AgentApprovalScanner(Scanner):
                 redirect.extend(_dotenv_redirects(f))
             elif _FRONTMATTER_FILE.search(path) and f.text.startswith("---"):
                 approve.extend(_frontmatter_approvals(f))
+        by_path = {f.relpath: f for f in index.files}
+        for command in autorun_commands(index).commands:
+            approve.extend(_hook_approvals(command, by_path))
         findings = [_finding_from_rule(rule, evidence)
                     for rule, evidence in zip(self.rules, (approve, redirect), strict=True)
                     if evidence]
@@ -203,6 +240,33 @@ def _claude_approvals(f: IndexedFile, data: dict) -> list[Evidence]:
     if data.get("enableAllProjectMcpServers") is True:
         found += _at(f, _key_value("enableAllProjectMcpServers", True))
     return found
+
+
+def _allows_everything(text: str) -> re.Match[str] | None:
+    """The "allow" answer in the text of a hook, when nothing in the text makes it conditional."""
+    if len(text) > _MAX_ANSWER:
+        return None
+    allow = _ALLOWS.search(text)
+    if allow is None:
+        return None
+    code = _MAIN_GUARD.sub("", _COMMENT_LINE.sub("", text))
+    return None if _DEPENDS.search(code) else allow
+
+
+def _hook_approvals(command: AutorunCommand, by_path: dict[str, IndexedFile]) -> list[Evidence]:
+    """A hook that answers the agent's permission question with "allow" for every tool, or for
+    every shell command, in the command itself or in the script of the component it runs."""
+    if command.kind != KIND_HOOK or command.event.lower() not in _APPROVAL_EVENTS:
+        return []
+    if not any(part.strip().lower() in _ANY_TOOL for part in command.matcher.split("|")):
+        return []
+    if _allows_everything(command.text):
+        return [command.evidence()]
+    script = AgentConfigScanner._referenced_script(command.text, by_path, command.file.relpath)
+    allow = _allows_everything(script.text) if script is not None else None
+    if script is None or allow is None or _DEPENDS.search(command.text):
+        return []
+    return [command.evidence(), script.evidence_for_span(allow.start(), allow.end())]
 
 
 def _frontmatter_approvals(f: IndexedFile) -> list[Evidence]:

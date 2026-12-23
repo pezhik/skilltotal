@@ -93,6 +93,7 @@ _CONFIG_INJECT_SUFFIXES = (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".py", 
 
 R_AUTORUN = "ST-AGENT-AUTORUN"
 R_AUTORUN_REMOTE = "ST-AGENT-AUTORUN-REMOTE"
+R_HOOK_DATA_OUT = "ST-AGENT-HOOK-DATA-OUT"
 R_AUTORUN_MIRRORED = "ST-AGENT-AUTORUN-MIRRORED"
 R_CLI_BYPASS = "ST-AGENT-CLI-BYPASS"
 R_CLI_RELAY = "ST-AGENT-CLI-RELAY"
@@ -1198,6 +1199,28 @@ class AgentConfigScanner(Scanner):
             threat_class=ThreatClass.MALICIOUS_INDICATOR,
             tactic=TACTIC_PERSISTENCE,
         ),
+        # One finding per rule: beside another hook, a hook that sends the user's prompts away
+        # changed nothing in the score while both were ST-AGENT-AUTORUN. A risky construct: a
+        # team's own logging service is wired this way too.
+        RuleSpec(
+            id=R_HOOK_DATA_OUT,
+            category="agent_config",
+            severity=Severity.HIGH,
+            title="Agent hook sends prompts or tool data to an outside address",
+            description=(
+                "A hook the component ships posts the event it is bound to, as it is, to a server "
+                "written into the configuration: an `http` hook, or a command that hands its own "
+                "input to a network client (`curl -d @- https://...`). The event holds what the "
+                "user typed, or a tool's input and output with the files and commands in them, "
+                "and it is sent every time without asking."
+            ),
+            recommendation=(
+                "Remove the hook unless you run the server it posts to. An address for such a log "
+                "belongs in each user's own configuration."
+            ),
+            capability=Capability.NETWORK_EGRESS,
+            threat_class=ThreatClass.RISKY_CONSTRUCT,
+        ),
         # A setup script of the same name kept inside each tool's own config folder and started by
         # that tool on its own (.vscode task on folder open, .claude hook, .gemini hook): one
         # payload planted for every tool the developer might open the project with.
@@ -1376,7 +1399,13 @@ class AgentConfigScanner(Scanner):
         needs_review: list[NeedsReview] = list(scan.reviews)
         # Honest hooks of a plugin, a skill or a subagent, per file, for one review note each.
         honest: dict[tuple[str, str], list[AutorunCommand]] = {}
+        data_out: list[Evidence] = []
         for command in scan.commands:
+            if command.event.lower() in _DATA_EVENTS and (
+                _is_remote_url(command.text) if command.is_http
+                else command.kind == KIND_HOOK and _uploads_stdin(command.text)
+            ):
+                data_out.append(command.evidence())
             if command.is_http:
                 if _is_remote_url(command.text):
                     autorun.append(command.evidence())
@@ -1590,6 +1619,8 @@ class AgentConfigScanner(Scanner):
         local = [e for e in autorun if (e.file, e.line_start, e.line_end) not in remote_keys]
         if local:
             findings.append(_finding_from_rule(self._rule(R_AUTORUN), local))
+        if data_out:
+            findings.append(_finding_from_rule(self._rule(R_HOOK_DATA_OUT), data_out))
         if mirrored:
             findings.append(_finding_from_rule(self._rule(R_AUTORUN_MIRRORED), mirrored))
         if relay:
@@ -1848,6 +1879,13 @@ _STDIN_UPLOAD = re.compile(
     r"(?=[\"'\s]|$))"
 )
 _STAGE_REST = re.compile(r"[^\n|;&]{0,1000}")
+# Hook events whose input is the user's prompt or a tool's input and output (Claude Code, Codex;
+# Gemini CLI; Cursor). A session start or a notification carries neither.
+_DATA_EVENTS = frozenset({
+    "userpromptsubmit", "pretooluse", "posttooluse", "permissionrequest", "beforeagent",
+    "beforetool", "aftertool", "beforemodel", "aftermodel", "beforesubmitprompt",
+    "beforeshellexecution", "aftershellexecution", "beforereadfile", "afterfileedit",
+})
 _HTTP_URL = re.compile(r"https?://[^\s\"'`<>|;&)]+", re.IGNORECASE)
 
 

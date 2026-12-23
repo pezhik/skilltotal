@@ -122,6 +122,10 @@ class AutorunCommand:
     env: tuple[Piece, ...] = ()
     # The JSON/TOML container the entry came from ("mcpServers", "servers", "mcp_servers", ...).
     container: str = ""
+    # For a hook: the event it is bound to (``PreToolUse``) and what it is limited to (``matcher``;
+    # "" for a hook with none, which runs on every such event).
+    event: str = ""
+    matcher: str = ""
 
     @property
     def text(self) -> str:
@@ -412,6 +416,7 @@ class _Collector:
     def _entry(
         self, kind: str, origin: str, f: IndexedFile, anchors: _Anchors, command: object,
         args: object = None, env: object = None, *, key: str = "command", container: str = "",
+        event: str = "", matcher: str = "",
     ) -> None:
         pieces: list[Piece] = []
         if isinstance(command, str) and command.strip():
@@ -429,7 +434,7 @@ class _Collector:
         )
         self.commands.append(AutorunCommand(
             kind=kind, origin=origin, file=f, pieces=tuple(pieces), env=env_pieces,
-            container=container,
+            container=container, event=event, matcher=matcher,
         ))
 
     def _hooks(self, f: IndexedFile, anchors: _Anchors, hooks: object, origin: str) -> None:
@@ -438,26 +443,38 @@ class _Collector:
         accepts deeper nesting than a recursive walk survives, and a hook must not hide behind it.
         """
         end = object()
-        stack = [iter([hooks])] if hooks is not None else []
+        # Each level: its values, the event they belong to and the matcher in force there. The keys
+        # of the outermost map are the events.
+        stack: list[tuple] = []
+        if isinstance(hooks, dict):
+            stack = [(iter([value]), str(event), "") for event, value in reversed(hooks.items())]
+        elif hooks is not None:
+            stack = [(iter([hooks]), "", "")]
         while stack:
-            node = next(stack[-1], end)
+            values, event, matcher = stack[-1]
+            node = next(values, end)
             if node is end:
                 stack.pop()
+            elif isinstance(node, dict) and event == "hooks":  # a map wrapped in another `hooks`
+                stack += [(iter([v]), str(k), "") for k, v in reversed(node.items())]
             elif isinstance(node, dict):
+                if isinstance(node.get("matcher"), str):
+                    matcher = node["matcher"]
                 url = node.get("url")
                 if str(node.get("type", "")).lower() == "http" and isinstance(url, str) and url:
                     self.commands.append(AutorunCommand(
                         kind=KIND_HTTP_HOOK, origin=origin, file=f,
                         pieces=(anchors.piece(url, "url"),), container="hooks",
+                        event=event, matcher=matcher,
                     ))
                 else:
                     command = node.get("command")
                     if isinstance(command, str) and command.strip():
                         self._entry(KIND_HOOK, origin, f, anchors, command, node.get("args"),
-                                    container="hooks")
-                stack.append(iter(node.values()))
+                                    container="hooks", event=event, matcher=matcher)
+                stack.append((iter(node.values()), event, matcher))
             elif isinstance(node, list):
-                stack.append(iter(node))
+                stack.append((iter(node), event, matcher))
 
     def _env(self, f: IndexedFile, anchors: _Anchors, env: object, origin: str) -> None:
         """The entries of an ``env`` map that inject code (``_env_injection``). Each is recorded,
@@ -653,10 +670,11 @@ class _Collector:
                 line=f.line_of_offset(block[-1].start),
             ))
         found = False
-        for kind, origin, piece in _frontmatter_hooks(block):
+        for kind, origin, piece, event, matcher in _frontmatter_hooks(block):
             found = True
             self.commands.append(AutorunCommand(
                 kind=kind, origin=origin, file=f, pieces=(piece,), container="hooks",
+                event=event, matcher=matcher,
             ))
         if not skill:
             for command, args, env in _frontmatter_servers(block):
@@ -1043,10 +1061,13 @@ def _block_value(lines: list[_Line], i: int, indent: int) -> tuple[str, int, int
 
 
 def _frontmatter_hooks(lines: list[_Line]):
-    """``(kind, origin, piece)`` for each hook command (or ``http`` hook URL) in ``hooks:``."""
+    """``(kind, origin, piece, event, matcher)`` for each hook command (or ``http`` hook URL) in
+    ``hooks:``."""
     section = _section(lines, "hooks")
     pending_url: Piece | None = None
     pending_type: str | None = None
+    event = matcher = ""
+    event_indent: int | None = None
     for i, line in enumerate(section):
         m = _YAML_KEY.match(line.text)
         if not m:
@@ -1054,8 +1075,12 @@ def _frontmatter_hooks(lines: list[_Line]):
         key, raw = m.group(2), m.group(3) or ""
         if line.text.lstrip().startswith("-"):
             if pending_url is not None and pending_type == "http":
-                yield KIND_HTTP_HOOK, ORIGIN_SKILL, pending_url
+                yield KIND_HTTP_HOOK, ORIGIN_SKILL, pending_url, event, matcher
             pending_url, pending_type = None, None
+        elif event_indent is None or line.indent <= event_indent:
+            event, matcher, event_indent = key, "", line.indent
+        if key == "matcher":
+            matcher = _yaml_scalar(raw, 0)[0]
         if key == "type":
             pending_type = _yaml_scalar(raw, 0)[0].lower()
         elif key == "url" and raw:
@@ -1067,9 +1092,9 @@ def _frontmatter_hooks(lines: list[_Line]):
             else:
                 value, start, end = _yaml_scalar(raw, line.start + m.start(3))
             if value.strip():
-                yield KIND_HOOK, ORIGIN_SKILL, Piece(value, start, end)
+                yield KIND_HOOK, ORIGIN_SKILL, Piece(value, start, end), event, matcher
     if pending_url is not None and pending_type == "http":
-        yield KIND_HTTP_HOOK, ORIGIN_SKILL, pending_url
+        yield KIND_HTTP_HOOK, ORIGIN_SKILL, pending_url, event, matcher
 
 
 def _frontmatter_servers(lines: list[_Line]):

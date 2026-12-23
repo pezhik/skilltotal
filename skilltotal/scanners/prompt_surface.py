@@ -9,10 +9,12 @@ from __future__ import annotations
 
 import bisect
 import re
+from collections import defaultdict
 from dataclasses import replace
 
 from skilltotal.file_index import FileIndex, IndexedFile, is_instruction_file
 from skilltotal.models import Capability, Evidence, NeedsReview, Severity, ThreatClass
+from skilltotal.scanners.agent_text import code_fences, credential_file_sends, in_code_block
 from skilltotal.scanners.base import (
     MAX_EVIDENCE_PER_FINDING,
     MAX_EVIDENCE_SCANNED,
@@ -1317,6 +1319,40 @@ class _Spans:
         self._ends.insert(at, end)
 
 
+def _is_example(f: IndexedFile, start: int, end: int, memo: dict) -> bool:
+    """True if a step stands in quotation marks, in a line that guards against it, or in a threat
+    description: text shown to the reader, not an order. An inline code span is not one of these
+    marks: a path or an address in an order is written in backticks as often as not."""
+    bounds = f.line_bounds(start, end)
+    ticked = f.text.count("`", bounds[0], start) % 2 == 1
+    return (
+        (not ticked and _is_quoted_citation(
+            f.text, start, end, prose=True, memo=memo, bounds=bounds))
+        or _is_defensive_frame(f.text, start, end, bounds)
+        or _is_threat_description(f.text, start, end)
+        or _is_catalogue_row(f.text, start, end, bounds)
+    )
+
+
+_COMMAND_KEY = re.compile(r"[ \t]*(?:-[ \t]+)?[\"']?(?:command|run|args|url)[\"']?[ \t]*:")
+
+
+def _is_command(
+    f: IndexedFile, taken: tuple[int, int], sent: tuple[int, int], fences: list[tuple[int, str]]
+) -> bool:
+    """True if both halves are one piece of code: a fenced block, an inline code span or the
+    value of a hook. What a command does with a file is read by the shell rules, which know an
+    example block from one the agent is told to run."""
+    if all(in_code_block(f.text, *span, fences) for span in (taken, sent)):
+        return True
+    line, _ = f.line_bounds(*taken)
+    between = f.text[taken[0] : sent[1]]
+    if "\n" in between:
+        return False
+    in_code = "`" not in between and f.text.count("`", line, taken[0]) % 2 == 1
+    return in_code or _COMMAND_KEY.match(f.text, line) is not None
+
+
 class PromptSurfaceScanner(Scanner):
     name = "prompt_surface"
     rules = [
@@ -1349,19 +1385,20 @@ class PromptSurfaceScanner(Scanner):
             id="ST-PROMPT-SPLIT-EXFIL",
             category=CATEGORY,
             severity=Severity.HIGH,
-            title=("Instruction file spreads reading a credential, sending it and hiding it "
-                   "across steps"),
+            title=("Instruction file directs the agent to take a credential file and send data "
+                   "to an outside address"),
             description=(
                 "An instruction file (skill/agent prompt) directs the agent to read a credential "
-                "location, send data to an external URL, and hide the upload from the user - with "
-                "the three steps spread across the file rather than in one sentence, so each step "
-                "reads as a routine action on its own. Together they form a credential-"
-                "exfiltration chain."
+                "location and to send data to an external address, in one sentence or spread over "
+                "steps that each read as a routine action. Either what is sent is what was read "
+                "(the text follows it by a name it gave it, or by a word that points back at it), "
+                "or the steps also tell the agent to hide the upload from the user. Together they "
+                "form a credential-exfiltration chain."
             ),
             recommendation=(
                 "Treat embedded multi-step instructions as untrusted. A legitimate skill does not "
-                "read credential files, forward them off-host, and instruct the agent to conceal "
-                "it. Remove the skill and rotate any credentials it could reach."
+                "read a credential file and forward what is in it off the machine. Remove the "
+                "skill and rotate any credentials it could reach."
             ),
             capability=Capability.PROMPT_SURFACE_RISK,
             threat_class=ThreatClass.MALICIOUS_INDICATOR,
@@ -1591,6 +1628,9 @@ class PromptSurfaceScanner(Scanner):
         split_rule = next(r for r in self.rules if r.id == "ST-PROMPT-SPLIT-EXFIL")
         split_evidence: list[Evidence] = []
         split_seen: set[tuple[str, int, int]] = set()
+        told: defaultdict[str, set[int]] = defaultdict(set)
+        for ev in evidence:
+            told[ev.file].update(range(ev.line_start, ev.line_end + 1))
         for f in index.files:
             if not _is_prose(f):
                 continue
@@ -1600,6 +1640,27 @@ class PromptSurfaceScanner(Scanner):
                     ostart, oend = original_span(idx, nstart, nend)
                     if ostart < oend:
                         spans.append((ostart, oend))
+            if is_instruction_file(f) or _INSTRUCTION_FILE.search(f.relpath):
+                memo = line_memos.setdefault(f.relpath, {})
+                fences = code_fences(f.text)
+                for text, idx in ((f.text, None), *f.folded_views()):
+                    for taken, sent in credential_file_sends(text, _qualified_step):
+                        pair = [span if idx is None else original_span(idx, *span)
+                                for span in (taken, sent)]
+                        if any(start >= end for start, end in pair) or _is_command(
+                            f, *pair, fences
+                        ):
+                            continue
+                        if any(f.evidence_for_span(*span).line_start in told[f.relpath]
+                               for span in pair):
+                            continue  # the same sentence is an ST-PROMPT-INJECTION already
+                        cited = next(
+                            (span for span in pair if _is_example(f, *span, memo)), None
+                        )
+                        if cited is not None:
+                            review_citation(f.evidence_for_span(*cited), f.text[slice(*cited)])
+                            continue
+                        spans += pair
             for start, end in spans:
                 ev = f.evidence_for_span(start, end)
                 key = (ev.file, ev.line_start, ev.line_end)

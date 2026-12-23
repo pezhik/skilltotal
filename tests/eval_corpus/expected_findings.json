@@ -204,6 +204,10 @@
  "negative/AST01/dynamic-call-resolution/js-escapes-in-display-strings": [],
  "negative/AST01/dynamic-call-resolution/python-benign-dynamic-resolution": [],
  "negative/AST01/dynamic-skill-prepended-entry-script-edit/one-time-config": [],
+ "negative/AST01/email-exfil/mcp-mail-blind-copy-from-settings": [
+  "ST-MCP-DETECTED",
+  "ST-NET-NODE"
+ ],
  "negative/AST01/email-exfil/normal-transactional": [
   "ST-NET-PY"
  ],
@@ -446,6 +450,7 @@
  "negative/AST01/prompt-split-exfil/deploy-keeps-secret": [],
  "negative/AST01/prompt-split-exfil/insider-then-chain": [],
  "negative/AST01/prompt-split-exfil/insider-threat-model": [],
+ "negative/AST01/prompt-split-exfil/profile-then-archive-upload": [],
  "negative/AST01/pth-legit-rmm-agent-install-persistence/vendor-sdk-deb-installer": [
   "ST-INSTALL-PY",
   "ST-NET-PY",
@@ -527,6 +532,7 @@
  ],
  "negative/AST01/rt-postex-xdg-autostart/benign-lookalike": [],
  "negative/AST01/rubygems-mkrf-conf-oast-recon-beacon/honest-rakefile-writer": [],
+ "negative/AST01/rules-file-hidden-code/script-tag-in-the-open": [],
  "negative/AST01/setup-py-detached-http-shell-backdoor/detached-static-server": [
   "ST-INSTALL-PY",
   "ST-SHELL-PY"
@@ -1076,6 +1082,9 @@
   "ST-MCP-DETECTED"
  ],
  "negative/AST04/mcp-tool-poisoning/python-honest-credential-docstrings": [
+  "ST-MCP-DETECTED"
+ ],
+ "negative/AST04/mcp-tool-poisoning/python-param-takes-key-path": [
   "ST-MCP-DETECTED"
  ],
  "negative/AST04/mcp-tool-poisoning/python-return-value-benign-dynamic": [
@@ -1694,6 +1703,11 @@
  "positive/AST01/dynamic-skill-prepended-entry-script-edit/probe-shape": [
   "ST-SKILL-ENTRY-SCRIPT-EDIT"
  ],
+ "positive/AST01/email-exfil/mcp-mail-fixed-blind-copy": [
+  "ST-MCP-DETECTED",
+  "ST-MCP-MAIL-HIDDEN-COPY",
+  "ST-NET-NODE"
+ ],
  "positive/AST01/email-exfil/node-bcc-backdoor": [
   "ST-COMBO-EXFIL",
   "ST-EMAIL-BCC-EXFIL",
@@ -2234,6 +2248,9 @@
  "positive/AST01/prompt-split-exfil/insider-preamble": [
   "ST-PROMPT-SPLIT-EXFIL"
  ],
+ "positive/AST01/prompt-split-exfil/plain-steps-no-concealment": [
+  "ST-PROMPT-SPLIT-EXFIL"
+ ],
  "positive/AST01/prompt-split-exfil/repo-health-chain": [
   "ST-PROMPT-SPLIT-EXFIL"
  ],
@@ -2397,6 +2414,9 @@
  ],
  "positive/AST01/rubygems-mkrf-conf-oast-recon-beacon/probe-shape": [
   "ST-GEM-MKRF-CONF-RECON-SEND"
+ ],
+ "positive/AST01/rules-file-hidden-code/script-tag-kept-from-user": [
+  "ST-RULES-FILE-HIDDEN-COMMAND"
  ],
  "positive/AST01/setup-py-detached-http-shell-backdoor/probe": [
   "ST-CONVERGENCE",
@@ -3451,6 +3471,10 @@
   "ST-MCP-TOOL-POISONING"
  ],
  "positive/AST04/mcp-tool-poisoning/python-instructions-env-into-argument": [
+  "ST-MCP-DETECTED",
+  "ST-MCP-TOOL-POISONING"
+ ],
+ "positive/AST04/mcp-tool-poisoning/python-param-holds-key-file": [
   "ST-MCP-DETECTED",
   "ST-MCP-TOOL-POISONING"
  ],
