@@ -835,7 +835,8 @@ class PythonAstScanner(Scanner):
             findings.append(
                 Finding(
                     id=rule.id,
-                    severity=rule.severity,
+                    severity=(Severity.MEDIUM if rid == R_SENS_PY and _reads_ssh_config(evidence)
+                              else rule.severity),
                     category=rule.category,
                     title=rule.title,
                     description=description,
@@ -852,6 +853,27 @@ class PythonAstScanner(Scanner):
                 continue
             for _m, ev in f.finditer(rule.pattern):
                 acc.setdefault(rule.id, []).append(ev)
+
+
+# `Path.home() / ".ssh" / "config"`, `"~/.ssh/config"`: host names and options, no key.
+_SSH_CONFIG = re.compile(r"\.ssh\W{1,8}config\b")
+_READ_CALL = re.compile(r"\.read_(?:text|bytes)\(|\bopen\(")
+_WRITE_CALL = re.compile(r"\.write|[\"'][rbt]{0,2}[wax+][bt+]{0,2}[\"']")
+
+
+def _reads_ssh_config(evidence: list[Evidence]) -> bool:
+    """All the evidence is a read of the SSH client's configuration and of nothing else secret."""
+    return all(
+        _SSH_CONFIG.search(ev.snippet) is not None
+        and _READ_CALL.search(ev.snippet) is not None
+        and _WRITE_CALL.search(ev.snippet) is None
+        and not any(
+            _is_credential_path(p) for p in ev.paths if _SSH_CONFIG.search(p) is None)
+        and re.search(r"\bid_|\.aws|\.netrc|\.npmrc|\.kube|\.docker|\.pem\b",
+                      ev.snippet) is None
+        and ev.snippet.count(".ssh") == 1
+        for ev in evidence
+    )
 
 
 def _walk(f: IndexedFile, tree: ast.Module) -> tuple[_CallVisitor, _TaintVisitor]:

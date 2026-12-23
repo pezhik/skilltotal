@@ -595,7 +595,8 @@ class InstallScriptsScanner(PatternScanner):
                             f"An install script saves a download and starts it; {saved.honest}, as "
                             "honest installers do. Check the address it comes from."
                         ),
-                        evidence=parts,
+                        file=f.relpath,
+                        line=parts[1].line_start,
                     ))
                 evidence += _js_command_evidence(f)
         evidence += platform_fetch_evidence(index)

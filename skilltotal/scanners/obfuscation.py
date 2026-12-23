@@ -70,6 +70,9 @@ _PY_DECODE_CALL = (
 _JS_CHAR_DECODER = (
     r"String\.fromCharCode\s*(?:\.\s*(?:apply|call)\s*)?\(|unescape\s*\("
     r"|decodeURIComponent\s*\(\s*escape\s*\("
+    # The same array one code at a time: `codes.map((n) => String.fromCharCode(n)).join("")`.
+    r"|[\w$]{1,60}\s{0,3}\.\s{0,3}map\s{0,3}\(\s{0,3}(?:\(?\s{0,3}[\w$]{1,40}\s{0,3}\)?\s{0,3}=>\s{0,3})?"
+    r"String\s{0,3}\.\s{0,3}fromCharCode\b"
 )
 _JS_DECODE_CALL = (
     r"atob\s*\(|Buffer\.from\s*\([^)]*['\"](?i:base64(?:url)?|hex)['\"]|" + _HEX_DECODER
@@ -91,6 +94,8 @@ _JS_INDIRECT_SINKS = (
     r"\(\s*(?:(?:async\s*)?function\s*\*?\s*\(\s*\)\s*\{\s*\}|\(\s*\)\s*=>\s*\{\s*\}"
     r"|\{\s*\}\s*\)\s*\.\s*constructor)\s*\)?\s*\.\s*constructor",
     r"\[\s*\]\s*\.\s*constructor\s*\.\s*constructor",
+    # `Object.getPrototypeOf(async function () {}).constructor`: the constructor of async code.
+    r"getPrototypeOf\s*\(\s*(?:async\s*)?function\s*\*?\s*\(\s*\)\s*\{\s*\}\s*\)\s*\.\s*constructor",
     *(rf"{q}{q}\s*\.\s*constructor\s*\.\s*constructor" for q in ("'", '"', "`")),
 )
 # One alternative per sink, each starting with a literal character. That is what lets the regex

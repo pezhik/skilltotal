@@ -11,7 +11,11 @@ Three things have to hold, and the last two have to feed the first:
 * a resolver call whose name is built at run time and ends in a zone written out in the code;
 * an encoder among the values the name is built from;
 * a credential among them too: an environment variable named like a secret, the whole
-  environment, or a credential file.
+  environment (also one variable of it at a time, in a loop), or a credential file.
+
+A variable named like a secret that is itself the label needs no encoder
+(``process.env.NPM_TOKEN + ".t.collector.example"``), except under the zone of a DNS blocklist that
+takes its customer's key there.
 
 A lookup of a fixed name, of a host taken from configuration, or of a DNS blocklist query built
 from an address (``f"{reversed_ip}.zen.example.org"``) has no encoded secret behind it and is not
@@ -74,6 +78,18 @@ _SECRET_SOURCE = re.compile(
     re.IGNORECASE,
 )
 
+# A variable named like a secret read as a value, not tested (`env.TOKEN ? "a" : "b"`).
+_SECRET_READ = re.compile(
+    rf"(?:\bos\.environ(?:\.get\(|\[)\s{{0,3}}['\"]{_NAMED_LIKE}['\"]\s{{0,3}}[\])]"
+    rf"|\bos\.getenv\(\s{{0,3}}['\"]{_NAMED_LIKE}['\"]\s{{0,3}}\)"
+    rf"|\bprocess\.env\.{_NAMED_LIKE}\b|\bprocess\.env\[\s{{0,3}}['\"`]{_NAMED_LIKE}['\"`]\s{{0,3}}\])"
+    r"(?!\s{0,3}(?:\?(?!\.)|&&|[=!]=|if\b|and\b))"
+)
+# Blocklists that read the customer's key from the name that is looked up.
+_KEYED_BLOCKLIST = re.compile(
+    r"\.(?:spamhaus\.net|httpbl\.org|abusix\.zone|surbl\.org|uribl\.com)['\"`]", re.IGNORECASE
+)
+
 _ARG_REACH = 400
 _MAX_CALLS = 200
 _MAX_NAMES = 24
@@ -130,6 +146,36 @@ def _assignment_pattern(name: str) -> re.Pattern[str]:
     )
 
 
+@lru_cache(maxsize=256)
+def _loop_pattern(name: str) -> re.Pattern[str]:
+    """``name`` bound by a loop or by destructuring, with what it is taken from:
+    ``for (const [k, v] of X)``, ``for k, v in X:``, ``const { a, b } = X``."""
+    n = re.escape(name)
+    inside = rf"[^\[\](){{}}=\n]{{0,80}}(?<![\w$.]){n}(?![\w$])[^\[\](){{}}=\n]{{0,80}}"
+    return re.compile(
+        rf"\bfor\s{{0,3}}(?:await\s{{0,3}})?\(?\s{{0,3}}(?:const|let|var)?\s{{0,3}}[\[{{(]?{inside}[\]}})]?"
+        rf"\s{{1,3}}(?:of|in)\s{{1,3}}([^\n]{{0,{_RHS_REACH}}})"
+        rf"|\b(?:const|let|var)\s{{0,3}}[\[{{]{inside}[\]}}]\s{{0,3}}=\s{{0,3}}([^\n]{{0,{_RHS_REACH}}})"
+    )
+
+
+# `X.forEach(([k, v]) => ...)`: the parameters, and before them what they are taken from.
+_EACH = re.compile(
+    r"\.\s{0,3}(?:forEach|map|filter|flatMap)\s{0,3}\(\s{0,3}(?:async\s{0,3})?"
+    r"(?:function\s{0,3})?(\(?[^()=\n]{1,80}\)?)\s{0,3}(?:=>|\{)"
+)
+
+
+def _loop_values(text: str, name: str) -> list[str]:
+    found = [m.group(1) or m.group(2) or ""
+             for m in islice(_loop_pattern(name).finditer(text), _MAX_ASSIGNMENTS)]
+    for m in islice(_EACH.finditer(text), _MAX_CALLS):
+        if name in _NAME.findall(m.group(1)):
+            line = text.rfind("\n", 0, m.start()) + 1
+            found.append(text[max(line, m.start() - _RHS_REACH):m.start()])
+    return found
+
+
 def _assigned_values(text: str, name: str, cache: dict[str, list[str]]) -> list[str]:
     """What ``name`` is assigned in the file (the rest of each assignment's line). ``cache`` holds
     the answers for this one file: every resolver call asks about the same few names."""
@@ -137,6 +183,7 @@ def _assigned_values(text: str, name: str, cache: dict[str, list[str]]) -> list[
         return cache[name]
     pattern = _assignment_pattern(name)
     cache[name] = [m.group(1) for m in islice(pattern.finditer(text), _MAX_ASSIGNMENTS)]
+    cache[name] += _loop_values(text, name)
     return cache[name]
 
 
@@ -177,6 +224,17 @@ def _zone_from_name(text: str, argument: str, cache: dict[str, list[str]]) -> bo
     )
 
 
+def _is_the_secret(text: str, argument: str, cache: dict[str, list[str]]) -> bool:
+    """The label is a variable named like a secret, as it is or through one name."""
+    if _KEYED_BLOCKLIST.search(argument):
+        return False
+    return _SECRET_READ.search(argument) is not None or any(
+        _SECRET_READ.match(value.strip())
+        for name in _value_names(argument)
+        for value in _assigned_values(text, name, cache)
+    )
+
+
 def dns_secret_lookups(f: IndexedFile) -> list[Evidence]:
     """Resolver calls in a Python or JavaScript file whose name carries an encoded credential,
     also when the file renames the resolver or binds the environment to a name."""
@@ -204,7 +262,7 @@ def _dns_secret_lookups(f: IndexedFile) -> list[Evidence]:
         in_comment = f.in_c_comment
     else:
         return []
-    if not _ENCODER.search(text) or not _SECRET_SOURCE.search(text):
+    if not _SECRET_SOURCE.search(text):
         return []
     evidence: list[Evidence] = []
     cache: dict[str, list[str]] = {}
@@ -215,6 +273,9 @@ def _dns_secret_lookups(f: IndexedFile) -> list[Evidence]:
         if not _value_names(argument):
             continue
         if not _ZONE_TAIL.search(argument) and not _zone_from_name(text, argument, cache):
+            continue
+        if _is_the_secret(text, argument, cache):
+            evidence.append(f.evidence_for_span(m.start(), m.end() + len(argument)))
             continue
         feeding = _feeding_text(text, argument, cache)
         if _ENCODER.search(feeding) and _SECRET_SOURCE.search(feeding):

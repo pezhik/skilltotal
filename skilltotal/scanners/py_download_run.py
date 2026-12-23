@@ -64,6 +64,11 @@ _PY_OPEN_WRITE_FETCHED = re.compile(
     r"\s{0,3}\.\s{0,3}write\(\s{0,3}(?:urllib\.request\.|request\.)?urlopen\([^()\n]{0,300}\)"
     r"\s{0,3}\.\s{0,3}read\(\s{0,3}\)"
 )
+# `p.write_bytes(requests.get(u).content)`: a path object given the fetched bytes in one statement.
+_PY_PATH_WRITE_FETCHED = re.compile(
+    r"\b([A-Za-z_]\w{0,40})\.write_(?:bytes|text)\(\s{0,3}(?:(?:urllib\.request\.|request\.)?urlopen"
+    r"|(?:requests|httpx|session|client)\.(?:get|post|request))\s{0,3}\("
+)
 _PY_WRITE_REACH = 400
 _MAX_RESPONSES = 8
 # Downloads of one file whose saved path is named again, and so are followed to a run: far more
@@ -113,6 +118,7 @@ def _py_downloads(f: IndexedFile) -> list[tuple[int, int, str | None, str | None
         out += [(m.start(), m.end(), None, m.group(1)) for m in _PY_DOWNLOAD_RESULT.finditer(text)]
     for w in _PY_OPEN_WRITE_FETCHED.finditer(text):
         out.append((w.start(), w.end(), w.group(2), w.group(3)))
+    out += [(m.start(), m.end(), None, m.group(1)) for m in _PY_PATH_WRITE_FETCHED.finditer(text)]
     fetched = [(m.group(1) or m.group(2), m.end()) for m in _PY_FETCH_INTO.finditer(text)]
     fetched += [(m.group(1), m.end()) for m in _PY_FETCH_READ.finditer(text)]
     if not fetched:
@@ -138,7 +144,7 @@ def _run_patterns(literal: str | None, name: str | None) -> list[tuple[str, re.P
         target = re.escape(literal)
         in_command = rf"[\"'][^\"'\n]{{0,80}}?[ /=]?{target}[\"' ]"
     else:
-        target = rf"\b{re.escape(name or '')}\b"
+        target = rf"(?:(?:str|(?:os\.)?fspath)\(\s{{0,3}})?\b{re.escape(name or '')}\b"
         in_command = (
             rf"(?:[fF][\"'][^\"'\n]{{0,80}}?\{{{target}\s{{0,3}}\}}"
             rf"|[\"'][^\"'\n]{{0,80}}[\"']\s{{0,3}}[+%]\s{{0,3}}\(?\s{{0,3}}{target})"
@@ -229,10 +235,16 @@ def download_runs(f: IndexedFile, *, reach: int | None = None) -> list[DownloadR
             if kind == RUN_PROCESS:
                 call = _call_text(text, run.start())
                 path = _path_text(text, literal, name, start)
+                temporary = _TEMP_PATH.search(path) is not None
                 concealed = _SILENCED.search(call) is not None and (
                     _hidden(path, literal)
-                    or (_TEMP_PATH.search(path) is not None and _DETACHED.search(call) is not None)
+                    or (temporary and _DETACHED.search(call) is not None)
                 )
+                # Importing the package starts it: the statement stands at the top level of
+                # `__init__.py`, and the file is one the user is not meant to come across.
+                line = text[text.rfind("\n", 0, run.start()) + 1:run.start()]
+                if f.name == "__init__.py" and line[:1] not in (" ", "\t"):
+                    concealed = concealed or temporary or _hidden(path, literal)
             found.append(DownloadRun((start, end), (run.start(), run.end()), kind, concealed))
             break
     return found
