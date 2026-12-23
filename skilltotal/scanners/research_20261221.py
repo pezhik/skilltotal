@@ -255,7 +255,7 @@ def _only_reexports(f: IndexedFile, name: str) -> bool:
 _PID1_MEM = re.compile(r"/proc/" r"1/mem\b")
 _RUNNER_WORKER = re.compile(r"\bRunner\.Worker\b")
 _DUMPER = re.compile(
-    r"\bmem(?:ory)?[_-]?dump|/proc/[^\s/]{1,30}/(?:mem|maps)\b|\bgcore\b|\bprocess_vm_readv\b",
+    r"\bmem(?:ory)?[_-]?dump|/proc/(?:[^\s/]{1,30}|\$\([^()\n]{1,80}\)|`[^`\n]{1,80}`)/(?:mem|maps|environ)\b|\bgcore\b|\bprocess_vm_readv\b",
     re.IGNORECASE,
 )
 _MEM_SUFFIXES = (".yml", ".yaml", ".js", ".mjs", ".cjs", ".ts", ".py", ".sh", ".bash", ".ps1")

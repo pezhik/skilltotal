@@ -25,6 +25,7 @@ from skilltotal import (
     bounded_json,
     not_analyzed,
 )
+from skilltotal.action_entries import action_entry_files
 from skilltotal.agent_reading import (
     Handed,
     handed_files,
@@ -351,6 +352,10 @@ def analyze_directory(
     if launched & {*index.minified, *index.large, *index.own_outputs}:
         index = build_index(entry_points | launched)
     entry_points |= launched
+    # So are the files a GitHub Action names as what the runner starts, usually a bundle in `dist/`.
+    actions = [path for path in action_entry_files(index) if path not in unread]
+    index, unread_actions = _with_action_entries(index, actions)
+    entry_points |= set(actions)
     # An extension's entry point read only because it is one is a bundle: judged like build output.
     bundles = frozenset(
         f.relpath for f in index.files
@@ -446,6 +451,16 @@ def analyze_directory(
 
     findings: list[Finding] = []
     needs_review: list[NeedsReview] = []
+    if unread_actions:
+        needs_review.append(NeedsReview(
+            category="coverage",
+            title="A GitHub Action's own code was not read",
+            reason=(
+                "action.yml names these files as what the runner starts, and they were not read: "
+                + "; ".join(f"{path} ({why})" for path, why in unread_actions[:5])
+                + ". What the action does was not checked."
+            ),
+        ))
     indexed = {f.relpath for f in index.files}
     for relpath, script in install_scripts.items():
         # An archive an install command unpacks was read member by member (or has a note below).
@@ -721,14 +736,14 @@ def analyze_directory(
     needs_review.extend(code_ctx_review)
     findings, provider_review = _split_own_provider_reads(findings, component)
     needs_review.extend(provider_review)
-    if published:
+    if published or actions:
         minified = frozenset(f.relpath for f in index.files if _is_minified(f.name, f.text))
         findings, build_review = _hold_out(
             _Held(install_files, declared=install_files), _split_build_output_evidence, findings,
-            bundles, minified, held_files - bundles, index,
+            bundles | (minified & frozenset(actions)), minified, held_files - bundles, index,
         )
         needs_review.extend(build_review)
-    else:
+    if not published:
         findings, env_review = _split_unpublished_env_evidence(findings)
         needs_review.extend(env_review)
 
@@ -1209,6 +1224,26 @@ _MAX_PACKAGES = 2000
 
 # How many entry points of the component's own package.json are read whatever their shape.
 _MAX_ENTRY_POINTS = 32
+
+
+def _with_action_entries(
+    index: FileIndex, paths: list[str]
+) -> tuple[FileIndex, list[tuple[str, str]]]:
+    """``index`` with the entry files of the component's GitHub Actions read whatever their folder,
+    shape or size (up to the cap of an entry point), and ``(path, why)`` of those that were not."""
+    known = {f.relpath for f in index.files}
+    extra: list[IndexedFile] = []
+    unread: list[tuple[str, str]] = []
+    for path in paths:
+        if path in known or _matches_any(path, index.exclude):
+            continue
+        read, why = FileIndex.read_file(
+            index.root, path, keep_minified=True, max_bytes=MAX_DECLARED_ENTRY_POINT_BYTES)
+        if read is None:
+            unread.append((path, why))
+        else:
+            extra.append(read)
+    return (index.with_files(extra) if extra else index), unread
 
 
 def _entry_point_files(root: Path, package: Path | None = None) -> set[str]:

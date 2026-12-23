@@ -3229,14 +3229,15 @@ class FileIndex:
 
     @staticmethod
     def read_file(
-        root: Path, relpath: str, *, keep_minified: bool = False
+        root: Path, relpath: str, *, keep_minified: bool = False,
+        max_bytes: int = MAX_FILE_BYTES,
     ) -> tuple[IndexedFile | None, str]:
         """Read one file under ``root`` the way the walk does: ``(file, "")`` when it is text,
         else ``(None, why)`` with why in "large", "binary", "minified", "unreadable".
         ``keep_minified`` reads a minified one too."""
         path = root / relpath
         try:
-            if path.stat().st_size > MAX_FILE_BYTES:
+            if path.stat().st_size > max_bytes:
                 return None, "large"
             raw = path.read_bytes()
         except OSError:

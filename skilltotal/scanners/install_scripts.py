@@ -18,7 +18,7 @@ from pathlib import Path
 from skilltotal import bounded_json
 from skilltotal.file_index import FileIndex, IndexedFile
 from skilltotal.loaded_code import NPM_LIFECYCLE_SCRIPTS, install_time_scripts
-from skilltotal.models import Capability, Evidence, Severity, ThreatClass
+from skilltotal.models import Capability, Evidence, NeedsReview, Severity, ThreatClass
 from skilltotal.name_patterns import any_of
 from skilltotal.scanners.alias_views import alias_view, span_on
 from skilltotal.scanners.base import (
@@ -29,6 +29,7 @@ from skilltotal.scanners.base import (
     alternation,
 )
 from skilltotal.scanners.fetch_tunnel_launcher import platform_fetch_evidence
+from skilltotal.scanners.node_download_run import download_runs
 from skilltotal.scanners.node_fetch_exec import code_sink_heads, fetched_text_sinks
 from skilltotal.scanners.obfuscation import _DECODE_EXEC
 from skilltotal.scanners.shell_exec import _command_sink_heads
@@ -582,6 +583,20 @@ class InstallScriptsScanner(PatternScanner):
                 evidence += _remote_exec_lines(f)
             elif f.suffix in (".js", ".cjs", ".mjs") or f.relpath in node_run:
                 evidence += _js_fetched_code_evidence(f)
+                for saved in download_runs(f):
+                    parts = [f.evidence_for_span(*saved.write), f.evidence_for_span(*saved.run)]
+                    if not saved.honest:
+                        evidence += parts
+                        continue
+                    result.needs_review.append(NeedsReview(
+                        category=CATEGORY,
+                        title="npm install script downloads a program and runs it",
+                        reason=(
+                            f"An install script saves a download and starts it; {saved.honest}, as "
+                            "honest installers do. Check the address it comes from."
+                        ),
+                        evidence=parts,
+                    ))
                 evidence += _js_command_evidence(f)
         evidence += platform_fetch_evidence(index)
         if evidence:
