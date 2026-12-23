@@ -150,3 +150,34 @@ def test_a_long_line_is_read_in_bounded_time(tmp_path, piece):
     began = time.perf_counter()
     started_files(f)
     assert time.perf_counter() - began < 10
+
+
+WORKFLOW = """# const cp = require('child_process')
+on: push
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ok
+"""
+
+
+@pytest.mark.parametrize("text, kept", [
+    (WORKFLOW, True), ('[tool.x]\nconst = 1\n', True), ("'on': push\n", True),
+    ("{on: push}\n", True),
+    ("const cp = require('child_process');\n", False), ("// setup\nrun();\n", False),
+    ("(async () => {})();\n", False), ("import cp from 'node:child_process';\n", False),
+])
+@pytest.mark.parametrize("name", [".github/workflows/x.yml", "conf.toml"])
+def test_configuration_keeps_its_rules_unless_it_is_javascript(name, text, kept):
+    from pathlib import Path
+
+    from skilltotal.file_index import FileIndex, IndexedFile
+    from skilltotal.scanners.started_children import children_as_javascript
+
+    start = f"require('child_process').fork('./{name}');\n"
+    files = [IndexedFile(path=Path(n), relpath=n, text=t,
+                         _line_starts=FileIndex._compute_line_starts(t))
+             for n, t in (("index.js", start), (name, text))]
+    children = children_as_javascript(FileIndex(Path("."), files, {"indexed": 2}), {"index.js"})
+    assert (name not in children) is kept

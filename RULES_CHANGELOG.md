@@ -13,7 +13,16 @@ Released 2026-12-23.
   run. MD5, SHA-1, a hash that is only printed, and a hash fetched from the network do not count.
 - `ST-SHELL-PIPE-EXEC` needs a check that runs as a command between the download and the start, and
   whose failure stops the script (`&&`, `|| exit`, `if` or `set -e`). A checksum tool named in a
-  comment or in printed text does not count.
+  comment or in printed text does not count. A check started through the script's own function
+  (`run "sha256sum -c sums.txt"`) counts when that function runs the command it is given.
+- `ST-INSTALL-NPM-REMOTE-EXEC` and `ST-SHELL-PIPE-EXEC-NODE` also read a renamed request module
+  (`const h = require("https")`), an answer decoded before it is run
+  (`exec(Buffer.from(body, "base64").toString())`) and `require("axios").get(url)`. The first rule
+  now also covers a body collected in an array.
+- A file that a component's JavaScript starts with Node is read as JavaScript whatever its name
+  (`fork(__dirname + "/w.dat")`), up to five starts deep. When an install script starts it, the
+  install-time rules apply to it. Valid JSON, configuration, agent instructions and scripts in
+  other languages keep the rules for their own kind.
 
 ## ruleset 159 (engine 1.63.0)
 

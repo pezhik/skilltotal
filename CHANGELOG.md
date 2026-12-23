@@ -6,6 +6,17 @@ All notable changes to the SkillTotal engine. Format loosely follows
 
 ## [1.65.0]
 
+### Security
+- The Claude Code plugin's MCP server starts with `PYTHONPATH`, `PYTHONHOME` and
+  `PYTHONPYCACHEPREFIX` empty. With `.` or an empty element in `PYTHONPATH`, a `skilltotal` folder
+  of the project could run in its place. The hooks have worked this way since 1.61.0.
+
+### Added
+- A file that an install script starts with Node (`fork`, `spawn("node", ...)`, `new Worker`) now
+  counts as run at install and is read as JavaScript, whatever its name.
+- An install script that runs what a server answers is also found when it renames the request
+  module, decodes the answer from base64 first, or uses `axios`.
+
 ### Changed
 - Two rules for code that downloads a file and runs it now look for a real check of that file: a hash
   that is compared, where a mismatch stops the run. A word such as `sha256` in a comment no longer

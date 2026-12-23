@@ -40,6 +40,13 @@ _STARTS = re.compile(
     r"|[\"'`](?:[\w.:/\\-]{0,100}[/\\])?node(?:js)?(?:\.exe)?[\"'`])"
     r"\s{0,8},\s{0,8}\[\s{0,8}(?:[\"'`]-[\w=:./-]{1,100}[\"'`]\s{0,8},\s{0,8}){0,8})"
 )
+# Configuration with rules of its own (a workflow, pyproject.toml), and a first statement that is
+# JavaScript and nothing such a file can begin with.
+_CONFIG_SUFFIXES = frozenset({".yml", ".yaml", ".toml", ".cfg", ".ini", ".conf"})
+_JS_FIRST = re.compile(
+    r"\s*(?://|/\*|[\"']use strict[\"']|(?:const|let|var)\s{1,8}[\w${\[][^=\n:]{0,200}="
+    r"|import\s[^\n:]{0,200}[\"']|require\(|\(\s{0,8}(?:async|function|\())"
+)
 
 
 def started_files(f: IndexedFile) -> tuple[list[str], bool]:
@@ -75,6 +82,8 @@ def _keeps_its_reading(f: IndexedFile) -> bool:
     if (own in _SOURCE_SUFFIXES or f.agent_read or _INSTRUCTION_FILE.search(f.relpath)
             or is_instruction_path(f.relpath)):
         return True
+    if own in _CONFIG_SUFFIXES:
+        return _JS_FIRST.match(f.text) is None
     try:
         bounded_json.loads(f.text)
     except ValueError:
