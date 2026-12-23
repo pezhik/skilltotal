@@ -13,6 +13,9 @@ agents. Not all of them have been proven in the agent itself, so each carries a 
 | Codex | preview: built to the agent's documented hook format, not yet run in the agent |
 | VS Code Copilot | preview: built to the agent's documented hook format, not yet run in the agent |
 
+The Claude Code version and date are from the run this line was last updated from. A weekly job
+repeats the check, in real sessions with the plugin, on the current Claude Code release.
+
 Gemini CLI's run used a local stand-in for the model, since no account was signed in. The CLI, its
 tool scheduler and its hook runner were real, and so were the denied command, the denied question
 and the install that went through. `hook status` and `hook install` show the same tier.

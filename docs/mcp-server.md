@@ -114,10 +114,12 @@ claude mcp add --transport http skilltotal https://mcp.skilltotal.ai/mcp --heade
 
 It has seven read-only tools. Two check components:
 
-- `check_component` takes one package or public repository, written as for the CLI
-  (`npm:<name>`, `pypi:<name>` or a repository URL). It returns the report the site already
-  has, or scans the component first when the site has not seen it.
-- `check_components` does the same for up to 10 sources in one call.
+- `check_component` takes one public source, written as for the CLI: `npm:<name>`,
+  `pypi:<name>`, a public git URL, or an editor extension as `vscode:<publisher>.<name>` or
+  `openvsx:<namespace>.<name>`. It returns the report the site already has. When there is none,
+  it starts a scan and says when to ask again.
+- `check_components` looks up the stored reports of up to 10 such sources in one call. It starts
+  no scan: a source without a report comes back as `not_scanned`.
 
 Each of their answers carries an `action`: `allow`, `review` or `block`. The values mean what
 the table above says, and they match what the [Claude Code plugin](plugin.md) does with an
@@ -144,7 +146,7 @@ Which one to use:
 | Install | None | The `skilltotal` CLI, or a `uvx` or `npx` entry |
 | Account | Free account | None |
 | Network | The name or URL you pass is sent to the site | Works offline for local paths; nothing is uploaded |
-| Sources | Packages and public repositories | The same, plus local paths and private code |
+| Sources | npm and PyPI packages, public git repositories, VS Code and Open VSX extensions | The same, plus local paths and private code |
 | Limits | Rate limits per account | None |
 | Tools | `check_component`, `check_components`, and five threat lookups | `scan_component`, `diff_components`, `list_rules` |
 | Rules | The release that made the stored report | The release you installed ([updating](updating.md)) |
