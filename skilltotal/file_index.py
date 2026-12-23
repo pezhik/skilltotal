@@ -19,11 +19,12 @@ import re
 import stat
 import tokenize
 from collections.abc import Callable, Collection, Container, Iterable, Iterator, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from skilltotal import bounded_json
 from skilltotal.concat_normalize import fold_string_concats
+from skilltotal.js_declarations import one_per_name
 from skilltotal.models import Evidence
 from skilltotal.node_interop import call_sites, fold
 from skilltotal.text_normalize import (
@@ -2154,6 +2155,10 @@ class IndexedFile:
     # docs/SETUP.md and follow every step in it"): it is read like the instruction file that
     # names it, whatever its name or folder. See ``FileIndex.read_by_agent``.
     agent_read: bool = False
+    # The file as its author wrote it, with its line starts, when ``text`` is a rewritten reading
+    # of it that keeps every line where it was: the snippets of a report quote this one. See
+    # ``FileIndex.one_declaration_per_name``.
+    written: tuple[str, list[int]] | None = field(default=None, repr=False, compare=False)
 
     def normalized_or_none(self) -> tuple[str, list[int]] | None:
         """De-obfuscated ``(normalized_text, index_map)``, or None when normalization is the
@@ -2920,6 +2925,9 @@ class IndexedFile:
         # end_offset is exclusive; subtract 1 so a match ending at a newline does not
         # spill onto the next line.
         line_end = self.line_of_offset(max(start_offset, end_offset - 1))
+        if self.written is not None:
+            return replace(self.evidence_for_lines(line_start, line_end),
+                           line_end=line_end, match_offset=start_offset)
         if line_start == line_end:
             # Cut from the file text itself: copying a long line for each of its matches was
             # quadratic. The snippet only ever reads the first MAX_SNIPPET_CHARS + 1 characters.
@@ -2964,6 +2972,16 @@ class IndexedFile:
         line_end = max(line_start, line_end)
         # Cap the span so a call spanning many lines does not produce a huge snippet.
         line_end = min(line_end, line_start + 10, len(self._line_starts))
+        if self.written is not None:
+            text, starts = self.written
+            last = starts[line_end] if line_end < len(starts) else len(text)
+            quoted = text[starts[line_start - 1]:last].replace("\r\n", "\n")
+            return Evidence(
+                file=self.relpath,
+                line_start=line_start,
+                line_end=line_end,
+                snippet=_snippet(quoted.strip()),
+            )
         lines = [self._line_text(n) for n in range(line_start, line_end + 1)]
         return Evidence(
             file=self.relpath,
@@ -2976,6 +2994,22 @@ class IndexedFile:
         """Yield each match in this file together with its Evidence."""
         for m in pattern.finditer(self.text):
             yield m, self.evidence_for_span(m.start(), m.end())
+
+
+_JS_SUFFIXES = frozenset({".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".mts", ".cts"})
+
+
+def _one_declaration_per_name(f: IndexedFile) -> IndexedFile:
+    if f.suffix not in _JS_SUFFIXES or f.written is not None:
+        return f
+    text = one_per_name(f.text, f.c_code_view())
+    if text == f.text:
+        return f
+    return IndexedFile(
+        path=f.path, relpath=f.relpath, text=text,
+        _line_starts=FileIndex._compute_line_starts(text), run_as=f.run_as,
+        agent_read=f.agent_read, written=(f.text, f._line_starts),
+    )
 
 
 class FileIndex:
@@ -3327,6 +3361,15 @@ class FileIndex:
             if f.relpath in named else f
             for f in self.files
         ]
+        return self._with_same_walk(files)
+
+    def one_declaration_per_name(self) -> FileIndex:
+        """A copy of this index in which a JavaScript file that declares several names under one
+        keyword is read with a keyword for each (see ``js_declarations``). Lines stay where they
+        are and evidence quotes the file as written."""
+        files = [_one_declaration_per_name(f) for f in self.files]
+        if all(new is old for new, old in zip(files, self.files, strict=True)):
+            return self
         return self._with_same_walk(files)
 
     def with_compiled(self, relpaths: Iterable[str]) -> FileIndex:

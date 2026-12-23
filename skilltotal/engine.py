@@ -441,6 +441,7 @@ def analyze_directory(
     children = children_as_javascript(index, entry_points | index.install_scripts | {
         f.relpath for f in index.files if not _is_fixture_file(f.relpath)})
     index = index.reading_as({p: lang for p, lang in children.items() if p not in languages})
+    index = index.one_declaration_per_name()
     disguised_limits = list(dict.fromkeys(disguised_limits))
 
     findings: list[Finding] = []
@@ -2111,7 +2112,7 @@ def _scan_bundled(
     the last value says whether there was one."""
     if not files:
         return [], [], False
-    own = FileIndex(index.root, files, {"indexed": len(files)})
+    own = FileIndex(index.root, files, {"indexed": len(files)}).one_declaration_per_name()
     names = {f.relpath for f in files}
     found: list[Finding] = []
     notes: list[NeedsReview] = []
