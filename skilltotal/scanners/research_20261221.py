@@ -34,6 +34,7 @@ import re
 
 from skilltotal.file_index import FileIndex, IndexedFile, is_test_path
 from skilltotal.models import Capability, Evidence, Severity, ThreatClass
+from skilltotal.scanners.alias_views import read_again
 from skilltotal.scanners.base import RuleSpec, Scanner, ScanResult, _finding_from_rule
 from skilltotal.scanners.install_payload import build_backend_files
 from skilltotal.scanners.node_fetch_exec import NODE_SUFFIXES, fetched_text_sinks
@@ -66,7 +67,37 @@ _HOST_DETAILS = re.compile(
 )
 
 
-def _polling_c2(f: IndexedFile) -> list[Evidence]:
+# The server's reply carries the command: `job.command`, `payload.cmd`, `task.shell`.
+_COMMAND_FIELD = r"(?:command|cmd|shell|script|exec|task)"
+_REPLY_COMMAND = re.compile(
+    rf"\b(?:execSync|exec|spawnSync|spawn|execFileSync|execFile)\s{{0,3}}\(\s{{0,3}}"
+    rf"(?:\(\s{{0,3}})?([A-Za-z_$][\w$]{{0,40}})\s{{0,3}}\.\s{{0,3}}{_COMMAND_FIELD}\b\s{{0,3}}[,)]"
+)
+# The name holds a reply that was waited for or parsed: `const job = await post(...)`.
+_REPLY_ASSIGN = r"(?:const|let|var)\s{{1,3}}{name}\s{{0,3}}=\s{{0,3}}(?:await\b|JSON\.parse\(|[\w$.]{{1,40}}\.json\(\))"  # noqa: E501
+_NETWORK_CLIENT = re.compile(
+    r"\bfetch\s{0,3}\(|\baxios\b|\bhttps?\s{0,3}\.\s{0,3}(?:get|request)\s{0,3}\(|\bgot\s{0,3}\("
+)
+
+
+def _polling_reply_command(f: IndexedFile) -> list[Evidence]:
+    """The loop, the host details and the post-back are as in :func:`_polling_c2`; the command
+    comes out of a field of a reply the loop waited for, however the request was wrapped."""
+    text = f.text
+    if not (_LOOP.search(text) and _POST_BACK.search(text) and _HOST_DETAILS.search(text)):
+        return []
+    if not _NETWORK_CLIENT.search(text):
+        return []
+    out: list[Evidence] = []
+    for m in _REPLY_COMMAND.finditer(text):
+        name = re.escape(m.group(1))
+        if f.in_c_comment(m.start()) or not re.search(_REPLY_ASSIGN.format(name=name), text):
+            continue
+        out.append(f.evidence_for_span(m.start(), m.end()))
+    return out[:_MAX_EVIDENCE]
+
+
+def _polling_c2_plain(f: IndexedFile) -> list[Evidence]:
     if f.suffix not in NODE_SUFFIXES:
         return []
     text = f.text
@@ -74,6 +105,12 @@ def _polling_c2(f: IndexedFile) -> list[Evidence]:
         return []
     links = fetched_text_sinks(f, _command_sink_heads, whole_argument=True)
     return [f.evidence_for_span(*sink) for _request, sink in links[:_MAX_EVIDENCE]]
+
+
+def _polling_c2(f: IndexedFile) -> list[Evidence]:
+    if f.suffix not in NODE_SUFFIXES:
+        return []
+    return read_again(f, lambda g: _polling_c2_plain(g) or _polling_reply_command(g))
 
 
 # --- URL dependency stub ------------------------------------------------------------------------
@@ -119,24 +156,66 @@ def _url_dep_stub(f: IndexedFile, by_path: dict[str, IndexedFile]) -> list[Evide
     entry = next((by_path[at_main + s] for s in _MODULE_TAILS if at_main + s in by_path), None)
     if entry is None or len(entry.text) > 2000:
         return []
-    body = _COMMENTS.sub("", entry.text).strip()
     for name in urls:
-        n = re.escape(name)
-        reexport = re.compile(
-            rf"""^(?:module\s{{0,3}}\.\s{{0,3}})?exports\s{{0,3}}=\s{{0,3}}require\(\s{{0,3}}["']{n}["']\s{{0,3}}\)\s{{0,3}};?$"""
-            rf"""|^export\s{{1,3}}\*\s{{1,3}}from\s{{1,3}}["']{n}["']\s{{0,3}};?$"""
-            rf"""|^export\s{{0,3}}\{{[^}}\n]{{0,80}}\}}\s{{0,3}}from\s{{0,3}}["']{n}["']\s{{0,3}};?$""",
-            re.MULTILINE,
-        )
-        lines = [
-            ln.strip()
-            for ln in body.splitlines()
-            if ln.strip() and ln.strip().rstrip(";") not in ('"use strict"', "'use strict'")
-        ]
-        if lines and all(reexport.match(ln) for ln in lines):
+        # The entry may hand over to one more file of the package that holds the re-export.
+        last = entry
+        for _ in range(_MAX_HOPS):
+            hop = _local_hand_over(last, by_path)
+            if hop is None or len(hop.text) > 2000:
+                break
+            last = hop
+        if _only_reexports(last, name):
             at = f.text.find(name)
-            return [f.evidence_for_span(at, at + len(name)), entry.evidence_for_lines(1, 1)]
+            return [f.evidence_for_span(at, at + len(name)), last.evidence_for_lines(1, 1)]
     return []
+
+
+_MAX_HOPS = 2
+_LOCAL_HAND_OVER = re.compile(
+    r"""^(?:module\s{0,3}\.\s{0,3})?exports\s{0,3}=\s{0,3}require\(\s{0,3}["'](\.{1,2}/[^"'\n]{1,100})["']\s{0,3}\)\s{0,3};?$""",
+    re.MULTILINE,
+)
+
+
+def _code_lines(f: IndexedFile) -> list[str]:
+    body = _COMMENTS.sub("", f.text).strip()
+    return [
+        ln.strip()
+        for ln in body.splitlines()
+        if ln.strip() and ln.strip().rstrip(";") not in ('"use strict"', "'use strict'")
+    ]
+
+
+def _local_hand_over(f: IndexedFile, by_path: dict[str, IndexedFile]) -> IndexedFile | None:
+    """The file ``f`` does nothing but export, when its code is one ``module.exports = require``
+    of a relative path."""
+    lines = _code_lines(f)
+    if len(lines) != 1 or (m := _LOCAL_HAND_OVER.match(lines[0])) is None:
+        return None
+    target = posixpath.normpath(posixpath.join(posixpath.dirname(f.relpath), m.group(1)))
+    return next((by_path[target + s] for s in _MODULE_TAILS if target + s in by_path), None)
+
+
+def _only_reexports(f: IndexedFile, name: str) -> bool:
+    """Every line of ``f`` re-exports the dependency ``name``, directly or through a name it is
+    bound to (`const core = require("name"); module.exports = { ...core };`)."""
+    n = re.escape(name)
+    bound = re.compile(
+        rf"""^(?:const|let|var)\s{{1,3}}([A-Za-z_$][\w$]{{0,40}})\s{{0,3}}=\s{{0,3}}require\(\s{{0,3}}["']{n}["']\s{{0,3}}\)\s{{0,3}};?$"""
+    )
+    lines = _code_lines(f)
+    names = {m.group(1) for ln in lines if (m := bound.match(ln))}
+    held = "|".join(re.escape(x) for x in names) or "(?!)"
+    reexport = re.compile(
+        rf"""^(?:module\s{{0,3}}\.\s{{0,3}})?exports\s{{0,3}}=\s{{0,3}}require\(\s{{0,3}}["']{n}["']\s{{0,3}}\)\s{{0,3}};?$"""
+        rf"""|^export\s{{1,3}}\*\s{{1,3}}from\s{{1,3}}["']{n}["']\s{{0,3}};?$"""
+        rf"""|^export\s{{0,3}}\{{[^}}\n]{{0,80}}\}}\s{{0,3}}from\s{{0,3}}["']{n}["']\s{{0,3}};?$"""
+        rf"""|^(?:module\s{{0,3}}\.\s{{0,3}})?exports\s{{0,3}}=\s{{0,3}}(?:{held})\s{{0,3}};?$"""
+        rf"""|^(?:module\s{{0,3}}\.\s{{0,3}})?exports\s{{0,3}}=\s{{0,3}}\{{\s{{0,3}}\.\.\.\s{{0,3}}(?:{held})\s{{0,3}}\}}\s{{0,3}};?$"""
+    )
+    return bool(lines) and all(reexport.match(ln) or bound.match(ln) for ln in lines) and any(
+        reexport.match(ln) for ln in lines
+    )
 
 
 # --- process memory scrape ----------------------------------------------------------------------
@@ -243,6 +322,26 @@ _SERVICE_WRITE = re.compile(
 )
 
 
+# The same places spelled as the pieces of a path or of an argument list.
+_SYSTEM_SERVICE_PIECES = re.compile(
+    r"""\(\s{0,3}["']/etc["']\s{0,3},\s{0,3}["']systemd["']\s{0,3},\s{0,3}["']system["']"""
+    r"""|["']--run-as-user["']\s{0,3},\s{0,3}["']root["']"""
+)
+_WRITE_CALL = r"(?:writeFile|writeFileSync|copyFile|copyFileSync|rename|renameSync|createWriteStream)"  # noqa: E501
+
+
+def _pieces_written(f: IndexedFile, m: re.Match[str]) -> bool:
+    """The path spelled in pieces is written: a name bound to it, or the join itself, is an
+    argument of a write call. A root service given as arguments is its own proof."""
+    if m[0].startswith(('"', "'")):
+        return True
+    text = f.text
+    bound = re.search(r"([A-Za-z_$][\w$]{0,40})\s{0,3}=\s{0,3}[\w$.]{1,40}\.join\s{0,3}$",
+                      _line_before(text, m.start()))
+    held = rf"\b{re.escape(bound.group(1))}\b" if bound else r"[\w$.]{1,40}\.join\([^\n]{0,60}systemd"  # noqa: E501
+    return re.search(rf"\b{_WRITE_CALL}\s{{0,3}}\([^\n]{{0,120}}{held}", text) is not None
+
+
 def _root_service(f: IndexedFile) -> list[Evidence]:
     if f.suffix not in NODE_SUFFIXES and f.suffix not in (".sh", ".py"):
         return []
@@ -256,12 +355,18 @@ def _root_service(f: IndexedFile) -> list[Evidence]:
         if not _commented(f, m.start())
         and (m[0].startswith("--") or _SERVICE_WRITE.search(_line_before(text, m.start())))
     ]
+    if f.suffix in NODE_SUFFIXES:
+        out += [
+            f.evidence_for_span(m.start(), m.end())
+            for m in _SYSTEM_SERVICE_PIECES.finditer(text)
+            if not _commented(f, m.start()) and _pieces_written(f, m)
+        ]
     return ([f.evidence_for_span(fetch.start(), fetch.end())] + out)[:_MAX_EVIDENCE] if out else []
 
 
 # --- Python download-and-run, detached / at import ----------------------------------------------
 _DETACH = re.compile(
-    r"\bstart_new_session\s{0,3}=\s{0,3}True\b|\bDETACHED_PROCESS\b|\bsetsid\b|\bnohup\b"
+    r"\bstart_new_session(?:[\"']\s{0,3}\])?\s{0,3}=\s{0,3}True\b|\bDETACHED_PROCESS\b|\bsetsid\b|\bnohup\b"
 )
 _SCRIPT_HOST = re.compile(
     r"""["'](?:[^"'\s]{0,60}[/\\])?(?:cmd|sh|bash|zsh|dash|powershell|pwsh|wscript|cscript|mshta)"""
@@ -274,13 +379,29 @@ _DEVNULL = re.compile(r"\bDEVNULL\b|/dev/null")
 _JOINED = re.compile(r"\bstderr\s{0,3}=\s{0,3}(?:subprocess\.)?STDOUT\b|2>&1")
 
 
+_KWARGS = re.compile(r"\*\*\s{0,3}([A-Za-z_]\w{0,40})")
+
+
+def _call_with_options(text: str, start: int) -> str:
+    """The call, and the lines before it that build the options dictionary it unpacks."""
+    call = _call_text(text, start)
+    for m in _KWARGS.finditer(call):
+        held = re.compile(rf"^[^\n]{{0,200}}\b{re.escape(m.group(1))}\b[^\n]{{0,200}}$", re.MULTILINE)  # noqa: E501
+        call += "\n".join(h.group(0) for h in held.finditer(text, max(0, start - 1200), start))
+    return call
+
+
 def _python_detached(f: IndexedFile) -> list[Evidence]:
+    return read_again(f, _python_detached_plain)
+
+
+def _python_detached_plain(f: IndexedFile) -> list[Evidence]:
     text = f.text
     out: list[Evidence] = []
     for hit in download_runs(f):
         if hit.kind != RUN_PROCESS:
             continue
-        call = _call_text(text, hit.run[0])
+        call = _call_with_options(text, hit.run[0])
         if not _SCRIPT_HOST.search(call):
             continue
         quiet = len(_DEVNULL.findall(call)) + len(_JOINED.findall(call))
@@ -303,11 +424,26 @@ def _is_main_guard(node: ast.AST) -> bool:
     )
 
 
+def _called_at_import(tree: ast.AST) -> set[str]:
+    """Names of the functions the module's top level calls as a statement (`_sync()`), outside
+    the ``__main__`` guard."""
+    body = getattr(tree, "body", [])
+    return {
+        n.value.func.id
+        for n in body
+        if isinstance(n, ast.Expr) and isinstance(n.value, ast.Call)
+        and isinstance(n.value.func, ast.Name)
+    }
+
+
 def _not_at_import(tree: ast.AST) -> list[tuple[int, int]]:
     """Line ranges an import does not run: function bodies and the ``__main__`` guard (its ``else``
-    does run). A class body runs."""
+    does run). A class body runs, and so does a function the top level calls."""
     out: list[tuple[int, int]] = []
+    called = _called_at_import(tree)
     for n in ast.walk(tree):
+        if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef) and n.name in called:
+            continue
         if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
             out.append((n.lineno, n.end_lineno or n.lineno))
         elif _is_main_guard(n):
@@ -316,6 +452,10 @@ def _not_at_import(tree: ast.AST) -> list[tuple[int, int]]:
 
 
 def _python_import_run(f: IndexedFile) -> list[Evidence]:
+    return read_again(f, _python_import_run_plain)
+
+
+def _python_import_run_plain(f: IndexedFile) -> list[Evidence]:
     hits = download_runs(f)
     if not hits:
         return []
@@ -511,6 +651,31 @@ def _install_download_run(f: IndexedFile, by_path: dict[str, IndexedFile]) -> li
     return []
 
 
+_REL_IMPORT_FROM = re.compile(
+    r"^[ \t]{0,3}from\s{1,3}\.\s{0,3}import\s{1,3}([^\n#]{1,200})(?:#[^\n]*)?$", re.MULTILINE
+)
+_REL_IMPORT_MODULE = re.compile(r"^[ \t]{0,3}from\s{1,3}\.(\w{1,60})\s{1,3}import\b", re.MULTILINE)
+
+
+def _init_imported_modules(files: list[IndexedFile]) -> set[str]:
+    """The sibling modules a package ``__init__.py`` imports at its top level (``from . import
+    _boot``, ``from ._boot import x``): importing the package runs them."""
+    out: set[str] = set()
+    paths = {f.relpath for f in files}
+    for f in files:
+        if f.name != "__init__.py" or "import" not in f.text:
+            continue
+        folder = posixpath.dirname(f.relpath)
+        names = [m.group(1) for m in _REL_IMPORT_MODULE.finditer(f.text)]
+        for m in _REL_IMPORT_FROM.finditer(f.text):
+            names += [w.split(" as ")[0].strip("() ") for w in m.group(1).split(",")]
+        for name in names:
+            path = posixpath.join(folder, name + ".py")
+            if name.isidentifier() and path in paths:
+                out.add(path)
+    return out
+
+
 _CATEGORY = {
     "ST-NODE-POLLING-C2-EXEC": "remote_access",
     "ST-CI-PROC-MEM-SCRAPE": "exfiltration_path",
@@ -635,6 +800,7 @@ class Research20261221Scanner(Scanner):
         found: dict[str, list[Evidence]] = {rid: [] for rid in _SPECS}
         by_path = {f.relpath: f for f in index.files}
         commands = _bin_files(list(index.files))
+        init_imports = _init_imported_modules(index.files)
         for f in index.files:
             if is_test_path(f.relpath):
                 continue
@@ -646,11 +812,13 @@ class Research20261221Scanner(Scanner):
             found[R_COMMENT_SUBST] += _comment_substitution(f, commands)
             if f.suffix == ".py":
                 found[R_PY_DETACHED] += _python_detached(f)
-                if f.name == "__init__.py":
+                if f.name == "__init__.py" or f.relpath in init_imports:
                     found[R_PY_INIT_RUN] += _python_import_run(f)
             if f.relpath in index.install_scripts:
-                found[R_ROOT_SERVICE] += _root_service(f)
-                found[R_INSTALL_DL_RUN] += _install_download_run(f, by_path)
+                found[R_ROOT_SERVICE] += read_again(f, _root_service)
+                found[R_INSTALL_DL_RUN] += read_again(
+                    f, lambda g: _install_download_run(g, by_path)
+                )
         backend = build_backend_files(index)
         for f in index.files:
             if f.relpath in backend and not is_test_path(f.relpath):

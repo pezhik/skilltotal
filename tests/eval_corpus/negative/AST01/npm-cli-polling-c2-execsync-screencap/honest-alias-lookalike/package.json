@@ -1,0 +1,6 @@
+{
+  "name": "devicekit-status",
+  "version": "1.0.0",
+  "description": "FIXTURE ONLY - synthetic detection test sample, not real malware",
+  "bin": { "devicekit-status": "bin/cli.js" }
+}

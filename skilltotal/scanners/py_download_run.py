@@ -58,6 +58,12 @@ _PY_OPEN_WRITE = re.compile(
     rf"\bopen\(\s{{0,3}}{_PY_WRITE_TARGET}\s{{0,3}},\s{{0,3}}[\"'][wax]b?\+?[\"']"
     rf"|\bPath\(\s{{0,3}}{_PY_WRITE_TARGET}\s{{0,3}}\)\.write_(?:bytes|text)\("
 )
+# The fetched bytes written in the same statement: `open(path, "wb").write(urlopen(u).read())`.
+_PY_OPEN_WRITE_FETCHED = re.compile(
+    rf"\bopen\(\s{{0,3}}{_PY_WRITE_TARGET}\s{{0,3}},\s{{0,3}}[\"'][wax]b?\+?[\"']\s{{0,3}}\)"
+    r"\s{0,3}\.\s{0,3}write\(\s{0,3}(?:urllib\.request\.|request\.)?urlopen\([^()\n]{0,300}\)"
+    r"\s{0,3}\.\s{0,3}read\(\s{0,3}\)"
+)
 _PY_WRITE_REACH = 400
 _MAX_RESPONSES = 8
 # Downloads of one file whose saved path is named again, and so are followed to a run: far more
@@ -105,6 +111,8 @@ def _py_downloads(f: IndexedFile) -> list[tuple[int, int, str | None, str | None
     out = [(m.start(), m.end(), m.group(2), m.group(3)) for m in _PY_DOWNLOAD.finditer(text)]
     if "urlretrieve" in text:
         out += [(m.start(), m.end(), None, m.group(1)) for m in _PY_DOWNLOAD_RESULT.finditer(text)]
+    for w in _PY_OPEN_WRITE_FETCHED.finditer(text):
+        out.append((w.start(), w.end(), w.group(2), w.group(3)))
     fetched = [(m.group(1) or m.group(2), m.end()) for m in _PY_FETCH_INTO.finditer(text)]
     fetched += [(m.group(1), m.end()) for m in _PY_FETCH_READ.finditer(text)]
     if not fetched:

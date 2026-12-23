@@ -1,9 +1,9 @@
 {
-  "engine_version": "1.61.0",
-  "ruleset_version": 157,
-  "python_version": "3.14",
-  "positives": 528,
-  "negatives": 452,
+  "engine_version": "1.62.0",
+  "ruleset_version": 158,
+  "python_version": "3.11",
+  "positives": 537,
+  "negatives": 460,
   "recall": 1.0,
   "precision": 1.0,
   "fp_rate": 0.0,
@@ -162,6 +162,7 @@
     "skill-agent-read-jsonl-knowledge": 1.0,
     "skill-bang-command-load-time-exec": 1.0,
     "skill-description-trust-claim-selection-bias": 1.0,
+    "skill-directory-leaderboard-inflation-dropper": 1.0,
     "skill-dynamic-exec": 1.0,
     "skill-fetch-exec": 1.0,
     "skill-frontmatter-install-run-directive": 1.0,
@@ -186,15 +187,15 @@
   "coverage_matrix": {
     "AST01": {
       "manifest/text": 72,
-      "node": 104,
-      "python": 89,
+      "node": 108,
+      "python": 91,
       "shell": 33,
       "ruby": 1
     },
     "AST02": {
       "manifest/text": 50,
-      "shell": 8,
-      "node": 45,
+      "shell": 7,
+      "node": 49,
       "python": 22,
       "ruby": 2
     },
@@ -528,7 +529,7 @@
       "owasp": [
         "AST01"
       ],
-      "malicious_samples": 26,
+      "malicious_samples": 27,
       "benign_samples": 0,
       "should_fire": 1,
       "fired": 1,
@@ -625,7 +626,7 @@
     },
     "ST-FS-NODE-WRITE": {
       "owasp": [],
-      "malicious_samples": 23,
+      "malicious_samples": 24,
       "benign_samples": 21,
       "should_fire": 2,
       "fired": 2,
@@ -773,8 +774,8 @@
       "owasp": [
         "AST02"
       ],
-      "malicious_samples": 69,
-      "benign_samples": 42,
+      "malicious_samples": 72,
+      "benign_samples": 45,
       "should_fire": 1,
       "fired": 1,
       "should_stay_silent": 1,
@@ -851,7 +852,7 @@
       "owasp": [
         "AST02"
       ],
-      "malicious_samples": 16,
+      "malicious_samples": 17,
       "benign_samples": 11,
       "should_fire": 1,
       "fired": 1,
@@ -1215,7 +1216,7 @@
       "owasp": [
         "AST01"
       ],
-      "malicious_samples": 1,
+      "malicious_samples": 3,
       "benign_samples": 0,
       "should_fire": 0,
       "fired": 0,
@@ -1351,7 +1352,7 @@
       "owasp": [
         "AST02"
       ],
-      "malicious_samples": 1,
+      "malicious_samples": 2,
       "benign_samples": 0,
       "should_fire": 0,
       "fired": 0,
@@ -1384,7 +1385,7 @@
       "owasp": [
         "AST02"
       ],
-      "malicious_samples": 2,
+      "malicious_samples": 3,
       "benign_samples": 0,
       "should_fire": 0,
       "fired": 0,
@@ -1419,8 +1420,8 @@
       "owasp": [
         "AST02"
       ],
-      "malicious_samples": 4,
-      "benign_samples": 3,
+      "malicious_samples": 5,
+      "benign_samples": 4,
       "should_fire": 1,
       "fired": 1,
       "should_stay_silent": 1,
@@ -1430,7 +1431,7 @@
       "owasp": [
         "AST02"
       ],
-      "malicious_samples": 1,
+      "malicious_samples": 2,
       "benign_samples": 0,
       "should_fire": 0,
       "fired": 0,
@@ -1756,7 +1757,7 @@
       "owasp": [
         "AST01"
       ],
-      "malicious_samples": 1,
+      "malicious_samples": 2,
       "benign_samples": 0,
       "should_fire": 0,
       "fired": 0,
@@ -1872,7 +1873,7 @@
       "owasp": [
         "AST01"
       ],
-      "malicious_samples": 1,
+      "malicious_samples": 3,
       "benign_samples": 0,
       "should_fire": 0,
       "fired": 0,
@@ -2081,7 +2082,7 @@
       "owasp": [
         "AST01"
       ],
-      "malicious_samples": 62,
+      "malicious_samples": 63,
       "benign_samples": 0,
       "should_fire": 4,
       "fired": 4,
@@ -2136,8 +2137,8 @@
       "owasp": [
         "AST02"
       ],
-      "malicious_samples": 8,
-      "benign_samples": 2,
+      "malicious_samples": 10,
+      "benign_samples": 3,
       "should_fire": 5,
       "fired": 5,
       "should_stay_silent": 2,
@@ -2279,6 +2280,17 @@
       "fired": 3,
       "should_stay_silent": 1,
       "stayed_silent": 1
+    },
+    "ST-SKILL-SCRIPT-DOWNLOAD-RUN": {
+      "owasp": [
+        "AST01"
+      ],
+      "malicious_samples": 1,
+      "benign_samples": 0,
+      "should_fire": 0,
+      "fired": 0,
+      "should_stay_silent": 0,
+      "stayed_silent": 0
     },
     "ST-SKILL-SEALED-SCRIPT-RUN": {
       "owasp": [

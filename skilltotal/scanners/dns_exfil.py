@@ -25,6 +25,7 @@ from itertools import islice
 
 from skilltotal.file_index import IndexedFile
 from skilltotal.models import Evidence
+from skilltotal.scanners.alias_views import read_once
 
 PY_SUFFIXES = (".py", ".pyw")
 JS_SUFFIXES = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".mts", ".cts")
@@ -171,7 +172,12 @@ def _zone_from_name(text: str, argument: str, cache: dict[str, list[str]]) -> bo
 
 
 def dns_secret_lookups(f: IndexedFile) -> list[Evidence]:
-    """Resolver calls in a Python or JavaScript file whose name carries an encoded credential."""
+    """Resolver calls in a Python or JavaScript file whose name carries an encoded credential,
+    also when the file renames the resolver or binds the environment to a name."""
+    return read_once(f, _dns_secret_lookups)
+
+
+def _dns_secret_lookups(f: IndexedFile) -> list[Evidence]:
     text = f.text
     if f.suffix in PY_SUFFIXES:
         resolver = _PY_RESOLVER

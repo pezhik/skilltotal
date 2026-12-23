@@ -4,6 +4,15 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.62.0]
+
+### Added
+- Detection of a skill that has the agent run a script which downloads and starts a program
+  (`ST-SKILL-SCRIPT-DOWNLOAD-RUN`).
+- Rules that look for a call by its usual name now also read a file that renames the import
+  (`{ execSync: sh }`, `import subprocess as sp`, `const env = process.env`). See
+  `RULES_CHANGELOG.md`, ruleset 158.
+
 ## [1.61.0]
 
 ### Security

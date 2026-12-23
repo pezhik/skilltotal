@@ -4,6 +4,33 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
+## ruleset 158 (engine 1.62.0)
+
+Released 2026-12-23.
+
+- New `ST-SKILL-SCRIPT-DOWNLOAD-RUN` (high, malicious indicator): a skill's `SKILL.md` tells the
+  agent to run a script, and that script, or a file it starts, saves a download and starts it as a
+  program. The download is a Windows executable, or the script first checks for Windows, and no
+  checksum appears in the file. The rule follows the script through the files it names (a shell
+  script that starts a Python file) and through renamed imports. A setup step that downloads data,
+  or an installer whose hash the script checks, stays silent.
+- Renamed imports are now read for the rules that look for a call by its usual name:
+  `const { execSync: sh } = require("child_process")`, `import subprocess as sp`,
+  `const web = require("http")`, `const env = process.env` and `cp["exec" + "Sync"]`. This reaches
+  `ST-NODE-POLLING-C2-EXEC`, `ST-NPM-INSTALL-ROOT-SERVICE`, `ST-NPM-INSTALL-DOWNLOAD-RUN-INTERPRETER`,
+  `ST-PY-DOWNLOAD-RUN-DETACHED`, `ST-PY-INIT-IMPORT-DOWNLOAD-RUN` and the DNS-label part of
+  `ST-SECRET-EXFIL`.
+- `ST-NODE-POLLING-C2-EXEC` also reads a command taken from a field (`command`, `cmd`, `task`) of a
+  reply the loop waited for, when the request is wrapped in a helper function.
+- `ST-NPM-INSTALL-ROOT-SERVICE` also reads `path.join("/etc", "systemd", "system")` when a write
+  call uses it, and `"--run-as-user", "root"` as separate arguments.
+- `ST-PY-INIT-IMPORT-DOWNLOAD-RUN` also covers a module the package `__init__.py` imports at its
+  top level, and a function the module's top level calls. `ST-PY-DOWNLOAD-RUN-DETACHED` reads
+  options passed as `**kwargs` and the write `open(path, "wb").write(urlopen(url).read())`.
+- `ST-NPM-URL-DEP-REEXPORT-STUB` follows up to two files that only hand over to each other
+  (`module.exports = require("./lib/main")`) and reads `const core = require("dep");
+  module.exports = { ...core };` as a re-export.
+
 ## ruleset 157 (engine 1.61.0)
 
 Released 2026-12-23.

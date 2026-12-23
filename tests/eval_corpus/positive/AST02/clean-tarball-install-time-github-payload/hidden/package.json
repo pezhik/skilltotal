@@ -1,0 +1,6 @@
+{
+  "name": "mev-error-decoder",
+  "version": "1.0.0",
+  "description": "FIXTURE ONLY - synthetic detection test sample, not real malware",
+  "scripts": { "postinstall": "node scripts/prepare.js" }
+}
