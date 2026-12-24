@@ -262,6 +262,7 @@ skilltotal guard npm:some-mcp-server          # exit 2 if it should not be insta
 skilltotal guard --installed                  # the MCP servers, plugins, skills and editor extensions installed here
 skilltotal guard --installed --state ~/.skilltotal-state.json   # also catch risk gained in an update
 skilltotal inventory --sbom                   # AI-BOM: CycloneDX 1.6 JSON of your agent stack
+skilltotal inventory --html inventory.html    # the same list as one page to send to someone
 skilltotal rules list
 ```
 

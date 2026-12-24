@@ -12,6 +12,7 @@ skilltotal guard --installed                  # allow/block every installed comp
 skilltotal guard --installed --project .      # also this project's agent configs
 skilltotal guard --installed --state ~/.skilltotal-state.json   # also catch risk gained in an update
 skilltotal inventory --sbom                   # AI-BOM: CycloneDX 1.6 JSON
+skilltotal inventory --html inventory.html    # one page to send to someone else
 ```
 
 ## The two commands
@@ -20,8 +21,8 @@ skilltotal inventory --sbom                   # AI-BOM: CycloneDX 1.6 JSON
 |---|---|---|
 | Answers | What is installed, and how risky is each component? | Should anything installed be removed? |
 | Output | A table: host, name, kind, source, verdict, risk; then the components that need attention | One line per component (`[ok]`, `[BLOCK]`, `[ACCEPTED]`, `[RISKY]`, ...) and a last line `ALLOW:`, `BLOCK:` or `UNCHECKED:` |
-| Exit code | 0 whatever it finds; 1 when it cannot run (a bad `--state` or `--accept` file, a missing `--project` folder, a state file it cannot write) | 2 when a component blocks; else 1 when a component could not be checked or none was found (`--allow-unchecked` turns that into 0), or when it cannot run; else 0. With `--write-accept`, 0 once the file is written |
-| Formats | text, `--json`, `--sbom` | text, `--json` |
+| Exit code | 0 whatever it finds; 1 when it cannot run (a bad `--state` or `--accept` file, a missing `--project` folder, a state file or an `--html` page it cannot write) | 2 when a component blocks; else 1 when a component could not be checked or none was found (`--allow-unchecked` turns that into 0), or when it cannot run; else 0. With `--write-accept`, 0 once the file is written |
+| Formats | text, `--json`, `--sbom`, `--html FILE` | text, `--json` |
 
 Use `inventory` to see the stack and to export it. Use `guard --installed` as the check that fails:
 in a scheduled job, a login script or a fleet tool. Both apply the same decision to each
@@ -255,6 +256,26 @@ skilltotal guard --installed --json --state ~/.skilltotal-state.json --accept /o
 An entry covers one component at one exact version, so the next update is checked again. Each run
 names every accepted malicious indicator, expired entry and stale entry on stderr. The file format
 and the rules are in [Accepting findings](accepting-findings.md#accept-file).
+
+## HTML page
+
+`skilltotal inventory --html inventory.html` writes the inventory and its verdicts as one HTML file
+you can mail to a manager or an IT team. It opens in any browser, on a phone too, and prints. The
+file loads nothing from the network and holds no script.
+
+It shows when it was made and with which engine and rules, how many components got each verdict, and
+a table of the components: name, kind, version, the agent that uses each one, and the verdict. For
+components with risk findings it adds each finding's title, severity, file and line, and OWASP
+category. It also lists what could not be checked and why, and what a static scan cannot tell.
+
+The page has no text from the scanned files and no value of a secret found in a configuration. The
+computer's name is not in it, and home folders are shown as `~`. Component names, other folder
+paths and the reasons in your accept file are shown as they are, so read the page before you send
+it.
+
+`--no-scan`, `--project`, `--no-extensions`, `--known-malware`, `--state` and `--accept` work as they
+do with `--json`. `--json` and `--sbom` cannot be given with it. An existing file is replaced; a
+symbolic link is refused.
 
 ## AI-BOM
 

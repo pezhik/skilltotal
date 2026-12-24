@@ -288,6 +288,7 @@ skilltotal inventory --no-scan
 skilltotal inventory --no-extensions
 skilltotal inventory --project .
 skilltotal inventory --sbom
+skilltotal inventory --html inventory.html
 skilltotal inventory --json --state ~/.skilltotal-state.json --accept accept.json
 ```
 
@@ -295,6 +296,7 @@ skilltotal inventory --json --state ~/.skilltotal-state.json --accept accept.jso
 |---|---|
 | `--json` | Print JSON ([format](report-schema.md#inventory-and-guard---installed-json)) |
 | `--sbom` | Print a CycloneDX 1.6 AI-BOM with the scan results as properties ([AI-BOM](installed-components.md#ai-bom)) |
+| `--html FILE` | Write the inventory to `FILE` as one HTML page to send to someone else ([what is in it](installed-components.md#html-page)). Cannot be combined with `--json` or `--sbom` |
 | `--no-scan` | List only. Cannot be combined with `--state`, `--accept` or `--write-accept` |
 | `--project DIR` | Also read this project's agent configs |
 | `--no-extensions` | Leave out editor extensions (their scan can take minutes) |

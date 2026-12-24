@@ -30,8 +30,9 @@ Commands:
         block; scored risk at/above the block level blocks; capabilities alone never do.
         --accept FILE accepts reviewed false positives (one component at one exact version);
         --write-accept FILE drafts entries for what blocks, each reason left to fill in.
-    skilltotal inventory [--json] [--no-scan] [--project DIR] [--accept FILE]
+    skilltotal inventory [--json | --html FILE] [--no-scan] [--project DIR] [--accept FILE]
         discover AI components installed on this machine (agent configs / MCP servers), then scan.
+        --html FILE writes one self-contained page to send to someone else.
     skilltotal watch [--json] [--quiet] [--project DIR] [--state FILE] [--accept FILE] [--disable]
         scan only what is new or changed among the installed components: installs and updates no
         hook sees. Exit 2 while one is flagged; nothing is edited unless --disable is given.
@@ -353,6 +354,13 @@ def build_parser() -> argparse.ArgumentParser:
             "Emit the inventory as a CycloneDX 1.6 AI-BOM (JSON) with the scan verdict "
             "attached as component properties."
         ),
+    )
+    inv.add_argument(
+        "--html",
+        metavar="FILE",
+        help="Write the inventory and its verdicts to FILE as one self-contained HTML page to "
+             "send to someone else: no scripts, nothing loaded from the network, home folders "
+             "shown as ~. Not together with --json or --sbom.",
     )
     inv.add_argument(
         "--no-scan", action="store_true", help="Only list discovered components, do not scan."
@@ -1477,6 +1485,9 @@ def _cmd_inventory(args: argparse.Namespace) -> int:
         print("error: --state, --accept and --write-accept need a scan; drop --no-scan",
               file=sys.stderr)
         return EXIT_ERROR
+    if args.html is not None and (problem := _html_problem(args)):
+        print(f"error: cannot write --html {_one_line(args.html)}: {problem}", file=sys.stderr)
+        return EXIT_ERROR
     state = _open_state(args.state) if args.state else {}
     if state is None:
         return EXIT_ERROR
@@ -1486,9 +1497,11 @@ def _cmd_inventory(args: argparse.Namespace) -> int:
     components = _discovered(discover, args)
 
     items: list[dict] = []
+    details: list[dict | None] = []  # per item, what --html shows of its scan
     drafts: list[dict] = []
     nothing_to_accept: list[str] = []
     for c in components:
+        detail = None
         item = {
             "host": c.host, "name": c.name, "kind": c.kind,
             "source": c.source, "scannable": c.scannable, "note": c.note,
@@ -1504,6 +1517,10 @@ def _cmd_inventory(args: argparse.Namespace) -> int:
                                                             c.version)
                 if version:
                     item["version"] = version
+                if args.html is not None:
+                    from skilltotal.inventory_html import component_details
+
+                    detail = component_details(report)
                 verdict = report.get("verdict") or {}
                 item["verdict"] = verdict.get("level")
                 item["risk_level"] = report.get("risk_level")
@@ -1529,6 +1546,7 @@ def _cmd_inventory(args: argparse.Namespace) -> int:
             except Exception as exc:  # noqa: BLE001 - one bad item must not abort the sweep
                 item["error"] = f"scan failed: {exc}"
         items.append(item)
+        details.append(detail)
     malware = _known_malware(items, args)
     for item in items:
         if item.get("known_malware"):
@@ -1544,6 +1562,8 @@ def _cmd_inventory(args: argparse.Namespace) -> int:
         print(json.dumps(build_aibom(items), indent=2, ensure_ascii=False))
     elif args.json:
         print(render_inventory_json(items))
+    elif args.html is not None:
+        saved = _write_inventory_html(args, items, details, malware) and saved
     else:
         print(render_inventory_text(items))
     if malware is not None:
@@ -1551,6 +1571,51 @@ def _cmd_inventory(args: argparse.Namespace) -> int:
     if args.write_accept and not _write_accept(acc, drafts, nothing_to_accept):
         return EXIT_ERROR
     return EXIT_OK if saved else EXIT_ERROR
+
+
+def _html_problem(args: argparse.Namespace) -> str:
+    """Why `inventory --html FILE` cannot run, found before a scan that may take minutes; "" when
+    it can be tried."""
+    if args.json or args.sbom:
+        return "it is an output format of its own; drop --json and --sbom"
+    target = Path(args.html).expanduser()
+    if not args.html.strip() or target.is_dir():
+        return "name a file, not a folder"
+    if _is_link(target):
+        return "it is a symbolic link or junction; refusing to write through it"
+    if os.name == "nt" and _WINDOWS_DEVICE.match(target.name):
+        return "not a regular file"
+    others = (args.state, args.accept, args.write_accept)
+    if any(o and os.path.realpath(Path(o).expanduser()) == os.path.realpath(target)
+           for o in others):
+        return "the same file is named by --state, --accept or --write-accept"
+    return _output_problem(args.html)
+
+
+def _write_inventory_html(args: argparse.Namespace, items: list[dict],
+                          details: list[dict | None], malware) -> bool:
+    from skilltotal.inventory_html import render_inventory_html
+
+    # The options that shape the page, without the paths given to them.
+    command = ["skilltotal inventory --html FILE"]
+    command += [flag for flag, given in (
+        ("--no-scan", args.no_scan), ("--no-extensions", args.no_extensions),
+        ("--project DIR", args.project), ("--known-malware", args.known_malware),
+        ("--state FILE", args.state), ("--accept FILE", args.accept)) if given]
+    notes = ["Editor extensions were left out (--no-extensions)."] if args.no_extensions else []
+    if malware is not None:
+        notes.append(malware.line(components=True))
+    page = render_inventory_html(items, details, command=" ".join(command), home=_home(),
+                                 scanned=not args.no_scan, notes=notes)
+    try:
+        _write_file(str(Path(args.html).expanduser()), page)
+    except OSError as exc:
+        print(f"error: cannot write --html {_one_line(args.html)}: "
+              f"{_one_line(exc.strerror or str(exc))}", file=sys.stderr)
+        return False
+    print(f"Inventory of {len(items)} component(s) written to {_one_line(args.html)}",
+          file=sys.stderr)
+    return True
 
 
 def _known_malware(items: list[dict], args: argparse.Namespace):

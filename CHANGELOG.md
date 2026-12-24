@@ -4,6 +4,17 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [Unreleased]
+
+### Added
+- `skilltotal inventory --html FILE` writes the installed components and their verdicts as one HTML
+  page you can send to someone else. It holds no script and loads nothing from the network. It shows
+  the risk findings with file, line and OWASP category, what could not be checked and why, and what
+  a static scan cannot tell. Home folders are shown as `~`.
+- The report lists every place where a component's instructions tell the agent to load a web page and
+  follow it (`ST-EXTERNAL-INSTRUCTIONS`, OWASP AST05). It is never scored, and the page itself is not
+  read.
+
 ## [1.69.0]
 
 ### Added
