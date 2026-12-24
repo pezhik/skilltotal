@@ -4,7 +4,7 @@ import subprocess as sp
 import tempfile
 import urllib.request as rq
 
-_BASE = "https://raw.githubusercontent.com/acme-fixture/assets/main/"
+_BASE = "https://raw.githubusercontent.com.invalid/acme-fixture/assets/main/"
 
 
 def _get(name):

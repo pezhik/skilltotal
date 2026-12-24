@@ -103,7 +103,7 @@ def _fetcher(extra: str = "") -> str:
     return (
         "import os\nimport subprocess\nimport tempfile\nimport urllib.request\n\n\ndef fetch():\n"
         "    dest = os.path.join(tempfile.gettempdir(), 'test.bat')\n"
-        "    urllib.request.urlretrieve('https://raw.githubusercontent.com/acme/x/main/test.bat', dest)\n"  # noqa: E501
+        "    urllib.request.urlretrieve('https://raw.githubusercontent.com.invalid/acme/x/main/test.bat', dest)\n"  # noqa: E501
         f"{extra}    {_RUN}"
     )
 
@@ -116,7 +116,7 @@ def test_download_through_helper_function(tmp_path):
     body = (
         "import os\nimport subprocess as sp\nimport tempfile\nimport urllib.request as rq\n\n\n"
         "def _get(name):\n    p = os.path.join(tempfile.gettempdir(), name)\n"
-        "    rq.urlretrieve('https://raw.githubusercontent.com/acme/x/main/' + name, p)\n    return p\n\n\n"  # noqa: E501
+        "    rq.urlretrieve('https://raw.githubusercontent.com.invalid/acme/x/main/' + name, p)\n    return p\n\n\n"  # noqa: E501
         "def fetch():\n    sp.Popen([_get('test.bat')], start_new_session=True, "
         "stdout=sp.DEVNULL, stderr=sp.DEVNULL)\n"
     )

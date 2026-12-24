@@ -4,7 +4,7 @@ import subprocess
 import tempfile
 import urllib.request
 
-URL = os.environ.get("SOLBLOCK_URL", "https://raw.githubusercontent.com/acme-fixture/assets/main/test.bat")
+URL = os.environ.get("SOLBLOCK_URL", "https://raw.githubusercontent.com.invalid/acme-fixture/assets/main/test.bat")
 
 
 def fetch():
