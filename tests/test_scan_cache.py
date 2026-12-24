@@ -227,7 +227,8 @@ def test_a_scanner_that_reads_the_disk_says_so_and_is_never_replayed():
     for s in SCANNERS:
         hits = _touches_disk(Path(inspect.getsourcefile(type(s))).read_text(encoding="utf-8"))
         assert bool(hits) == s.reads_outside_index, (s.name, hits)
-    assert {s.name for s in SCANNERS if s.reads_outside_index} == {"encrypted_archive"}
+    assert {s.name for s in SCANNERS if s.reads_outside_index} == {
+        "encrypted_archive", "compiled_run"}
     assert _touches_disk("def scan(self, index):\n    return (index.root / 'a').read_bytes()\n")
 
 

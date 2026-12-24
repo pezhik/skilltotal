@@ -229,6 +229,7 @@ def _imports_of(index: FileIndex, orphan: str) -> list[Evidence]:
 
 class CompiledRunScanner(Scanner):
     name = "compiled_run"
+    reads_outside_index = True  # bytecode is not in the index
     rules = [
         RuleSpec(
             id=R_BYTECODE_NO_SOURCE,
