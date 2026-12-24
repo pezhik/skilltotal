@@ -630,9 +630,10 @@ def component_package(source: str | None, version: str) -> Package | None:
     if ecosystem == "pypi":
         name, _, wanted = name.partition("==")
         pinned = pinned or wanted
-    version = version or pinned
     plain = _PLAIN_NPM if ecosystem == "npm" else _PLAIN_PYPI
     exact = _EXACT_NPM if ecosystem == "npm" else _PLAIN_VERSION
+    # An exact pin is what the installer fetches; ``version`` is what the package says of itself.
+    version = pinned if exact.fullmatch(pinned) else version or pinned
     if not (plain.fullmatch(name) and exact.fullmatch(version) and version[0].isdigit()):
         return None
     return Package(NPM if ecosystem == "npm" else PYPI, name, version)
@@ -642,8 +643,10 @@ def lookup_components(packages: set[Package], folder: Path, transport: Transport
                       environ: Mapping[str, str], home: Path | None,
                       now: float | None = None) -> Lookup:
     """Look up installed components by name and exact version. Nothing proves that they came from
-    the public registry, so with a custom registry configured they are withheld, not sent."""
+    the public registry, so with a custom registry configured they are withheld, not sent. npm's
+    empty placeholder for a removed package is harmless and not looked up, as in a lockfile."""
     result = Lookup()
+    packages = {p for p in packages if not (p.ecosystem == NPM and p.version == _NPM_HELD)}
     _look_up(result, Entries(unproven=set(packages)), _settings(folder, environ, home, ""),
              transport, cache, time.time() if now is None else now)
     return result

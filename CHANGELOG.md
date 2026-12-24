@@ -7,10 +7,10 @@ All notable changes to the SkillTotal engine. Format loosely follows
 ## [Unreleased]
 
 ### Added
-- `guard --installed` and `inventory` take `--known-malware`: the exact version of each installed npm
-  and PyPI component is looked up on OSV's list of known malicious releases. A listed release blocks,
-  also when the registry has already removed it. Only names and versions are sent, and only with this
-  option.
+- `--known-malware` for `guard --installed` and `inventory` looks up the exact version of each
+  installed npm and PyPI component in OSV's list of known malicious releases. `guard` blocks a listed
+  release and `inventory` marks it malicious, even if the registry has already removed it. The option
+  is off by default. It sends OSV only package names and versions.
 
 ## [1.66.0]
 

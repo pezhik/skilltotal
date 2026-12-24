@@ -80,7 +80,9 @@ A component blocks when any of these holds, at every `--block-on` level:
 - its name is a letter or two away from a popular npm or PyPI package (not checked for editor
   extensions, which an editor installs by marketplace id, not by the name in their `package.json`);
 - with `--state`, it was updated and the update added a malicious indicator or a high or critical
-  risky construct ([drift](#catching-a-malicious-update)).
+  risky construct ([drift](#catching-a-malicious-update));
+- with `--known-malware`, OSV lists its exact version as malicious
+  ([known malicious releases](#known-malicious-releases)).
 
 Its risk level also blocks at or above the block level: `high` (high or critical risk) for MCP
 servers, plugins and skills, and `malicious` (risk level alone never blocks) for editor
@@ -91,29 +93,33 @@ never block.
 
 ## Known malicious releases
 
-A package can be reported as malicious weeks after it was installed, and the registry may have removed
-it by then, so there is nothing left to scan. With `--known-malware`, both commands also look up the
-exact version of each npm and PyPI component on [OSV](https://osv.dev)'s list of known malicious
-releases:
+A package can be reported as malicious weeks after you installed it. By then the registry may have
+removed it, which leaves nothing to scan. With `--known-malware`, both commands also look up the exact
+version of each npm and PyPI component in [OSV](https://osv.dev)'s list of known malicious releases:
 
 ```bash
 skilltotal guard --installed --known-malware
 skilltotal inventory --known-malware
 ```
 
-A listed release blocks `guard` (exit code 2) at every `--block-on` level and is marked malicious in the
-inventory, with its `MAL-` ids, even when the registry no longer has it.
+`guard` blocks a listed release at every `--block-on` level (exit code 2), and `inventory` marks it
+malicious. Both show its `MAL-` ids, and both do this even if the registry no longer has the release.
 
 - The request sends package names and exact versions to `api.osv.dev` (operated by Google), and
-  nothing else. Without the option no such request is made. `SKILLTOTAL_OSV=0` forbids it: the
-  command then stops with an error.
-- With a custom npm or Python registry configured, a package may be private, so its name is not sent.
-  The output says how many were left out.
-- A component without an exact version (`npx tool@latest` that could not be scanned) cannot be looked
-  up. If that happens, or OSV does not answer, `guard` exits 1 unless `--allow-unchecked` is given.
-- OSV lists only what somebody has reported. A clean answer is not a scan and does not mean that the
-  package is safe.
-- Skills, plugins, git repositories and editor extensions are not on the list and are only scanned.
+  nothing else. Without the option, these commands do not contact OSV. If `SKILLTOTAL_OSV=0` is set,
+  `--known-malware` stops the command with an error.
+- If a custom npm registry is configured, npm package names may be private, so they are not sent. The
+  same applies to PyPI packages and a custom Python index. A scoped npm package is also not sent when
+  `.npmrc` holds a token that could reach a private scope. The output says how many components were
+  left out.
+- A component whose exact version is not known cannot be looked up, for example `npx tool@latest` when
+  its scan failed.
+- If any component was left out or could not be looked up, or OSV does not answer, `guard` exits 1 when
+  nothing blocks, or 0 with `--allow-unchecked`. `inventory` only reports it and exits 0.
+- OSV's answers are kept on your machine for one hour.
+- OSV lists only releases that somebody has reported. The lookup does not scan the code, and a clean
+  answer does not mean that the package is safe.
+- Skills, plugins, git repositories and editor extensions are scanned but not looked up in OSV.
 
 ## Editor extensions
 

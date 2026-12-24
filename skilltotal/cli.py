@@ -478,7 +478,7 @@ def _installed_arguments(sub: argparse.ArgumentParser, prefix: str) -> None:
         action="store_true",
         help=prefix + "Also ask OSV (api.osv.dev) whether the exact version of each npm or PyPI "
         "component is a known malicious release. Sends package names and versions, nothing else; "
-        "without this option nothing is sent.",
+        "without this option nothing is sent to OSV.",
     )
 
 
@@ -1382,6 +1382,9 @@ def _guard_installed(args: argparse.Namespace) -> int:
                 nothing_to_accept.append(c.name)
         items.append(item)
     malware = _known_malware(items, args)
+    # Names withheld count as not checked too: a repository's own .npmrc can name a custom registry,
+    # and that must not turn a lookup the caller asked for into a pass.
+    lookup_gap = malware is not None and (malware.incomplete or malware.withheld > 0)
     for item in items:
         if item.get("known_malware"):
             if item["decision"] != "block":
@@ -1436,7 +1439,7 @@ def _guard_installed(args: argparse.Namespace) -> int:
             lines.append("UNCHECKED: no installed AI components were found, so nothing was "
                          "checked." if not args.allow_unchecked else
                          "ALLOW: no installed AI components were found.")
-        elif malware and malware.incomplete and not (missing or args.allow_unchecked):
+        elif lookup_gap and not (missing or args.allow_unchecked):
             lines.append("UNCHECKED: the lookup of known malicious releases did not cover every "
                          "component.")
         elif missing:
@@ -1456,7 +1459,7 @@ def _guard_installed(args: argparse.Namespace) -> int:
         return EXIT_OK if _write_accept(acc, drafts, nothing_to_accept) and saved else EXIT_ERROR
     if blocked:
         return EXIT_FAIL_ON_HIGH
-    if (missing or not items or (malware and malware.incomplete)) and not args.allow_unchecked:
+    if (missing or not items or lookup_gap) and not args.allow_unchecked:
         return EXIT_ERROR  # could not check: never a silent pass
     return EXIT_OK if saved else EXIT_ERROR
 
@@ -1883,7 +1886,8 @@ Environment:
   SKILLTOTAL_STRICT_OSV       1: strict mode also denies a lockfile lookup that did not cover
                               everything
   SKILLTOTAL_OSV              0/false/no/off turns off the lockfile lookup, which sends the names
-                              and exact versions of public-registry packages to OSV (api.osv.dev)
+                              and exact versions of public-registry packages to OSV (api.osv.dev);
+                              --known-malware then stops with an error
   SKILLTOTAL_HOOK_BUDGET      seconds all checks of one command share (default 60, at most 100;
                               in strict mode 600, at most 840)
   SKILLTOTAL_WORKERS          processes one large check may use (1 turns it off)

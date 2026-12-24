@@ -268,7 +268,7 @@ the publisher at risk, not the person installing it.
 | `--project DIR` | With `--installed`: also read this project's agent configs |
 | `--allow-unchecked` | With `--installed`: exit 0, not 1, when a component could not be checked or none was found |
 | `--no-extensions` | With `--installed`: leave out editor extensions |
-| `--known-malware` | With `--installed`: also ask OSV whether each npm or PyPI component's exact version is a known malicious release ([what is sent](installed-components.md#known-malicious-releases)) |
+| `--known-malware` | With `--installed`: also look up the exact version of each npm and PyPI component in OSV's list of known malicious releases ([what is sent](installed-components.md#known-malicious-releases)) |
 | `--state FILE` | With `--installed`: record versions and risk fingerprints in `FILE` and report [drift](installed-components.md#catching-a-malicious-update) |
 
 `guard` reads no `.skilltotal.toml`, baseline or inline marker: it judges the component as
@@ -298,7 +298,7 @@ skilltotal inventory --json --state ~/.skilltotal-state.json --accept accept.jso
 | `--no-scan` | List only. Cannot be combined with `--state`, `--accept` or `--write-accept` |
 | `--project DIR` | Also read this project's agent configs |
 | `--no-extensions` | Leave out editor extensions (their scan can take minutes) |
-| `--known-malware` | Also ask OSV whether each npm or PyPI component's exact version is a known malicious release ([what is sent](installed-components.md#known-malicious-releases)) |
+| `--known-malware` | Also look up the exact version of each npm and PyPI component in OSV's list of known malicious releases ([what is sent](installed-components.md#known-malicious-releases)) |
 | `--state FILE` | Record versions and risk fingerprints in `FILE` and report drift |
 | `--accept FILE` | Accept the reviewed findings this accept file lists |
 | `--write-accept FILE` | Add an entry for each component flagged as high risk, malicious or blocked, and exit 0 |
