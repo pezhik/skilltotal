@@ -10,6 +10,7 @@ What each command prints with `--json` (and `--sarif`, `--sbom`), field by field
 | [Guard (JSON)](#guard-json) | `guard <source> --json` |
 | [Installed components (JSON)](#inventory-and-guard---installed-json) | `inventory --json`, `guard --installed --json` |
 | [AI-BOM](#ai-bom-properties) | `inventory --sbom` |
+| [Machine snapshot (JSON)](#machine-snapshot-json) | `inventory --snapshot` |
 | [Rules (JSON)](#rules-json) | `rules list --json` |
 
 Only the scan report has a formal schema and a version of its own. The other outputs are built
@@ -291,6 +292,7 @@ Both print an array with one object per installed component. Every object has:
 | `scannable` | boolean | Whether a source could be derived |
 | `note` | string | Why it is not scannable, or extra context |
 | `config` | string | The config file or folder it came from |
+| `remote_host` | string | Present for a remote server: its host name |
 | `risky`, `remote`, `this_tool` | boolean | Its launcher runs a downloaded script; it is reached at a URL; it is SkillTotal's own MCP server |
 | `secrets` | array of string | Inline secrets in its config entry, redacted |
 | `version` | string | Present when discovery read a version from the component's manifest (editor extensions) |
@@ -370,3 +372,25 @@ The baseline, the accept file and the `--state` file are JSON files SkillTotal r
 The accept file is meant to be reviewed and edited; its format is in
 [Accepting findings](accepting-findings.md#accept-file). Write the baseline with
 `--write-baseline` and the state file with `--state`, and treat both as opaque.
+
+## Machine snapshot (JSON)
+
+`inventory --snapshot` prints one object: `format` (`skilltotal-machine-snapshot`), `version`,
+`engine_version`, `ruleset_version`, `components_total` and `components` (5,000 at most). Text
+values are cut at 200 characters. Each component has these fields and no others:
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `agent`, `kind`, `name`, `version` | string | A name that is a path keeps its last part |
+| `package` | string or null | The package URL of an npm or PyPI package |
+| `origin` | string | `registry`, `git`, `local`, `remote`, `skilltotal` (this scanner) or `unknown` |
+| `remote_host` | string or null | A remote server's host name |
+| `content_sha256` | string or null | The scanned archive's SHA-256; for a folder, a hash of its file names and contents, without `.git` and `__pycache__`. Null when there is none or the folder is over the limits |
+| `status` | string | `scanned`, `scanned_in_part`, `not_scanned` or `scan_failed` |
+| `risk_level`, `malicious`, `decision` | | The scan's level, whether it found malicious indicators, and what `guard --installed` would decide (`allow` or `block`) |
+| `known_malware` | array of string | With `--known-malware`: the OSV ids of the exact release |
+| `risky_launch`, `secret_in_config` | boolean | Its launcher runs a downloaded script; its config entry holds a secret |
+| `capabilities`, `not_analyzed` | array of string | Capability names; reasons why the scan is partial |
+| `findings_total`, `findings` | integer, array | The first 50 findings: `rule`, `severity`, `class`, and up to 3 pieces of `evidence` with `file`, `line` and `code` |
+
+`code` is null when the line may hold a secret, and absent with `--no-code-lines`.

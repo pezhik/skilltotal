@@ -294,3 +294,25 @@ skilltotal inventory --sbom --state ~/.skilltotal-state.json > aibom.json
 
 The AI-BOM, like the other outputs, describes the machine it ran on. Run it as the user whose
 components you want to record.
+
+## A snapshot to share
+
+`inventory --json` is for the person at the machine: it holds full paths, project folders and
+config files. `inventory --snapshot` prints the same components for someone else, such as an IT
+team:
+
+```bash
+skilltotal inventory --snapshot
+skilltotal inventory --snapshot --no-code-lines
+```
+
+It has each component's name, version, package, content hash, risk and findings
+([every field](report-schema.md#machine-snapshot-json)). It leaves out:
+
+- paths outside the component, project names and config files;
+- the commands and environment of MCP servers, and everything in a remote address but the host name;
+- secrets, redacted ones included. A config entry that holds one is only marked;
+- a code line that looks as if it holds a credential.
+
+A code line is text from the component, so read the snapshot before you share it, or use
+`--no-code-lines`. The command prints the snapshot and sends nothing.

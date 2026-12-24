@@ -395,6 +395,19 @@ def build_parser() -> argparse.ArgumentParser:
              "shown as ~. Not together with --json or --sbom.",
     )
     inv.add_argument(
+        "--snapshot",
+        action="store_true",
+        help=(
+            "Emit what this machine may share with others (JSON): components, versions, content "
+            "hashes and findings, without paths, project names, commands, addresses or secrets."
+        ),
+    )
+    inv.add_argument(
+        "--no-code-lines",
+        action="store_true",
+        help="With --snapshot: leave out the code lines that prove each finding.",
+    )
+    inv.add_argument(
         "--no-scan", action="store_true", help="Only list discovered components, do not scan."
     )
     inv.add_argument(
@@ -1737,6 +1750,10 @@ def _cmd_inventory(args: argparse.Namespace) -> int:
     if args.html is not None and (problem := _html_problem(args)):
         print(f"error: cannot write --html {_one_line(args.html)}: {problem}", file=sys.stderr)
         return EXIT_ERROR
+    if (args.snapshot and args.sbom) or (args.no_code_lines and not args.snapshot):
+        print("error: --snapshot and --sbom are two formats, and --no-code-lines needs --snapshot",
+              file=sys.stderr)
+        return EXIT_ERROR
     state = _open_state(args.state) if args.state else {}
     if state is None:
         return EXIT_ERROR
@@ -1745,6 +1762,7 @@ def _cmd_inventory(args: argparse.Namespace) -> int:
         return EXIT_ERROR
     components = _discovered(discover, args)
 
+    reports: dict[int, dict] = {}  # by the item's place, kept for --snapshot only
     items: list[dict] = []
     details: list[dict | None] = []  # per item, what --html shows of its scan
     drafts: list[dict] = []
@@ -1757,6 +1775,8 @@ def _cmd_inventory(args: argparse.Namespace) -> int:
             "config": c.config, "risky": c.risky, "secrets": c.secrets,
             "remote": c.remote, "this_tool": c.this_tool,
         }
+        if c.remote_host:
+            item["remote_host"] = c.remote_host
         if c.version:
             item["version"] = c.version
         if c.scannable and not args.no_scan and c.source is not None:
@@ -1770,6 +1790,8 @@ def _cmd_inventory(args: argparse.Namespace) -> int:
                     from skilltotal.inventory_html import component_details
 
                     detail = component_details(report)
+                if args.snapshot:
+                    reports[len(items)] = report
                 verdict = report.get("verdict") or {}
                 item["verdict"] = verdict.get("level")
                 item["risk_level"] = report.get("risk_level")
@@ -1805,7 +1827,12 @@ def _cmd_inventory(args: argparse.Namespace) -> int:
     if acc.entries is not None:
         _warn_stale(acc, acc.entries.stale())
 
-    if args.sbom:
+    if args.snapshot:
+        from skilltotal.snapshot import build_snapshot
+
+        print(json.dumps(build_snapshot(items, reports, code_lines=not args.no_code_lines),
+                         indent=2, ensure_ascii=False))
+    elif args.sbom:
         from skilltotal.sbom import build_aibom
 
         print(json.dumps(build_aibom(items), indent=2, ensure_ascii=False))
@@ -1816,7 +1843,8 @@ def _cmd_inventory(args: argparse.Namespace) -> int:
     else:
         print(render_inventory_text(items))
     if malware is not None:
-        print(malware.line(components=True), file=sys.stderr if args.sbom or args.json else None)
+        machine_output = args.sbom or args.json or args.snapshot
+        print(malware.line(components=True), file=sys.stderr if machine_output else None)
     if args.write_accept and not _write_accept(acc, drafts, nothing_to_accept):
         return EXIT_ERROR
     return EXIT_OK if saved else EXIT_ERROR

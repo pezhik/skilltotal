@@ -57,6 +57,7 @@ class DiscoveredComponent:
     remote: bool = False  # served from a URL: no code on this machine to scan
     this_tool: bool = False  # SkillTotal's own MCP server (`skilltotal mcp`)
     version: str = ""  # an editor extension's manifest version (for the AI-BOM)
+    remote_host: str = ""  # a remote server's host name, without the rest of its address
 
 
 # The notes for a remote server and for SkillTotal's own MCP server (see DiscoveredComponent).
@@ -377,6 +378,14 @@ def _servers_at(data: object, key: str) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
+def _remote_host(server: dict) -> str:
+    url = server.get("url") or server.get("httpUrl") or server.get("serverUrl")
+    try:
+        return urlsplit(url).hostname or "" if isinstance(url, str) else ""
+    except ValueError:
+        return ""
+
+
 def _servers(host: str, servers: dict, config: Path, *, label: str = "",
              plugin_root: Path | None = None, own: bool = False) -> list[DiscoveredComponent]:
     out: list[DiscoveredComponent] = []
@@ -388,6 +397,7 @@ def _servers(host: str, servers: dict, config: Path, *, label: str = "",
             secrets=_inline_secrets(server, config),
             remote=source is None and note == REMOTE_NOTE,
             this_tool=source is None and note == THIS_TOOL_NOTE,
+            remote_host=_remote_host(server) if note == REMOTE_NOTE else "",
         ))
     return out
 
