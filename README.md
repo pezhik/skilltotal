@@ -391,8 +391,9 @@ A scan of a local folder, archive or file makes no network request. SkillTotal g
 - **`--provenance`:** the package's registry metadata
 - **`inventory`, `guard --installed`, `watch`, the agent hooks and the MCP server:** the same registries and git hosts, for the packages they check
 - **The agent hook's lockfile lookup:** for an install that names no package (`npm ci`, `uv sync`), or names one in a project that lists others (`npm install x`), the hook sends the names and exact versions of public-registry packages to [OSV](https://osv.dev) (`api.osv.dev`, operated by Google) and nothing else. A package is sent only when the install would fetch it from the public registry: with a custom registry configured, an entry with no public URL in the lockfile is not sent. A clean result means OSV lists no known-malicious version, not that the package is safe. Set `SKILLTOTAL_OSV=0` to turn it off. [What is sent, and its limits](https://github.com/pezhik/skilltotal/blob/main/docs/agent-hooks.md#what-goes-over-the-network)
+- **`--known-malware`:** with this option, `guard --installed` and `inventory` send the names and exact versions of installed npm and PyPI components to OSV under the same rules. [Details](https://github.com/pezhik/skilltotal/blob/main/docs/installed-components.md#known-malicious-releases)
 
-Only the agent hook does that lookup. Scanning sends nothing about your code anywhere. SkillTotal sends no telemetry, needs no account and makes no LLM call.
+Nothing else does that lookup. Scanning sends nothing about your code anywhere. SkillTotal sends no telemetry, needs no account and makes no LLM call.
 
 ## Open source vs SkillTotal Cloud
 

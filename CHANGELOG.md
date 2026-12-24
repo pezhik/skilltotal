@@ -4,6 +4,14 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [Unreleased]
+
+### Added
+- `guard --installed` and `inventory` take `--known-malware`: the exact version of each installed npm
+  and PyPI component is looked up on OSV's list of known malicious releases. A listed release blocks,
+  also when the registry has already removed it. Only names and versions are sent, and only with this
+  option.
+
 ## [1.66.0]
 
 ### Added

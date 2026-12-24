@@ -22,8 +22,9 @@ is sent only when the install itself would fetch it from the public registry:
 The answer is worded for what it is. A clean answer is "no known-malicious version in OSV", and
 never "safe": see :meth:`Lookup.line`. A lookup that failed is "not checked", never a pass.
 
-``SKILLTOTAL_OSV=0`` turns it off. It lives in the hook layer: ``engine.analyze`` looks only at the
-component, and ``scan``, ``guard`` and ``inventory`` make no such request.
+``SKILLTOTAL_OSV=0`` turns it off. ``engine.analyze`` looks only at the component and never asks;
+``guard --installed`` and ``inventory`` ask only with ``--known-malware``
+(:func:`lookup_components`).
 """
 
 from __future__ import annotations
@@ -70,6 +71,8 @@ _PLAIN_NPM = re.compile(r"(?:@[a-z0-9][a-z0-9._-]{0,100}/)?[a-z0-9][a-z0-9._-]{0
                         re.IGNORECASE)
 _PLAIN_PYPI = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
 _PLAIN_VERSION = re.compile(r"[0-9A-Za-z][0-9A-Za-z.+!_-]{0,63}")
+# npm runs `x@1` at the newest 1.x: only three numbers name one release.
+_EXACT_NPM = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:[-+][0-9A-Za-z.+-]{1,50})?")
 _MAL_ID = re.compile(r"MAL-[0-9A-Za-z-]{1,40}")
 # npm's placeholder for a package it took down: nothing to install, and every one is on the list.
 _NPM_HELD = "0.0.1-security"
@@ -478,8 +481,10 @@ class Lookup:
     def hit_lines(self) -> list[str]:
         return [f"{pkg.name} {pkg.version} ({', '.join(ids)})" for pkg, ids in self.known]
 
-    def line(self) -> str:
-        """The console line. A clean answer says what it is and no more."""
+    def line(self, components: bool = False) -> str:
+        """The console line. A clean answer says what it is and no more. ``components``: what was
+        looked up are installed components, not the entries of a lockfile."""
+        entries = "component(s)" if components else "lockfile entries"
         parts: list[str] = []
         if self.no_lockfile:
             parts.append("OSV was not asked: there is no lockfile, so which packages this brings "
@@ -492,9 +497,9 @@ class Lookup:
         elif self.asked:
             parts.append(f"{self.asked} package(s) looked up in OSV.")
         if self.not_checked and not self.failed:
-            parts.append(f"{self.not_checked} lockfile entries were not checked in OSV.")
+            parts.append(f"{self.not_checked} {entries} were not checked in OSV.")
         if self.withheld:
-            parts.append(f"{self.withheld} lockfile entries were not sent to OSV: they may come "
+            parts.append(f"{self.withheld} {entries} were not sent to OSV: they may come "
                          f"from a private registry.")
         if self.unread:
             parts.append(f"Not checked in OSV: {', '.join(self.unread)} could not be read.")
@@ -609,9 +614,47 @@ def lookup(files: list[str], cwd: str | None, transport: Transport, cache: Path,
                 result.unread.append(path.name)
             else:
                 entries.add(read)
-    send, held = _sendable(entries, _settings(folder, environ or {}, home, command))
-    result.withheld = entries.withheld + held
-    result.not_checked = entries.unparsed
+    _look_up(result, entries, _settings(folder, environ or {}, home, command), transport,
+             cache, now)
+    return result
+
+
+def component_package(source: str | None, version: str) -> Package | None:
+    """The registry package an installed component is, or None: a folder, a git repository, an
+    editor extension, and a package whose exact version is not known (OSV lists versions)."""
+    ecosystem, _, name = (source or "").partition(":")
+    if ecosystem not in ("npm", "pypi") or not name:
+        return None
+    at = name.find("@", 1)
+    name, pinned = (name[:at], name[at + 1:]) if at > 0 else (name, "")
+    if ecosystem == "pypi":
+        name, _, wanted = name.partition("==")
+        pinned = pinned or wanted
+    version = version or pinned
+    plain = _PLAIN_NPM if ecosystem == "npm" else _PLAIN_PYPI
+    exact = _EXACT_NPM if ecosystem == "npm" else _PLAIN_VERSION
+    if not (plain.fullmatch(name) and exact.fullmatch(version) and version[0].isdigit()):
+        return None
+    return Package(NPM if ecosystem == "npm" else PYPI, name, version)
+
+
+def lookup_components(packages: set[Package], folder: Path, transport: Transport, cache: Path, *,
+                      environ: Mapping[str, str], home: Path | None,
+                      now: float | None = None) -> Lookup:
+    """Look up installed components by name and exact version. Nothing proves that they came from
+    the public registry, so with a custom registry configured they are withheld, not sent."""
+    result = Lookup()
+    _look_up(result, Entries(unproven=set(packages)), _settings(folder, environ, home, ""),
+             transport, cache, time.time() if now is None else now)
+    return result
+
+
+def _look_up(result: Lookup, entries: Entries, settings: Registries, transport: Transport,
+             cache: Path, now: float) -> None:
+    """Send what may be sent, less what the cache still knows, and fill ``result``."""
+    send, held = _sendable(entries, settings)
+    result.withheld += entries.withheld + held
+    result.not_checked += entries.unparsed
     known: dict[Package, list[str]] = {}
     fresh = _read_cache(cache)
     unseen: list[Package] = []
@@ -641,7 +684,6 @@ def lookup(files: list[str], cwd: str | None, transport: Transport, cache: Path,
                 result.asked += 1
             _write_cache(cache, store, now)
     result.known = [(package, ids) for package, ids in sorted(known.items()) if ids]
-    return result
 
 
 class _NoRedirects(urllib.request.HTTPRedirectHandler):

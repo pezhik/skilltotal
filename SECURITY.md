@@ -40,7 +40,8 @@ SkillTotal is built to be pointed at code you do not trust. What it does and doe
   to OSV (`api.osv.dev`, operated by Google) to look up known malicious releases, and nothing else.
   A package is sent only when the install would fetch it from the public registry, so with a custom
   registry configured, an entry with no public URL in the lockfile is not sent. `SKILLTOTAL_OSV=0`
-  turns it off. Scanning sends none of your code anywhere. There is no telemetry.
+  turns it off. `guard --installed` and `inventory` make the same request for the installed packages
+  only with `--known-malware`. Scanning sends none of your code anywhere. There is no telemetry.
 - **Limits.** Each file over 2 MiB is not read (the verdict says "Partially analyzed"), except a
   VS Code extension's entry points, which are read up to 8 MiB. Archives,
   clones and the total text read are capped by environment variables, and a source over a limit

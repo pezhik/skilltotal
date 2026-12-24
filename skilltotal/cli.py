@@ -473,6 +473,13 @@ def _installed_arguments(sub: argparse.ArgumentParser, prefix: str) -> None:
         "report a component that gained risk findings when its version changed (drift). "
         "The first run only records.",
     )
+    sub.add_argument(
+        "--known-malware",
+        action="store_true",
+        help=prefix + "Also ask OSV (api.osv.dev) whether the exact version of each npm or PyPI "
+        "component is a known malicious release. Sends package names and versions, nothing else; "
+        "without this option nothing is sent.",
+    )
 
 
 def _accept_arguments(sub: argparse.ArgumentParser, flagged: str) -> None:
@@ -1271,8 +1278,9 @@ def _cmd_guard(args: argparse.Namespace) -> int:
         return EXIT_ERROR
     if args.installed:
         return _guard_installed(args)
-    if args.state or args.no_extensions:
-        print("error: --state and --no-extensions go with --installed", file=sys.stderr)
+    if args.state or args.no_extensions or args.known_malware:
+        print("error: --state, --no-extensions and --known-malware go with --installed",
+              file=sys.stderr)
         return EXIT_ERROR
     acc = _open_accept(args)
     if acc is None:
@@ -1321,7 +1329,7 @@ def _guard_installed(args: argparse.Namespace) -> int:
         render_inventory_json,
     )
 
-    if _project_missing(args.project):
+    if _project_missing(args.project) or _lookup_turned_off(args):
         return EXIT_ERROR
     state = _open_state(args.state) if args.state else {}
     if state is None:
@@ -1357,6 +1365,7 @@ def _guard_installed(args: argparse.Namespace) -> int:
             item["note"] = str(exc)
             items.append(item)
             continue
+        item["version"] = version
         drift = _track_drift(state, c, report, item, accepted) if args.state else None
         decision = evaluate_installed(report, c.kind, args.block_on, drift)
         item["decision"] = "allow" if decision.allow else "block"
@@ -1372,6 +1381,13 @@ def _guard_installed(args: argparse.Namespace) -> int:
             if not found:
                 nothing_to_accept.append(c.name)
         items.append(item)
+    malware = _known_malware(items, args)
+    for item in items:
+        if item.get("known_malware"):
+            if item["decision"] != "block":
+                blocked.append(item["name"])
+            item["decision"] = "block"
+            item["reasons"] = [_malware_reason(item), *item.get("reasons", [])]
     saved = _save_state(args.state, state) if args.state else True
     if acc.entries is not None:
         _warn_stale(acc, acc.entries.stale())
@@ -1381,6 +1397,8 @@ def _guard_installed(args: argparse.Namespace) -> int:
     missing = sum(unchecked.values())
     if args.json:
         print(render_inventory_json(items))
+        if malware is not None:
+            print(malware.line(components=True), file=sys.stderr)
     else:
         lines: list[str] = []
         for it in items:
@@ -1418,6 +1436,9 @@ def _guard_installed(args: argparse.Namespace) -> int:
             lines.append("UNCHECKED: no installed AI components were found, so nothing was "
                          "checked." if not args.allow_unchecked else
                          "ALLOW: no installed AI components were found.")
+        elif malware and malware.incomplete and not (missing or args.allow_unchecked):
+            lines.append("UNCHECKED: the lookup of known malicious releases did not cover every "
+                         "component.")
         elif missing:
             lead = "ALLOW (--allow-unchecked): " if args.allow_unchecked else "UNCHECKED: "
             lines.append(lead + not_checked)
@@ -1426,6 +1447,8 @@ def _guard_installed(args: argparse.Namespace) -> int:
         accepted_count = sum(1 for it in items if it.get("accepted"))
         if accepted_count:
             lines.append(f"{accepted_count} component(s) with findings the accept file accepts.")
+        if malware is not None:
+            lines.append(malware.line(components=True))
         # Names come from config files anyone can write (a repository's `.mcp.json`): their
         # escape sequences must not reach the terminal, as in every other text report.
         print(_terminal_safe("\n".join(lines)))
@@ -1433,7 +1456,7 @@ def _guard_installed(args: argparse.Namespace) -> int:
         return EXIT_OK if _write_accept(acc, drafts, nothing_to_accept) and saved else EXIT_ERROR
     if blocked:
         return EXIT_FAIL_ON_HIGH
-    if (missing or not items) and not args.allow_unchecked:
+    if (missing or not items or (malware and malware.incomplete)) and not args.allow_unchecked:
         return EXIT_ERROR  # could not check: never a silent pass
     return EXIT_OK if saved else EXIT_ERROR
 
@@ -1445,7 +1468,7 @@ def _cmd_inventory(args: argparse.Namespace) -> int:
     from skilltotal.inventory import discover
     from skilltotal.report import render_inventory_json, render_inventory_text
 
-    if _project_missing(args.project):
+    if _project_missing(args.project) or _lookup_turned_off(args):
         return EXIT_ERROR
     if (args.state or args.accept or args.write_accept) and args.no_scan:
         print("error: --state, --accept and --write-accept need a scan; drop --no-scan",
@@ -1476,6 +1499,8 @@ def _cmd_inventory(args: argparse.Namespace) -> int:
             try:
                 report, version, accepted = _scan_accepting(analyze, c.source, acc.entries, key,
                                                             c.version)
+                if version:
+                    item["version"] = version
                 verdict = report.get("verdict") or {}
                 item["verdict"] = verdict.get("level")
                 item["risk_level"] = report.get("risk_level")
@@ -1501,6 +1526,11 @@ def _cmd_inventory(args: argparse.Namespace) -> int:
             except Exception as exc:  # noqa: BLE001 - one bad item must not abort the sweep
                 item["error"] = f"scan failed: {exc}"
         items.append(item)
+    malware = _known_malware(items, args)
+    for item in items:
+        if item.get("known_malware"):
+            item["verdict"], item["guard"] = "malicious", "block"
+            item["guard_reasons"] = [_malware_reason(item), *item.get("guard_reasons", [])]
     saved = _save_state(args.state, state) if args.state else True
     if acc.entries is not None:
         _warn_stale(acc, acc.entries.stale())
@@ -1513,9 +1543,53 @@ def _cmd_inventory(args: argparse.Namespace) -> int:
         print(render_inventory_json(items))
     else:
         print(render_inventory_text(items))
+    if malware is not None:
+        print(malware.line(components=True), file=sys.stderr if args.sbom or args.json else None)
     if args.write_accept and not _write_accept(acc, drafts, nothing_to_accept):
         return EXIT_ERROR
     return EXIT_OK if saved else EXIT_ERROR
+
+
+def _known_malware(items: list[dict], args: argparse.Namespace):
+    """With --known-malware: mark each item whose exact release OSV lists as malicious
+    (``known_malware``: the ids) and return the lookup; None without the option. A package the
+    registry has already removed cannot be scanned any more, but its pinned version is still
+    looked up."""
+    if not args.known_malware:
+        return None
+    from skilltotal import osv_lookup
+
+    by_package: dict = {}
+    unknown = 0
+    for item in items:
+        package = osv_lookup.component_package(item.get("source"), item.get("version") or "")
+        if package is not None:
+            by_package.setdefault(package, []).append(item)
+        elif str(item.get("source") or "").startswith(("npm:", "pypi:")):
+            unknown += 1
+    found = osv_lookup.lookup_components(
+        set(by_package), Path(args.project or ".").expanduser().absolute(), osv_lookup.post,
+        _hook_cache_path().parent / "osv-cache.json", environ=os.environ, home=_home())
+    found.not_checked += unknown
+    for package, ids in found.known:
+        for item in by_package[package]:
+            item["known_malware"] = ids
+    return found
+
+
+def _lookup_turned_off(args: argparse.Namespace) -> bool:
+    """--known-malware on a machine whose settings forbid the request: say so, never skip it."""
+    from skilltotal.osv_lookup import OSV_ENV, enabled
+
+    if args.known_malware and not enabled(os.environ):
+        print(f"error: --known-malware asks OSV, and {OSV_ENV} turns that off here",
+              file=sys.stderr)
+        return True
+    return False
+
+
+def _malware_reason(item: dict) -> str:
+    return f"OSV lists this exact release as malicious: {', '.join(item['known_malware'])}"
 
 
 def _discovered(discover, args: argparse.Namespace) -> list:
