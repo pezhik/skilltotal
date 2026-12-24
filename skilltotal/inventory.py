@@ -163,7 +163,7 @@ def _skill_dirs(home: Path, project: Path | None,
     return dirs
 
 
-_NESTED_DEPTH = 3
+_NESTED_DEPTH = 4  # the sync client leaves a replaced skill in <account>/.staging/<n>/<name>
 _NESTED_FOLDERS = 2000
 # A sync client's own mark in a dot file: a date, an id, a counter. Nothing that could be a command.
 _BOOKKEEPING = re.compile(rb"[\w\s:.,+-]{0,256}")

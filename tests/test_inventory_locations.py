@@ -284,6 +284,14 @@ def test_a_folder_of_skills_is_listed_skill_by_skill(tmp_path):
     assert _skill_names(tmp_path) == ["own", "synced/docx", "synced/pdf"]
 
 
+def test_a_skill_the_sync_left_behind_is_listed_and_the_folder_is_not_read_twice(tmp_path):
+    account = tmp_path / ".claude" / "skills" / "synced" / "account-1"
+    _put(account / "docx" / "SKILL.md")
+    _put(account / ".staging" / "17" / ".replaced-17-x" / "SKILL.md")
+    _put(account / ".staging" / "17" / ".replaced-17-x" / "scripts" / "run.py", b"print(1)")
+    assert _skill_names(tmp_path) == ["synced/.replaced-17-x", "synced/docx"]
+
+
 def test_two_nested_skills_of_one_name_stay_apart(tmp_path):
     for account in ("a", "b"):
         _put(tmp_path / ".claude" / "skills" / "synced" / account / "docx" / "SKILL.md")
