@@ -4,6 +4,16 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.71.0]
+
+### Added
+- Four rules for npm and PyPI packages: a host profile sent over a raw TCP socket from a package
+  with an install script, `PATH` set to the working directory or a planted `../ls` made executable,
+  a download started as a detached silent process, and a search of project files for Telegram bot
+  tokens on a hosting platform.
+- The polling-agent rule reads commands that arrive as a callback parameter, and the host-recon
+  rule follows `require` from an install script.
+
 ## [1.70.0]
 
 ### Added

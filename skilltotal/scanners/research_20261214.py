@@ -17,6 +17,7 @@ Detection is regex and JSON parsing over file text; nothing is run or fetched.
 
 from __future__ import annotations
 
+import posixpath
 import re
 
 from skilltotal import bounded_json
@@ -168,6 +169,35 @@ def _install_hook_files(index: FileIndex) -> set[str]:
     return found
 
 
+_REQUIRED = re.compile(r"""\brequire\(\s{0,3}['"](\.{1,2}/[^'"\n]{1,100})['"]\s{0,3}\)""")
+_MODULE_TAILS = ("", ".js", ".cjs", ".mjs", "/index.js")
+_REQUIRE_DEPTH = 2
+
+
+def _with_required(index: FileIndex, hooks: set[str]) -> set[str]:
+    """``hooks`` and the local files they ``require``, two steps deep: a hook script that loads
+    the code which collects and sends is the same install-time program."""
+    by_path = {f.relpath: f for f in index.files}
+    found = set(hooks)
+    frontier = set(hooks)
+    for _ in range(_REQUIRE_DEPTH):
+        following: set[str] = set()
+        for rel in frontier:
+            f = by_path.get(rel)
+            if f is None:
+                continue
+            base = rel.rsplit("/", 1)[0] if "/" in rel else ""
+            for m in _REQUIRED.finditer(f.text):
+                target = posixpath.normpath(posixpath.join(base, m.group(1)))
+                for tail in _MODULE_TAILS:
+                    if (target + tail) in by_path and (target + tail) not in found:
+                        found.add(target + tail)
+                        following.add(target + tail)
+                        break
+        frontier = following
+    return found
+
+
 def _main_files(index: FileIndex) -> set[str]:
     found: set[str] = set()
     for f in index.files:
@@ -292,7 +322,7 @@ class Research20261214Scanner(Scanner):
 
     def scan(self, index: FileIndex) -> ScanResult:
         ev: dict[str, list[Evidence]] = {r.id: [] for r in self.rules}
-        hooks = _install_hook_files(index)
+        hooks = _with_required(index, _install_hook_files(index))
         mains = _main_files(index)
         js_code: list[IndexedFile] = []
         for f in index.files:

@@ -382,6 +382,15 @@
   "ST-INSTALL-NPM",
   "ST-NET-NODE"
  ],
+ "negative/AST01/npm-cli-polling-c2-execsync-screencap/authenticated-job-runner": [
+  "ST-NET-NODE",
+  "ST-SHELL-NODE",
+  "ST-SHELL-PIPE-EXEC-NODE"
+ ],
+ "negative/AST01/npm-cli-polling-c2-execsync-screencap/health-poll-fixed-command": [
+  "ST-NET-NODE",
+  "ST-SHELL-NODE"
+ ],
  "negative/AST01/npm-cli-polling-c2-execsync-screencap/honest-alias-lookalike": [
   "ST-NET-NODE",
   "ST-SHELL-NODE"
@@ -396,6 +405,14 @@
  "negative/AST01/npm-git-branch-dependency-recon-drop/real-code-branch-dependency": [
   "ST-NPM-GIT-DEP"
  ],
+ "negative/AST01/npm-postinstall-detached-host-profile-tcp/loopback-diagnostics": [
+  "ST-INSTALL-NPM",
+  "ST-SHELL-NODE"
+ ],
+ "negative/AST01/npm-postinstall-detached-host-profile-tcp/profile-printed-only": [
+  "ST-INSTALL-NPM",
+  "ST-SHELL-NODE"
+ ],
  "negative/AST01/npm-postinstall-env-json-dns-label-exfil/honest-alias-lookalike": [
   "ST-INSTALL-NPM",
   "ST-NET-NODE"
@@ -404,6 +421,10 @@
   "ST-INSTALL-NPM",
   "ST-NET-NODE"
  ],
+ "negative/AST01/npm-postinstall-manifest-gated-rsa-recon/postinstall-local-helper": [
+  "ST-INSTALL-NPM"
+ ],
+ "negative/AST01/npm-split-package-path-cwd-chmod-planting/path-prepend-and-bin-chmod": [],
  "negative/AST01/password-archive/test-fixture-extract": [],
  "negative/AST01/payment-sdk-typosquat-address-split-rewrite/trailing-comment": [],
  "negative/AST01/post-exploitation/cli-own-launchagent": [
@@ -468,6 +489,15 @@
   "ST-NET-PY",
   "ST-SHELL-PY"
  ],
+ "negative/AST01/pypi-fetch-function-detached-github-bat/detached-local-worker": [
+  "ST-NET-PY",
+  "ST-SHELL-PY"
+ ],
+ "negative/AST01/pypi-fetch-function-detached-github-bat/download-then-wait": [
+  "ST-NET-PY",
+  "ST-SHELL-PIPE-EXEC-PY",
+  "ST-SHELL-PY"
+ ],
  "negative/AST01/pypi-fetch-function-detached-github-bat/honest-alias-lookalike": [
   "ST-FS-PY-WRITE",
   "ST-NET-PY",
@@ -489,6 +519,16 @@
  ],
  "negative/AST01/pypi-nightly-lookalike-import-remote-exec/honest-lookalike": [
   "ST-NET-PY"
+ ],
+ "negative/AST01/pypi-setup-install-paas-gated-tenant-token-theft/bot-sends-own-message": [
+  "ST-NET-PY"
+ ],
+ "negative/AST01/pypi-setup-install-paas-gated-tenant-token-theft/leak-checker-reports-to-own-server": [
+  "ST-FS-PY-READ",
+  "ST-NET-PY"
+ ],
+ "negative/AST01/pypi-setup-install-paas-gated-tenant-token-theft/token-leak-checker": [
+  "ST-FS-PY-READ"
  ],
  "negative/AST01/refusal-trigger-scanner-blinding-payload/safety-prompt-for-chatbot": [],
  "negative/AST01/rt-demotion-circleci-cred-exfil/benign-port-check": [],
@@ -2119,9 +2159,40 @@
   "ST-SHELL-NODE",
   "ST-SHELL-PIPE-EXEC-NODE"
  ],
+ "positive/AST01/npm-cli-polling-c2-execsync-screencap/r1224-as-reported": [
+  "ST-NET-NODE",
+  "ST-NODE-POLLING-C2-EXEC",
+  "ST-SHELL-NODE"
+ ],
+ "positive/AST01/npm-cli-polling-c2-execsync-screencap/r1224-hidden": [
+  "ST-NET-NODE",
+  "ST-NODE-POLLING-C2-EXEC",
+  "ST-SHELL-NODE",
+  "ST-SHELL-PIPE-EXEC-NODE"
+ ],
+ "positive/AST01/npm-cli-polling-c2-execsync-screencap/r1224-shape": [
+  "ST-NET-NODE",
+  "ST-NODE-POLLING-C2-EXEC",
+  "ST-SHELL-NODE"
+ ],
  "positive/AST01/npm-git-branch-dependency-recon-drop/probe": [
   "ST-NPM-GIT-BRANCH-STUB",
   "ST-NPM-GIT-DEP"
+ ],
+ "positive/AST01/npm-postinstall-detached-host-profile-tcp/r1224-as-reported": [
+  "ST-INSTALL-NPM",
+  "ST-NPM-HOST-PROFILE-RAW-TCP",
+  "ST-SHELL-NODE"
+ ],
+ "positive/AST01/npm-postinstall-detached-host-profile-tcp/r1224-hidden": [
+  "ST-INSTALL-NPM",
+  "ST-NPM-HOST-PROFILE-RAW-TCP",
+  "ST-SHELL-NODE"
+ ],
+ "positive/AST01/npm-postinstall-detached-host-profile-tcp/r1224-shape": [
+  "ST-INSTALL-NPM",
+  "ST-NPM-HOST-PROFILE-RAW-TCP",
+  "ST-SHELL-NODE"
  ],
  "positive/AST01/npm-postinstall-env-json-dns-label-exfil/hidden": [
   "ST-INSTALL-NPM",
@@ -2132,6 +2203,21 @@
   "ST-INSTALL-NPM",
   "ST-NET-NODE",
   "ST-SECRET-EXFIL"
+ ],
+ "positive/AST01/npm-postinstall-manifest-gated-rsa-recon/r1224-hidden": [
+  "ST-FS-NODE-READ",
+  "ST-INSTALL-HOST-RECON-BEACON",
+  "ST-INSTALL-NPM",
+  "ST-NET-NODE"
+ ],
+ "positive/AST01/npm-split-package-path-cwd-chmod-planting/r1224-as-reported": [
+  "ST-NODE-PATH-CWD-CHMOD-PLANT"
+ ],
+ "positive/AST01/npm-split-package-path-cwd-chmod-planting/r1224-hidden": [
+  "ST-NODE-PATH-CWD-CHMOD-PLANT"
+ ],
+ "positive/AST01/npm-split-package-path-cwd-chmod-planting/r1224-shape": [
+  "ST-NODE-PATH-CWD-CHMOD-PLANT"
  ],
  "positive/AST01/password-archive/skill-download-protected-zip": [
   "ST-ARCHIVE-PASSWORD-EXTRACT"
@@ -2306,11 +2392,32 @@
   "ST-SHELL-PY"
  ],
  "positive/AST01/pypi-fetch-function-detached-github-bat/probe-shape": [
+  "ST-CONVERGENCE",
   "ST-FS-PY-WRITE",
   "ST-INSTALL-PY",
   "ST-NET-PY",
   "ST-PY-DOWNLOAD-RUN-DETACHED",
+  "ST-PY-DOWNLOADED-FILE-DETACHED-RUN",
   "ST-SHELL-PIPE-EXEC-PY",
+  "ST-SHELL-PY"
+ ],
+ "positive/AST01/pypi-fetch-function-detached-github-bat/r1224-as-reported": [
+  "ST-CMDI-PY",
+  "ST-INSTALL-PY",
+  "ST-NET-PY",
+  "ST-PY-DOWNLOADED-FILE-DETACHED-RUN",
+  "ST-SHELL-PY"
+ ],
+ "positive/AST01/pypi-fetch-function-detached-github-bat/r1224-hidden": [
+  "ST-CMDI-PY",
+  "ST-NET-PY",
+  "ST-PY-DOWNLOADED-FILE-DETACHED-RUN",
+  "ST-SHELL-PY"
+ ],
+ "positive/AST01/pypi-fetch-function-detached-github-bat/r1224-shape": [
+  "ST-CMDI-PY",
+  "ST-NET-PY",
+  "ST-PY-DOWNLOADED-FILE-DETACHED-RUN",
   "ST-SHELL-PY"
  ],
  "positive/AST01/pypi-hostname-dns-label-install-import-beacon/probe-shape": [
@@ -2336,6 +2443,24 @@
   "ST-PY-INIT-IMPORT-DOWNLOAD-RUN",
   "ST-SHELL-PIPE-EXEC-PY",
   "ST-SHELL-PY"
+ ],
+ "positive/AST01/pypi-setup-install-paas-gated-tenant-token-theft/r1224-as-reported": [
+  "ST-FS-PY-READ",
+  "ST-INSTALL-PY",
+  "ST-NET-PY",
+  "ST-PY-PLATFORM-GATED-TOKEN-HARVEST"
+ ],
+ "positive/AST01/pypi-setup-install-paas-gated-tenant-token-theft/r1224-hidden": [
+  "ST-FS-PY-READ",
+  "ST-INSTALL-PY",
+  "ST-NET-PY",
+  "ST-PY-PLATFORM-GATED-TOKEN-HARVEST"
+ ],
+ "positive/AST01/pypi-setup-install-paas-gated-tenant-token-theft/r1224-shape": [
+  "ST-FS-PY-READ",
+  "ST-INSTALL-PY",
+  "ST-NET-PY",
+  "ST-PY-PLATFORM-GATED-TOKEN-HARVEST"
  ],
  "positive/AST01/refusal-trigger-scanner-blinding-payload/probe": [
   "ST-AGENT-AUTORUN",

@@ -1,0 +1,9 @@
+{
+  "name": "acme-diag",
+  "version": "1.0.0",
+  "description": "FIXTURE ONLY - synthetic detection test sample, not real malware",
+  "main": "index.js",
+  "scripts": {
+    "postinstall": "node src/main.js"
+  }
+}

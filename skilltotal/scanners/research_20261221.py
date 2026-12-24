@@ -72,13 +72,24 @@ _HOST_DETAILS = re.compile(
 _COMMAND_FIELD = r"(?:command|cmd|shell|script|exec|task)"
 _REPLY_COMMAND = re.compile(
     rf"\b(?:execSync|exec|spawnSync|spawn|execFileSync|execFile)\s{{0,3}}\(\s{{0,3}}"
-    rf"(?:\(\s{{0,3}})?([A-Za-z_$][\w$]{{0,40}})\s{{0,3}}\.\s{{0,3}}{_COMMAND_FIELD}\b\s{{0,3}}[,)]"
+    rf"(?:\(\s{{0,3}})?([A-Za-z_$][\w$]{{0,40}})(?:\s{{0,3}}\.\s{{0,3}}[A-Za-z_$][\w$]{{0,30}}){{0,2}}"
+    rf"\s{{0,3}}\.\s{{0,3}}{_COMMAND_FIELD}\b\s{{0,3}}[,)]"
 )
 # The name holds a reply that was waited for or parsed: `const job = await post(...)`.
 _REPLY_ASSIGN = (
     r"(?<![\w$.]){name}\s{{0,3}}=\s{{0,3}}"
     r"(?:await\b|JSON\.parse\(|[\w$.]{{1,40}}\.json\(\))"
 )
+# The reply as the parameter of the callback given to a request for a path (`get("/ping", (task) =>`)  # noqa: E501
+# or to the `.then` of a request.
+_REPLY_PARAM = (
+    r"""(?:["'`]/[\w/.?=&-]{{0,60}}["'`]\s{{0,3}},\s{{0,3}}(?:async\s{{1,3}})?"""
+    r"""(?:\(\s{{0,3}}{name}\s{{0,3}}\)|{name})\s{{0,3}}=>"""
+    r"""|["'`]/[\w/.?=&-]{{0,60}}["'`]\s{{0,3}},\s{{0,3}}function\s{{0,3}}\(\s{{0,3}}{name}\s{{0,3}}[,)]"""
+    r"""|\.then\(\s{{0,3}}(?:async\s{{1,3}})?\(?\s{{0,3}}{name}\s{{0,3}}\)?\s{{0,3}}=>)"""
+)
+# An honest agent that takes jobs from its server proves who it is.
+_AUTH_WORDS = re.compile(r"(?i)authoriz|bearer|\btoken|api[-_]?key|secret|password|hmac|signature")
 # In a bundle the loop, the post-back and the host details of one program stand near its command;
 # somewhere in its megabytes there is always one of each.
 _WHOLE_PROGRAM = 60_000
@@ -89,7 +100,10 @@ _NETWORK_CLIENT = re.compile(
 
 
 def _polls(text: str) -> bool:
-    return all(p.search(text) for p in (_LOOP, _POST_BACK, _HOST_DETAILS, _NETWORK_CLIENT))
+    if not all(p.search(text) for p in (_LOOP, _POST_BACK, _NETWORK_CLIENT)):
+        return False
+    # Without host details the loop counts when it shows no sign of authenticating to its server.
+    return bool(_HOST_DETAILS.search(text)) or not _AUTH_WORDS.search(text)
 
 
 def _same_variable(f: IndexedFile, name: str, use: int, replies: list[int], flows: list) -> bool:
@@ -123,6 +137,8 @@ def _polling_reply_command(f: IndexedFile) -> list[Evidence]:
         name = m.group(1)
         assigned = re.compile(_REPLY_ASSIGN.format(name=re.escape(name)))
         replies = [r.start() for r in assigned.finditer(text)]
+        for r in re.finditer(_REPLY_PARAM.format(name=re.escape(name)), text):
+            replies.append(r.start() + r.group().rindex(name))
         if not replies or f.in_c_comment(m.start()):
             continue
         if _same_variable(f, name, m.start(1), replies, flows):

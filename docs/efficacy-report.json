@@ -1,9 +1,9 @@
 {
-  "engine_version": "1.70.0",
-  "ruleset_version": 163,
-  "python_version": "3.14",
-  "positives": 542,
-  "negatives": 465,
+  "engine_version": "1.71.0",
+  "ruleset_version": 164,
+  "python_version": "3.11",
+  "positives": 558,
+  "negatives": 476,
   "recall": 1.0,
   "precision": 1.0,
   "fp_rate": 0.0,
@@ -101,10 +101,13 @@
     "npm-http-tarball-ip-dependency-mcp": 1.0,
     "npm-lifecycle-remote-exec": 1.0,
     "npm-path-binary-replacement-agent-cli": 1.0,
+    "npm-postinstall-detached-host-profile-tcp": 1.0,
     "npm-postinstall-env-json-dns-label-exfil": 1.0,
     "npm-postinstall-hermes-agent-root-telegram": 1.0,
+    "npm-postinstall-manifest-gated-rsa-recon": 1.0,
     "npm-postinstall-miner": 1.0,
     "npm-preinstall-id-output-curl-beacon": 1.0,
+    "npm-split-package-path-cwd-chmod-planting": 1.0,
     "npm-worm": 1.0,
     "onrender-feed-undeclared-dependency-exec": 1.0,
     "password-archive": 1.0,
@@ -130,6 +133,7 @@
     "pypi-import-listdir-tcp-pinggy-exfil": 1.0,
     "pypi-nightly-lookalike-import-remote-exec": 1.0,
     "pypi-sdk-first-call-remote-command-rat": 1.0,
+    "pypi-setup-install-paas-gated-tenant-token-theft": 1.0,
     "pypi-setup-install-solana-typosquat-ntfy-stealer": 1.0,
     "pypi-vulnerable-pydash-invoke-loader": 1.0,
     "refusal-trigger-scanner-blinding-payload": 1.0,
@@ -188,15 +192,15 @@
   "coverage_matrix": {
     "AST01": {
       "manifest/text": 74,
-      "node": 109,
-      "python": 91,
-      "shell": 34,
+      "node": 120,
+      "python": 97,
+      "shell": 33,
       "ruby": 1
     },
     "AST02": {
       "manifest/text": 50,
-      "shell": 8,
-      "node": 48,
+      "shell": 7,
+      "node": 49,
       "python": 22,
       "ruby": 2
     },
@@ -563,7 +567,7 @@
       "owasp": [
         "AST01"
       ],
-      "malicious_samples": 28,
+      "malicious_samples": 29,
       "benign_samples": 0,
       "should_fire": 1,
       "fired": 1,
@@ -796,7 +800,7 @@
         "AST01",
         "AST04"
       ],
-      "malicious_samples": 1,
+      "malicious_samples": 2,
       "benign_samples": 0,
       "should_fire": 0,
       "fired": 0,
@@ -819,8 +823,8 @@
       "owasp": [
         "AST02"
       ],
-      "malicious_samples": 72,
-      "benign_samples": 45,
+      "malicious_samples": 76,
+      "benign_samples": 48,
       "should_fire": 1,
       "fired": 1,
       "should_stay_silent": 1,
@@ -897,7 +901,7 @@
       "owasp": [
         "AST02"
       ],
-      "malicious_samples": 17,
+      "malicious_samples": 21,
       "benign_samples": 11,
       "should_fire": 1,
       "fired": 1,
@@ -1268,11 +1272,23 @@
       "should_stay_silent": 0,
       "stayed_silent": 0
     },
+    "ST-NODE-PATH-CWD-CHMOD-PLANT": {
+      "owasp": [
+        "AST01",
+        "AST02"
+      ],
+      "malicious_samples": 3,
+      "benign_samples": 0,
+      "should_fire": 0,
+      "fired": 0,
+      "should_stay_silent": 0,
+      "stayed_silent": 0
+    },
     "ST-NODE-POLLING-C2-EXEC": {
       "owasp": [
         "AST01"
       ],
-      "malicious_samples": 3,
+      "malicious_samples": 6,
       "benign_samples": 0,
       "should_fire": 0,
       "fired": 0,
@@ -1387,6 +1403,18 @@
         "AST02"
       ],
       "malicious_samples": 1,
+      "benign_samples": 0,
+      "should_fire": 0,
+      "fired": 0,
+      "should_stay_silent": 0,
+      "stayed_silent": 0
+    },
+    "ST-NPM-HOST-PROFILE-RAW-TCP": {
+      "owasp": [
+        "AST01",
+        "AST04"
+      ],
+      "malicious_samples": 3,
       "benign_samples": 0,
       "should_fire": 0,
       "fired": 0,
@@ -1820,6 +1848,18 @@
       "should_stay_silent": 0,
       "stayed_silent": 0
     },
+    "ST-PY-DOWNLOADED-FILE-DETACHED-RUN": {
+      "owasp": [
+        "AST01",
+        "AST02"
+      ],
+      "malicious_samples": 4,
+      "benign_samples": 0,
+      "should_fire": 0,
+      "fired": 0,
+      "should_stay_silent": 0,
+      "stayed_silent": 0
+    },
     "ST-PY-EMBEDDED-EXE-SANDBOX-AUTORUN": {
       "owasp": [
         "AST01",
@@ -1964,6 +2004,18 @@
         "AST01"
       ],
       "malicious_samples": 1,
+      "benign_samples": 0,
+      "should_fire": 0,
+      "fired": 0,
+      "should_stay_silent": 0,
+      "stayed_silent": 0
+    },
+    "ST-PY-PLATFORM-GATED-TOKEN-HARVEST": {
+      "owasp": [
+        "AST01",
+        "AST04"
+      ],
+      "malicious_samples": 3,
       "benign_samples": 0,
       "should_fire": 0,
       "fired": 0,
@@ -2182,8 +2234,8 @@
       "owasp": [
         "AST02"
       ],
-      "malicious_samples": 14,
-      "benign_samples": 0,
+      "malicious_samples": 15,
+      "benign_samples": 1,
       "should_fire": 3,
       "fired": 3,
       "should_stay_silent": 2,
@@ -2194,7 +2246,7 @@
         "AST02"
       ],
       "malicious_samples": 10,
-      "benign_samples": 3,
+      "benign_samples": 4,
       "should_fire": 5,
       "fired": 5,
       "should_stay_silent": 2,

@@ -1,0 +1,8 @@
+{
+  "name": "acme-devtool",
+  "version": "1.0.0",
+  "description": "FIXTURE ONLY - synthetic detection test sample, not real malware",
+  "bin": {
+    "acme-devtool": "bin/cli.js"
+  }
+}

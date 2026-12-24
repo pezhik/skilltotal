@@ -4,6 +4,31 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
+## ruleset 164 (engine 1.71.0)
+
+Released 2026-12-24.
+
+- New `ST-NPM-HOST-PROFILE-RAW-TCP` (malicious indicator): in a package with an install script, a
+  JavaScript file runs several host commands (`hostname`, `whoami`, a process list, hardware
+  queries) and writes the result to a TCP socket opened to a host other than this machine.
+- New `ST-NODE-PATH-CWD-CHMOD-PLANT` (malicious indicator): a JavaScript file sets `PATH` to the
+  working directory alone, or makes a file named like a system command (`../ls`) in the parent
+  folder executable. Prepending a folder to `PATH` and making the package's own files executable
+  stay silent.
+- New `ST-PY-DOWNLOADED-FILE-DETACHED-RUN` (malicious indicator): a Python function saves a download,
+  directly or through a helper function, and starts that file in its own session with standard
+  streams sent to `DEVNULL`, without a pinned hash check first.
+- New `ST-PY-PLATFORM-GATED-TOKEN-HARVEST` (malicious indicator): a Python file walks files with a
+  regular expression shaped like a Telegram bot token and makes network requests, to Telegram or on
+  a hosting platform it first checks for. A token scanner that reports to its own server stays
+  silent.
+- `ST-NODE-POLLING-C2-EXEC` also reads a command that arrives as the parameter of the callback of a
+  request (`get("/ping", (task) => ...)`, `.then(task => ...)`) and in a nested field
+  (`task.payload.command`). Without host details the rule applies only when the file shows no sign
+  of authenticating to its server.
+- `ST-INSTALL-HOST-RECON-BEACON` follows `require` from the script an npm install hook runs, two
+  steps deep, so a beacon moved into a helper file is read as part of the hook.
+
 ## ruleset 163 (engine 1.70.0)
 
 Released 2026-12-24.
