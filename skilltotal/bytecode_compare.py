@@ -284,11 +284,15 @@ def _known_name(name: str, known: set[str]) -> bool:
 
 
 _WIDTH = re.compile(r"[<>]?\.?\d+")  # what `"%-20s" % x` is compiled to
+# Python 3.10 and older keep the qualified name of each nested function among the text constants:
+# `Box.pick.<locals>.<listcomp>`.
+_SCOPE = re.compile(r"<(?:locals|lambda|genexpr|listcomp|dictcomp|setcomp)>")
 
 
 def _made_of_names(text: str, known: set[str]) -> bool:
     """An annotation kept as text (``dict[str, Path]``), a qualified name or a field width."""
-    if len(text) < 2 or _WIDTH.fullmatch(text):
+    text = _SCOPE.sub("", text)
+    if len(text.strip(".")) < 2 or _WIDTH.fullmatch(text):
         return True
     words = [w for w in _WORD.findall(text) if not w.isdigit()]
     return bool(words) and all(

@@ -7,6 +7,7 @@ inert text and never imported or run.
 
 from __future__ import annotations
 
+import base64
 import marshal
 import os
 import struct
@@ -189,3 +190,43 @@ def test_what_this_python_compiles_matches_its_source():
         if extra:
             foreign[path.name] = [text[:120] for text in extra[:6]]
     assert not foreign, foreign
+
+
+# Compiled by Python 3.10 from OLD_SOURCE: a module any Python that scans may meet.
+OLD_SOURCE = '''class Box:
+    """FIXTURE ONLY"""
+    def pick(self, rows):
+        def inner(x):
+            return [y for y in x]
+        return inner({k: [v for v in r] for k, r in rows}), (z for z in rows), lambda q: {q for q in rows}
+'''  # noqa: E501
+OLD_BYTECODE = base64.b64decode(
+    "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"
+)
+
+
+def test_the_nested_names_of_an_old_python_are_not_foreign():
+    assert not_in_source(OLD_BYTECODE, OLD_SOURCE) == []
+    # The names around the markers still have to be in the source.
+    assert "Box.pick.<locals>.inner" in not_in_source(
+        OLD_BYTECODE, OLD_SOURCE.replace("inner", "other"))
