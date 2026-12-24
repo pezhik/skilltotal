@@ -314,6 +314,10 @@ class Component:
     # and analyzed. Lets consumers deep-link evidence to the published artifact (e.g.
     # PyPI files.pythonhosted.org URL -> inspector.pypi.io). None for git/local sources.
     download_url: str | None = None
+    # SHA-256 of the archive that was scanned, as downloaded or as given, so that anyone can check
+    # that a file they hold is the file this report is about. None when no single archive was read
+    # whole: a folder, a git source (its commit names the content), an extension read in part.
+    artifact_sha256: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -322,6 +326,7 @@ class Component:
             "source": self.source,
             "version": self.version,
             "download_url": self.download_url,
+            "artifact_sha256": self.artifact_sha256,
         }
 
 

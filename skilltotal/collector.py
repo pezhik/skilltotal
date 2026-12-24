@@ -520,6 +520,7 @@ def _collect_local_archive(path: Path, kind: str) -> SourceContext:
             component = replace(component, type="project")
         if version and not component.version:
             component = replace(component, version=neutralize_hidden(version))
+        component = replace(component, artifact_sha256=hashlib.sha256(data).hexdigest())
         return SourceContext(root=root, component=component, _tempdir=tmp,
                              skipped_entries=skipped, cut_short=any(cut_short))
     except Exception:
@@ -1612,6 +1613,7 @@ def _collect_archive(
             type=ctype,
             version=component.version or version,
             download_url=archive_url,
+            artifact_sha256=hashlib.sha256(data).hexdigest(),
         )
         return SourceContext(root=root, component=component, _tempdir=tmp,
                              skipped_entries=skipped, cut_short=any(cut_short))

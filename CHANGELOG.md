@@ -4,6 +4,13 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [Unreleased]
+
+### Added
+- The report names the SHA-256 of the archive that was scanned (`component.artifact_sha256`, report
+  schema 1.15), so anyone can check that the file they have is the one the report is about. It is
+  set for npm and PyPI packages and for local archives.
+
 ## [1.68.0]
 
 ### Added

@@ -23,7 +23,7 @@ It is the stable, machine-readable contract for any consumer: CI scripts, dashbo
 that imports the engine and returns `Report.to_dict()`.
 
 > **Formal contract:** [`report.schema.json`](report.schema.json) (JSON Schema, report
-> schema version **1.14**) is the machine-readable source of truth. Consumers should validate
+> schema version **1.15**) is the machine-readable source of truth. Consumers should validate
 > against it. `tests/test_report_schema.py` guards it: any change to the report shape that is
 > not reflected in the schema fails CI, forcing a deliberate `REPORT_SCHEMA_VERSION` bump.
 > See [releasing.md](releasing.md) for version-bump rules.
@@ -61,7 +61,8 @@ radius of a compromise, not only whether a secret exists.
     "type": "npm_package",
     "source": "/abs/path/or/url",
     "version": "0.0.1",
-    "download_url": "https://registry.npmjs.org/evil-npm-pkg/-/evil-npm-pkg-0.0.1.tgz"
+    "download_url": "https://registry.npmjs.org/evil-npm-pkg/-/evil-npm-pkg-0.0.1.tgz",
+    "artifact_sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
   },
   "risk_score": 100,
   "risk_level": "critical",
@@ -85,6 +86,7 @@ radius of a compromise, not only whether a secret exists.
 | `source` | string | Resolved local path or the original URL |
 | `version` | string | From manifest if available, else `""` |
 | `download_url` | string \| null | The distribution artifact fetched for an npm/PyPI source; `null` for git and local sources (added in 1.2) |
+| `artifact_sha256` | string \| null | SHA-256 of the scanned archive: the npm or PyPI file as downloaded, or the local archive. Compare it with `sha256sum` of your file, or with the hash PyPI lists. `null` for a folder, a git source and an editor extension (added in 1.15) |
 
 ### `risk_score` / `risk_level`
 - `risk_score`: integer 0–100.

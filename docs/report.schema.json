@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://www.skilltotal.ai/schemas/report-1.14.json",
+  "$id": "https://www.skilltotal.ai/schemas/report-1.15.json",
   "title": "SkillTotal Report",
-  "description": "Machine-readable contract for skilltotal.models.Report.to_dict(). Report schema version 1.14 (1.13 + verdict.not_analyzed; 1.13 = 1.12 + metadata.config_hidden); each field notes the version that added it. Consumers (e.g. the web app) should validate against this; a breaking change here corresponds to a major engine version bump.",
+  "description": "Machine-readable contract for skilltotal.models.Report.to_dict(). Report schema version 1.15 (1.14 + component.artifact_sha256; 1.14 = 1.13 + verdict.not_analyzed; 1.13 = 1.12 + metadata.config_hidden); each field notes the version that added it. Consumers (e.g. the web app) should validate against this; a breaking change here corresponds to a major engine version bump.",
   "type": "object",
   "required": [
     "component",
@@ -30,6 +30,11 @@
         "download_url": {
           "type": ["string", "null"],
           "description": "Distribution artifact fetched for package sources (npm/PyPI); null for git/local (added in 1.2)."
+        },
+        "artifact_sha256": {
+          "type": ["string", "null"],
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "SHA-256 of the scanned archive: the npm/PyPI file as downloaded, or the archive given to the scan. Null for a folder, a git source and an editor extension (added in 1.15)."
         }
       }
     },

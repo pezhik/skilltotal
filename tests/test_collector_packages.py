@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import tarfile
@@ -11,6 +12,8 @@ import pytest
 
 from skilltotal import collector
 from skilltotal.collector import CollectionError
+from skilltotal.engine import analyze_directory
+from skilltotal.report import render_text
 
 
 def _tgz(files: dict[str, bytes]) -> bytes:
@@ -281,6 +284,25 @@ def test_collect_pypi_prefers_sdist_and_extracts(monkeypatch):
         # the analyzed distribution URL is surfaced for source deep-linking (schema 1.2)
         assert ctx.component.download_url == "https://files.pythonhosted.org/x-2.0.0.tar.gz"
         assert ctx.component.to_dict()["download_url"] == ctx.component.download_url
+        # and the hash of the very bytes that were downloaded (schema 1.15)
+        assert ctx.component.artifact_sha256 == hashlib.sha256(sdist).hexdigest()
+
+
+def test_a_local_archive_has_its_hash_and_a_folder_has_none(tmp_path):
+    data = _tgz({"x-1.0.0/x.py": b"y = 1\n"})
+    archive = tmp_path / "x-1.0.0.tgz"
+    archive.write_bytes(data)
+    with collector.collect(str(archive)) as ctx:
+        digest = hashlib.sha256(data).hexdigest()
+        assert ctx.component.artifact_sha256 == digest
+        text = render_text(analyze_directory(ctx.root, ctx.component))
+        assert f"SHA-256   : {digest}" in text
+    folder = tmp_path / "folder"
+    folder.mkdir()
+    (folder / "x.py").write_text("y = 1\n", encoding="utf-8")
+    with collector.collect(str(folder)) as ctx:
+        assert ctx.component.artifact_sha256 is None
+        assert "SHA-256" not in render_text(analyze_directory(ctx.root, ctx.component))
 
 
 def _dist(kind, filename):
