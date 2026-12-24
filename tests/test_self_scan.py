@@ -26,5 +26,7 @@ def test_the_engine_repository_is_not_rated_malicious_or_high():
     ]
     assert malicious == [], malicious
     assert report.risk_level in (RiskLevel.LOW, RiskLevel.MEDIUM), (
-        report.risk_level, [f.id for f in report.findings]
+        report.risk_level,
+        [(f.id, [(e.file, e.line_start, e.snippet[:200]) for e in f.evidence])
+         for f in report.findings if f.severity.value in ("high", "critical")],
     )

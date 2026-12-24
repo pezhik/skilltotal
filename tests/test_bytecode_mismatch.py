@@ -166,3 +166,26 @@ def test_the_header_decides_whether_python_loads_it():
     assert not python_would_load(_pyc(CLEAN), size + 1)
     assert python_would_load(_pyc(CLEAN, flags=1), size + 1)
     assert not python_would_load(b"\0" * 64, 0)
+
+
+def test_what_this_python_compiles_matches_its_source():
+    """Each Python folds constants its own way. The engine and the standard library, compiled by
+    the Python that runs the tests, must hold nothing their source does not have: CI runs this on
+    every supported version."""
+    import importlib.util
+    import json as a_stdlib_module
+
+    library = Path(a_stdlib_module.__file__).parents[1]
+    files = [*(Path(__file__).parents[1] / "skilltotal").rglob("*.py"),
+             *Path(__file__).parent.glob("*.py"), *library.glob("*.py"),
+             *(library / "asyncio").glob("*.py"), *(library / "email").glob("*.py")]
+    assert len(files) > 500
+    foreign = {}
+    for path in files:
+        raw = path.read_bytes()
+        code = marshal.dumps(compile(raw, str(path), "exec", dont_inherit=True))
+        header = importlib.util.MAGIC_NUMBER + struct.pack("<III", 0, 0, len(raw))
+        extra = not_in_source(header + code, importlib.util.decode_source(raw))
+        if extra:
+            foreign[path.name] = [text[:120] for text in extra[:6]]
+    assert not foreign, foreign
