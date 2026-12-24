@@ -4,7 +4,7 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
-## [Unreleased]
+## [1.67.0]
 
 ### Added
 - `--known-malware` for `guard --installed` and `inventory` looks up the exact version of each
