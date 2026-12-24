@@ -10,6 +10,7 @@ dist/
 !tests/eval_corpus/**/dist/
 # So is a placeholder .pyc in a sample (a few marker bytes, not bytecode).
 !tests/eval_corpus/**/*.pyc
+!tests/eval_corpus/**/__pycache__/
 *.egg
 
 # Virtual environments

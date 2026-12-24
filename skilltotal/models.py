@@ -213,6 +213,10 @@ OWN_OUTPUTS_SKIPPED = "SkillTotal output files not analyzed"
 # to every scanner that reads source; the note makes it a gap the gate and the hook see.
 COMPILED_WITHOUT_SOURCE = "Compiled code shipped without source"
 
+# The needs_review title for Python bytecode that Python would run in place of the source beside it
+# and that could not be compared with that source.
+BYTECODE_NOT_COMPARED = "Python bytecode not compared with its source"
+
 # The needs_review title for an archive the component unpacks, imports from or hands to the agent
 # in which something was not read (compiled code, an encrypted or oversized member, an archive
 # nested too deep, a format that is not read). Its text members were read; the rest runs unseen.
@@ -240,6 +244,7 @@ UNANALYZED_TITLES = frozenset({
     UNANALYZED_INSTALL_SCRIPT,
     NOTHING_READ,
     COMPILED_WITHOUT_SOURCE,
+    BYTECODE_NOT_COMPARED,
     UNANALYZED_ARCHIVE,
     LOST_FILES,
     SUBMODULES_NOT_FETCHED,

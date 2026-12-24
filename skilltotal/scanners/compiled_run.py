@@ -15,13 +15,20 @@ commands and other auto-run configuration):
   choice to ship the code unreadable. What the bytecode does is not known, so this is a risky
   construct, not a malicious indicator.
 
-Bytecode with its source beside it (``tool.pyc`` next to ``tool.py``, ``__pycache__/`` next to
-the modules it came from) is a build artifact and is never reported. Parsing only: nothing is
-loaded or run, and no bytecode is read.
+* ``ST-BYTECODE-SOURCE-MISMATCH`` reports bytecode with a source beside it that holds names or
+  texts the source does not have. Python runs ``__pycache__/tool.cpython-312.pyc`` in place of
+  ``tool.py`` when its header fits, so a reader of the source sees other code than the one that
+  runs. When what the source lacks starts a program, runs text as code or reaches the network,
+  the environment or files, it is ``ST-BYTECODE-HIDDEN-CODE``.
+
+Bytecode that matches the source beside it (``tool.pyc`` next to ``tool.py``, ``__pycache__/`` next
+to the modules it came from) is a build artifact and is never reported. Parsing only: nothing is
+loaded or run (see :mod:`skilltotal.bytecode_compare`).
 """
 
 from __future__ import annotations
 
+import os
 import posixpath
 import re
 from collections.abc import Callable
@@ -29,9 +36,23 @@ from dataclasses import dataclass, replace
 from pathlib import PurePosixPath
 
 from skilltotal.autorun import autorun_commands
-from skilltotal.file_index import FileIndex, IndexedFile
+from skilltotal.bytecode_compare import (
+    UnreadableBytecode,
+    is_cpython3,
+    not_in_source,
+    python_would_load,
+    reaches_out,
+    same_time,
+)
+from skilltotal.file_index import FileIndex, IndexedFile, is_regular_file
 from skilltotal.loaded_code import NPM_LIFECYCLE_SCRIPTS
-from skilltotal.models import Evidence, Severity, ThreatClass
+from skilltotal.models import (
+    BYTECODE_NOT_COMPARED,
+    Evidence,
+    NeedsReview,
+    Severity,
+    ThreatClass,
+)
 from skilltotal.scanners.base import (
     MAX_EVIDENCE_SCANNED,
     RuleSpec,
@@ -49,6 +70,8 @@ from skilltotal.scanners.install_scripts import npm_install_commands
 from skilltotal.scanners.skill_fetch_exec import _INSTRUCTION_FILE
 
 R_BYTECODE_NO_SOURCE = "ST-BYTECODE-NO-SOURCE"
+R_BYTECODE_MISMATCH = "ST-BYTECODE-SOURCE-MISMATCH"
+R_BYTECODE_HIDDEN = "ST-BYTECODE-HIDDEN-CODE"
 
 KIND_BYTECODE = "bytecode"
 KIND_PROGRAM = "program"
@@ -81,6 +104,12 @@ _COMMAND_POSITION = re.compile(
 _MAX_MATCHES_PER_TEXT = 200
 _MAX_STARTED = 64
 _MAX_ORPHANS = 16
+# The names Python looks for in `__pycache__`. A test runner's own (`x.cpython-312-pytest-9.pyc`)
+# is not one: only a command can start it.
+_CACHE_NAME = re.compile(r"[^.]+\.[a-z]+-?\d+t?(?:\.opt-\w+)?\.pyc")
+_MAX_COMPARED = 5_000
+_MAX_BYTECODE_BYTES = 16 * 1024 * 1024
+_NAMED_IN_NOTE = 4
 
 
 @dataclass(frozen=True)
@@ -221,9 +250,63 @@ class CompiledRunScanner(Scanner):
             capability=None,  # what the bytecode can do is not known
             threat_class=ThreatClass.RISKY_CONSTRUCT,
         ),
+        RuleSpec(
+            id=R_BYTECODE_MISMATCH,
+            category="obfuscation",
+            severity=Severity.HIGH,
+            title="Python bytecode does not match the source beside it",
+            description=(
+                "A `.pyc` file shipped with its `.py`, beside it or in `__pycache__`, holds names "
+                "or text that the source does not have. Python runs bytecode in place of the "
+                "source when the file header fits, so the code that runs can differ from the "
+                "code a reader sees. The scan reads the bytecode as data and never runs it."
+            ),
+            recommendation=(
+                "Delete the `.pyc` files and `__pycache__` folders before use, or ask the "
+                "publisher why the bytecode differs from the source."
+            ),
+            capability=None,
+            threat_class=ThreatClass.RISKY_CONSTRUCT,
+        ),
+        RuleSpec(
+            id=R_BYTECODE_HIDDEN,
+            category="obfuscation",
+            severity=Severity.HIGH,
+            title="Python bytecode hides code its source does not show",
+            description=(
+                "A `.pyc` file shipped with its `.py`, beside it or in `__pycache__`, has a name "
+                "that starts programs, runs text as code or reaches the network, the environment "
+                "or files, or an address, and the source does not have it. Python runs bytecode "
+                "in place of the source when the file header fits, so a reader of the source "
+                "does not see this code. The scan reads the bytecode as data and never runs it."
+            ),
+            recommendation=(
+                "Do not run the component. Compare the bytecode with the publisher's source, and "
+                "delete the `.pyc` files and `__pycache__` folders if you keep it."
+            ),
+            capability=None,
+            threat_class=ThreatClass.MALICIOUS_INDICATOR,
+        ),
     ]
 
     def scan(self, index: FileIndex) -> ScanResult:
+        result = self._without_source(index)
+        other, hidden, unread = _bytecode_unlike_source(index)
+        for rule, evidence in ((self.rules[1], other), (self.rules[2], hidden)):
+            if evidence:
+                result.findings.append(
+                    _finding_from_rule(rule, evidence[:MAX_EVIDENCE_SCANNED]))
+        if unread:
+            result.needs_review.append(NeedsReview(
+                category="coverage", title=BYTECODE_NOT_COMPARED,
+                reason=(f"{len(unread)} bytecode file(s) that Python can run in place of the "
+                        f"source beside them could not be compared with it: "
+                        f"{', '.join(unread[:_NAMED_IN_NOTE])}. Delete them before use."),
+                file=unread[0],
+            ))
+        return result
+
+    def _without_source(self, index: FileIndex) -> ScanResult:
         # From the index alone: the engine lists there the bytecode the walk found and the
         # bytecode a command starts from a `__pycache__` folder, which the walk never enters.
         orphans = python_bytecode_without_source(index)
@@ -242,6 +325,70 @@ class CompiledRunScanner(Scanner):
         return ScanResult(
             findings=[_finding_from_rule(self.rules[0], evidence[:MAX_EVIDENCE_SCANNED])]
         )
+
+
+def _bytecode_beside_source(index: FileIndex) -> dict[str, IndexedFile]:
+    """Each bytecode file whose source is a file of the index, with that source. The walk never
+    enters ``__pycache__``, so those folders are listed here."""
+    sources = {f.relpath: f for f in index.files}
+    names = [rel for rel in index.compiled if rel.lower().endswith(tuple(_PY_BYTECODE))]
+    for folder, _kind in index.skipped_dirs:
+        if folder.rsplit("/", 1)[-1] == "__pycache__":
+            try:
+                names += [f"{folder}/{name}" for name in sorted(os.listdir(index.root / folder))
+                          if name.lower().endswith(tuple(_PY_BYTECODE))]
+            except OSError:
+                continue
+    pairs = ((rel, sources.get(bytecode_source(rel))) for rel in dict.fromkeys(names))
+    return {rel: source for rel, source in pairs if source is not None}
+
+
+def _bytecode_unlike_source(
+    index: FileIndex,
+) -> tuple[list[Evidence], list[Evidence], list[str]]:
+    """Where bytecode holds what its source does not, where that starts something or reaches out,
+    and the bytecode that was not compared."""
+    pairs = _bytecode_beside_source(index)
+    if not pairs:
+        return [], [], []
+    started = {run.target: run.evidence for run in started_binaries(index, pairs.__contains__)}
+    other: list[Evidence] = []
+    hidden: list[Evidence] = []
+    unread: list[str] = []
+    ordered = sorted(pairs.items())
+    unread += [relpath for relpath, _source in ordered[_MAX_COMPARED:]]
+    for relpath, source in ordered[:_MAX_COMPARED]:
+        path = index.root / relpath
+        try:
+            if not is_regular_file(path):
+                continue
+            if path.stat().st_size > _MAX_BYTECODE_BYTES:
+                unread.append(relpath)
+                continue
+            data = path.read_bytes()
+            stat = source.path.stat()
+        except OSError:
+            unread.append(relpath)
+            continue
+        cached = path.parent.name != "__pycache__" or _CACHE_NAME.fullmatch(path.name)
+        if not (relpath in started and is_cpython3(data)
+                or cached and python_would_load(data, stat.st_size)):
+            continue  # Python compiles the source again and never runs this file
+        try:
+            extra = not_in_source(data, source.text)
+        except UnreadableBytecode:
+            unread.append(relpath)
+            continue
+        reaches = reaches_out(extra, source.text)
+        # An edit that keeps the size of a file (`1.2.3` to `1.2.4`) leaves an old cache that
+        # fits by size alone; Python compares the time too. A download can lose the time, so it
+        # does not clear code that reaches out.
+        if extra and (reaches or relpath in started or same_time(data, stat.st_mtime)):
+            shown = ", ".join(repr(text[:40]) for text in extra[:_NAMED_IN_NOTE])
+            where = started.get(relpath) or source.evidence_for_span(0, 1)
+            (hidden if reaches else other).append(replace(where, snippet=(
+                f"{where.snippet[:120]}  [{relpath} holds {shown}, not in {source.relpath}]")))
+    return other, hidden, unread
 
 
 def _noted(evidence: Evidence, target: str) -> Evidence:

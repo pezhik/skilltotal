@@ -1,6 +1,6 @@
 # SkillTotal detection-efficacy report
 
-Engine 1.67.0 · ruleset 161 · Python 3.14 · offline corpus.
+Engine 1.68.0 · ruleset 162 · Python 3.14 · offline corpus.
 
 - **recall: 100.0%** (542/542 malicious samples flagged)
 - **precision: 100.0%** · false-positive rate 0.0% (0/465 benign samples wrongly flagged)
@@ -210,7 +210,9 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-ACTION-SECRET-EXFIL` | AST01 | 1 | 0 | - | - |
 | `ST-ARCHIVE-PASSWORD-EXTRACT` | AST01 | 1 | 0 | - | - |
 | `ST-BROWSER-STORE-DECRYPT` | AST01 | 0 | 0 | 2/2 | 2/2 |
+| `ST-BYTECODE-HIDDEN-CODE` | AST01 | 0 | 0 | 1/1 | 1/1 |
 | `ST-BYTECODE-NO-SOURCE` | AST01 | 0 | 0 | 2/2 | 2/2 |
+| `ST-BYTECODE-SOURCE-MISMATCH` | AST01 | 0 | 0 | 1/1 | 1/1 |
 | `ST-CI-PROC-MEM-SCRAPE` | AST01 | 2 | 0 | - | - |
 | `ST-CLIPPER` | AST01 | 4 | 0 | - | - |
 | `ST-COMBO-EXFIL` | AST01 | 65 | 0 | 1/1 | 1/1 |
@@ -408,6 +410,6 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-SKILL-TRUST-CLAIM-PRIORITY` | AST04 | 1 | 0 | - | - |
 | `ST-TAINT-DESERIAL-PY` | AST04 | 1 | 0 | 1/1 | 1/1 |
 
-195 of 201 rules mapped to OWASP fire on a sample.
+197 of 203 rules mapped to OWASP fire on a sample.
 Fired on no sample: `ST-ENCRYPTED-ARCHIVE`, `ST-AGENT-GITCONFIG-EXEC-REMOTE`, `ST-AGENT-API-REDIRECT`, `ST-HIDDEN-UNICODE-AMBIG`, `ST-MCP-TOOL-SHADOWING`, `ST-PROMPT-WEAK`.
 

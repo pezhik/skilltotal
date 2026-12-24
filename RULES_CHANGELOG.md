@@ -4,6 +4,17 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
+## ruleset 162 (engine 1.68.0)
+
+Released 2026-12-24.
+
+- New `ST-BYTECODE-HIDDEN-CODE` (malicious indicator): a `.pyc` shipped with its `.py`, in
+  `__pycache__` or beside it, starts programs, runs text as code, or reaches the network, the
+  environment or files, and the source does none of this. Python can run it in place of the source.
+- New `ST-BYTECODE-SOURCE-MISMATCH`: the same bytecode holds other names or text that the source
+  does not have.
+- Caches that Python would recompile and a test runner's own caches are not reported.
+
 ## ruleset 161 (engine 1.66.0)
 
 Released 2026-12-24.

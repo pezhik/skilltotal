@@ -176,11 +176,16 @@ notes name the files and folders.
   says `Not everything was analyzed: ...`, the report carries a coverage note naming the files, and
   a low verdict reads "Partially analyzed". Compiled code shipped without its source (a `.pyc`,
   `.pyo` or `.class` with no `.py` or `.java` of the same name beside it) is one such gap:
-  bytecode is never read, so a payload shipped only as bytecode is reported as not analyzed.
+  it is not read, so a payload shipped only as bytecode is reported as not analyzed.
   When a command or the component's own import runs such a `.pyc` / `.pyo`, that is also a
-  finding (`ST-BYTECODE-NO-SOURCE`, a risky construct). A native program a command starts
-  (`./bin/helper`, an MCP server shipped as a binary, `wasmtime x.wasm`) is listed under
-  "Started file not analyzed".
+  finding (`ST-BYTECODE-NO-SOURCE`, a risky construct). Bytecode with its source beside it, also in
+  `__pycache__`, is read as data, never run, and compared with that source. Names or text found only
+  in the bytecode are reported as `ST-BYTECODE-SOURCE-MISMATCH`, or as `ST-BYTECODE-HIDDEN-CODE` (a
+  malicious indicator) when they start programs or reach the network, the environment or files. Only
+  names and text are compared: a change in order or numbers is not detected. Bytecode that Python
+  can run but the scan cannot compare is named in the report and fails `--fail-on-unanalyzed`. A
+  native program a command starts (`./bin/helper`, an MCP server shipped as a binary,
+  `wasmtime x.wasm`) is listed under "Started file not analyzed".
 - **Archives are read only when the component names them.** The text files inside a zip, wheel,
   jar or tarball that an instruction file mentions, or that a script, code file or auto-run
   command unpacks, imports from or runs, are read in memory and reported as

@@ -1,6 +1,6 @@
 {
-  "engine_version": "1.67.0",
-  "ruleset_version": 161,
+  "engine_version": "1.68.0",
+  "ruleset_version": 162,
   "python_version": "3.14",
   "positives": 542,
   "negatives": 465,
@@ -493,6 +493,17 @@
       "should_stay_silent": 2,
       "stayed_silent": 2
     },
+    "ST-BYTECODE-HIDDEN-CODE": {
+      "owasp": [
+        "AST01"
+      ],
+      "malicious_samples": 0,
+      "benign_samples": 0,
+      "should_fire": 1,
+      "fired": 1,
+      "should_stay_silent": 1,
+      "stayed_silent": 1
+    },
     "ST-BYTECODE-NO-SOURCE": {
       "owasp": [
         "AST01"
@@ -503,6 +514,17 @@
       "fired": 2,
       "should_stay_silent": 2,
       "stayed_silent": 2
+    },
+    "ST-BYTECODE-SOURCE-MISMATCH": {
+      "owasp": [
+        "AST01"
+      ],
+      "malicious_samples": 0,
+      "benign_samples": 0,
+      "should_fire": 1,
+      "fired": 1,
+      "should_stay_silent": 1,
+      "stayed_silent": 1
     },
     "ST-CI-PROC-MEM-SCRAPE": {
       "owasp": [

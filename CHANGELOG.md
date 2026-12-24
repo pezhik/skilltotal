@@ -4,6 +4,17 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.68.0]
+
+### Added
+- Python bytecode with its source beside it is compared with that source, `__pycache__` folders
+  included. Python runs a `.pyc` in place of the `.py` when the file header fits, so a component can
+  show clean source and run different code. Bytecode that starts programs or reaches the network, the
+  environment or files where its source does not is `ST-BYTECODE-HIDDEN-CODE`, high risk. Any other
+  difference is `ST-BYTECODE-SOURCE-MISMATCH`. The bytecode is read as data and never run.
+- Bytecode that Python can run but the scan cannot compare with its source is named in the report,
+  and `--fail-on-unanalyzed` fails on it.
+
 ## [1.67.0]
 
 ### Added
