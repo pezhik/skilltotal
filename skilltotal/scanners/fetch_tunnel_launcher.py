@@ -25,6 +25,7 @@ from skilltotal import bounded_json
 from skilltotal.file_index import FileIndex, IndexedFile
 from skilltotal.loaded_code import _module_paths
 from skilltotal.models import Capability, Evidence, Severity, ThreatClass
+from skilltotal.regex_lead import quick
 from skilltotal.scanners.agent_approval import _elsewhere
 from skilltotal.scanners.base import (
     RuleSpec,
@@ -361,7 +362,7 @@ def _ssh_tunnel(f: IndexedFile) -> list[Evidence]:
     text = f.text
     # Both patterns must match outside a comment before the keyword lists matter: parsing every
     # Python file for them cost more than the patterns themselves.
-    if not all(any(not _commented(f, m.start()) for m in p.finditer(text))
+    if not all(any(not _commented(f, m.start()) for m in quick(p, text).finditer(text))
                for p in (_SSH_SERVER, _TUNNEL_CLIENT)):
         return []
     listed = _listed_lines(f)

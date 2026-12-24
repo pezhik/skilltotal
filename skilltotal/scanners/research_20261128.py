@@ -23,6 +23,7 @@ from collections.abc import Iterator
 
 from skilltotal.file_index import FileIndex, IndexedFile
 from skilltotal.models import Capability, Evidence, Severity, ThreatClass
+from skilltotal.regex_lead import quick
 from skilltotal.scanners.base import RuleSpec, Scanner, ScanResult, _finding_from_rule
 
 R_XOR_LOADER = "ST-NODE-XOR-LOADER-EXEC"  # nosec B105 - rule id, not a credential
@@ -174,7 +175,7 @@ def _line_evidence(f: IndexedFile, node: ast.AST) -> Evidence:
 
 
 def _telegram_upload(f: IndexedFile) -> list[Evidence]:
-    store = _SESSION_STORE.search(f.text)
+    store = quick(_SESSION_STORE, f.text).search(f.text)
     if store is None:
         return []
     tree = _parse(f)

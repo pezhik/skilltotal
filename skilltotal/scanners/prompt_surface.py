@@ -14,6 +14,7 @@ from dataclasses import replace
 
 from skilltotal.file_index import FileIndex, IndexedFile, is_instruction_file
 from skilltotal.models import Capability, Evidence, NeedsReview, Severity, ThreatClass
+from skilltotal.regex_lead import quick
 from skilltotal.scanners.agent_text import code_fences, credential_file_sends, in_code_block
 from skilltotal.scanners.base import (
     MAX_EVIDENCE_PER_FINDING,
@@ -1606,7 +1607,8 @@ class PromptSurfaceScanner(Scanner):
             text, idx, joined = view
             taken = matched.setdefault(f.relpath, [])
             spans = _Spans(taken)
-            hits = [m for m in _STRONG_LOOSE.finditer(text) if _BLANK.search(m.group())]
+            hits = [m for m in quick(_STRONG_LOOSE, text).finditer(text)
+                    if _BLANK.search(m.group())]
             for s, e in joined:
                 if e - s >= _JOINED_MIN:
                     hits.extend(_STRONG_SPACELESS.finditer(text, s, e))
@@ -1630,7 +1632,7 @@ class PromptSurfaceScanner(Scanner):
                 if view is None:
                     continue
                 flat, cuts = view
-                for m in inj_rule.pattern.finditer(flat):  # type: ignore[union-attr]
+                for m in quick(_STRONG, flat).finditer(flat):
                     if not any(m.start() <= c < m.end() for c in cuts):
                         continue
                     start, end = m.span() if idx is None else original_span(idx, *m.span())

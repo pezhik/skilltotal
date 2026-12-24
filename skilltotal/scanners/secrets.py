@@ -14,6 +14,7 @@ import re
 from skilltotal.file_index import FileIndex
 from skilltotal.models import Evidence, Finding, NeedsReview, Severity, ThreatClass
 from skilltotal.name_patterns import any_of
+from skilltotal.regex_lead import quick
 from skilltotal.scanners.base import (
     MAX_EVIDENCE_SCANNED,
     RuleSpec,
@@ -65,6 +66,8 @@ _KNOWN: list[tuple[str, re.Pattern[str], int]] = [
         0,
     ),
 ]
+# All of them at once: a file this finds nothing in is not read for each one.
+_ANY_KNOWN = re.compile("|".join(f"(?:{pattern.pattern})" for _, pattern, _ in _KNOWN))
 
 # Reading WALLET key material from the environment. A seed phrase, mnemonic or wallet private
 # key is meant to stay on the host (a wallet signs locally); reading one from an environment
@@ -439,7 +442,8 @@ class SecretsScanner(Scanner):
                 # The whole file is one credential; the key/value patterns below have nothing
                 # left to find in it and would only produce a duplicate span.
                 continue
-            for label, pattern, grp in _KNOWN:
+            holds_known = quick(_ANY_KNOWN, f.text).search(f.text) is not None
+            for label, pattern, grp in _KNOWN if holds_known else ():
                 for m in pattern.finditer(f.text):
                     value = m.group(grp)
                     if grp != 0 and _is_non_credential_value(value):
@@ -458,7 +462,7 @@ class SecretsScanner(Scanner):
                             client_key_files.append(f.relpath)
                         continue
                     self._add(f, m, value, evidence, seen)
-            for m in _GENERIC.finditer(f.text):
+            for m in quick(_GENERIC, f.text).finditer(f.text):
                 value = m.group(1)
                 if _is_non_credential_value(value) or not _has_mixed_charset(value):
                     continue

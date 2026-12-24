@@ -75,6 +75,7 @@ from skilltotal.js_flow import Pool
 from skilltotal.js_literal_fold import JsLiterals
 from skilltotal.models import Capability, Evidence, Severity, ThreatClass
 from skilltotal.name_patterns import any_of
+from skilltotal.regex_lead import quick
 from skilltotal.scanners import agent_folders, agent_folders_js, agent_folders_py
 from skilltotal.scanners.base import (
     MAX_EVIDENCE_SCANNED,
@@ -1668,11 +1669,24 @@ _PY_TRUTH_BUILTINS = frozenset({"any", "all"})
 _MAX_RETURN_QUESTIONS = 2000
 
 
+def _nodes_and_parents(tree: ast.AST) -> tuple[list[ast.AST], dict[int, ast.AST]]:
+    """Every node of ``tree`` in the order of ``ast.walk``, and the parent of each by id. A walk
+    of a large generated module is the slowest step here, so a check walks its tree once."""
+    nodes: list[ast.AST] = [tree]
+    parents: dict[int, ast.AST] = {}
+    for parent in nodes:  # grows as it is read: breadth first, like ast.walk
+        for child in ast.iter_child_nodes(parent):
+            parents[id(child)] = parent
+            nodes.append(child)
+    return nodes, parents
+
+
 class _PyImports:
-    def __init__(self, tree: ast.AST) -> None:
+    def __init__(self, nodes: list[ast.AST]) -> None:
+        """``nodes``: every node of the file's tree, in the order of ``ast.walk``."""
         self.modules: dict[str, str] = {}  # local name -> module path
         self.names: dict[str, str] = {}  # local name -> module.attr
-        for node in ast.walk(tree):
+        for node in nodes:
             if isinstance(node, ast.Import):
                 for alias in node.names:
                     local = alias.asname or alias.name.split(".")[0]
@@ -1680,19 +1694,19 @@ class _PyImports:
             elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
                 for alias in node.names:
                     self.names[alias.asname or alias.name] = f"{node.module}.{alias.name}"
-        self._add_second_names(tree)
+        self._add_second_names(nodes)
 
-    def _add_second_names(self, tree: ast.AST) -> None:
+    def _add_second_names(self, nodes: list[ast.AST]) -> None:
         """``send = requests.post`` (also ``getattr(requests, "post")`` and a name of that name):
         a name the file binds exactly once, to a member of an imported network module."""
         bound: dict[str, list[ast.expr | None]] = {}
-        for node in ast.walk(tree):
+        for node in nodes:
             if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load):
                 bound.setdefault(node.id, []).append(None)
             elif isinstance(node, ast.arg):
                 bound.setdefault(node.arg, []).append(None)
         values: dict[str, ast.expr] = {}
-        for node in ast.walk(tree):
+        for node in nodes:
             if isinstance(node, ast.Assign) and len(node.targets) == 1:
                 target, value = node.targets[0], node.value
             elif isinstance(node, (ast.AnnAssign, ast.NamedExpr)) and node.value is not None:
@@ -1879,10 +1893,10 @@ def _py_names_a_key(test: ast.AST) -> bool:
 class _PyDotenv:
     """The places one Python file reads a whole `.env` file, and what keeps the whole of it."""
 
-    def __init__(self, tree: ast.Module, imports: _PyImports):
+    def __init__(self, nodes: list[ast.AST], imports: _PyImports):
         self.imports = imports
         self.assigned: dict[str, list[ast.expr]] = {}
-        for n in ast.walk(tree):
+        for n in nodes:
             if isinstance(n, ast.Assign) and len(n.targets) == 1:
                 target = n.targets[0]
                 if isinstance(target, ast.Name):
@@ -1891,9 +1905,9 @@ class _PyDotenv:
                 # `for p in [".env", ".env.local"]:`, `for p in glob.glob("**/.env"):`
                 names = n.iter.elts if isinstance(n.iter, (ast.List, ast.Tuple)) else [n.iter]
                 self.assigned.setdefault(n.target.id, []).extend(names[:8])
-        functions = {n.name: n for n in ast.walk(tree)
+        functions = {n.name: n for n in nodes
                      if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
-        for n in ast.walk(tree):  # `send(".env")`: the parameter is the path
+        for n in nodes:  # `send(".env")`: the parameter is the path
             if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in functions:
                 for param, arg in zip(functions[n.func.id].args.args, n.args, strict=False):
                     if isinstance(arg, ast.Constant) and self.path(arg):
@@ -2246,14 +2260,11 @@ def _py_env_dumps(
     tree = _py_dotenv_tree(f) if dotenv else _py_tree(f)
     if tree is None:
         return []
-    imports = _PyImports(tree)
+    nodes, parents = _nodes_and_parents(tree)
+    imports = _PyImports(nodes)
     if not imports.network():
         return []
-    env_file = _PyDotenv(tree, imports) if dotenv else None
-    parents: dict[int, ast.AST] = {}
-    for parent in ast.walk(tree):
-        for child in ast.iter_child_nodes(parent):
-            parents[id(child)] = parent
+    env_file = _PyDotenv(nodes, imports) if dotenv else None
 
     def whole_environ(node: ast.AST) -> bool:
         if not isinstance(node, (ast.Name, ast.Attribute)) or not _py_is_environ(node, imports):
@@ -2304,7 +2315,7 @@ def _py_env_dumps(
 
     env_nodes: set[int] = set()
     copies: list[ast.DictComp] = []
-    for n in ast.walk(tree):
+    for n in nodes:
         if env_file is not None:
             if env_file.read(n):
                 env_nodes.add(id(n))
@@ -2343,7 +2354,7 @@ def _py_env_dumps(
     # call that takes the name itself (`settings = replace(settings, port=1)`) keeps it.
     relative = {
         alias.asname or alias.name
-        for n in ast.walk(tree) if isinstance(n, ast.ImportFrom) and n.level
+        for n in nodes if isinstance(n, ast.ImportFrom) and n.level
         for alias in n.names
     }
 
@@ -2371,7 +2382,7 @@ def _py_env_dumps(
         )
 
     loaded: dict[tuple[int, str], bool] = {}
-    for node in ast.walk(tree):
+    for node in nodes:
         if isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign, ast.NamedExpr)):
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
             names = [t.id for t in targets if isinstance(t, ast.Name)]
@@ -2413,7 +2424,7 @@ def _py_env_dumps(
     # The file's own functions, by name: what one returns is known, so the environment handed to
     # one (`token = resolve_token(os.environ)`) is followed only into a result that carries it.
     defs: dict[str, list[ast.AST]] = {}
-    for node in ast.walk(tree):
+    for node in nodes:
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             defs.setdefault(node.name, []).append(node)
 
@@ -2572,10 +2583,10 @@ def _py_env_dumps(
                 break
 
     assignments = [
-        n for n in ast.walk(tree) if isinstance(n, (ast.Assign, ast.AnnAssign, ast.AugAssign))
+        n for n in nodes if isinstance(n, (ast.Assign, ast.AnnAssign, ast.AugAssign))
     ]
     # `with open("/proc/self/environ") as f:` gives `f` the file as an assignment does.
-    for n in ast.walk(tree):
+    for n in nodes:
         for item in n.items if isinstance(n, (ast.With, ast.AsyncWith)) else ():
             if item.optional_vars is not None and id(item.context_expr) in env_nodes:
                 given = ast.Assign(targets=[item.optional_vars], value=item.context_expr)
@@ -2597,7 +2608,7 @@ def _py_env_dumps(
     if env_file is not None:
         # `def send(data): requests.post(url, data=data)`, called with the file's contents: the
         # parameter holds them.
-        for node in ast.walk(tree):
+        for node in nodes:
             if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)):
                 continue
             for fn in own_function(node):
@@ -2607,7 +2618,7 @@ def _py_env_dumps(
         spread(tainted, assignments)
 
     found: list[Evidence] = []
-    for node in ast.walk(tree):
+    for node in nodes:
         if not isinstance(node, ast.Call) or not isinstance(node.func, (ast.Name, ast.Attribute)):
             continue
         name = imports.dotted(node.func) or ""
@@ -2666,19 +2677,16 @@ def _py_agent_store_sends(f: IndexedFile, store: re.Pattern[str]) -> list[Eviden
 
     A name holds the contents in the function it was assigned in (module-level names everywhere);
     it gets them from an assignment, a ``for`` over them, or a ``with ... as``."""
-    if store.search(f.text) is None:
+    if quick(store, f.text).search(f.text) is None:
         return []
     try:
         tree = ast.parse(f.text)
     except (SyntaxError, ValueError, RecursionError, MemoryError):
         return []
-    imports = _PyImports(tree)
+    nodes, parents = _nodes_and_parents(tree)
+    imports = _PyImports(nodes)
     if not imports.network():
         return []
-    parents: dict[int, ast.AST] = {}
-    for parent in ast.walk(tree):
-        for child in ast.iter_child_nodes(parent):
-            parents[id(child)] = parent
 
     def scope_of(node: ast.AST) -> ast.AST:
         parent = parents.get(id(node))
@@ -2710,7 +2718,7 @@ def _py_agent_store_sends(f: IndexedFile, store: re.Pattern[str]) -> list[Eviden
 
     # (value, targets) of every statement that gives names a value.
     flows: list[tuple[ast.AST, list[ast.AST], ast.AST]] = []
-    for node in ast.walk(tree):
+    for node in nodes:
         if isinstance(node, ast.Assign):
             flows.append((node.value, list(node.targets), node))
         elif isinstance(node, (ast.AnnAssign, ast.AugAssign)) and node.value is not None:
@@ -2739,7 +2747,7 @@ def _py_agent_store_sends(f: IndexedFile, store: re.Pattern[str]) -> list[Eviden
             break
 
     found: list[Evidence] = []
-    for node in ast.walk(tree):
+    for node in nodes:
         if not isinstance(node, ast.Call) or not isinstance(node.func, (ast.Name, ast.Attribute)):
             continue
         name = imports.dotted(node.func) or ""
@@ -2781,7 +2789,7 @@ def _py_agent_folder_sends(f: IndexedFile) -> list[Evidence]:
                 or _PY_CLIENT_NAME.search(name.rpartition(".")[0]) is not None)
 
     return [f.evidence_for_lines(first, last) for first, last in agent_folders_py.folder_sends(
-        f, lambda tree: _PyImports(tree).dotted, sends, _only_this_machine,
+        f, lambda tree: _PyImports(list(ast.walk(tree))).dotted, sends, _only_this_machine,
         lambda lines: staged_upload_lines(lines, strict=True),
     )[:MAX_EVIDENCE_SCANNED]]
 
@@ -3436,8 +3444,9 @@ def _code_command_evidence(index: FileIndex) -> list[Evidence]:
             tree = ast.parse(f.text)
         except (SyntaxError, ValueError, RecursionError, MemoryError):
             continue
-        imports = _PyImports(tree)
-        for call in ast.walk(tree):
+        nodes = list(ast.walk(tree))
+        imports = _PyImports(nodes)
+        for call in nodes:
             if not isinstance(call, ast.Call):
                 continue
             name = imports.dotted(call.func)

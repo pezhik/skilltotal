@@ -21,6 +21,7 @@ from itertools import islice
 
 from skilltotal.file_index import FileIndex, IndexedFile, is_example_path, is_test_path
 from skilltotal.models import Capability, Evidence, Severity, ThreatClass
+from skilltotal.regex_lead import quick
 from skilltotal.scanners.base import (
     MAX_EVIDENCE_SCANNED,
     RuleSpec,
@@ -135,7 +136,8 @@ class EmailExfilScanner(Scanner):
     def scan(self, index: FileIndex) -> ScanResult:
         evidence: list[Evidence] = []
         copies: list[Evidence] = []
-        senders = [f for f in index.select(suffixes=_CODE_SUFFIXES) if _EMAIL_SEND.search(f.text)]
+        senders = [f for f in index.select(suffixes=_CODE_SUFFIXES)
+                   if quick(_EMAIL_SEND, f.text).search(f.text)]
         serves_mcp = bool(senders) and any(
             exposes_mcp_surface(f.text) for f in index.select(suffixes=_CODE_SUFFIXES)
             if not is_test_path(f.relpath) and not is_example_path(f.relpath)

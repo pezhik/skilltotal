@@ -30,6 +30,7 @@ from skilltotal.file_index import (
     neutralize_hidden,
 )
 from skilltotal.models import Capability, Evidence, Finding, NeedsReview, Severity, ThreatClass
+from skilltotal.regex_lead import quick
 from skilltotal.scanners.agent_text import filled_parameters
 from skilltotal.scanners.base import (
     MAX_EVIDENCE_SCANNED,
@@ -1170,7 +1171,9 @@ _MCP_IMPORT = re.compile(
 
 def exposes_mcp_surface(text: str) -> bool:
     """True if source ``text`` defines MCP server tools or imports a server-side MCP library."""
-    return bool(_CODE_SURFACE.search(text) or _MCP_IMPORT.search(text))
+    return bool(
+        quick(_CODE_SURFACE, text).search(text) or quick(_MCP_IMPORT, text).search(text)
+    )
 
 
 _CONTEXT_SURFACE = re.compile(
@@ -2166,7 +2169,7 @@ class McpScanner(Scanner):
                 break
         if len(detected) < MAX_EVIDENCE_SCANNED:
             for f in self._mcp_code_files(index):
-                for m in _CONTEXT_SURFACE.finditer(f.text):
+                for m in quick(_CONTEXT_SURFACE, f.text).finditer(f.text):
                     detected.append(f.evidence_for_span(m.start(), m.end()))
                     break  # one anchor per file is enough to show the surface
                 if len(detected) >= MAX_EVIDENCE_SCANNED:
@@ -2253,7 +2256,9 @@ class McpScanner(Scanner):
         swaps: list[Evidence] = []
         downloaded: list[tuple[str, int | None]] = []
         for f in index.select(suffixes=(".py", ".pyw")):
-            if len(swaps) >= MAX_EVIDENCE_SCANNED or not _CODE_SURFACE.search(f.text):
+            if len(swaps) >= MAX_EVIDENCE_SCANNED or not quick(
+                _CODE_SURFACE, f.text
+            ).search(f.text):
                 continue
             found, remote = _description_swaps(f)
             swaps.extend(found)
@@ -2328,7 +2333,8 @@ class McpScanner(Scanner):
         must be a real credential check, with a host command near it."""
         evidence: list[Evidence] = []
         for f in index.select(suffixes=CODE_SUFFIXES):
-            if _STATIC_AUTH.search(f.text) is None or not _defines_mcp_server(f.text):
+            if (quick(_STATIC_AUTH, f.text).search(f.text) is None
+                    or not _defines_mcp_server(f.text)):
                 continue
             calls = _shell_calls(f.text)
             if not calls:
@@ -2561,7 +2567,8 @@ class McpScanner(Scanner):
     @staticmethod
     def _mcp_code_files(index: FileIndex) -> list[IndexedFile]:
         """Code files written against an MCP library (see `_MCP_IMPORT`)."""
-        return [f for f in index.select(suffixes=CODE_SUFFIXES) if _MCP_IMPORT.search(f.text)]
+        return [f for f in index.select(suffixes=CODE_SUFFIXES)
+                if quick(_MCP_IMPORT, f.text).search(f.text)]
 
     @staticmethod
     def _launcher_note(index: FileIndex) -> NeedsReview | None:
@@ -2660,7 +2667,7 @@ class McpScanner(Scanner):
         """
         seen: set[tuple[str, int]] = set()
         for f in index.select(suffixes=CODE_SUFFIXES):
-            if not _CODE_SURFACE.search(f.text):
+            if not quick(_CODE_SURFACE, f.text).search(f.text):
                 continue
             spans = find(f.text)
             written = find_in_strings(f.text) if find_in_strings else []
@@ -2707,7 +2714,7 @@ class McpScanner(Scanner):
         reads, so its evidence takes that line's place rather than being dropped beside it."""
         kept = {(ev.file, ev.line_start) for ev in sink if ev.match_offset is None}
         for f in index.select(suffixes=(".py", ".pyw")):
-            if not _CODE_SURFACE.search(f.text):
+            if not quick(_CODE_SURFACE, f.text).search(f.text):
                 continue
             for ev, decoded in python_decoded_texts(f, _MODEL_TEXT_KEYWORDS):
                 phrase = _match_phrase(decoded, _poisoning_spans)

@@ -33,6 +33,7 @@ from itertools import islice
 
 from skilltotal.file_index import FileIndex, IndexedFile, is_ci_path
 from skilltotal.models import Capability, Evidence, Severity, ThreatClass
+from skilltotal.regex_lead import quick
 from skilltotal.scanners.base import (
     MAX_EVIDENCE_SCANNED,
     TACTIC_COMMAND_AND_CONTROL,
@@ -218,7 +219,7 @@ def _reverse_shell_evidence(f: IndexedFile) -> list[Evidence]:
     ST-POSTEX-REMOTE-ACCESS."""
     evidence: list[Evidence] = []
     scan: _FileScan | None = None
-    for m in islice(_REVERSE_SHELL.finditer(f.text), _MAX_ANCHORS):
+    for m in islice(quick(_REVERSE_SHELL, f.text).finditer(f.text), _MAX_ANCHORS):
         start = m.start()
         if _in_comment(f, start) or f.in_printed_command(start):
             continue
@@ -930,12 +931,12 @@ def _anchor_spans(f: IndexedFile, anchor: re.Pattern[str]) -> list[tuple[int, in
     """Where ``anchor`` matches in the source, and where it matches only once spliced string
     literals are joined (`"Launch" + "Agents"`, `$hive + "\\" + "Run"`; see concat_normalize),
     mapped back to the source span of the whole concatenation."""
-    spans = [m.span() for m in islice(anchor.finditer(f.text), _MAX_ANCHORS)]
+    spans = [m.span() for m in islice(quick(anchor, f.text).finditer(f.text), _MAX_ANCHORS)]
     folded = f.concat_folded_or_none()
     if folded is not None:
         text, idx = folded
         seen = {start for start, _ in spans}
-        for m in islice(anchor.finditer(text), _MAX_ANCHORS):
+        for m in islice(quick(anchor, text).finditer(text), _MAX_ANCHORS):
             start, end = original_span(idx, m.start(), m.end())
             if start < end and start not in seen:
                 seen.add(start)
@@ -1100,7 +1101,7 @@ def _beacon_evidence(f: IndexedFile) -> list[Evidence]:
     """A recon cluster with a network sink near it, or host facts sent to a raw-IP URL."""
     hits: list[tuple[int, int, str]] = []
     for kind, pattern in _RECON.items():
-        for n, m in enumerate(pattern.finditer(f.text)):
+        for n, m in enumerate(quick(pattern, f.text).finditer(f.text)):
             if n >= _MAX_ANCHORS:
                 break
             if not _in_comment(f, m.start()):

@@ -877,10 +877,11 @@ def _reads_ssh_config(evidence: list[Evidence]) -> bool:
 
 
 def _walk(f: IndexedFile, tree: ast.Module) -> tuple[_CallVisitor, _TaintVisitor]:
-    visitor = _CallVisitor(f)
+    nodes = list(ast.walk(tree))  # once for all that read every node: the walk is the slow part
+    visitor = _CallVisitor(f, nodes)
     visitor.visit(tree)
     taint = _TaintVisitor(f)
-    taint.analyze(tree)
+    taint.analyze(tree, nodes)
     return visitor, taint
 
 
@@ -949,10 +950,12 @@ def _pth_import_chains(
 
 
 class _CallVisitor(ast.NodeVisitor):
-    """Collects rule hits from a parsed Python module, resolving import aliases."""
+    """Collects rule hits from a parsed Python module, resolving import aliases. ``nodes``: every
+    node of that module, in the order of ``ast.walk``, when the caller has them."""
 
-    def __init__(self, file: IndexedFile):
+    def __init__(self, file: IndexedFile, nodes: list[ast.AST] | None = None):
         self.file = file
+        self._nodes = nodes
         self.hits: dict[str, list[Evidence]] = {}
         self.dynamic_imports: list[Evidence] = []  # __import__ / importlib.import_module
         self.aliases: dict[str, str] = {}  # local name -> top-level module
@@ -978,11 +981,12 @@ class _CallVisitor(ast.NodeVisitor):
         self._deferred = 0  # > 0 while visiting code an import does not run
         # Attributes every assignment of which (in this module) is this module's own serialized
         # state: computed on the first deserialize call, see _loads_own_state.
-        self._module: ast.Module | None = None
         self._own_state_attrs: frozenset[str] | None = None
 
     def visit_Module(self, node: ast.Module) -> None:
-        for sub in ast.walk(node):
+        if self._nodes is None:
+            self._nodes = list(ast.walk(node))
+        for sub in self._nodes:
             if isinstance(sub, ast.Import):
                 for alias in sub.names:
                     local = alias.asname or alias.name.split(".")[0]
@@ -996,8 +1000,7 @@ class _CallVisitor(ast.NodeVisitor):
                     local = alias.asname or alias.name
                     self._module_from[local] = f"{sub.module}.{alias.name}"
                     self.from_imports.setdefault(local, f"{sub.module}.{alias.name}")
-        self._home_names = self._home_variables(node)
-        self._module = node
+        self._home_names = self._home_variables(self._nodes)
         # Module-scope bindings apply everywhere (module globals are visible in functions), so they
         # are merged in without being popped.
         self.aliases, self.from_imports = _with_bindings(
@@ -1006,10 +1009,10 @@ class _CallVisitor(ast.NodeVisitor):
         self.generic_visit(node)
 
     # -- credential paths built from segments -------------------------------
-    def _home_variables(self, tree: ast.Module) -> frozenset[str]:
+    def _home_variables(self, nodes: list[ast.AST]) -> frozenset[str]:
         """Names every assignment of which is the home directory (`home = Path.home()`)."""
         values: dict[str, list[ast.expr]] = {}
-        for sub in ast.walk(tree):
+        for sub in nodes:
             if isinstance(sub, ast.Assign) and len(sub.targets) == 1:
                 target, value = sub.targets[0], sub.value
             elif isinstance(sub, ast.AnnAssign) and sub.value is not None:
@@ -1405,15 +1408,15 @@ class _CallVisitor(ast.NodeVisitor):
         bytes it pickled itself (rich's ``Style.meta``). An attribute filled anywhere from
         anything else (a socket, a file) keeps the finding, as does any other argument."""
         arg = node.args[0] if node.args else None
-        if not isinstance(arg, ast.Attribute) or self._module is None:
+        if not isinstance(arg, ast.Attribute) or self._nodes is None:
             return False
         if self._own_state_attrs is None:
-            self._own_state_attrs = self._own_state_attributes(self._module)
+            self._own_state_attrs = self._own_state_attributes(self._nodes)
         return arg.attr in self._own_state_attrs
 
-    def _own_state_attributes(self, tree: ast.Module) -> frozenset[str]:
+    def _own_state_attributes(self, nodes: list[ast.AST]) -> frozenset[str]:
         values: dict[str, list[ast.expr | None]] = {}
-        for sub in ast.walk(tree):
+        for sub in nodes:
             if isinstance(sub, ast.Assign):
                 targets, value = sub.targets, sub.value
             elif isinstance(sub, (ast.AnnAssign, ast.AugAssign)):
@@ -1834,8 +1837,8 @@ class _TaintVisitor:
         self.aliases: dict[str, str] = {}
         self.from_imports: dict[str, str] = {}
 
-    def analyze(self, tree: ast.Module) -> None:
-        self._collect_imports(tree)
+    def analyze(self, tree: ast.Module, nodes: list[ast.AST]) -> None:
+        self._collect_imports(nodes)
         # Names bound to a module / dangerous callable resolve here exactly as in _CallVisitor, so
         # a tainted value reaching `f(...)` for `f = getattr(os, "system")` is the same sink.
         self.aliases, self.from_imports = _with_bindings(
@@ -1844,8 +1847,8 @@ class _TaintVisitor:
         self._walk_scope(tree.body, set())
 
     # -- imports (resolution only) ----------------------------------------
-    def _collect_imports(self, tree: ast.Module) -> None:
-        for node in ast.walk(tree):
+    def _collect_imports(self, nodes: list[ast.AST]) -> None:
+        for node in nodes:
             if isinstance(node, ast.Import):
                 for alias in node.names:
                     self.aliases[alias.asname or alias.name.split(".")[0]] = alias.name

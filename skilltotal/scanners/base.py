@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from skilltotal.bounded_json import MAX_DEPTH
 from skilltotal.file_index import FileIndex, IndexedFile, is_test_path
 from skilltotal.models import Capability, Evidence, Finding, NeedsReview, Severity, ThreatClass
+from skilltotal.regex_lead import quick
 from skilltotal.text_normalize import original_span
 
 # Cap evidence kept per finding so a noisy file cannot bloat the report. The engine applies it
@@ -68,7 +69,7 @@ def concat_folded_spans(
         if folded is None:
             continue
         text, idx = folded
-        for m in pattern.finditer(text):
+        for m in quick(pattern, text).finditer(text):
             start, end = original_span(idx, m.start(), m.end())
             if start < end:
                 yield f, start, end
@@ -265,7 +266,8 @@ def _rule_matches(index: FileIndex, rule: RuleSpec) -> Iterator[Evidence]:
     pattern: re.Pattern[str] = rule.pattern  # type: ignore[assignment]
     if rule.node_interop:
         for f in index.select(suffixes=rule.suffixes, names=rule.names):
-            for m in pattern.finditer(f.interop_view()):
+            view = f.interop_view()
+            for m in quick(pattern, view).finditer(view):
                 yield f.evidence_for_span(m.start(), m.end())
     else:
         for _f, _m, ev in index.search(pattern, suffixes=rule.suffixes, names=rule.names):
@@ -277,7 +279,7 @@ def _rule_matches(index: FileIndex, rule: RuleSpec) -> Iterator[Evidence]:
         if plain is None:
             continue
         text, origin = plain
-        for m in pattern.finditer(text):
+        for m in quick(pattern, text).finditer(text):
             start, end = original_span(origin, m.start(), m.end())
             if start < end:
                 yield f.evidence_for_span(start, end)

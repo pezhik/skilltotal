@@ -27,6 +27,7 @@ from skilltotal.concat_normalize import fold_string_concats
 from skilltotal.js_declarations import one_per_name
 from skilltotal.models import Evidence
 from skilltotal.node_interop import call_sites, fold
+from skilltotal.regex_lead import quick
 from skilltotal.text_normalize import (
     HAS_IGNORABLE,
     JS_ASCII_ESCAPE,
@@ -2992,7 +2993,7 @@ class IndexedFile:
 
     def finditer(self, pattern: re.Pattern[str]) -> Iterator[tuple[re.Match[str], Evidence]]:
         """Yield each match in this file together with its Evidence."""
-        for m in pattern.finditer(self.text):
+        for m in quick(pattern, self.text).finditer(self.text):
             yield m, self.evidence_for_span(m.start(), m.end())
 
 

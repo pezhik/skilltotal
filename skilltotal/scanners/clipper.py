@@ -29,6 +29,7 @@ from collections.abc import Sequence
 
 from skilltotal.file_index import FileIndex, IndexedFile
 from skilltotal.models import Evidence, Severity, ThreatClass
+from skilltotal.regex_lead import quick
 from skilltotal.scanners.base import RuleSpec, Scanner, ScanResult, _finding_from_rule
 from skilltotal.text_normalize import original_span
 
@@ -114,7 +115,7 @@ class ClipperScanner(Scanner):
 def _clipper_evidence(f: IndexedFile) -> list[Evidence]:
     """The clipboard write and the address it writes, when this file swaps addresses."""
     text = f.text
-    writes = list(_CLIPBOARD_WRITE.finditer(text))
+    writes = list(quick(_CLIPBOARD_WRITE, text).finditer(text))
     if not writes or not _RECOGNIZER.search(text):
         return []
     # Literals spliced from pieces ("bc1q" + "...") are read joined, mapped back to the source.
@@ -259,7 +260,7 @@ def _returned_swap_evidence(f: IndexedFile) -> list[Evidence]:
     """The test, the swap and the fixed address, when this file hands back swapped clipboard
     text: a fixed address in place of a value that matched an address pattern."""
     text = f.text
-    if not _CLIPBOARD_CONTEXT.search(text) or not _RECOGNIZER.search(text):
+    if not quick(_CLIPBOARD_CONTEXT, text).search(text) or not _RECOGNIZER.search(text):
         return []
     patterns = {
         m.group("name"): m.group("rhs")

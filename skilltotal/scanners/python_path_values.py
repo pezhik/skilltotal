@@ -23,6 +23,7 @@ from dataclasses import dataclass, field
 from itertools import islice
 
 from skilltotal.file_index import FileIndex, IndexedFile
+from skilltotal.regex_lead import quick
 
 UNKNOWN = "\x00"
 # A function parameter inside a path: "\x01name\x02".
@@ -239,7 +240,7 @@ class CredentialReads:
     def _near_a_credential_path(self) -> set[str]:
         """The files that hold a word of a credential path, and those that import one of them
         (two steps: a constant is often re-exported by its package)."""
-        near = {path for path, f in self._files.items() if _HINT.search(f.text)}
+        near = {path for path, f in self._files.items() if quick(_HINT, f.text).search(f.text)}
         fresh = near
         for _ in range(2):
             names = {

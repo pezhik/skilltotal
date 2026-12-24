@@ -66,9 +66,9 @@ def _fold(node: ast.AST | None, names: dict[str, ast.expr], depth: int = 0) -> s
     return None
 
 
-def _once_assigned(tree: ast.AST) -> dict[str, ast.expr]:
+def _once_assigned(nodes: list[ast.AST]) -> dict[str, ast.expr]:
     seen: dict[str, list[ast.expr]] = {}
-    for node in ast.walk(tree):
+    for node in nodes:
         if isinstance(node, ast.Assign) and len(node.targets) == 1:
             target = node.targets[0]
             if isinstance(target, ast.Name):
@@ -76,10 +76,10 @@ def _once_assigned(tree: ast.AST) -> dict[str, ast.expr]:
     return {k: v[0] for k, v in seen.items() if len(v) == 1}
 
 
-def _module_aliases(tree: ast.AST) -> set[str]:
+def _module_aliases(nodes: list[ast.AST]) -> set[str]:
     """Names bound by ``import os`` / ``import os as o`` (module names the check cares about)."""
     out: set[str] = set()
-    for node in ast.walk(tree):
+    for node in nodes:
         if isinstance(node, ast.Import):
             for a in node.names:
                 if a.name in _MODULES:
@@ -128,10 +128,11 @@ def _getattr_evidence(f: IndexedFile) -> list[Evidence]:
         tree = ast.parse(text, filename=f.relpath)
     except (SyntaxError, ValueError, RecursionError, MemoryError):
         return []
-    names = _once_assigned(tree)
-    aliases = _module_aliases(tree)
+    nodes = list(ast.walk(tree))  # walked once: on a large module the walk is the cost
+    names = _once_assigned(nodes)
+    aliases = _module_aliases(nodes)
     out: list[Evidence] = []
-    for count, node in enumerate(ast.walk(tree)):
+    for count, node in enumerate(nodes):
         if count > _MAX_NODES or len(out) >= 5:
             break
         if not (

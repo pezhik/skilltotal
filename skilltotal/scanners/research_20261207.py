@@ -21,6 +21,7 @@ import re
 from skilltotal import bounded_json
 from skilltotal.file_index import FileIndex, IndexedFile
 from skilltotal.models import Capability, Evidence, Severity, ThreatClass
+from skilltotal.regex_lead import quick
 from skilltotal.scanners.base import RuleSpec, Scanner, ScanResult, _finding_from_rule
 from skilltotal.scanners.research_20261206 import _public_ip
 
@@ -270,7 +271,7 @@ class Research20261207Scanner(Scanner):
     @staticmethod
     def _fetch_shell(f: IndexedFile, found: dict[str, list[Evidence]]) -> None:
         text = f.text
-        hidden = _HIDDEN.search(text)
+        hidden = quick(_HIDDEN, text).search(text)
         if not hidden:
             return
         fetched = _fetched_names(text)

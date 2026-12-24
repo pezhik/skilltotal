@@ -25,6 +25,7 @@ from skilltotal.file_index import (
 )
 from skilltotal.models import Capability, Evidence, Finding, NeedsReview, Severity, ThreatClass
 from skilltotal.name_patterns import any_of as _names
+from skilltotal.regex_lead import quick
 from skilltotal.scanners.base import (
     MAX_EVIDENCE_SCANNED,
     RuleSpec,
@@ -3248,7 +3249,7 @@ _MAX_COPIES = 1000
 
 def _matches_in_code(f: IndexedFile, pattern: re.Pattern[str]) -> Iterator[re.Match[str]]:
     """The matches of ``pattern`` that are code: not in a comment or a string literal."""
-    for k, m in enumerate(pattern.finditer(f.text)):
+    for k, m in enumerate(quick(pattern, f.text).finditer(f.text)):
         if k >= _MAX_CODE_TRIES:
             return
         at = m.start()

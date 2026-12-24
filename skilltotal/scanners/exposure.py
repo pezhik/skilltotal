@@ -11,6 +11,7 @@ import re
 
 from skilltotal.file_index import FileIndex
 from skilltotal.models import Evidence, Severity, ThreatClass
+from skilltotal.regex_lead import quick
 from skilltotal.scanners.base import (
     MAX_EVIDENCE_SCANNED,
     RuleSpec,
@@ -253,7 +254,7 @@ def _bind_evidence(index: FileIndex) -> list[Evidence]:
     evidence: list[Evidence] = []
     for f in index.select(suffixes=CODE_SUFFIXES):
         text = f.text
-        if not _ANY_ADDR.search(text):
+        if not quick(_ANY_ADDR, text).search(text):
             continue  # nothing to do; avoid parsing files with no address literal at all
         python = f.suffix in (".py", ".pyw")
         tree: ast.Module | None = None
