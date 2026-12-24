@@ -1627,12 +1627,14 @@ def _known_malware(items: list[dict], args: argparse.Namespace):
         return None
     from skilltotal import osv_lookup
 
-    by_package: dict = {}
+    # Positions, not the items: an item may hold the redacted secrets of its config entry, and the
+    # lookup and what it prints are made of package names and versions alone.
+    by_package: dict[osv_lookup.Package, list[int]] = {}
     unknown = 0
-    for item in items:
+    for at, item in enumerate(items):
         package = osv_lookup.component_package(item.get("source"), item.get("version") or "")
         if package is not None:
-            by_package.setdefault(package, []).append(item)
+            by_package.setdefault(package, []).append(at)
         elif str(item.get("source") or "").startswith(("npm:", "pypi:")):
             unknown += 1
     found = osv_lookup.lookup_components(
@@ -1640,8 +1642,8 @@ def _known_malware(items: list[dict], args: argparse.Namespace):
         _hook_cache_path().parent / "osv-cache.json", environ=os.environ, home=_home())
     found.not_checked += unknown
     for package, ids in found.known:
-        for item in by_package[package]:
-            item["known_malware"] = ids
+        for at in by_package[package]:
+            items[at]["known_malware"] = ids
     return found
 
 
