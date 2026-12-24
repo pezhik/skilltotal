@@ -35,6 +35,7 @@ from skilltotal.scanners.base import (
     searched_for,
 )
 from skilltotal.scanners.node_fetch_exec import NODE_SUFFIXES, code_sink_heads, fetched_text_sinks
+from skilltotal.scanners.py_command_flow import polled_shell_commands
 from skilltotal.scanners.py_download_run import RUN_TEXT, download_runs
 from skilltotal.scanners.python_ast import _DOWNLOAD_RUN_REACH, _resolve_dotted
 
@@ -448,7 +449,9 @@ class FetchTunnelLauncherScanner(Scanner):
                 "A Python function fetches a response (urlopen, requests, httpx) and passes the "
                 "text it got to exec or eval, directly, through a function of another module of "
                 "the component that returns it, or by saving it to a file and reading that file "
-                "back into exec; or the file saves a download under a hidden name (or in a "
+                "back into exec; or a loop keeps asking an address for text and runs each "
+                "answer as a shell command; or the file saves a download under a "
+                "hidden name (or in a "
                 "temporary folder, detached) and starts it with its output discarded. What runs "
                 "is whatever the remote host serves when the function is called; it is not in "
                 "the package for review."
@@ -532,6 +535,7 @@ class FetchTunnelLauncherScanner(Scanner):
                 ev = _py_fetch_exec(f, modules)
                 if ev is not None:
                     found[R_PY_FETCH_EXEC].append(ev)
+                found[R_PY_FETCH_EXEC] += polled_shell_commands(f)
                 for hit in download_runs(f, reach=_DOWNLOAD_RUN_REACH):
                     if hit.kind == RUN_TEXT or hit.concealed:
                         found[R_PY_FETCH_EXEC] += [

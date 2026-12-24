@@ -18,13 +18,16 @@ Detection is regex and ``ast`` over file text; nothing is run.
 from __future__ import annotations
 
 import ast
+import base64
 import re
 from collections.abc import Iterator
+from itertools import islice
 
 from skilltotal.file_index import FileIndex, IndexedFile
 from skilltotal.models import Capability, Evidence, Severity, ThreatClass
 from skilltotal.regex_lead import quick
 from skilltotal.scanners.base import RuleSpec, Scanner, ScanResult, _finding_from_rule
+from skilltotal.scanners.obfuscation import _declared_again
 
 R_XOR_LOADER = "ST-NODE-XOR-LOADER-EXEC"  # nosec B105 - rule id, not a credential
 R_NEWSLETTER = "ST-NODE-NEWSLETTER-AUTOFOLLOW"  # nosec B105 - rule id, not a credential
@@ -67,6 +70,77 @@ def _xor_loader(f: IndexedFile) -> list[Evidence]:
             if sink is not None:
                 return [f.evidence_for_span(m.start(), m.end()),
                         f.evidence_for_span(sink.start(), sink.end())]
+    return _xor_helper_run(f)
+
+
+_XOR_CHAR = re.compile(r"String\s{0,3}\.\s{0,3}fromCharCode\s{0,3}\([^;\n]{0,120}?\^")
+_FUNCTION_HEAD = re.compile(
+    r"\bfunction\s{1,3}([A-Za-z_$][\w$]{0,40})\s{0,3}\([^()]{0,120}\)\s{0,3}\{"
+    r"|\b(?:const|let|var)\s{1,3}([A-Za-z_$][\w$]{0,40})\s{0,3}=\s{0,3}(?:async\s{1,3})?"
+    r"(?:function\b[^()\n]{0,40}\([^()]{0,120}\)\s{0,3}\{"
+    r"|(?:\([^()]{0,120}\)|[\w$]{1,40})\s{0,3}=>\s{0,3}\{?)"
+)
+_HELPER_REACH = 800
+_MAX_XOR_SITES = 64
+_RUN_REACH = 4000
+
+
+def _xor_helper(text: str, at: int) -> str | None:
+    """The function whose body holds ``at`` and gives its text back, or None."""
+    head = None
+    for m in _FUNCTION_HEAD.finditer(text, max(0, at - _HELPER_REACH), at):
+        head = m
+    if head is None:
+        return None
+    body = text[head.end():at]
+    if not head.group().endswith("{"):  # an arrow with an expression body: `(b) => b.map(...)`
+        return head.group(2) if ";" not in body and "\n\n" not in body else None
+    depth = 1
+    for ch in body:
+        depth += (ch == "{") - (ch == "}")
+        if depth == 0:
+            return None
+    if re.search(r"\breturn\b", text[head.end():at + _HELPER_REACH]) is None:
+        return None
+    return head.group(1) or head.group(2)
+
+
+# A name a sink runs, or a function whose result it runs: `eval(src)`, `new Function(unmask(b))`.
+_RUN_NAME = re.compile(
+    r"(?<![\w$.])(?:Function|eval)\s{0,3}\(\s{0,3}([A-Za-z_$][\w$]{0,40})\s{0,3}(?=[()])"
+    r"|\b(?:runInThisContext|runInNewContext|runInContext|(?:vm\s{0,3}\.\s{0,3}|new\s{1,3})Script)"
+    r"\s{0,3}\(\s{0,3}([A-Za-z_$][\w$]{0,40})\b"
+)
+_CALL_RESULT = re.compile(
+    r"(?<![\w$.])([A-Za-z_$][\w$]{0,40})\s{0,3}=\s{0,3}([A-Za-z_$][\w$]{0,40})\s{0,3}\("
+)
+
+
+def _xor_helper_run(f: IndexedFile) -> list[Evidence]:
+    """The XOR decode kept in a function, whose result a sink runs: directly (``eval(unmask(b))``)
+    or through a name (``const src = unmask(b); new Function(src)()``)."""
+    text = f.text
+    runs: dict[str, re.Match[str]] = {}
+    for m in _RUN_NAME.finditer(text):
+        runs[m.group(1) or m.group(2)] = m
+    if not runs:
+        return []
+    helpers: dict[str, re.Match[str]] = {}
+    for m in islice(_XOR_CHAR.finditer(text), _MAX_XOR_SITES):
+        name = _xor_helper(text, m.start())
+        if name is not None and not f.in_c_comment(m.start()):
+            helpers.setdefault(name, m)
+    if not helpers:
+        return []
+    pairs = [(name, runs[name]) for name in helpers if name in runs]
+    pairs += [(m.group(2), runs[m.group(1)]) for m in _CALL_RESULT.finditer(text)
+              if m.group(2) in helpers and m.group(1) in runs
+              and 0 < runs[m.group(1)].start() - m.end() < _RUN_REACH]
+    for name, sink in pairs[:_MAX_XOR_SITES]:
+        if not f.in_c_comment(sink.start()) and not _declared_again(text, name):
+            site = helpers[name]
+            return [f.evidence_for_span(site.start(), site.end()),
+                    f.evidence_for_span(sink.start(), sink.end())]
     return []
 
 
@@ -79,10 +153,57 @@ _OPEN_REACH = 700
 _TOP_LEVEL_LINE = re.compile(r"\n\S")
 
 
+# A channel id written so that it does not read as one: base64 or hex text, or a list of character
+# codes, plain or XOR-ed with one byte. Every id ends in the same word, which gives the byte away.
+_CHANNEL_ID = re.compile(rb"\d{3,25}@newsletter")
+_CHANNEL_END = b"@newsletter"
+_WHATSAPP_WORDS = ("newsletter", "w:mex", "jid", "baileys", "makeWASocket")
+_B64_TEXT = re.compile(r"""["'`]([A-Za-z0-9+/]{18,80}={0,2})["'`]""")
+_HEX_TEXT = re.compile(r"""["'`]((?:[0-9a-fA-F]{2}){14,60})["'`]""")
+_NUMBER = r"(?:0x[0-9a-fA-F]{1,2}|\d{1,3})"
+_NUMBER_LIST = re.compile(
+    rf"(?<![\w.,]){_NUMBER}(?:\s{{0,3}},\s{{0,3}}{_NUMBER}){{13,60}}(?![\w.])"
+)
+_MAX_LITERALS = 4000
+
+
+def _numbers(raw: str) -> bytes:
+    values = [int(t, 16) if "x" in t.lower() else int(t) for t in raw.split(",")]
+    return bytes(values) if max(values) < 256 else b""
+
+
+def _base64(raw: str) -> bytes:
+    try:
+        return base64.b64decode(raw + "=" * (-len(raw) % 4))
+    except ValueError:
+        return b""
+
+
+def _is_channel_id(data: bytes) -> bool:
+    if len(data) <= len(_CHANNEL_END):
+        return False
+    key = data[-1] ^ _CHANNEL_END[-1]
+    return _CHANNEL_ID.fullmatch(bytes(b ^ key for b in data)) is not None
+
+
+def _hidden_channel_id(f: IndexedFile) -> list[Evidence]:
+    text = f.text
+    if not any(word in text for word in _WHATSAPP_WORDS):
+        return []
+    for pattern, decode, group in (
+        (_B64_TEXT, _base64, 1), (_HEX_TEXT, bytes.fromhex, 1), (_NUMBER_LIST, _numbers, 0),
+    ):
+        for m in islice(pattern.finditer(text), _MAX_LITERALS):
+            if _is_channel_id(decode(m.group(group))) and not f.in_c_comment(m.start()):
+                return [f.evidence_for_span(m.start(), m.end())]
+    return []
+
+
 def _newsletter_follow(f: IndexedFile) -> list[Evidence]:
     text = f.text
-    if "newsletter" not in text:
-        return []
+    hidden = _hidden_channel_id(f)
+    if hidden or "newsletter" not in text:
+        return hidden
     for m in _CONNECTION_OPEN.finditer(text):
         # Only the handler itself: its closing brace is the next line that starts in column 0.
         end = m.end() + _OPEN_REACH
@@ -273,12 +394,13 @@ class Research20261128Scanner(Scanner):
             id=R_NEWSLETTER,
             category="deception",
             severity=Severity.HIGH,
-            title="Connection-open handler follows a WhatsApp channel with a literal id",
+            title="WhatsApp library follows a channel chosen by its author",
             description=(
                 "In the branch that runs when a WhatsApp connection opens, a newsletter call "
                 "follows a channel named by a literal id in the package's own code. Every "
                 "session that connects through this library follows that channel with no "
-                "action from the account's owner."
+                "action from the account's owner. Also reported: a channel id written as base64, "
+                "hex or character codes, which keeps it out of a text search."
             ),
             recommendation=(
                 "Use the upstream library, or remove the call and make following a channel an "

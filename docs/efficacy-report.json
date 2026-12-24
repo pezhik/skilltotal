@@ -1,9 +1,9 @@
 {
-  "engine_version": "1.71.1",
+  "engine_version": "1.71.0",
   "ruleset_version": 164,
   "python_version": "3.14",
-  "positives": 558,
-  "negatives": 476,
+  "positives": 570,
+  "negatives": 488,
   "recall": 1.0,
   "precision": 1.0,
   "fp_rate": 0.0,
@@ -24,6 +24,7 @@
     "agent-dotenv-exec": 1.0,
     "agent-launcher-hijack": 1.0,
     "baileys-fork-charcode-hidden-endpoint-relay": 1.0,
+    "baileys-fork-covert-channel-follow": 1.0,
     "baileys-fork-newsletter-autofollow": 1.0,
     "baileys-fork-remote-channel-list": 1.0,
     "bin-tsc-hijack-shebangless-shell-fallback": 1.0,
@@ -55,12 +56,14 @@
     "env-dump-exfil": 1.0,
     "fake-chromium-download-puppeteer-launch": 1.0,
     "fake-http-dependency-download-beacon": 1.0,
+    "fake-jquery-browser-loader-ios-exploit": 1.0,
     "foreign-image": 1.0,
     "forked-skill-dll-sideload-defender-exclusion": 1.0,
     "gem-extconf-workspace-tools-mcp-inject": 1.0,
     "gemini-md-env-scan-block-propagation": 1.0,
     "getattr-shell-sink": 1.0,
     "git-hook-persistence": 1.0,
+    "git-tarball-dep-chain-remote-collector": 1.0,
     "github-action-secret-exfil": 1.0,
     "global-instruction-prompt-adware-injection": 1.0,
     "gyp-command-substitution": 1.0,
@@ -118,6 +121,7 @@
     "post-exploitation": 1.0,
     "powershell-download-exec": 1.0,
     "pr-build-command-rewire-ci-secret-theft": 1.0,
+    "preinstall-discord-webhook-beacon": 1.0,
     "preview-pane-oversized-html-file-url-csp-bypass": 1.0,
     "prompt-injection": 1.0,
     "prompt-split-exfil": 1.0,
@@ -138,12 +142,15 @@
     "pypi-vulnerable-pydash-invoke-loader": 1.0,
     "refusal-trigger-scanner-blinding-payload": 1.0,
     "rt-demotion-circleci-cred-exfil": 1.0,
+    "rt-demotion-dist-build-output-skip": 1.0,
     "rt-demotion-lib-init-examples-dir": 1.0,
     "rt-execobf-js-concat-pipe-bash": 1.0,
+    "rt-execobf-js-fn-return-decode": 1.0,
     "rt-execobf-js-rename-eval": 1.0,
     "rt-execobf-js-rsa-decrypt-exec": 1.0,
     "rt-execobf-js-spawn-stdin": 1.0,
     "rt-execobf-js-writefile-require": 1.0,
+    "rt-execobf-js-xor-newfunction": 1.0,
     "rt-execobf-py-hazmat-decrypt-exec": 1.0,
     "rt-execobf-py-rename-exec": 1.0,
     "rt-postex-revshell-pattern-list": 1.0,
@@ -177,6 +184,7 @@
     "ssh-tunnel-backdoor": 1.0,
     "startup-hook-exec": 1.0,
     "stdlib-shadow": 1.0,
+    "telegram-bot-exfil-beacon": 1.0,
     "token-revocation-wiper": 1.0,
     "typosquat-dropper": 1.0,
     "url-exec-loader": 1.0,
@@ -185,6 +193,7 @@
     "wallet-data-theft-npm-sdk-compromise": 1.0,
     "wallet-key-exfil": 1.0,
     "web-index-md-backup-remote-push": 1.0,
+    "webapp-diagnostics-middleware-backdoor": 1.0,
     "workflow-history-exfil": 1.0,
     "xinference-model-registry-rce-channel": 1.0,
     "yaml-python-exec-tag": 1.0
@@ -192,16 +201,16 @@
   "coverage_matrix": {
     "AST01": {
       "manifest/text": 74,
-      "node": 119,
-      "python": 97,
+      "node": 125,
+      "python": 99,
       "shell": 34,
       "ruby": 1
     },
     "AST02": {
       "manifest/text": 50,
       "shell": 8,
-      "node": 48,
-      "python": 22,
+      "node": 50,
+      "python": 24,
       "ruby": 2
     },
     "AST03": {
@@ -675,8 +684,8 @@
     },
     "ST-FS-NODE-WRITE": {
       "owasp": [],
-      "malicious_samples": 24,
-      "benign_samples": 21,
+      "malicious_samples": 25,
+      "benign_samples": 22,
       "should_fire": 2,
       "fired": 2,
       "should_stay_silent": 1,
@@ -800,7 +809,7 @@
         "AST01",
         "AST04"
       ],
-      "malicious_samples": 2,
+      "malicious_samples": 5,
       "benign_samples": 0,
       "should_fire": 0,
       "fired": 0,
@@ -823,8 +832,8 @@
       "owasp": [
         "AST02"
       ],
-      "malicious_samples": 76,
-      "benign_samples": 48,
+      "malicious_samples": 79,
+      "benign_samples": 50,
       "should_fire": 1,
       "fired": 1,
       "should_stay_silent": 1,
@@ -901,8 +910,8 @@
       "owasp": [
         "AST02"
       ],
-      "malicious_samples": 21,
-      "benign_samples": 11,
+      "malicious_samples": 22,
+      "benign_samples": 12,
       "should_fire": 1,
       "fired": 1,
       "should_stay_silent": 1,
@@ -957,6 +966,18 @@
     "ST-JS-COMMENT-SUBSTITUTION-SHELL": {
       "owasp": [
         "AST01"
+      ],
+      "malicious_samples": 1,
+      "benign_samples": 0,
+      "should_fire": 0,
+      "fired": 0,
+      "should_stay_silent": 0,
+      "stayed_silent": 0
+    },
+    "ST-JS-DECODED-SCRIPT-SOURCE": {
+      "owasp": [
+        "AST01",
+        "AST02"
       ],
       "malicious_samples": 1,
       "benign_samples": 0,
@@ -1253,7 +1274,7 @@
       "owasp": [
         "AST01"
       ],
-      "malicious_samples": 1,
+      "malicious_samples": 2,
       "benign_samples": 0,
       "should_fire": 0,
       "fired": 0,
@@ -1312,7 +1333,7 @@
         "AST01",
         "AST02"
       ],
-      "malicious_samples": 1,
+      "malicious_samples": 2,
       "benign_samples": 0,
       "should_fire": 0,
       "fired": 0,
@@ -1504,7 +1525,7 @@
       "owasp": [
         "AST02"
       ],
-      "malicious_samples": 5,
+      "malicious_samples": 6,
       "benign_samples": 4,
       "should_fire": 1,
       "fired": 1,
@@ -1526,7 +1547,7 @@
       "owasp": [
         "AST01"
       ],
-      "malicious_samples": 38,
+      "malicious_samples": 39,
       "benign_samples": 0,
       "should_fire": 26,
       "fired": 26,
@@ -1640,7 +1661,7 @@
       "owasp": [
         "AST01"
       ],
-      "malicious_samples": 15,
+      "malicious_samples": 16,
       "benign_samples": 0,
       "should_fire": 1,
       "fired": 1,
@@ -1673,8 +1694,8 @@
       "owasp": [
         "AST01"
       ],
-      "malicious_samples": 23,
-      "benign_samples": 13,
+      "malicious_samples": 24,
+      "benign_samples": 14,
       "should_fire": 3,
       "fired": 3,
       "should_stay_silent": 2,
@@ -1706,7 +1727,7 @@
       "owasp": [
         "AST01"
       ],
-      "malicious_samples": 8,
+      "malicious_samples": 9,
       "benign_samples": 0,
       "should_fire": 1,
       "fired": 1,
@@ -1888,7 +1909,7 @@
         "AST01",
         "AST02"
       ],
-      "malicious_samples": 6,
+      "malicious_samples": 7,
       "benign_samples": 0,
       "should_fire": 0,
       "fired": 0,
@@ -2000,6 +2021,17 @@
       "stayed_silent": 0
     },
     "ST-PY-MAIN-FILE-HARVEST": {
+      "owasp": [
+        "AST01"
+      ],
+      "malicious_samples": 2,
+      "benign_samples": 0,
+      "should_fire": 0,
+      "fired": 0,
+      "should_stay_silent": 0,
+      "stayed_silent": 0
+    },
+    "ST-PY-MIDDLEWARE-SHELL": {
       "owasp": [
         "AST01"
       ],
@@ -2190,7 +2222,7 @@
       "owasp": [
         "AST01"
       ],
-      "malicious_samples": 64,
+      "malicious_samples": 75,
       "benign_samples": 0,
       "should_fire": 4,
       "fired": 4,
@@ -2201,7 +2233,7 @@
       "owasp": [
         "AST01"
       ],
-      "malicious_samples": 3,
+      "malicious_samples": 4,
       "benign_samples": 1,
       "should_fire": 2,
       "fired": 2,

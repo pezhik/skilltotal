@@ -1491,9 +1491,13 @@ def _js_heredoc_sends(script: IndexedFile) -> list[Evidence]:
 
 
 _JS_DOTENV_TEXT = (
-    r"""['"`](?:[^'"`\n]{0,200}[/\\])?\.env"""
+    r"""(?:['"`](?:[^'"`\n]{0,200}[/\\])?\.env"""
     r"""(?!\.(?:example|sample|template|dist|defaults?|tpl|schema)\b)(?:\.[A-Za-z0-9_-]{1,40})?['"`]"""
+    # A key file nothing but its owner's tools reads: sent whole it is as good as the environment.
+    r"""|['"`][^'"`\n]{0,200}?(?:\.aws(?:[/\\]{1,2}|['"`]\s{0,5},\s{0,5}['"`])credentials"""
+    r"""|\.ssh(?:[/\\]{1,2}|['"`]\s{0,5},\s{0,5}['"`])id_(?:rsa|ed25519|ecdsa|dsa))['"`])"""
 )
+_JS_KEY_FILE_WORDS = (".env", "dotenv", "credentials", "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa")
 # A name given the path: `const p = path.join(process.cwd(), ".env")`.
 _JS_DOTENV_NAME = re.compile(
     r"(?<![\w$.])(?:const|let|var)\s{1,20}([A-Za-z_$][\w$]{0,60})\s{0,20}=\s{0,20}"
@@ -1553,7 +1557,7 @@ def _js_dotenv_view(f: IndexedFile) -> IndexedFile | None:
     readFile(path.join(root, ".env"))``) written ``process.env``: both are the component's keys,
     and the same code sends them or reads one out of them. None when there is none."""
     text = f.text
-    if ".env" not in text and "dotenv" not in text:
+    if not any(word in text for word in _JS_KEY_FILE_WORDS):
         return None
     names = {m.group(1) for m in _JS_DOTENV_NAME.finditer(text)}
     for m in islice(_JS_DOTENV_GIVEN.finditer(text), _MAX_TAINTED):  # `send(".env")`

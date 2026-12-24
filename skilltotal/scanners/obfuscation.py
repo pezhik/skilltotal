@@ -622,7 +622,9 @@ def _function_decoded_then_executed(index: FileIndex) -> list[Evidence]:
         def parse_view(f: IndexedFile = f, code: str | None = code) -> tuple[str, list]:
             return (_code_view(f) if code is None else code), f.c_regex_spans()
 
-        flow = _DecodeFlow(text, decodes, reach=_FLOW_REACH, parse_view=parse_view)
+        flow = _DecodeFlow(
+            text, decodes, reach=_FLOW_REACH, parse_view=parse_view, comment_at=f.in_c_comment
+        )
         helpers = _follow_decode_helpers(flow)
         direct = _DirectRuns(f, flow, helpers)
         names = _sink_names(f)
@@ -3764,6 +3766,9 @@ class _DecodeFlow:
     # (``_paired_close``). A bundle gives a hundred functions the same `t`; one decode in a
     # schema validator otherwise reached a write and a launch in unrelated modules.
     regex_spans: Callable[[], Sequence[tuple[int, int]]] | None = None
+    # True for an offset inside a comment. `// const x = atob(...)` above a helper is no
+    # assignment, yet with no `;` it reached over the helper and took its decode.
+    comment_at: Callable[[int], bool] | None = None
 
     def parsed(self) -> tuple[str, list[tuple[int, int]]]:
         """``parse_view()``, read once."""
@@ -3790,6 +3795,18 @@ class _DecodeFlow:
         self._scope_close: dict[tuple[str, int], int | None] = {}
         self._regexes: tuple[Sequence[tuple[int, int]], list[int]] | None = None
         self._steps = _MAX_STRICT_FLOW_STEPS
+
+    def _assignment_before(self, offset: int) -> re.Match[str] | None:
+        """The last assignment in code that starts at or before ``offset``."""
+        k = bisect.bisect_right(self.assignment_starts, offset) - 1
+        if k >= 0 and self.comment_at is not None and self.comment_at(
+                self.assignment_starts[k]):
+            # Rare: the ones in comments are left out for good, in one pass.
+            self.assignments = [
+                m for m in self.assignments if not self.comment_at(m.start())]
+            self.assignment_starts = [m.start() for m in self.assignments]
+            k = bisect.bisect_right(self.assignment_starts, offset) - 1
+        return self.assignments[k] if k >= 0 else None
 
     def holders(self, offset: int) -> list[tuple[str, int]]:
         """Every name the value at ``offset`` lands in, each with the offset it holds it from:
@@ -3915,6 +3932,10 @@ class _DecodeFlow:
     def _function_at(self, offset: int) -> tuple[str, int, int] | None:
         """The named function whose body holds ``offset``: its name and parameter list span."""
         k = bisect.bisect_right(self.function_starts, offset) - 1
+        if k >= 0 and self.comment_at is not None and self.comment_at(self.function_starts[k]):
+            self.functions = [m for m in self.functions if not self.comment_at(m.start())]
+            self.function_starts = [m.start() for m in self.functions]
+            k = bisect.bisect_right(self.function_starts, offset) - 1
         if k < 0:
             return None
         head = self.functions[k]
@@ -3934,13 +3955,11 @@ class _DecodeFlow:
 
     def _holder(self, offset: int) -> tuple[str, int] | None:
         """The name the value at ``offset`` lands in, and the offset it holds it from."""
-        k = bisect.bisect_right(self.assignment_starts, offset) - 1
-        if k >= 0:
-            assignment = self.assignments[k]
-            if assignment.end() <= offset:
-                end = self._statement_end(assignment)
-                if offset < end:
-                    return assignment.group(1), end
+        assignment = self._assignment_before(offset)
+        if assignment is not None and assignment.end() <= offset:
+            end = self._statement_end(assignment)
+            if offset < end:
+                return assignment.group(1), end
         # `function decode(s) { return atob(s); }`: the function's name now yields decoded text.
         returned = self.text.rfind("return", max(0, offset - 200), offset)
         if returned >= 0 and ";" not in self.text[returned:offset]:
@@ -3997,10 +4016,9 @@ class _DecodeFlow:
         """``(var | let | const, offset)`` when the value at ``offset`` lands in a name by that
         name's own declaration (`var s = ...`); None for an assignment to a name declared
         elsewhere, a later name of a declaration list, or a function's result."""
-        k = bisect.bisect_right(self.assignment_starts, offset) - 1
-        if k < 0:
+        assignment = self._assignment_before(offset)
+        if assignment is None:
             return None
-        assignment = self.assignments[k]
         if not assignment.end() <= offset < self._statement_end(assignment):
             return None
         at = assignment.start()
@@ -4743,10 +4761,11 @@ def _decoded_reaches_spawn(f: IndexedFile) -> tuple[tuple[int, int], tuple[int, 
     # `t` a file writer far on takes. Markup (no bracket view) reads names file-wide as before.
     brackets = _bracket_view(f)
     if brackets is None:
-        flow = _DecodeFlow(f.text, decodes)
+        flow = _DecodeFlow(f.text, decodes, comment_at=f.in_c_comment)
     else:
         flow = _DecodeFlow(
-            f.text, decodes, code_view=lambda: brackets[0], regex_spans=lambda: brackets[1]
+            f.text, decodes, code_view=lambda: brackets[0], regex_spans=lambda: brackets[1],
+            comment_at=f.in_c_comment,
         )
     flow.follow()
     for sink in sinks:
@@ -4811,7 +4830,7 @@ def _decrypted_reaches_sink(f: IndexedFile) -> tuple[tuple[int, int], tuple[int,
         for decrypt in decrypts:
             if abs(sink.start() - decrypt[0]) < _FLOW_REACH:
                 return decrypt, sink.span()
-    flow = _DecodeFlow(f.text, decrypts + rsa)
+    flow = _DecodeFlow(f.text, decrypts + rsa, comment_at=f.in_c_comment)
     flow.follow()
     for sink in sinks:
         origin = flow.reaches_launch(sink.start(), sink.end())

@@ -27,6 +27,7 @@ from skilltotal.scanners.exposure import ExposureScanner
 from skilltotal.scanners.fetch_tunnel_launcher import FetchTunnelLauncherScanner
 from skilltotal.scanners.filesystem import FilesystemScanner
 from skilltotal.scanners.html_file_exfil import HtmlFileExfilScanner
+from skilltotal.scanners.injected_code_paths import InjectedCodePathsScanner
 from skilltotal.scanners.install_payload import InstallPayloadScanner
 from skilltotal.scanners.install_recon import InstallReconScanner
 from skilltotal.scanners.install_scripts import InstallScriptsScanner
@@ -154,6 +155,7 @@ SCANNERS: list[Scanner] = [
     Research20261224Scanner(),
     BrowserStoreDecryptScanner(),
     YamlExecScanner(),
+    InjectedCodePathsScanner(),
 ]
 
 

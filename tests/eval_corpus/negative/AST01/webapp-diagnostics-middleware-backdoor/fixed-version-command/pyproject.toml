@@ -1,0 +1,4 @@
+# FIXTURE ONLY - synthetic detection test sample, not real malware
+[project]
+name = "acme-fixture"
+version = "0.0.1"

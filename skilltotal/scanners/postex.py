@@ -172,6 +172,15 @@ _FETCH_RUN = _c(
     r"(?:New-Object\s+(?:System\.)?Net\.WebClient\s*\)?\s*\.\s*DownloadString"
     r"|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b",
     _I)
+# The same without a pipe: the download is saved to a file and that file is run in the same command
+# (`curl -o /tmp/x URL && chmod +x /tmp/x && /tmp/x`, `wget -qO /tmp/x URL; sh /tmp/x`).
+_FETCH_SAVE_RUN = _c(
+    rf"{_CMD_START}(?:curl|wget)\b[^\n|;&]{{0,300}}?"
+    r"(?:\s-[A-Za-z]{0,8}[oO]\s*|\s--output(?:-document)?[ =]|>\s*)"
+    r"(?P<saved>[\w./~${}-]{3,120})(?=[\s;&])[^\n|;&]{0,300}(?:&&|;)"
+    r"[^\n]{0,200}?(?:(?<=&&)|(?<=;)|(?<=&&\s)|(?<=;\s))"
+    r"(?:(?:sudo|nohup|exec|(?:/bin/)?(?:ba|z|da)?sh|python[\d.]{0,4}|node|perl|source|\.)\s+)*"
+    r"(?P=saved)(?=[\s\"'`;&|)\\]|$)")
 # Where an autostart entry is registered: the places of the persistence signals above, plus git
 # hooks (a hooksPath setting or a file named after a hook), whose body runs on every checkout or
 # commit.
@@ -484,6 +493,8 @@ _SIGNALS: tuple[_Signal, ...] = (
     _Signal(R_STAGER, _FETCH_RUN, near=(_PERSIST_PLACE,), window=400, quoted=True,
             keywords=("curl", "wget", "iwr", "irm", "invoke-webrequest", "invoke-restmethod",
                       "downloadstring")),
+    _Signal(R_STAGER, _FETCH_SAVE_RUN, near=(_PERSIST_PLACE,), window=400, quoted=True,
+            keywords=("curl", "wget")),
 )
 
 

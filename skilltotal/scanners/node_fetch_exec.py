@@ -411,7 +411,7 @@ def _linked(
 ) -> list[tuple[tuple[int, int], tuple[int, int]]]:
     flow = _DecodeFlow(
         text, sources, reach=_FLOW_REACH, code_view=f.c_code_view, shadows=shadows,
-        not_code=lambda at: _not_code(f, at),
+        not_code=lambda at: _not_code(f, at), comment_at=f.in_c_comment,
     )
     flow.follow()
     for m in _DESTRUCTURED.finditer(text):

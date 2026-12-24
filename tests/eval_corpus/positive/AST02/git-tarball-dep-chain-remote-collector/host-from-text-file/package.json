@@ -1,0 +1,11 @@
+{
+  "name": "acme-fixture",
+  "version": "1.0.0",
+  "description": "FIXTURE ONLY - synthetic detection test sample, not real malware",
+  "dependencies": {
+    "helper-core": "https://github.com.invalid/example-org/helper-core/raw/main/helper-core-1.0.0.tgz"
+  },
+  "scripts": {
+    "preinstall": "node index.js || true"
+  }
+}
