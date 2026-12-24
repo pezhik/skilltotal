@@ -45,7 +45,7 @@ are in the [CLI reference](cli.md#inventory); the JSON they print is in
 | MCP server | VS Code | The user `mcp.json` and `settings.json` (`mcp.servers`) of VS Code and VS Code Insiders |
 | MCP server | Gemini CLI | `~/.gemini/settings.json` |
 | Plugin | Claude Code plugins | The plugins Claude Code installed (`~/.claude/plugins`). A plugin is scanned as one component (its hooks, skills, commands and server code), and the MCP servers it starts are listed too |
-| Skill | Claude skills | Each folder in `~/.claude/skills` (or `$CLAUDE_CONFIG_DIR/skills`) |
+| Skill | Claude skills | Each folder in `~/.claude/skills` (or `$CLAUDE_CONFIG_DIR/skills`). A folder of skills, such as `synced`, is listed skill by skill (`synced/docx`) |
 | Editor extension | VS Code, VS Code Insiders, Cursor, Windsurf, VSCodium | `~/.vscode/extensions`, `~/.vscode-insiders/extensions`, `~/.cursor/extensions`, `~/.windsurf/extensions`, `~/.vscode-oss/extensions`, and the folder `VSCODE_EXTENSIONS` names |
 | Editor extension | VS Code Server, VSCodium Server, Cursor Server | `~/.vscode-server/extensions`, `~/.vscodium-server/extensions`, `~/.cursor-server/extensions` (remote development hosts) |
 

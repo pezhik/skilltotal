@@ -25,6 +25,7 @@ from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 
 from skilltotal import jsonc
+from skilltotal.file_index import is_link
 from skilltotal.untrusted_path import (
     inside_by_name,
     is_network_or_device,
@@ -160,6 +161,62 @@ def _skill_dirs(home: Path, project: Path | None,
     if project is not None:
         dirs.append(("Claude skills (project)", project / ".claude" / "skills"))
     return dirs
+
+
+_NESTED_DEPTH = 3
+_NESTED_FOLDERS = 2000
+# A sync client's own mark in a dot file: a date, an id, a counter. Nothing that could be a command.
+_BOOKKEEPING = re.compile(rb"[\w\s:.,+-]{0,256}")
+
+
+def _is_sync_mark(path: Path) -> bool:
+    """A file the sync client keeps for itself: its manifest, or a short mark in a dot file."""
+    if path.name == "manifest.json":
+        return isinstance(_load(path), dict)
+    return path.name.startswith(".") and path.stat().st_size <= 256 \
+        and _BOOKKEEPING.fullmatch(path.read_bytes()) is not None
+
+
+def _nested_skills(folder: Path) -> tuple[list[Path], bool]:
+    """The skills inside a folder that is no skill itself, such as the one Claude syncs account
+    skills into, and whether the folder must still be listed as well: it holds a file that belongs
+    to none of them. A folder with a link in it, or too large to walk, stays one component."""
+    skills: list[Path] = []
+    whole = False
+    pending, seen = [(folder, 0)], 0
+    while pending:
+        current, depth = pending.pop()
+        seen += 1
+        try:
+            entries = sorted(current.iterdir())
+            if seen > _NESTED_FOLDERS or any(is_link(entry) for entry in entries):
+                return [], True
+            if any(entry.name.lower() == "skill.md" for entry in entries):
+                skills.append(current)
+                continue
+            for entry in entries:
+                if entry.is_dir():
+                    if depth < _NESTED_DEPTH:
+                        pending.append((entry, depth + 1))
+                    else:
+                        whole = True
+                elif not _is_sync_mark(entry):
+                    whole = True
+        except OSError:
+            return [], True
+    return sorted(skills), whole or not skills
+
+
+def _skills_in(folder: Path) -> list[tuple[str, Path]]:
+    """(name, folder) for each skill in one entry of a skills folder."""
+    nested, whole = _nested_skills(folder)
+    if nested == [folder] or not nested:
+        return [(folder.name, folder)]
+    names = [f"{folder.name}/{skill.name}" for skill in nested]
+    found = [(name if names.count(name) == 1
+              else f"{folder.name}/{skill.relative_to(folder).as_posix()}", skill)
+             for name, skill in zip(names, nested, strict=True)]
+    return found + ([(folder.name, folder)] if whole else [])
 
 
 def _links_out_of(path: Path, root: Path) -> bool:
@@ -659,11 +716,12 @@ def discover(
                 ))
                 continue
             if child.is_dir():
-                found.append(
+                found.extend(
                     DiscoveredComponent(
-                        host=host, name=child.name, kind="skill",
-                        source=str(child), scannable=True, config=str(sdir),
+                        host=host, name=name, kind="skill",
+                        source=str(skill), scannable=True, config=str(sdir),
                     )
+                    for name, skill in _skills_in(child)
                 )
 
     # Editor extensions update themselves from a marketplace without any install command a hook
