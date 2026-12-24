@@ -316,3 +316,27 @@ It has each component's name, version, package, content hash, risk and findings
 
 A code line is text from the component, so read the snapshot before you share it, or use
 `--no-code-lines`. The command prints the snapshot and sends nothing.
+
+## Reporting to your company
+
+A company can collect the snapshots of its machines on a server. An administrator gives you the
+server's address and a code:
+
+```bash
+skilltotal machine join --server https://panel.example.com
+skilltotal inventory --snapshot   # what will be sent
+skilltotal inventory --send
+```
+
+`machine join` asks for the code. For an automatic setup, pass it on standard input or in
+`SKILLTOTAL_JOIN_CODE`; it is not an argument, so it stays out of the shell history. The server gets
+the code and the machine's name (`--name`, by default the computer's name) and answers with a key,
+which is kept in `.skilltotal/machine.json` in your home folder.
+
+Only `inventory --send` sends a snapshot, and only to the server the machine joined. The address
+must be `https://`, and a redirect is not followed. The key can replace this machine's snapshot and
+cannot read anything. If the snapshot is over 2 MiB, the code lines are left out first, then the
+list of findings, and the command says so.
+
+`skilltotal machine leave` deletes the key. The company keeps the last snapshot until an
+administrator removes the machine.

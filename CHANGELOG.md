@@ -28,6 +28,9 @@ All notable changes to the SkillTotal engine. Format loosely follows
   installed components, their versions, a hash of their content, and the findings with file and
   line. Paths on the machine, project names, server commands and secrets stay out. Nothing is
   sent. `--no-code-lines` also leaves out the code lines.
+- `skilltotal machine join` connects a machine to its company's server, and
+  `skilltotal inventory --send` sends that snapshot there. Nothing is sent without that
+  command. `skilltotal machine leave` deletes the key.
 
 ### Changed
 - A code file or agent instruction file over 2 MiB is no longer skipped. Its start and its end are

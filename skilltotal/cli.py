@@ -405,7 +405,15 @@ def build_parser() -> argparse.ArgumentParser:
     inv.add_argument(
         "--no-code-lines",
         action="store_true",
-        help="With --snapshot: leave out the code lines that prove each finding.",
+        help="With --snapshot or --send: leave out the code lines that prove each finding.",
+    )
+    inv.add_argument(
+        "--send",
+        action="store_true",
+        help=(
+            "Send that snapshot to the company this machine joined with `skilltotal machine "
+            "join`. See it first with --snapshot."
+        ),
     )
     inv.add_argument(
         "--no-scan", action="store_true", help="Only list discovered components, do not scan."
@@ -448,6 +456,27 @@ def build_parser() -> argparse.ArgumentParser:
     # The directory's plugin passes its folder, which a CLI too old for that plugin refuses.
     watch.add_argument("--plugin", metavar="DIR", help=argparse.SUPPRESS)
     watch.set_defaults(write_accept=None)
+
+    machine = sub.add_parser(
+        "machine",
+        help="Let this machine report its AI components to your company, or stop.",
+        description="Joining stores a key and sends nothing. `skilltotal inventory --send` sends "
+                    "the snapshot that `skilltotal inventory --snapshot` prints.",
+    )
+    machine_sub = machine.add_subparsers(dest="machine_command", required=True)
+    joining = machine_sub.add_parser(
+        "join",
+        help="Join a company with the code its administrator gave you.",
+        description="The code is asked for, or read from standard input or the variable "
+                    "SKILLTOTAL_JOIN_CODE. It is not an argument, so that it stays out of the "
+                    "shell history and the process list.",
+    )
+    joining.add_argument("--server", required=True, metavar="URL", help="The panel's address.")
+    joining.add_argument(
+        "--name", metavar="NAME",
+        help="What the company calls this machine (default: the computer's name).",
+    )
+    machine_sub.add_parser("leave", help="Forget the key and stop reporting.")
 
     rules = sub.add_parser("rules", help="Inspect the detection rules.")
     rules_sub = rules.add_subparsers(dest="rules_command", required=True)
@@ -692,6 +721,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_inventory(args)
     if args.command == "watch":
         return _cmd_watch(args)
+    if args.command == "machine":
+        return _cmd_machine(args)
     if args.command == "rules":
         return _cmd_rules(args)
     if args.command == "mcp":
@@ -1750,10 +1781,20 @@ def _cmd_inventory(args: argparse.Namespace) -> int:
     if args.html is not None and (problem := _html_problem(args)):
         print(f"error: cannot write --html {_one_line(args.html)}: {problem}", file=sys.stderr)
         return EXIT_ERROR
-    if (args.snapshot and args.sbom) or (args.no_code_lines and not args.snapshot):
-        print("error: --snapshot and --sbom are two formats, and --no-code-lines needs --snapshot",
-              file=sys.stderr)
+    if (args.snapshot and args.sbom) or \
+            (args.no_code_lines and not (args.snapshot or args.send)):
+        print("error: --snapshot and --sbom are two formats, and --no-code-lines needs --snapshot "
+              "or --send", file=sys.stderr)
         return EXIT_ERROR
+    joined = None
+    if args.send:
+        if args.snapshot or args.sbom or args.json or args.no_scan:
+            print("error: --send goes without --snapshot, --sbom, --json and --no-scan",
+                  file=sys.stderr)
+            return EXIT_ERROR
+        joined = _joined_company()  # before the scan, which takes minutes
+        if joined is None:
+            return EXIT_ERROR
     state = _open_state(args.state) if args.state else {}
     if state is None:
         return EXIT_ERROR
@@ -1762,7 +1803,7 @@ def _cmd_inventory(args: argparse.Namespace) -> int:
         return EXIT_ERROR
     components = _discovered(discover, args)
 
-    reports: dict[int, dict] = {}  # by the item's place, kept for --snapshot only
+    reports: dict[int, dict] = {}  # by the item's place, kept for the snapshot only
     items: list[dict] = []
     details: list[dict | None] = []  # per item, what --html shows of its scan
     drafts: list[dict] = []
@@ -1790,7 +1831,7 @@ def _cmd_inventory(args: argparse.Namespace) -> int:
                     from skilltotal.inventory_html import component_details
 
                     detail = component_details(report)
-                if args.snapshot:
+                if args.snapshot or args.send:
                     reports[len(items)] = report
                 verdict = report.get("verdict") or {}
                 item["verdict"] = verdict.get("level")
@@ -1827,11 +1868,14 @@ def _cmd_inventory(args: argparse.Namespace) -> int:
     if acc.entries is not None:
         _warn_stale(acc, acc.entries.stale())
 
-    if args.snapshot:
+    if args.snapshot or args.send:
         from skilltotal.snapshot import build_snapshot
 
-        print(json.dumps(build_snapshot(items, reports, code_lines=not args.no_code_lines),
-                         indent=2, ensure_ascii=False))
+        snapshot = build_snapshot(items, reports, code_lines=not args.no_code_lines)
+        if args.send:
+            saved = _send_snapshot(joined, snapshot) and saved
+        else:
+            print(json.dumps(snapshot, indent=2, ensure_ascii=False))
     elif args.sbom:
         from skilltotal.sbom import build_aibom
 
@@ -1853,8 +1897,8 @@ def _cmd_inventory(args: argparse.Namespace) -> int:
 def _html_problem(args: argparse.Namespace) -> str:
     """Why `inventory --html FILE` cannot run, found before a scan that may take minutes; "" when
     it can be tried."""
-    if args.json or args.sbom:
-        return "it is an output format of its own; drop --json and --sbom"
+    if args.json or args.sbom or args.snapshot:
+        return "it is an output format of its own; drop --json, --sbom and --snapshot"
     target = Path(args.html).expanduser()
     if not args.html.strip() or target.is_dir():
         return "name a file, not a folder"
@@ -1893,6 +1937,80 @@ def _write_inventory_html(args: argparse.Namespace, items: list[dict],
     print(f"Inventory of {len(items)} component(s) written to {_one_line(args.html)}",
           file=sys.stderr)
     return True
+
+
+def _joined_company():
+    """The company this machine reports to; None, with the reason printed, when there is none."""
+    from skilltotal.machine import MachineError, load
+    from skilltotal.report import _terminal_safe
+
+    home = _home()
+    try:
+        joined = load(home) if home else None
+    except MachineError as exc:
+        print(f"error: {_terminal_safe(str(exc))}", file=sys.stderr)
+        return None
+    if joined is None:
+        print("error: this machine has not joined a company; run `skilltotal machine join` first",
+              file=sys.stderr)
+    return joined
+
+
+def _send_snapshot(joined, snapshot: dict) -> bool:
+    from skilltotal.machine import MachineError, send_snapshot
+    from skilltotal.report import _terminal_safe
+
+    try:
+        left_out = send_snapshot(joined, snapshot)
+    except MachineError as exc:
+        print(f"error: {_terminal_safe(str(exc))}", file=sys.stderr)
+        return False
+    print(_terminal_safe(f"Sent {len(snapshot['components'])} components to {joined.server} "
+                         f"as {joined.name}."))
+    if left_out:
+        print(f"Left out because of the size: {left_out}.")
+    return True
+
+
+def _cmd_machine(args: argparse.Namespace) -> int:
+    from skilltotal import machine
+    from skilltotal.report import _terminal_safe
+
+    home = _home()
+    if home is None:
+        print("error: the home folder cannot be found, so the key has no place", file=sys.stderr)
+        return EXIT_ERROR
+    try:
+        if args.machine_command == "leave":
+            left = machine.leave(home)
+            print("This machine no longer reports. Your company still lists its last snapshot "
+                  "until an administrator removes the machine." if left
+                  else "This machine had not joined a company.")
+            return EXIT_OK
+        machine.server_address(args.server)  # before the person types a code
+        code = os.environ.get(machine.CODE_ENV) or _asked_code()
+        if not code.strip():
+            print("error: no code given", file=sys.stderr)
+            return EXIT_ERROR
+        import platform
+
+        joined = machine.join(home, args.server, code,
+                              args.name or platform.node() or "unnamed machine")
+    except machine.MachineError as exc:
+        print(f"error: {_terminal_safe(str(exc))}", file=sys.stderr)
+        return EXIT_ERROR
+    print(_terminal_safe(f"Joined {joined.server} as {joined.name}. Nothing has been sent yet."))
+    print("See what will be sent: skilltotal inventory --snapshot")
+    print("Send it:               skilltotal inventory --send")
+    return EXIT_OK
+
+
+def _asked_code() -> str:
+    if sys.stdin is not None and sys.stdin.isatty():
+        import getpass
+
+        return getpass.getpass("Code from your administrator: ")
+    return sys.stdin.readline() if sys.stdin is not None else ""
 
 
 def _known_malware(items: list[dict], args: argparse.Namespace):

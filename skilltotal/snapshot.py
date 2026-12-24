@@ -46,6 +46,7 @@ _HOME_FOLDER = re.compile(r"(?i)(?:[a-z]:)?[\\/]+(?:users|home)[\\/]+[^\\/\s\"'`
 # Not part of a component's content: Python writes its cache when the component runs, so two
 # machines with the same release would differ. The scan reads the cache itself.
 _NOT_CONTENT = {".git", "__pycache__"}
+_UNSTORABLE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f\ud800-\udfff]")
 
 
 def build_snapshot(items: list[dict[str, Any]], reports: dict[int, dict[str, Any]],
@@ -89,7 +90,7 @@ def _component(item: dict[str, Any], report: dict[str, Any] | None,
         "secret_in_config": bool(item.get("secrets")),
         "capabilities": sorted(k for k, v in (report.get("capabilities") or {}).items() if v),
         "not_analyzed": [_text(part.get("reason")) for part in verdict.get("not_analyzed") or []
-                         if isinstance(part, dict)],
+                         if isinstance(part, dict)][:MAX_FINDINGS],
         "findings_total": len(findings),
         "findings": [_finding(f, secret_lines, code_lines) for f in findings[:MAX_FINDINGS]],
     }
@@ -134,7 +135,9 @@ def _code(snippet: str) -> str | None:
 
 
 def _text(value: object) -> str:
-    return "" if value is None else str(value)[:MAX_TEXT]
+    """Control characters and lone surrogates are replaced: a server cannot store them, and a
+    component named with one would keep its whole machine from reporting."""
+    return "" if value is None else _UNSTORABLE.sub("\ufffd", str(value)[:MAX_TEXT])
 
 
 def _name(value: object) -> str:
@@ -142,7 +145,7 @@ def _name(value: object) -> str:
     text = "" if value is None else str(value)
     if _ABSOLUTE.match(text):
         parts = [p for p in _SEPARATORS.split(text) if p]
-        text = parts[-1] if len(parts) > 1 else ""
+        text = parts[-1].lstrip("~") if len(parts) > 1 else ""
     return _text(text)
 
 

@@ -1,0 +1,233 @@
+"""A machine joins a company and sends its snapshot: to one server, and only when asked."""
+
+from __future__ import annotations
+
+import io
+import json
+import os
+import stat
+import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
+
+import pytest
+
+from skilltotal import cli, machine
+from skilltotal.snapshot import build_snapshot
+
+KEY = "stm_" + "k" * 43
+
+
+class Panel:
+    """A stand-in server on the loopback address that records what reaches it."""
+
+    def __init__(self) -> None:
+        self.seen: list[tuple[str, str, dict, bytes]] = []
+        self.answers = {"POST": (201, {"id": "1", "name": "PC-1", "key": KEY}), "PUT": (204, None)}
+        self.location = ""
+        panel = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def _answer(self):
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                panel.seen.append((self.command, self.path, dict(self.headers), body))
+                status, answer = panel.answers[self.command]
+                raw = b"" if answer is None else json.dumps(answer).encode()
+                self.send_response(status)
+                if panel.location:
+                    self.send_header("Location", panel.location)
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            do_POST = do_PUT = do_GET = _answer
+
+            def log_message(self, *args):
+                pass
+
+        self.server = HTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+
+@pytest.fixture
+def panel():
+    made = Panel()
+    yield made
+    made.server.shutdown()
+    made.server.server_close()
+
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(tmp_path))
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.setenv(machine.CODE_ENV, "ste_code")
+    monkeypatch.setattr("skilltotal.inventory.discover", lambda *a, **k: [])
+    return tmp_path
+
+
+def _join(panel) -> int:
+    return cli.main(["machine", "join", "--server", panel.url, "--name", "PC-1"])
+
+
+def test_join_keeps_the_key_and_never_prints_it(panel, home, capsys):
+    assert _join(panel) == 0
+    out = capsys.readouterr()
+    assert "PC-1" in out.out and KEY not in out.out + out.err
+    method, path, _headers, body = panel.seen[0]
+    assert (method, path) == ("POST", "/machines/enroll")
+    assert json.loads(body) == {"code": "ste_code", "name": "PC-1"}
+    kept = machine.machine_file(home)
+    assert json.loads(kept.read_text(encoding="utf-8"))["key"] == KEY
+    assert [p.name for p in kept.parent.iterdir()] == ["machine.json"]
+    if os.name == "posix":
+        assert stat.S_IMODE(kept.stat().st_mode) == 0o600
+    assert KEY not in repr(machine.load(home))
+
+
+def test_send_sends_what_the_snapshot_prints(panel, home, capsys):
+    _join(panel)
+    assert cli.main(["inventory", "--snapshot"]) == 0
+    printed = capsys.readouterr().out
+    assert cli.main(["inventory", "--send"]) == 0
+    method, path, headers, body = panel.seen[-1]
+    assert (method, path, headers["Authorization"]) == ("PUT", "/machines/snapshot",
+                                                        f"Bearer {KEY}")
+    assert json.loads(body) == json.loads(printed[printed.index("{"):])
+    out = capsys.readouterr()
+    assert "Sent" in out.out and KEY not in out.out + out.err
+
+
+def test_nothing_is_sent_without_the_option(panel, home):
+    _join(panel)
+    before = len(panel.seen)
+    for command in (["inventory"], ["inventory", "--json"], ["inventory", "--snapshot"]):
+        assert cli.main(command) == 0
+    assert len(panel.seen) == before
+
+
+def test_sending_needs_a_joined_machine(panel, home, capsys, monkeypatch):
+    monkeypatch.setattr(cli, "_discovered", lambda *a: pytest.fail("scanned before the check"))
+    assert cli.main(["inventory", "--send"]) == cli.EXIT_ERROR
+    assert "machine join" in capsys.readouterr().err
+    assert panel.seen == []
+
+
+@pytest.mark.parametrize("other", ["--json", "--sbom", "--snapshot", "--no-scan"])
+def test_send_stands_alone(home, other):
+    assert cli.main(["inventory", "--send", other]) == cli.EXIT_ERROR
+
+
+def test_a_failed_send_is_an_error(panel, home, capsys):
+    _join(panel)
+    for status, words in ((401, "removed"), (500, "500"), (302, "302")):
+        panel.answers["PUT"] = (status, {"detail": "x\x1b[31m"})
+        assert cli.main(["inventory", "--send"]) == cli.EXIT_ERROR
+        err = capsys.readouterr().err
+        assert words in err and "\x1b" not in err
+
+
+def test_the_key_never_follows_a_redirect(panel, home):
+    _join(panel)
+    panel.location = f"{panel.url}/elsewhere"
+    panel.answers["PUT"] = (307, None)
+    assert cli.main(["inventory", "--send"]) == cli.EXIT_ERROR
+    assert not [path for _, path, _, _ in panel.seen if "elsewhere" in path]
+
+
+def test_a_machine_joins_once(panel, home, capsys):
+    _join(panel)
+    assert _join(panel) == cli.EXIT_ERROR and len(panel.seen) == 1
+    assert cli.main(["machine", "leave"]) == 0
+    assert not machine.machine_file(home).exists()
+    assert "administrator" in capsys.readouterr().out  # the company still lists it
+    assert cli.main(["machine", "leave"]) == 0
+    assert _join(panel) == 0
+
+
+def test_a_refused_code_leaves_nothing_behind(panel, home, capsys):
+    panel.answers["POST"] = (404, {"detail": "Not Found"})
+    assert _join(panel) == cli.EXIT_ERROR
+    assert "code" in capsys.readouterr().err
+    panel.answers["POST"] = (201, {"hello": "a different server"})
+    assert _join(panel) == cli.EXIT_ERROR
+    assert not machine.machine_file(home).exists()
+
+
+def test_the_code_is_read_from_input_and_is_no_argument(panel, home, monkeypatch):
+    monkeypatch.delenv(machine.CODE_ENV)
+    monkeypatch.setattr("sys.stdin", io.StringIO("ste_typed\n"))
+    assert _join(panel) == 0
+    assert json.loads(panel.seen[0][3])["code"] == "ste_typed"
+    monkeypatch.setattr("sys.stdin", io.StringIO(""))
+    cli.main(["machine", "leave"])
+    assert _join(panel) == cli.EXIT_ERROR
+
+
+@pytest.mark.parametrize("bad", [
+    "http://panel.example.com", "ftp://panel.example.com", "panel.example.com", "", "https://",
+    "https://user:pw@panel.example.com", "https://panel.example.com/?a=1", "file:///etc/passwd",
+    "http://localhost.example.com", "https://panel.example.com\\@h.invalid", "https://h:99999",
+])
+def test_only_a_safe_address_is_taken(bad):
+    with pytest.raises(machine.MachineError):
+        machine.server_address(bad)
+
+
+@pytest.mark.parametrize("good", ["https://panel.example.com/", "http://127.0.0.1:8000",
+                                  "http://[::1]:8000", "https://panel.example.com/api"])
+def test_addresses_that_work(good):
+    assert machine.server_address(good) == good.rstrip("/")
+
+
+@pytest.mark.parametrize("text", ["", "[]", "{}", "{", '{"server": "http://h", "name": "x", '
+                                  f'"key": "{KEY}"' + "}", '{"server": 1, "name": 2, "key": 3}'])
+def test_a_damaged_key_file_is_named(home, text):
+    kept = machine.machine_file(home)
+    kept.parent.mkdir()
+    kept.write_text(text, encoding="utf-8")
+    with pytest.raises(machine.MachineError, match="machine leave"):
+        machine.load(home)
+
+
+# --- a component cannot keep its machine out of sight ------------------------------------------
+
+
+def _report(findings: int) -> dict:
+    line = {"file": "a.py", "line_start": 1, "line_end": 1, "snippet": "x y " * 50}
+    return {"findings": [{"id": "ST-X", "severity": "high", "threat_class": "risky_construct",
+                          "evidence": [line] * 3}] * findings}
+
+
+def test_a_snapshot_over_the_limit_drops_detail_not_components():
+    items = [{"host": "Claude Code", "name": f"s{i}", "kind": "skill", "source": None}
+             for i in range(20)]
+    snapshot = build_snapshot(items, {i: _report(50) for i in range(20)})
+    full = len(machine.fitting(snapshot)[0])
+    seen = []
+    for limit in (full, full - 1, full // 10):
+        body, left_out = machine.fitting(snapshot, limit)
+        assert len(body) <= limit
+        sent = json.loads(body)["components"]
+        assert len(sent) == 20 and all(c["findings_total"] == 50 for c in sent)
+        seen.append(left_out)
+    assert seen[0] == "" and len(set(seen)) == 3
+    with pytest.raises(machine.MachineError):
+        machine.fitting(snapshot, 100)
+
+
+@pytest.mark.parametrize("name", ["a\x00b", "a\ud800b", "/x/~y", "~~", "a\x1b[2Jb", "/~/~/~"])
+def test_a_hostile_name_still_makes_a_snapshot_a_server_can_store(name):
+    item = {"host": "Claude Code", "name": name, "kind": "skill", "source": None, "version": name}
+    sent = build_snapshot([item], {})
+    assert json.dumps(sent, ensure_ascii=False).encode()
+    for text in (sent["components"][0]["name"], sent["components"][0]["version"]):
+        assert not text.startswith(("~", "/", "\\"))
+        assert not any(ord(c) < 32 or "\ud800" <= c <= "\udfff" for c in text)
+
+
+def test_the_module_prints_nothing():
+    source = Path(machine.__file__).read_text(encoding="utf-8")
+    assert "print(" not in source and "sys.exit" not in source

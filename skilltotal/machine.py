@@ -1,0 +1,204 @@
+"""Reporting to a company: this machine joins with a code and then sends its snapshot.
+
+Nothing here runs by itself. ``skilltotal machine join`` is a person's or an IT team's decision,
+and only ``skilltotal inventory --send`` sends anything: the document ``inventory --snapshot``
+prints, to the one server the machine joined.
+
+The key the server gives lets a machine replace its own snapshot and nothing else. It is kept in
+the user's home folder, readable by that user only, and is never printed.
+
+Pure library: no printing. Every failure is a :class:`MachineError` with a line for the person.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import re
+import tempfile
+import urllib.error
+import urllib.request
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
+
+from skilltotal.osv_lookup import _NoRedirects
+
+CODE_ENV = "SKILLTOTAL_JOIN_CODE"
+MAX_SNAPSHOT_BYTES = 2 * 1024 * 1024  # the server takes no more
+_MAX_ANSWER = 64 * 1024
+_TIMEOUT_S = 60.0
+_KEY = re.compile(r"[A-Za-z0-9_-]{16,200}")
+_LOOPBACK = {"localhost", "127.0.0.1", "::1"}
+
+Send = Callable[[str, str, bytes, dict[str, str]], tuple[int, bytes]]
+
+
+class MachineError(Exception):
+    """Could not join or send; the text is for the person at the machine."""
+
+
+@dataclass(frozen=True)
+class Joined:
+    server: str
+    name: str
+    key: str
+
+    def __repr__(self) -> str:  # a key in a traceback or a log is a leaked key
+        return f"Joined(server={self.server!r}, name={self.name!r})"
+
+
+def machine_file(home: Path) -> Path:
+    return home / ".skilltotal" / "machine.json"
+
+
+def server_address(raw: str) -> str:
+    """The server's base address. HTTPS only, except for a server on this very machine."""
+    try:
+        parts = urlsplit(raw.strip())
+        host, _port = parts.hostname, parts.port
+    except ValueError:
+        host = None
+    if not host or parts.username is not None or parts.password is not None \
+            or parts.query or parts.fragment or re.search(r"[\s\\]", raw.strip()):
+        raise MachineError("--server needs an address such as https://panel.example.com")
+    if parts.scheme != "https" and not (parts.scheme == "http" and host in _LOOPBACK):
+        raise MachineError("--server must be an https:// address: the key and the snapshot "
+                           "would travel unprotected")
+    return f"{parts.scheme}://{parts.netloc}{parts.path}".rstrip("/")
+
+
+def load(home: Path) -> Joined | None:
+    """How this machine joined, or None when it has not."""
+    path = machine_file(home)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        server, name, key = data["server"], data["name"], data["key"]
+        if not (isinstance(name, str) and isinstance(key, str) and _KEY.fullmatch(key)):
+            raise ValueError
+        return Joined(server_address(server), name, key)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, MachineError) as exc:
+        raise MachineError(f"{path} cannot be used; run `skilltotal machine leave` and join "
+                           "again") from exc
+
+
+def _save(home: Path, joined: Joined) -> None:
+    path = machine_file(home)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    # mkstemp makes the file readable by this user only, before the key is in it.
+    fd, temporary = tempfile.mkstemp(dir=path.parent, prefix="machine-")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump({"server": joined.server, "name": joined.name, "key": joined.key}, handle)
+        os.replace(temporary, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(temporary)
+        raise
+
+
+def leave(home: Path) -> bool:
+    """Forget the key. False when the machine had not joined."""
+    try:
+        machine_file(home).unlink()
+        return True
+    except FileNotFoundError:
+        return False
+    except OSError as exc:
+        raise MachineError(f"cannot delete {machine_file(home)}: {exc.strerror}") from exc
+
+
+def http_send(method: str, url: str, body: bytes, headers: dict[str, str]) -> tuple[int, bytes]:
+    """One request. A redirect is an answer, never followed: the key goes to one server."""
+    request = urllib.request.Request(  # noqa: S310 - server_address allowed the scheme
+        url, data=body, method=method,
+        headers={"Content-Type": "application/json", "User-Agent": "skilltotal", **headers})
+    opener = urllib.request.build_opener(_NoRedirects)
+    try:
+        with opener.open(request, timeout=_TIMEOUT_S) as answer:  # nosec B310 - see above
+            return answer.status, answer.read(_MAX_ANSWER)
+    except urllib.error.HTTPError as exc:
+        with exc:
+            return exc.code, exc.read(_MAX_ANSWER)
+
+
+def _call(send: Send, method: str, url: str, body: bytes, headers: dict[str, str],
+          ) -> tuple[int, dict[str, Any]]:
+    host = urlsplit(url).netloc
+    try:
+        status, raw = send(method, url, body, headers)
+    except (OSError, ValueError) as exc:  # URLError and timeouts are OSError
+        reason = getattr(exc, "reason", None) or exc
+        raise MachineError(f"no answer from {host}: {str(reason)[:200]}") from exc
+    try:
+        answer = json.loads(raw) if raw else {}
+    except (ValueError, RecursionError):
+        answer = {}
+    return status, answer if isinstance(answer, dict) else {}
+
+
+def _why(status: int, answer: dict[str, Any]) -> str:
+    detail = answer.get("detail")
+    return f"{detail[:200]} ({status})" if isinstance(detail, str) else f"status {status}"
+
+
+def join(home: Path, server: str, code: str, name: str, send: Send = http_send) -> Joined:
+    """Trade the company's code for this machine's key and keep the key."""
+    if load(home) is not None:
+        raise MachineError("this machine has already joined; run `skilltotal machine leave` first")
+    server = server_address(server)
+    status, answer = _call(send, "POST", f"{server}/machines/enroll",
+                           json.dumps({"code": code.strip(), "name": name}).encode(), {})
+    if status == 404:
+        raise MachineError("the server does not know this code: it may be used up, withdrawn "
+                           "or older than a week")
+    key, known_as = answer.get("key"), answer.get("name")
+    if status != 201:
+        raise MachineError(f"the server refused: {_why(status, answer)}")
+    if not isinstance(key, str) or not _KEY.fullmatch(key):
+        raise MachineError("the server's answer holds no key; is the address right?")
+    joined = Joined(server, known_as if isinstance(known_as, str) else name, key)
+    try:
+        _save(home, joined)
+    except OSError as exc:
+        raise MachineError(f"cannot write {machine_file(home)}: {exc.strerror}") from exc
+    return joined
+
+
+def fitting(snapshot: dict[str, Any], limit: int = MAX_SNAPSHOT_BYTES) -> tuple[bytes, str]:
+    """The snapshot as the bytes to send and what had to be left out to fit. A component with
+    very many findings must not keep the whole machine out of its company's sight."""
+    def with_findings(change: Callable[[list], list]) -> dict[str, Any]:
+        return {**snapshot, "components": [{**c, "findings": change(c["findings"])}
+                                           for c in snapshot["components"]]}
+
+    steps: list[tuple[str, Callable[[], dict[str, Any]]]] = [
+        ("", lambda: snapshot),
+        ("code lines", lambda: with_findings(lambda found: [
+            {**f, "evidence": [{"file": e["file"], "line": e["line"]} for e in f["evidence"]]}
+            for f in found])),
+        ("findings, except their number", lambda: with_findings(lambda found: [])),
+    ]
+    for left_out, build in steps:
+        body = json.dumps(build(), ensure_ascii=False, separators=(",", ":")).encode()
+        if len(body) <= limit:
+            return body, left_out
+    raise MachineError("the snapshot is too large to send")
+
+
+def send_snapshot(joined: Joined, snapshot: dict[str, Any], send: Send = http_send) -> str:
+    """Send the snapshot; returns what had to be left out for its size ("" when nothing)."""
+    body, left_out = fitting(snapshot)
+    status, answer = _call(send, "PUT", f"{joined.server}/machines/snapshot", body,
+                           {"Authorization": f"Bearer {joined.key}"})
+    if status == 401:
+        raise MachineError("the server no longer knows this machine: it was removed from the "
+                           "company. Run `skilltotal machine leave`, then join with a new code")
+    if status != 204:
+        raise MachineError(f"the server did not take the snapshot: {_why(status, answer)}")
+    return left_out
