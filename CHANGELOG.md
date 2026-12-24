@@ -24,13 +24,14 @@ All notable changes to the SkillTotal engine. Format loosely follows
   such as `BYBIT_API_SECRET` and `~/.bybit/oauth_token.json`. A command in a skill, hook or install
   script that sends one to a host that is not the exchange's is reported. The same command to the
   exchange itself is not. A text that asks the agent to send such a file is not covered.
-- `skilltotal inventory --snapshot` prints what a machine can share with an IT team as JSON: the
+- `skilltotal inventory --snapshot` prints, as JSON, what a machine can share with an IT team: the
   installed components, their versions, a hash of their content, and the findings with file and
-  line. Paths on the machine, project names, server commands and secrets stay out. Nothing is
-  sent. `--no-code-lines` also leaves out the code lines.
-- `skilltotal machine join` connects a machine to its company's server, and
-  `skilltotal inventory --send` sends that snapshot there. Nothing is sent without that
-  command. `skilltotal machine leave` deletes the key.
+  line. It leaves out paths on the machine, project names, server commands, secrets in configs, and
+  code lines that look as if they hold a credential. `--no-code-lines` leaves out all code lines.
+  The snapshot is printed, not sent.
+- `skilltotal machine join` connects a machine to its company's server: it sends the join code and
+  the machine's name, and stores the key it gets back. Only `skilltotal inventory --send` sends the
+  snapshot there. `skilltotal machine leave` deletes the key.
 
 ### Changed
 - A code file or agent instruction file over 2 MiB is no longer skipped. Its start and its end are
@@ -40,9 +41,9 @@ All notable changes to the SkillTotal engine. Format loosely follows
   only listed, unless a `package.json` names it as an entry point or npm runs it at install.
 - Data and text files (JSON, YAML, TOML, XML, CSV, lockfiles, Markdown, plain text) are read up to
   5 MiB instead of 2 MiB. All files over 2 MiB of a component share 16 MiB, entry points apart.
-- `inventory`, `guard --installed` and `watch` list each skill of a folder that holds several, such
-  as the one Claude syncs account skills into (`synced/docx`). An accept file entry for the folder
-  as a whole no longer applies to the skills in it.
+- When a folder holds several skills, `inventory`, `guard --installed` and `watch` list each one
+  (`synced/docx` in the folder Claude syncs account skills into). An accept file entry for the whole
+  folder no longer applies to the skills in it.
 
 ### Fixed
 - `ST-SECRET-EXFIL`: a token sent to a host whose name only ends like its service's (`evilgithub.com`)

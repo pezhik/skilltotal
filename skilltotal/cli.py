@@ -399,13 +399,14 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help=(
             "Emit what this machine may share with others (JSON): components, versions, content "
-            "hashes and findings, without paths, project names, commands, addresses or secrets."
+            "hashes and findings, without paths outside the components, project names, commands, "
+            "full remote addresses or config secrets."
         ),
     )
     inv.add_argument(
         "--no-code-lines",
         action="store_true",
-        help="With --snapshot or --send: leave out the code lines that prove each finding.",
+        help="With --snapshot or --send: leave out the code lines shown as evidence.",
     )
     inv.add_argument(
         "--send",
@@ -460,23 +461,24 @@ def build_parser() -> argparse.ArgumentParser:
     machine = sub.add_parser(
         "machine",
         help="Let this machine report its AI components to your company, or stop.",
-        description="Joining stores a key and sends nothing. `skilltotal inventory --send` sends "
-                    "the snapshot that `skilltotal inventory --snapshot` prints.",
+        description="Joining sends the code and this machine's name and stores the key it gets "
+                    "back. Only `skilltotal inventory --send` sends a snapshot, the one that "
+                    "`skilltotal inventory --snapshot` prints.",
     )
     machine_sub = machine.add_subparsers(dest="machine_command", required=True)
     joining = machine_sub.add_parser(
         "join",
         help="Join a company with the code its administrator gave you.",
         description="The code is asked for, or read from standard input or the variable "
-                    "SKILLTOTAL_JOIN_CODE. It is not an argument, so that it stays out of the "
-                    "shell history and the process list.",
+                    "SKILLTOTAL_JOIN_CODE. It is not an argument, which helps keep it out of "
+                    "the shell history and the process list.",
     )
-    joining.add_argument("--server", required=True, metavar="URL", help="The panel's address.")
+    joining.add_argument("--server", required=True, metavar="URL", help="Its address (https://).")
     joining.add_argument(
         "--name", metavar="NAME",
         help="What the company calls this machine (default: the computer's name).",
     )
-    machine_sub.add_parser("leave", help="Forget the key and stop reporting.")
+    machine_sub.add_parser("leave", help="Delete the key and stop reporting.")
 
     rules = sub.add_parser("rules", help="Inspect the detection rules.")
     rules_sub = rules.add_subparsers(dest="rules_command", required=True)
@@ -1783,13 +1785,13 @@ def _cmd_inventory(args: argparse.Namespace) -> int:
         return EXIT_ERROR
     if (args.snapshot and args.sbom) or \
             (args.no_code_lines and not (args.snapshot or args.send)):
-        print("error: --snapshot and --sbom are two formats, and --no-code-lines needs --snapshot "
-              "or --send", file=sys.stderr)
+        print("error: --snapshot cannot be combined with --sbom, and --no-code-lines needs "
+              "--snapshot or --send", file=sys.stderr)
         return EXIT_ERROR
     joined = None
     if args.send:
         if args.snapshot or args.sbom or args.json or args.no_scan:
-            print("error: --send goes without --snapshot, --sbom, --json and --no-scan",
+            print("error: --send cannot be combined with --snapshot, --sbom, --json or --no-scan",
                   file=sys.stderr)
             return EXIT_ERROR
         joined = _joined_company()  # before the scan, which takes minutes
@@ -1968,7 +1970,7 @@ def _send_snapshot(joined, snapshot: dict) -> bool:
     print(_terminal_safe(f"Sent {len(snapshot['components'])} components to {joined.server} "
                          f"as {joined.name}."))
     if left_out:
-        print(f"Left out because of the size: {left_out}.")
+        print(f"Left out to fit the size limit: {left_out}.")
     return True
 
 
@@ -1978,7 +1980,7 @@ def _cmd_machine(args: argparse.Namespace) -> int:
 
     home = _home()
     if home is None:
-        print("error: the home folder cannot be found, so the key has no place", file=sys.stderr)
+        print("error: cannot find the home folder, where the key is stored", file=sys.stderr)
         return EXIT_ERROR
     try:
         if args.machine_command == "leave":
@@ -1999,7 +2001,8 @@ def _cmd_machine(args: argparse.Namespace) -> int:
     except machine.MachineError as exc:
         print(f"error: {_terminal_safe(str(exc))}", file=sys.stderr)
         return EXIT_ERROR
-    print(_terminal_safe(f"Joined {joined.server} as {joined.name}. Nothing has been sent yet."))
+    print(_terminal_safe(f"Joined {joined.server} as {joined.name}."))
+    print("No snapshot has been sent yet.")
     print("See what will be sent: skilltotal inventory --snapshot")
     print("Send it:               skilltotal inventory --send")
     return EXIT_OK

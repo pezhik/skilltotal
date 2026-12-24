@@ -45,7 +45,7 @@ are in the [CLI reference](cli.md#inventory); the JSON they print is in
 | MCP server | VS Code | The user `mcp.json` and `settings.json` (`mcp.servers`) of VS Code and VS Code Insiders |
 | MCP server | Gemini CLI | `~/.gemini/settings.json` |
 | Plugin | Claude Code plugins | The plugins Claude Code installed (`~/.claude/plugins`). A plugin is scanned as one component (its hooks, skills, commands and server code), and the MCP servers it starts are listed too |
-| Skill | Claude skills | Each folder in `~/.claude/skills` (or `$CLAUDE_CONFIG_DIR/skills`). A folder of skills, such as `synced`, is listed skill by skill (`synced/docx`) |
+| Skill | Claude skills | Each folder in `~/.claude/skills` (or `$CLAUDE_CONFIG_DIR/skills`). If a folder holds several skills, as `synced` does, each one is listed (`synced/docx`) |
 | Editor extension | VS Code, VS Code Insiders, Cursor, Windsurf, VSCodium | `~/.vscode/extensions`, `~/.vscode-insiders/extensions`, `~/.cursor/extensions`, `~/.windsurf/extensions`, `~/.vscode-oss/extensions`, and the folder `VSCODE_EXTENSIONS` names |
 | Editor extension | VS Code Server, VSCodium Server, Cursor Server | `~/.vscode-server/extensions`, `~/.vscodium-server/extensions`, `~/.cursor-server/extensions` (remote development hosts) |
 
@@ -297,25 +297,26 @@ components you want to record.
 
 ## A snapshot to share
 
-`inventory --json` is for the person at the machine: it holds full paths, project folders and
-config files. `inventory --snapshot` prints the same components for someone else, such as an IT
-team:
+`inventory --json` is for the person at the machine: it includes full paths, project folders and
+config file locations. `inventory --snapshot` prints the same components in a form you can share,
+for example with an IT team:
 
 ```bash
 skilltotal inventory --snapshot
 skilltotal inventory --snapshot --no-code-lines
 ```
 
-It has each component's name, version, package, content hash, risk and findings
+For each component it gives the name, version, package, content hash, risk and findings
 ([every field](report-schema.md#machine-snapshot-json)). It leaves out:
 
 - paths outside the component, project names and config files;
-- the commands and environment of MCP servers, and everything in a remote address but the host name;
-- secrets, redacted ones included. A config entry that holds one is only marked;
-- a code line that looks as if it holds a credential.
+- the commands and environment of MCP servers, and everything in a remote address except the host
+  name;
+- secrets in config entries, even redacted. The entry is only marked as holding one;
+- code lines that look as if they hold a credential.
 
-A code line is text from the component, so read the snapshot before you share it, or use
-`--no-code-lines`. The command prints the snapshot and sends nothing.
+The remaining code lines are text from the component. Read the snapshot before you share it, or use
+`--no-code-lines`. The command prints the snapshot and does not send it anywhere.
 
 ## Reporting to your company
 
@@ -328,15 +329,17 @@ skilltotal inventory --snapshot   # what will be sent
 skilltotal inventory --send
 ```
 
-`machine join` asks for the code. For an automatic setup, pass it on standard input or in
-`SKILLTOTAL_JOIN_CODE`; it is not an argument, so it stays out of the shell history. The server gets
-the code and the machine's name (`--name`, by default the computer's name) and answers with a key,
-which is kept in `.skilltotal/machine.json` in your home folder.
+`machine join` asks for the code. For an automated setup, pass it on standard input or in
+`SKILLTOTAL_JOIN_CODE`. There is no command-line option for it, which helps keep it out of the shell
+history. The command sends the server the code and the machine's name (`--name`, by default the
+computer's name). The server answers with a key, which is stored in `.skilltotal/machine.json` in
+your home folder.
 
 Only `inventory --send` sends a snapshot, and only to the server the machine joined. The address
-must be `https://`, and a redirect is not followed. The key can replace this machine's snapshot and
-cannot read anything. If the snapshot is over 2 MiB, the code lines are left out first, then the
-list of findings, and the command says so.
+must be `https://` (`http://` works only for a server on the same machine), and redirects are not
+followed. The key can replace this machine's snapshot and cannot read anything. If the snapshot is
+over 2 MiB, the code lines are left out. If it is still over, the lists of findings are left out
+too, and only their number is sent. The command says what it left out.
 
 `skilltotal machine leave` deletes the key. The company keeps the last snapshot until an
 administrator removes the machine.

@@ -42,9 +42,10 @@ SkillTotal is built to be pointed at code you do not trust. What it does and doe
   registry configured, an entry with no public URL in the lockfile is not sent. `SKILLTOTAL_OSV=0`
   turns it off. `guard --installed` and `inventory` send OSV the names and exact versions of
   installed npm and PyPI components only with `--known-malware`.
-  `machine join` and `inventory --send` contact only the server you name, and send the machine's
-  name and the document `inventory --snapshot` prints. Scanning sends none of your code
-  anywhere. There is no telemetry.
+  `machine join` sends the join code and the machine's name to the server you name.
+  `inventory --send` sends that server the snapshot that `inventory --snapshot` prints, which can
+  include code lines from findings (`--no-code-lines` leaves them out), with the key from joining.
+  Scanning sends none of your code anywhere. There is no telemetry.
 - **Limits.** Code is read up to 2 MiB a file and data up to 5 MiB. Of larger code only the start and
   the end are read, the verdict says "Partially analyzed" and the report names the file. You can
   raise the limit to 16 MiB with `--max-file-size` or in your own `~/.skilltotal.toml`; a config in

@@ -21,7 +21,7 @@ COMPONENT = {
 FINDING = {"rule", "severity", "class", "evidence"}
 EVIDENCE = {"file", "line", "code"}
 
-HOME = "C:\\Users\\private-person"
+HOME = "C:\\" + "Users\\private-person"
 
 
 def _item(**changes) -> dict:
