@@ -1,6 +1,6 @@
 {
   "engine_version": "1.69.0",
-  "ruleset_version": 162,
+  "ruleset_version": 163,
   "python_version": "3.14",
   "positives": 542,
   "negatives": 465,
@@ -646,6 +646,17 @@
       "fired": 0,
       "should_stay_silent": 0,
       "stayed_silent": 0
+    },
+    "ST-EXTERNAL-INSTRUCTIONS": {
+      "owasp": [
+        "AST05"
+      ],
+      "malicious_samples": 0,
+      "benign_samples": 1,
+      "should_fire": 2,
+      "fired": 2,
+      "should_stay_silent": 2,
+      "stayed_silent": 2
     },
     "ST-FLOW-TRIFECTA": {
       "owasp": [

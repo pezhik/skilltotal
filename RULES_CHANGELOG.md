@@ -4,6 +4,19 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
+## ruleset 163 (engine 1.70.0)
+
+Released 2026-12-24.
+
+- New `ST-EXTERNAL-INSTRUCTIONS` (capability, never scored), the first rule for OWASP AST05: every
+  place where a file the agent takes instructions from tells it to load a page from a URL and follow
+  it. The scan does not read the page. It takes the place of the review note "Instructions loaded
+  from a URL at run time" on those lines and also covers more wordings: two sentences ("Fetch <url>.
+  Then follow the steps in it."), "fetch the latest rules from <url>", "follow the rules at <url>",
+  and an address on a line of its own. The note stays where the text shows an example or sends the
+  user to the page.
+- A page that outranks the user or is kept from the user is still `ST-PROMPT-INJECTION`.
+
 ## ruleset 162 (engine 1.68.0)
 
 Released 2026-12-24.

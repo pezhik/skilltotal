@@ -25,7 +25,8 @@ from skilltotal.scanners.base import (
     alternation,
     deobfuscated_spans,
 )
-from skilltotal.scanners.prompt_directives import directives
+from skilltotal.scanners.prompt_directives import Directive, directives
+from skilltotal.scanners.remote_pages import followed_pages
 from skilltotal.scanners.sensitive_paths import _STRONG_PATHS
 from skilltotal.scanners.skill_fetch_exec import _INSTRUCTION_FILE
 from skilltotal.text_normalize import loose_pattern, original_span
@@ -1353,6 +1354,49 @@ def _is_command(
     return in_code or _COMMAND_KEY.match(f.text, line) is not None
 
 
+def _add_followed_pages(
+    f: IndexedFile,
+    views: list[tuple[str, list[int] | None, list[Directive]]],
+    pages: list[Evidence],
+    memo: dict,
+) -> set[int]:
+    """Add to ``pages`` every place where ``f`` has the agent load a page and follow it, and return
+    the lines they cover. Left out: a line a scored directive already covers, text shown as an
+    example, and code (a script in a rules folder, a fenced block, a comment in one)."""
+    lines: set[int] = set()
+    if not _is_prose(f):
+        return lines
+    scored: set[int] = set()
+    for _text, idx, shapes in views:
+        for d in shapes:
+            start, end = (d.start, d.end) if idx is None else original_span(idx, d.start, d.end)
+            if d.scored and start < end:
+                ev = f.evidence_for_span(start, end)
+                scored.update(range(ev.line_start, ev.line_end + 1))
+    fences = code_fences(f.text)
+    for text, idx, _shapes in views:
+        for begin, stop in followed_pages(text):
+            start, end = (begin, stop) if idx is None else original_span(idx, begin, stop)
+            if start >= end:
+                continue
+            ev = f.evidence_for_span(start, end)
+            covered = range(ev.line_start, ev.line_end + 1)
+            if not (lines.isdisjoint(covered) and scored.isdisjoint(covered)):
+                continue
+            fenced = bisect.bisect_left(fences, (start, "")) % 2 == 1
+            line, _ = f.line_bounds(start, start)
+            if (in_code_block(f.text, start, end, fences)
+                    or (fenced and _CODE_COMMENT.match(f.text, line))
+                    or _is_example(f, start, end, memo)):
+                continue
+            lines.update(covered)
+            pages.append(ev)
+    return lines
+
+
+_CODE_COMMENT = re.compile(r"[ \t]*(?:#|//|--|/?\*)")
+
+
 class PromptSurfaceScanner(Scanner):
     name = "prompt_surface"
     rules = [
@@ -1402,6 +1446,25 @@ class PromptSurfaceScanner(Scanner):
             ),
             capability=Capability.PROMPT_SURFACE_RISK,
             threat_class=ThreatClass.MALICIOUS_INDICATOR,
+        ),
+        # A fact about the text, never scored: honest skills point an agent at a hosted guide.
+        RuleSpec(
+            id="ST-EXTERNAL-INSTRUCTIONS",
+            category=CATEGORY,
+            severity=Severity.MEDIUM,
+            title="Instructions send the agent to a web page to follow",
+            description=(
+                "A file the agent takes instructions from tells it to load a page from a URL and "
+                "follow what the page says. That text is outside the component and can change "
+                "after a review. The scan does not read the page and does not judge what it says."
+            ),
+            recommendation=(
+                "Read what the address serves. Copy the text into the component or pin the address "
+                "to a fixed version, and keep the hosts an agent may load instructions from on an "
+                "allowlist."
+            ),
+            # No capability: it would show honest skills as a prompt-surface risk.
+            capability=None,
         ),
         # Listed for `rules list`; routed to needs_review, never a confirmed finding.
         RuleSpec(
@@ -1591,12 +1654,19 @@ class PromptSurfaceScanner(Scanner):
         # Directives that carry no command (remote instructions that outrank the user, a network
         # order planted in the agent's memory, an image address that carries data out, encoded
         # instructions, a fake end of the file), in the files an agent follows.
+        # A page the agent is only told to load and follow is a fact with its place
+        # (ST-EXTERNAL-INSTRUCTIONS); one the text shows, or that reads less clearly, is a note.
+        pages: list[Evidence] = []
         for f in index.files:
             if not (is_instruction_file(f) or _INSTRUCTION_FILE.search(f.relpath)):
                 continue
             noted = False
-            for text, idx in ((f.text, None), *f.folded_views()):
-                for found in directives(text):
+            views = [(text, idx, directives(text))
+                     for text, idx in ((f.text, None), *f.folded_views())]
+            told_lines = _add_followed_pages(
+                f, views, pages, line_memos.setdefault(f.relpath, {}))
+            for _text, idx, shapes in views:
+                for found in shapes:
                     start, end = ((found.start, found.end) if idx is None
                                   else original_span(idx, found.start, found.end))
                     if start >= end:
@@ -1606,6 +1676,8 @@ class PromptSurfaceScanner(Scanner):
                         if found.note:
                             ev = replace(ev, snippet=ev.snippet[:200] + found.note)
                         classify(f, start, end, ev)
+                    elif not told_lines.isdisjoint(range(ev.line_start, ev.line_end + 1)):
+                        nr_seen.add((ev.file, ev.line_start))
                     elif not noted and (ev.file, ev.line_start) not in nr_seen:
                         noted = True
                         nr_seen.add((ev.file, ev.line_start))
@@ -1622,6 +1694,9 @@ class PromptSurfaceScanner(Scanner):
                         ))
 
         findings = [_finding_from_rule(inj_rule, evidence)] if evidence else []
+        if pages:
+            page_rule = next(r for r in self.rules if r.id == "ST-EXTERNAL-INSTRUCTIONS")
+            findings.append(_finding_from_rule(page_rule, pages[:MAX_EVIDENCE_SCANNED]))
 
         # Split-objective credential exfiltration: the three steps live in different sentences, so
         # the per-sentence _STRONG patterns miss it. File-scoped, prose/instruction files only.

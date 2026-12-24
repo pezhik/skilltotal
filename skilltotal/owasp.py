@@ -4,9 +4,8 @@ SkillTotal rule ids to taxonomy categories.
 Pure projection layer (like capabilities.py): no detection logic, no execution, no network.
 It only attaches machine-readable, industry-standard references to findings the engine already
 produced. We map a rule ONLY where there is a genuine, statically-checkable fit. Risks that
-require runtime/governance observation (AST06-AST10), AST05 (no rule of its own yet) and classic
-code-level issues with no clean AST category are intentionally left unmapped (empty tuple) rather
-than forced into a category.
+require runtime/governance observation (AST06-AST10) and classic code-level issues with no clean
+AST category are intentionally left unmapped (empty tuple) rather than forced into a category.
 See docs/owasp-agentic-skills-mapping.md for the rationale and honest gaps.
 """
 
@@ -261,10 +260,10 @@ OWASP_BY_RULE: dict[str, tuple[str, ...]] = {
     # AST04 also covers unsafe deserialization (the parsing side of insecure metadata).
     "ST-DESERIALIZE-PY": ("AST04",),
     "ST-TAINT-DESERIAL-PY": ("AST04",),
-    # AST05 Untrusted External Instructions has no rule of its own: an instruction file that
-    # tells the agent to fetch a URL and follow it is reported as ST-PROMPT-INJECTION (AST04)
-    # when it also outranks or hides from the user, else as a needs_review note. See the gaps
-    # in docs/owasp-agentic-skills-mapping.md.
+    # AST05 Untrusted External Instructions: the place that has the agent load a page and follow it.
+    # What the page says is not in the component, so the rule states the fact and is never scored.
+    # The form that outranks the user or is kept from the user is ST-PROMPT-INJECTION (AST04).
+    "ST-EXTERNAL-INSTRUCTIONS": ("AST05",),
     # No honest AST fit — classic code-level vulnerabilities, raw capabilities, or network
     # misconfig. Left empty on purpose (never force a category); documented as gaps.
     "ST-AUTH-DELEGATED": (),  # capability / positive execution-context signal; no AST-risk fit

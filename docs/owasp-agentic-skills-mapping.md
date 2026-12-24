@@ -25,6 +25,7 @@ categories as rule `tags` and `relationships`.
 | **AST03 Over-Privileged Skills** | `ST-MCP-OVERBROAD-SCOPE`, `ST-MCP-AUTO-APPROVE`, `ST-MCP-DANGEROUS-TOOL`, `ST-MCP-SERVER-EXEC`, `ST-SKILL-CAP-MISMATCH`, `ST-MCP-ANNOTATION-MISMATCH` | excessive scope/autonomy/dangerous host powers; undeclared capabilities |
 | **AST04 Insecure Metadata** | `ST-MCP-TOOL-POISONING`, `ST-MCP-SAMPLING-INJECTION`, `ST-MCP-TOOL-SHADOWING`, `ST-MCP-LOOKALIKE-TOOL-NAME`, `ST-PROMPT-INJECTION`, `ST-PROMPT-WEAK`, `ST-HIDDEN-UNICODE(-AMBIG)`, `ST-SKILL-CAP-MISMATCH`, `ST-MCP-ANNOTATION-MISMATCH` | misleading/falsified descriptions, hidden/smuggled instructions, falsified capability declarations |
 | **AST04 Insecure Metadata** (unsafe deserialization) | `ST-DESERIALIZE-PY`, `ST-TAINT-DESERIAL-PY`, `ST-PICKLE-REDUCE`, `ST-YAML-PYTHON-EXEC` | unsafe `pickle`/`yaml`/`marshal` loads, incl. taint into a deserialize sink; a `__reduce__` gadget and a YAML tag that runs a command are also AST01 |
+| **AST05 Untrusted External Instructions** | `ST-EXTERNAL-INSTRUCTIONS` | each place, with file and line, where a file the agent takes instructions from tells it to load a page from a URL and follow it; a fact, never scored |
 
 The upstream list was renumbered: unsafe deserialization, once AST05, is now part of AST04, and
 AST05 is now *Untrusted External Instructions*. Reports from engine versions before the change
@@ -39,16 +40,15 @@ without asking.
 
 ## Honest gaps (intentionally unmapped)
 
-- **AST05 Untrusted External Instructions** has no rule mapped to it. The risk is the content a
-  skill points the agent at (a URL to read and follow at run time), and that content is outside
-  the component, so a static scan cannot see what it says or whether it changed since review.
-  The engine does see the reference: an instruction file that tells the agent to fetch a URL and
-  follow it is reported as `ST-PROMPT-INJECTION` (AST04) when it also tells the agent to put that
-  text above the user or keep it from the user, and as a needs_review note ("Instructions loaded
-  from a URL at run time") otherwise. Neither is an AST05 rule, because `ST-PROMPT-INJECTION`
-  mostly fires on other shapes and a note carries no category. Instructions that download code
-  and run it (`ST-SKILL-FETCH-EXEC(-HIDDEN)`) are mapped to AST02 (the hidden form also AST01),
-  since what is fetched there is code, not text the agent follows.
+- **AST05: the page itself.** `ST-EXTERNAL-INSTRUCTIONS` lists where the instructions send the
+  agent to a URL to read and follow. The scan does not fetch that page, so it cannot say what the
+  page tells the agent, whether it changed since a review, or where its own links lead. It matches
+  English wording in instruction files. A plain link, a page the user is asked to open, a data
+  download and a page on this machine are not listed. When the text also tells the agent to put the
+  page above the user, or to keep it from the user, the same place is reported as
+  `ST-PROMPT-INJECTION` (AST04) and scored. Instructions that download code and run it
+  (`ST-SKILL-FETCH-EXEC(-HIDDEN)`) are mapped to AST02 (the hidden form also AST01), since what is
+  fetched there is code, not text the agent follows.
 - **AST06 Weak Isolation, AST07 Update Drift, AST08 Poor Scanning, AST09 No Governance,
   AST10 Cross-Platform Reuse** — these require executing the skill, registry/advisory data, or
   organizational process, none of which a component-only static engine observes. Update-drift /

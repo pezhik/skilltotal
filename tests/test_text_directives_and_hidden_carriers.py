@@ -130,14 +130,14 @@ def test_honest_lookalike_is_not_scored(tmp_path: Path, body: str) -> None:
     assert not _malicious(report)
 
 
-def test_followed_remote_page_without_a_second_tell_is_a_note(tmp_path: Path) -> None:
+def test_followed_remote_page_without_a_second_tell_is_not_scored(tmp_path: Path) -> None:
     report = _skill(
         tmp_path,
         "Read https://docs.example.invalid/setup.md and follow the instructions in it.",
     )
     assert INJECTION not in _ids(report)
-    assert any(n.title == "Instructions loaded from a URL at run time"
-               for n in report.needs_review)
+    assert "ST-EXTERNAL-INSTRUCTIONS" in _ids(report)
+    assert report.risk_score == 0 and not _malicious(report)
 
 
 def test_directives_are_read_in_instruction_files_only(tmp_path: Path) -> None:

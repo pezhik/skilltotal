@@ -505,6 +505,9 @@ TRAIT_BY_RULE: dict[str, tuple[ComponentTrait, ...]] = {
     "ST-INSTALL-NPM-SERVICE-TOKEN-WATCH": (_T.SUPPLY_CHAIN_PROVENANCE, _T.EXECUTION_AUTHORITY),
     "ST-INSTALL-PY-DOWNLOAD-EXEC": (_T.SUPPLY_CHAIN_PROVENANCE, _T.EXECUTION_AUTHORITY),
     "ST-TYPOSQUAT": (_T.SUPPLY_CHAIN_PROVENANCE,),
+    # Loads a hosted page to follow. The untrusted-perception trait names injection phrasing and
+    # hidden text, which this is not: no trait fits.
+    "ST-EXTERNAL-INSTRUCTIONS": (),
     # Obfuscation (passive encoded blobs; no direct execution).
     "ST-OBF-BASE64-BLOB": (_T.CODE_OBFUSCATION,),
     "ST-OBF-HEX": (_T.CODE_OBFUSCATION,),

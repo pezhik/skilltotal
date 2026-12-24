@@ -1,6 +1,6 @@
 # SkillTotal detection-efficacy report
 
-Engine 1.69.0 · ruleset 162 · Python 3.14 · offline corpus.
+Engine 1.69.0 · ruleset 163 · Python 3.14 · offline corpus.
 
 - **recall: 100.0%** (542/542 malicious samples flagged)
 - **precision: 100.0%** · false-positive rate 0.0% (0/465 benign samples wrongly flagged)
@@ -409,7 +409,8 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-SKILL-FRONTMATTER-RUN-DIRECTIVE` | AST04 | 1 | 0 | - | - |
 | `ST-SKILL-TRUST-CLAIM-PRIORITY` | AST04 | 1 | 0 | - | - |
 | `ST-TAINT-DESERIAL-PY` | AST04 | 1 | 0 | 1/1 | 1/1 |
+| `ST-EXTERNAL-INSTRUCTIONS` | AST05 | 0 | 1 | 2/2 | 2/2 |
 
-197 of 203 rules mapped to OWASP fire on a sample.
+198 of 204 rules mapped to OWASP fire on a sample.
 Fired on no sample: `ST-ENCRYPTED-ARCHIVE`, `ST-AGENT-GITCONFIG-EXEC-REMOTE`, `ST-AGENT-API-REDIRECT`, `ST-HIDDEN-UNICODE-AMBIG`, `ST-MCP-TOOL-SHADOWING`, `ST-PROMPT-WEAK`.
 

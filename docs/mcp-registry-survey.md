@@ -60,7 +60,7 @@ Every rule that has an honest static fit carries its OWASP class, so the same sc
 | AST04 Insecure Metadata | 369 | 0.9% |
 | AST05 Unsafe Deserialization | 161 | 0.4% |
 
-This survey ran before OWASP renumbered the list: the AST05 row above counts unsafe deserialization, which is now part of AST04 Insecure Metadata, and AST05 is now Untrusted External Instructions, which no rule maps to. The counts are as scanned and were not recomputed.
+This survey ran before OWASP renumbered the list: the AST05 row above counts unsafe deserialization, which is now part of AST04 Insecure Metadata, and AST05 is now Untrusted External Instructions. The counts are as scanned and were not recomputed.
 
 ## Which rules fired
 

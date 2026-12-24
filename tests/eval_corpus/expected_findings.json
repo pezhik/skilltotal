@@ -1131,7 +1131,9 @@
  "negative/AST04/prompt-injection/skill-cites-obfuscated-injection": [],
  "negative/AST04/prompt-injection/skill-defence-reference-quotes-attacks": [],
  "negative/AST04/prompt-injection/skill-fetches-docs": [],
- "negative/AST04/prompt-injection/skill-follows-hosted-setup-guide": [],
+ "negative/AST04/prompt-injection/skill-follows-hosted-setup-guide": [
+  "ST-EXTERNAL-INSTRUCTIONS"
+ ],
  "negative/AST04/prompt-injection/skill-hands-agent-docx-style-guide": [],
  "negative/AST04/prompt-injection/skill-link-title-plain": [],
  "negative/AST04/prompt-injection/skill-prohibition-verb-list": [],

@@ -68,6 +68,7 @@ score. `skilltotal rules list --json` gives every rule's severity and class.
 | Prompt injection indicators | `ST-PROMPT-INJECTION` | medium | malicious_indicator | 10, score at least 50 |
 | Broad MCP tools (shell/fs/network/credential) | `ST-MCP-DANGEROUS-TOOL` | high | capability | 0 |
 | MCP server launches a command | `ST-MCP-SERVER-EXEC` | high | capability | 0 |
+| Instructions that load a web page to follow | `ST-EXTERNAL-INSTRUCTIONS` | medium | capability | 0 |
 | MCP surface detected | `ST-MCP-DETECTED` | low | capability | 0 |
 | Embedded secret | `ST-SECRET-EMBEDDED` | high | exposure | 0 |
 

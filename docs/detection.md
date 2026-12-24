@@ -250,7 +250,8 @@ a substitute for:
   sends data to a URL or loads rules from one, an image address whose query the agent is told to
   fill with secrets or the conversation, a base64 block the agent is told to decode and follow
   (the decoded text is shown), and a fake end-of-file marker followed by a line that speaks as the
-  system. A page the agent is only told to read and follow is listed for review. A phrase in a
+  system. A page the agent is only told to read and follow is listed with its line as
+  `ST-EXTERNAL-INSTRUCTIONS`, which is never scored. A phrase in a
   markdown link title is read as text, not as a quotation.
 - **A fetch-and-run instruction kept out of sight** is rated as hidden when it sits in an HTML
   comment or an element styled invisible (no size, transparent, off-screen, white on a page with
