@@ -18,7 +18,16 @@ All notable changes to the SkillTotal engine. Format loosely follows
 
 ### Fixed
 - On Python 3.10, a `[policy]` header with a comment after it or spaces inside the brackets
-  (`[policy]  # gates`, `[ policy ]`) was skipped without a word, and its rules did not apply.
+  (`[policy]  # gates`, `[ policy ]`) was skipped without a word, and its rules did not apply. The
+  same went for `policy = { ... }` and `policy."ST-X" = "block"`.
+- On Python 3.10, a crafted `.skilltotal.toml` in the current folder could keep `scan` busy for over an hour.
+  The time to read one now grows in step with its size.
+
+### Changed
+- On Python 3.10, `.skilltotal.toml` is read as on later versions: all of TOML except arrays of tables
+  (`[[x]]`), up to 256 KB instead of 16 KB. What was passed over in silence there is now an error, as it
+  is on later versions: a table other than `[policy]` with a comment after its header (`[other]  # x`),
+  an unknown key in quotes, a value without its quotes (`fail_on = high`).
 
 ### Deprecated
 These go on working as before and are removed in 2.0.0. The options print a warning on stderr and are

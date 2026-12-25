@@ -342,9 +342,10 @@ what a lockfile installs.
 **Who can change the limit.** Only you: `--min-age` and the file in your home folder. `min_age` in any
 other `.skilltotal.toml` never changes the limit; a command that reads such a file as its config stops
 with an error. `guard` stops too (exit 1), instead of taking the limit as off, if your own file cannot
-be opened, has a key that looks like a misspelled `min_age`, or cannot be parsed and may hold a limit
-(for example, the letters `age` are somewhere in it). Any other unknown key, such as `cooldown` outside
-`[policy]`, gets a note on stderr. The environment counts as yours: `HOME` (`USERPROFILE` on Windows)
+be opened, has a key that looks like a misspelled `min_age`, or is not valid TOML and may hold a limit:
+a key that reads like an age, or a line under `[policy]` that is not a rule and its action. Any other
+file that is not valid TOML, and any other unknown key, such as `cooldown` outside `[policy]`, gets a
+note on stderr that no limit was read from it. The environment counts as yours: `HOME` (`USERPROFILE` on Windows)
 decides which folder your file is read from, and
 `SKILLTOTAL_NPM_REGISTRY` and `SKILLTOTAL_PYPI_INDEX` decide which server supplies the date.
 

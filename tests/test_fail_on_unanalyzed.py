@@ -115,7 +115,12 @@ def test_a_value_that_is_not_a_boolean_is_an_error_not_off(tmp_path: Path, capsy
     # `"true"` (a string) once read as off: a CI gate switched off by a pair of quotes.
     cfg = tmp_path / ".skilltotal.toml"
     cfg.write_text(f"fail_on_unanalyzed = {value}\n", encoding="utf-8")
-    if value != "yes":  # bare `yes` is not TOML at all: the file does not parse
+    if value == "yes":  # not TOML at all: neither parser reads the file
+        with pytest.raises(ConfigError, match="not valid TOML"):
+            load_config(cfg)
+        with pytest.raises(ConfigError, match="not valid TOML"):
+            _fallback_parse(f"fail_on_unanalyzed = {value}\n")
+    else:
         with pytest.raises(ConfigError, match="fail_on_unanalyzed must be true or false"):
             load_config(cfg)
         root = tmp_path / "c"
@@ -123,9 +128,9 @@ def test_a_value_that_is_not_a_boolean_is_an_error_not_off(tmp_path: Path, capsy
         (root / "x.py").write_text("x = 1\n", encoding="utf-8")
         assert main(["scan", str(root), "--json", "--config", str(cfg)]) == EXIT_ERROR
         assert "fail_on_unanalyzed must be true or false" in capsys.readouterr().err
-    # The Python 3.10 parser keeps what it cannot read as a boolean, so it is refused too.
-    assert _fallback_parse(f"fail_on_unanalyzed = {value}\n")["fail_on_unanalyzed"] not in (
-        True, False)
+        # The Python 3.10 parser gives the same value, so it is refused there too.
+        assert not isinstance(
+            _fallback_parse(f"fail_on_unanalyzed = {value}\n")["fail_on_unanalyzed"], bool)
 
 
 def test_the_python_3_10_parser_reads_the_key():

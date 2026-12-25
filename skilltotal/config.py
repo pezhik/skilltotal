@@ -2,7 +2,7 @@
 
 A small, optional convenience for CI adoption: a project can commit fail thresholds,
 path excludes, and per-rule ignores instead of repeating CLI flags. Stdlib only (tomllib on
-3.11+, a minimal regex fallback on 3.10). CLI flags always override config values.
+3.11+, ``toml_reader`` on 3.10). CLI flags always override config values.
 
 Recognized top-level keys:
     fail_on        = "low" | "medium" | "high" | "critical"
@@ -62,16 +62,28 @@ _KEYS = ("fail_on", "fail_on_score", "fail_on_unanalyzed", "exclude", "ignore", 
          "policy")
 
 
-# A config is a few lines; the parsers take quadratic time on some crafted ones (a 100 KB dotted
-# key: a minute), and the file may come with the repository being scanned. The Python 3.10
-# fallback is a set of regexes, slow on long blank runs too, so it reads less.
-_MAX_CONFIG_BYTES = 256 * 1024 if tomllib is not None else 16 * 1024
+# A config is a few lines; tomllib takes quadratic time on some crafted ones (a 100 KB dotted
+# key: a minute), and the file may come with the repository being scanned.
+_MAX_CONFIG_BYTES = 256 * 1024
 _MAX_LINE_DOTS = 16
 _TOML_TEXT = re.compile(r'''"(?:[^"\\\n]|\\.)*"?|'[^'\n]*'?|#[^\n]*''')
-# A string, a comment or a bare name, and whether an = follows. Any character outside ASCII counts
-# as part of a name: a letter of another alphabet, an invisible one, U+FFFD for undecodable bytes.
-_WRITTEN_KEY = re.compile(rf"({_TOML_TEXT.pattern}|(?<![\w\x80-\U0010ffff-])"
-                          r"[A-Za-z_\x80-\U0010ffff][\w\x80-\U0010ffff-]*)([ \t]*=)?")
+# A string, a comment or a bare name, and whether an = or a : follows. Any character outside ASCII
+# counts as part of a name: a letter of another alphabet, an invisible one, U+FFFD for undecodable
+# bytes.
+_NAME = r"[\w\x80-\U0010ffff-]+"
+_WRITTEN_KEY = re.compile(rf"({_TOML_TEXT.pattern}|{_NAME})([ \t]*[=:])?")
+# The same where a missing or an extra quote may have put the key inside a string.
+_LOOSE_KEY = re.compile(rf"({_NAME})([\"']?[ \t]*[=:])?")
+_FIRST_WORD = re.compile(rf"[\[{{ \t]*([\"']?)({_NAME})")
+# The lines that name a table, and those that only give a rule its action in [policy].
+_END = r"[ \t]*(?:#.*)?"
+_HEADER = re.compile(rf"\[[^\]=]*\]{_END}")
+_POLICY_HEADER = re.compile(rf"\[[ \t]*[\"']?policy[\"']?[ \t]*\]{_END}")
+_RULE = r"""["']?ST-[\w-]+["']?[ \t]*=[ \t]*(?:"[^"'\n]*"|'[^"'\n]*')"""
+_RULE_LINE = re.compile(_RULE + _END)
+_INLINE_POLICY = re.compile(
+    rf"[\"']?policy[\"']?[ \t]*(?:\.[ \t]*{_RULE}"
+    rf"|=[ \t]*\{{[ \t]*(?:{_RULE}[ \t]*(?:,[ \t]*{_RULE}[ \t]*)*)?\}}){_END}")
 
 
 class ConfigError(ValueError):
@@ -196,8 +208,9 @@ def user_min_age(notes: list[str] | None = None) -> timedelta | None:
     None means that there is no file, or that nothing in it can be a limit. Anything that leaves
     this open is a ``ConfigError``: a file that cannot be opened, one that cannot be parsed and may
     hold a limit (``_may_hold_limit``), and a key that looks like a misspelled ``min_age``. What the
-    file sets apart from that is not judged here, since guard and the hook use nothing else of it;
-    for keys no config has, a line for the person is added to ``notes``.
+    file sets apart from that is not judged here, since guard and the hook use nothing else of it.
+    ``notes`` gets a line for the person when the file cannot be parsed or has a key no config has:
+    whoever wrote that may believe that it holds releases back.
     """
     path = _user_config()
     if path is None or not _exists(path):
@@ -212,21 +225,19 @@ def user_min_age(notes: list[str] | None = None) -> timedelta | None:
         if "\0" in text:
             raise ConfigError(f"{path}: not UTF-8 text; save it as UTF-8 (the > of Windows "
                               "PowerShell writes UTF-16)")
-        if tomllib is None:
-            _check_simple(text, path)
         data = _parse(text, path)
     except ConfigError:
-        names = _written_keys(_utf16_text(raw) or text)
-        if _may_hold_limit(raw, names):
+        problem = "not UTF-8 text" if "\0" in text else "not valid TOML"
+        text = _utf16_text(raw) or text
+        if _may_hold_limit(raw, text):
             raise
-        _note_unknown(names, path, notes)
+        _note(path, _written_keys(text), notes, problem)
         return None
     keys = list(_keys(data))
     if (isinstance(data.get("policy", {}), dict)
             and not any(_names_age(table, key) for table, key, _ in keys)):
-        _note_unknown([f"{table}.{key}" if table else key for table, key, value in keys
-                       if (table or key) not in _KEYS and not isinstance(value, dict)],
-                      path, notes)
+        _note(path, [f"{table}.{key}" if table else key for table, key, value in keys
+                     if (table or key) not in _KEYS and not isinstance(value, dict)], notes)
         return None
     limit = load_config(path).min_age
     if limit is None:
@@ -235,12 +246,16 @@ def user_min_age(notes: list[str] | None = None) -> timedelta | None:
     return limit or None
 
 
-def _note_unknown(names: list[str], path: Path, notes: list[str] | None) -> None:
-    if names and notes is not None:
-        shown = ", ".join(" ".join(name.split())[:40] for name in names[:3])
-        more = f" and {len(names) - 3} more" if len(names) > 3 else ""
-        notes.append(f"{path}: unknown key(s) {shown}{more}, ignored here; a minimum release age "
-                     "is min_age = \"7d\" under [policy]")
+def _note(path: Path, unknown: list[str], notes: list[str] | None, problem: str = "") -> None:
+    if notes is None or not (unknown or problem):
+        return
+    found = [problem] if problem else []
+    if unknown:
+        shown = ", ".join(" ".join(name.split())[:40] for name in unknown[:3])
+        more = f" and {len(unknown) - 3} more" if len(unknown) > 3 else ""
+        found.append(f"unknown key(s) {shown}{more}")
+    notes.append(f"{path}: {', '.join(found)}; it sets no minimum release age, which is "
+                 "min_age = \"7d\" under [policy]")
 
 
 def _utf16_text(raw: bytes) -> str | None:
@@ -256,24 +271,53 @@ def _utf16_text(raw: bytes) -> str | None:
     return None
 
 
-def _may_hold_limit(raw: bytes, names: list[str]) -> bool:
-    """Whether a config that cannot be parsed could be meant to set a limit; ``names`` are the
-    unknown keys seen in it. When in doubt it could: a person who set a limit must not lose it."""
-    # Without the NULs, UTF-16 reads as ASCII, also where only a part of the file is UTF-16.
-    seen = raw.replace(b"\0", b"").lower()
-    return (b"age" in seen
-            # An escape that can spell a letter of a key.
-            or re.search(rb"\\[ux][0-9a-f]", seen) is not None
-            # policy = "7d"
-            or re.search(rb"policy[\"']?\s*=\s*[^\s{]", seen) is not None
-            # NULs in a file that is not UTF-16.
-            or (b"\0" in raw and _utf16_text(raw) is None)
-            # A letter of another alphabet can look like one of min_age, or be invisible in it.
-            or any(not name.isascii() or _names_age("", name) for name in names))
+def _may_hold_limit(raw: bytes, text: str) -> bool:
+    """Whether a config that cannot be parsed could be meant to set a limit. When in doubt it
+    could: a person who set a limit must not lose it."""
+    return (
+        # NULs in a file that is not UTF-16, such as one that is UTF-16 in part.
+        (b"\0" in raw and _utf16_text(raw) is None)
+        # An escape that can spell a letter of a key.
+        or re.search(r"\\[uUxX][0-9A-Fa-f]", text) is not None
+        or any(map(_may_be_limit, _written_keys(text)))
+        or any(_line_may_hold_limit(line, in_policy) for line, in_policy in _policy_lines(text)))
+
+
+def _may_be_limit(name: str) -> bool:
+    # A letter of another alphabet can look like one of min_age, or be invisible in it.
+    return not name.isascii() or _names_age("", name)
+
+
+def _policy_lines(text: str) -> Iterator[tuple[str, bool]]:
+    """The lines with more than blanks, a comment or the [policy] header, and whether each is under
+    that header."""
+    in_policy = False
+    for line in map(str.strip, text.split("\n")):
+        if _POLICY_HEADER.fullmatch(line):
+            in_policy = True
+            continue
+        if _HEADER.fullmatch(line):
+            in_policy = False
+        if line and not line.startswith("#"):
+            yield line, in_policy
+
+
+def _line_may_hold_limit(line: str, in_policy: bool) -> bool:
+    if in_policy:
+        return _RULE_LINE.fullmatch(line) is None
+    # [policy] written in another way: policy = "7d", policy: 7d, a header without its ].
+    if re.match(r"[\W_]*policy", line, re.IGNORECASE):
+        return _INLINE_POLICY.fullmatch(line) is None
+    # A limit without an = after it. Text in quotes at the start of a line can be an item of a list.
+    first = _FIRST_WORD.match(line)
+    if first and (_names_age("", first[2]) if first[1] else _may_be_limit(first[2])):
+        return True
+    return any(m[2] and _names_age("", m[1]) for m in _LOOSE_KEY.finditer(line))
 
 
 def _written_keys(text: str) -> list[str]:
-    """The names before an = in a config that cannot be parsed, without those a config has."""
+    """The names before an = or a : in a config that cannot be parsed, without those a config
+    has."""
     names = (m[1].strip("\"'") for m in _WRITTEN_KEY.finditer(text)
              if m[2] and not m[1].startswith("#"))
     return [n for n in names if n and n not in _KEYS and not n.upper().startswith("ST-")]
@@ -328,32 +372,9 @@ def _names_age(table: str, key: str) -> bool:
     if table == "policy":
         return True
     letters = re.sub("[^a-z]", "", key.lower())
-    return key not in _KEYS and re.search("^(min|age)|min.*age|releaseage", letters) is not None
-
-
-def _check_simple(text: str, path: Path) -> None:
-    """Python 3.10 has no TOML parser, and the fallback passes over what it does not know: a quoted
-    or dotted key, an inline table, a table other than [policy]. A limit could be in any of them,
-    so a line that is not in the plain form the fallback reads is an error, and the caller looks at
-    the raw text."""
-    in_list = in_policy = False
-    for line in text.split("\n"):
-        bare = _TOML_TEXT.sub(lambda m: "" if m[0].startswith("#") else '"', line).strip()
-        if in_list:
-            in_list = "]" not in bare
-            plain = re.fullmatch(r'[",\s]*\]?', bare)
-        elif in_policy:
-            # The fallback refuses any other line it cannot read, but ends the table here.
-            plain = not bare.startswith("[")
-        elif re.fullmatch(r"\s*\[\s*policy\s*\]\s*(?:#.*)?", line):
-            in_policy = plain = True
-        else:
-            plain = not bare or re.fullmatch(r"(?!policy\b)[A-Za-z_][\w-]*\s*=\s*"
-                                             r'(?:"|[\w.+-]+|\[[",\s]*\]?)', bare)
-            in_list = "[" in bare and "]" not in bare
-        if not plain:
-            raise ConfigError(f"{path}: Python 3.10 cannot read the line {line.strip()[:80]!r}; "
-                              "write one plain key = value on a line, min_age under [policy]")
+    return key not in _KEYS and (
+        letters.startswith("min") or (letters.startswith("age") and not letters.startswith("agent"))
+        or "releaseage" in letters or "age" in letters.partition("min")[2])
 
 
 def _min_age_value(data: dict[str, object], path: Path) -> timedelta | None:
@@ -411,57 +432,13 @@ def _parse(text: str, path: Path) -> dict[str, object]:
 
 
 def _fallback_parse(text: str) -> dict[str, object]:
-    """Parse of the supported keys on Python 3.10, which has no tomllib.
+    """What Python 3.10, which has no tomllib, reads a config with. Tested on every Python."""
+    from skilltotal.toml_reader import loads
 
-    As strict as tomllib where it matters: what it cannot read is an error, never a key dropped,
-    because a dropped key is a gate switched off. Tested on every Python version.
-    """
-    out: dict[str, object] = {}
-    # Top-level keys before any [table]: one the parser does not know is reported, not skipped.
-    top = re.split(r"^\s*\[", text, maxsplit=1, flags=re.MULTILINE)[0]
-    for m in re.finditer(r"^\s*([A-Za-z_][\w-]*)\s*=", top, re.MULTILINE):
-        if m.group(1) not in _KEYS:
-            out[m.group(1)] = None
-    # A table other than [policy] is a key the config does not have.
-    for m in re.finditer(r"^\s*\[\s*([^\]]*?)\s*\]\s*(?:#.*)?$", text, re.MULTILINE):
-        if m.group(1) != "policy":
-            out[m.group(1)] = None
-    for key in ("fail_on", "baseline"):
-        m = re.search(rf'^\s*{key}\s*=\s*(.*?)\s*(?:#.*)?$', text, re.MULTILINE)
-        if m:
-            raw = m.group(1)
-            if raw.startswith('"') and not (len(raw) >= 2 and raw.endswith('"')):
-                raise ConfigError(f"not valid TOML: unterminated string in {key}")
-            out[key] = raw[1:-1] if len(raw) >= 2 and raw[0] == raw[-1] == '"' else raw
-    m = re.search(r"^\s*fail_on_score\s*=\s*(.*?)\s*(?:#.*)?$", text, re.MULTILINE)
-    if m:
-        out["fail_on_score"] = int(m.group(1)) if m.group(1).isdigit() else m.group(1)
-    m = re.search(r"^\s*fail_on_unanalyzed\s*=\s*([^#\n]*?)\s*(?:#.*)?$", text, re.MULTILINE)
-    if m:
-        value = m.group(1)
-        out["fail_on_unanalyzed"] = {"true": True, "false": False}.get(value, value)
-    for key in ("exclude", "ignore"):
-        m = re.search(rf"^\s*{key}\s*=\s*\[([^\]]*)\]", text, re.MULTILINE)
-        if m:
-            out[key] = [v.strip().strip("\"'") for v in m.group(1).split(",") if v.strip()]
-        else:
-            # Not a list (`exclude = "vendor/*"`): kept as written, so the check rejects it.
-            m = re.search(rf"^\s*{key}\s*=\s*(.*?)\s*(?:#.*)?$", text, re.MULTILINE)
-            if m:
-                out[key] = m.group(1)
-    m = re.search(r"^\s*\[\s*policy\s*\]\s*(?:#[^\n]*)?$(.*?)(?=^\s*\[|\Z)", text,
-                  re.MULTILINE | re.DOTALL)
-    if m:
-        policy: dict[str, object] = {}
-        for line in m.group(1).splitlines():
-            if not line.strip() or line.strip().startswith("#"):
-                continue
-            kv = re.match(r"""\s*["']?([\w.-]+)["']?\s*=\s*["']([^"']*)["']\s*(?:#.*)?$""", line)
-            if not kv:
-                raise ConfigError(f"not valid TOML in [policy]: {line.strip()!r}")
-            policy[kv.group(1)] = kv.group(2)
-        out["policy"] = policy
-    return out
+    try:
+        return loads(text)
+    except ValueError as exc:
+        raise ConfigError(f"not valid TOML: {exc}") from exc
 
 
 def _level_value(data: dict[str, object], path: Path) -> str | None:

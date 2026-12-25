@@ -2636,13 +2636,17 @@ def _hook_decide(event, strict_by: str = "") -> dict | None:
     # Claude Code lets a command through when its hook outlives the hook's timeout (900 s in the
     # plugin's hooks.json), so a budget past it would turn every slow check into a silent pass.
     budget = max(1.0, min(budget, ceiling))
-    answer = hook_response(event, scan=_hook_scan_aged, budget_s=budget,
+    config_notes: list[str] = []
+    scan = functools.partial(_hook_scan_aged, notes=config_notes)
+    answer = hook_response(event, scan=scan, budget_s=budget,
                            strict=bool(strict_by), strict_by=strict_by,
                            allow_unchecked=_hook_allowed_unchecked(os.environ),
                            deny_partial=_hook_strict_partial(os.environ),
                            environ=os.environ, home=_home(), osv=_hook_osv(),
                            deny_osv_gap=_hook_strict_osv(os.environ))
     note = _hook_settings_note(os.environ, ceiling)
+    if config_notes:  # the same for every package of the command
+        note = f"{_diagnostic(config_notes[0])}. {note}".strip()
     if answer is not None and note:
         answer["systemMessage"] = f"{answer.get('systemMessage', '')} {note}".strip()
     return answer
@@ -2732,14 +2736,16 @@ def _hook_cache_path() -> Path:
     return cache_file()
 
 
-def _hook_scan_aged(source: str, timeout: float, mirror: bool = False, **part) -> dict:
+def _hook_scan_aged(source: str, timeout: float, mirror: bool = False,
+                    notes: list[str] | None = None, **part) -> dict:
     """``_hook_scan_cached``, held to the minimum release age in the person's own config. Read
     here, so a command that installs nothing costs no look at the file. A limit that cannot be
-    read holds every release back: it was set, so passing them would turn it off."""
+    read holds every release back: it was set, so passing them would turn it off. ``notes`` gets
+    what the person should know of that file (``user_min_age``)."""
     from skilltotal.config import ConfigError, user_min_age
 
     try:
-        limit = user_min_age()
+        limit = user_min_age(notes)
     except ConfigError:
         return {**_hook_scan_cached(source, timeout, mirror, **part),
                 "release_age": "your minimum release age was not applied, because "

@@ -246,7 +246,9 @@ for them. Malicious indicators are denied at any age.
 
 Only the file in your home folder counts. A `.skilltotal.toml` in the project or in the package cannot
 set, lower or turn off the limit. If your own file has an error that may hide a limit, the hook asks
-about every package until it is fixed; `skilltotal guard` names the error.
+about every package until it is fixed; `skilltotal guard` names the error. When the file is not valid
+TOML, or has an unknown key, and neither looks like a limit, the hook's line in your console says that
+it sets none.
 
 The limit covers the packages a command names, not their dependencies or an install from a lockfile.
 Waiting does not show that a release is safe. The rules are the same as in

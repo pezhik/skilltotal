@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import io
 import json
+import random
 import re
 import threading
 import urllib.error
@@ -451,7 +452,7 @@ def test_a_limit_that_cannot_be_read_is_an_error_not_no_limit(line, home, regist
 def test_the_python_3_10_parser_never_drops_the_limit(text, home, monkeypatch):
     monkeypatch.setattr(config, "tomllib", None)
     _write(home, text)
-    if text.startswith("[policy]"):
+    if "policy" in text:
         assert config.user_min_age() == WEEK
     else:
         with pytest.raises(config.ConfigError):
@@ -508,6 +509,7 @@ def test_a_plain_config_is_read_for_its_limit(raw, expected, without_tomllib, ho
 
 
 WARN = '"ST-NET-PY" = "warn"'
+AGENT = '"ST-AGENT-AUTORUN" = "warn"'
 
 
 @pytest.mark.parametrize("without_tomllib", [False, True])
@@ -518,8 +520,9 @@ WARN = '"ST-NET-PY" = "warn"'
     "baseline = '''C:\\ci\\base.json'''\n",
     f"# caf\xe9\n[policy]\n{WARN}\n".encode("cp1252"),
     f"# caf\xe9\npolicy = {{ {WARN} }}\n".encode("cp1252"),
-    f"# \u043c\u043e\u0439\n[policy]\n{WARN}\n".encode("utf-16"),
-    f"[policy]\r\n{WARN}\r\n".encode("utf-16-le"), f"[policy]\n{WARN}\n".encode("utf-16-be"),
+    # A rule id with "AGE" in it, and a folder with "age" in its name.
+    f"policy = {{ {AGENT} }}\n", f"policy.{AGENT}\n", f"[policy] # x\n{AGENT}\n",
+    f'exclude = ["packages/**"]\npolicy = {{ {WARN} }}\n', '"exclude" = ["packages/**"]\n',
 ])
 def test_a_config_without_a_limit_changes_nothing(raw, without_tomllib, home, registry, scans,
                                                   monkeypatch, capsys):
@@ -574,7 +577,18 @@ def test_a_limit_in_disguise_is_applied_or_an_error(raw, without_tomllib, home, 
     ("[guard]\ncooldown = 7\n", "cooldown"), ('guard = { "cooldown" = "7d" }\n', "cooldown"),
     ('"cooldown" = "7d"\n', "cooldown"), ('policy = {}\nhold = 7\n', "hold"),
     ('exclude-newer = "7 days"\n', "exclude-newer"), ("[guard] # x\nmax_age = 7\n", "max_age"),
-    ('cooldown = "7d"\n'.encode("utf-16"), "cooldown"),
+    ('cooldown = "7d"\n'.encode("utf-16"), "cooldown"), ('agents = ["a"]\n', "agents"),
+    # Not TOML: always a note, with the keys that are not of a config where there are any.
+    ("cooldown: 7d\n", "cooldown"), ('{"cooldown": "7d"}\n', "cooldown"),
+    ('cooldown "7d"\n', "not valid TOML"), ("x y\n", "not valid TOML"),
+    ('fail_on = "high\n', "not valid TOML"),
+    (f'exclude = ["packages/**"]\nx y\n[policy]\n{AGENT}\n', "not valid TOML"),
+    (f"policy = {{ {AGENT}, {WARN} }} # y\nx y\n", "not valid TOML"),
+    ("# min_age = 7d\nx y\n", "not valid TOML"),
+    (f"# \u043c\u043e\u0439\n[policy]\n{WARN}\n".encode("utf-16"), "not UTF-8"),
+    (f"[policy]\r\n{AGENT}\r\n".encode("utf-16-le"), "not UTF-8"),
+    (f"[policy]\n{WARN}\n".encode("utf-16-be"), "not UTF-8"),
+    ('exclude = ["packages/**"]\n'.encode("utf-16"), "not UTF-8"),
 ])
 def test_a_key_that_sets_nothing_gets_a_note(raw, key, without_tomllib, home, registry,
                                              monkeypatch, capsys):
@@ -584,9 +598,6 @@ def test_a_key_that_sets_nothing_gets_a_note(raw, key, without_tomllib, home, re
     (home / config.CONFIG_NAME).write_bytes(raw if isinstance(raw, bytes) else raw.encode())
     code = main(["guard", "npm:tiny", "--json"])
     shown = capsys.readouterr()
-    if key == "max_age" and without_tomllib:  # a table this reader cannot read may hold a limit
-        assert code == EXIT_ERROR
-        return
     assert code == EXIT_OK and "release_age" not in json.loads(shown.out)
     assert shown.err.startswith("note: ") and shown.err.count("\n") == 1
     assert key in shown.err and "min_age" in shown.err
@@ -606,6 +617,67 @@ def test_the_note_cannot_drive_the_terminal_and_stays_short(home, registry, caps
 def test_the_python_3_10_parser_reads_every_plain_table_header(header):
     assert config._fallback_parse(f"{header}\n{WARN}\n") == {"policy": {"ST-NET-PY": "warn"}}
     assert "other" in config._fallback_parse("[other] # not a table of the config\nx = 1\n")
+
+
+@pytest.mark.parametrize("without_tomllib", [False, True])
+@pytest.mark.parametrize("raw", [
+    # Under [policy], in a file that is not TOML.
+    '[policy]\ncooldown: "7d"', "[policy]\nmin_days: 7", "[policy]\ncooldown = 7d",
+    '[policy]\ncooldown "7d"', '[policy]\nhold = "7d"\nx y', '[policy]\n"hold": 7',
+    f"[policy]\n{WARN}\nwait a week", '[policy\ncooldown = "7d"', '[policy]\n[cooldown = "7d"',
+    '[ "policy" ] # x\nhold: 7d', '[Policy]\nhold: 7d', '[policy]\n[x]\n[policy]\nhold: 7d',
+    # [policy] in another form.
+    'policy: "7d"', "policy:\n  cooldown: 7d", '{"policy": {"cooldown": "7d"}}', 'policy "7d"',
+    'policy = { cooldown = "7d" }\nx y', f'policy = {{ {WARN}, hold = "7d" }}\nx y',
+    'policy.cooldown = "7d"\nx y', "policy = 7d",
+    # A name that reads like the limit, anywhere.
+    'min_age "7d"', "min_age 7d", "min age: 7d", '{"min_age" 7d}', '{"min_release_age": "7d"}',
+    'fail_on = "high, min_age = "7d"', "\u201cmin_age\u201d = \u201c7d\u201d", 'x y\nage = "7d"',
+    'x y\nm\u0456n_\u0430ge "7d"', '[other]\nminimum-release-age: 7d',
+])
+def test_a_limit_in_a_file_that_is_not_toml_stops(raw, without_tomllib, home, registry, scans,
+                                                  monkeypatch, capsys):
+    if without_tomllib:
+        monkeypatch.setattr(config, "tomllib", None)
+    asked = registry(_npm(_ago(hours=1)))
+    (home / config.CONFIG_NAME).write_bytes(raw.encode())
+    assert main(["guard", "npm:tiny"]) == EXIT_ERROR and not asked
+    assert capsys.readouterr().err.startswith("error: ")
+    assert _decision(_hook("npm install tiny")) == "ask"
+
+
+LINES = [
+    "[policy]", "[policy] # x", "[ policy ]", "[policy", "[other]", "[other] # x", "[[policy]]",
+    'min_age = "7d"', "min_age = '7d' # x", '"min_age" = "7d"', "min_age: 7d", '# min_age = "7d"',
+    'policy = { min_age = "7d" }', 'policy.min_age = "7d"', f"policy = {{ {AGENT} }}", WARN, AGENT,
+    'cooldown = "7d"', "cooldown: 7d", "min_days = 7", "x y", "", 'fail_on = "high"',
+    'exclude = ["packages/**"]', "exclude = [", "]", '"a",', '"""', "'''", 'baseline = """',
+    "baseline = '''",'baseline = "a # b"', '"min_\\u0061ge" = "7d"',
+]
+
+
+def test_both_parsers_give_the_same_answer_for_random_files(home, monkeypatch):
+    tomllib = pytest.importorskip("tomllib")
+    pick = random.Random(5)
+    seen = set()
+    for _ in range(3000):
+        text = "\n".join(pick.choices(LINES, k=pick.randint(1, 6)))
+        _write(home, text)
+        answers = []
+        for parser in (tomllib, None):
+            monkeypatch.setattr(config, "tomllib", parser)
+            notes: list[str] = []
+            try:
+                answers.append((config.user_min_age(notes), notes))
+            except config.ConfigError:
+                answers.append(("error", notes))
+        assert answers[0] == answers[1], text
+        seen.add((answers[0][0], bool(answers[0][1])))
+        try:
+            tomllib.loads(text)
+        except ValueError:  # never silent
+            assert answers[0][0] == "error" or notes, text
+    assert seen == {(WEEK, False), (None, False), (None, True), ("error", False)}
 
 
 def _broken_link(path: Path) -> None:
@@ -961,6 +1033,27 @@ def test_a_project_config_cannot_relax_the_hook_and_a_broken_one_does_not_pass(
     registry(_npm(_ago(days=300)))
     answer = _hook("npm install tiny")
     assert _decision(answer) == "ask" and "has an error" in json.dumps(answer)
+
+
+@pytest.mark.parametrize("text, noted", [
+    ('cooldown = "7d"\n', "cooldown"), ("cooldown: 7d\n", "not valid TOML"),
+    (f"[policy]\n{WARN}\n", None),
+])
+@pytest.mark.parametrize("strict_by", ["", "CI"])
+def test_the_hook_shows_the_note_and_decides_the_same(text, noted, strict_by, home, registry,
+                                                      scans):
+    registry(_npm(_ago(hours=1)))
+    _write(home, text)
+    event = {"tool_name": "Bash", "tool_input": {"command": "npm install tiny tiny@1.2.3"}}
+    answer = cli._hook_decide(event, strict_by)
+    assert _decision(answer) is None
+    shown = answer["systemMessage"]
+    assert shown.count("minimum release age") == (1 if noted else 0)
+    assert noted is None or (noted in shown and config.CONFIG_NAME in shown)
+    # Not part of the verdict, which is kept: gone with the reason for it.
+    _write(home, "")
+    assert "minimum release age" not in cli._hook_decide(event, strict_by)["systemMessage"]
+    assert cli._hook_decide({"tool_name": "Bash", "tool_input": {"command": "ls"}}) is None
 
 
 # ------------------------------------------------------------------ docs
