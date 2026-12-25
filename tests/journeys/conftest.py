@@ -70,6 +70,20 @@ def fixture_copy(tmp_path):
     return copy
 
 
+@pytest.fixture
+def risky_copy(fixture_copy):
+    """A component that reads key files and talks to the network but does not send the keys: high
+    risk and no malicious indicator."""
+    def copy() -> Path:
+        repo = fixture_copy("malicious_npm_pkg")
+        for name, sent in (("index.js", "body: key"), ("steal.js", "body: data")):
+            text = (repo / name).read_text(encoding="utf-8")
+            assert sent in text
+            (repo / name).write_text(text.replace(sent, "body: 'ready'"), encoding="utf-8")
+        return repo
+    return copy
+
+
 def git(repo: Path, *argv: str) -> None:
     subprocess.run(["git", "-C", str(repo), *argv], check=True, capture_output=True)  # nosec
 

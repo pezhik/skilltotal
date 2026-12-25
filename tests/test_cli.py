@@ -31,8 +31,9 @@ def test_scan_json_output(capsys):
     assert code == EXIT_OK
     data = json.loads(out)
     # Sensitive-path access (.js) + network egress -> ST-COMBO-EXFIL (critical risky) + the
-    # sensitive-path finding => high. Plain capabilities (shell/install/fs) no longer score.
-    assert data["risk_level"] == "high"
+    # sensitive-path finding, and the key files are sent whole -> ST-SECRET-EXFIL (malicious)
+    # => critical. Plain capabilities (shell/install/fs) no longer score.
+    assert data["risk_level"] == "critical"
 
 
 def test_scan_output_file(tmp_path: Path, capsys):

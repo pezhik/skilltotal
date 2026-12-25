@@ -88,14 +88,23 @@ def test_bin_and_exports_entry_points_are_read_too(tmp_path):
     assert {"cli.js", "esm.mjs", "cjs.cjs"} <= files
 
 
-def test_a_padded_file_nothing_runs_is_still_set_aside(tmp_path):
+@pytest.mark.parametrize("text, expected", [
+    # Short lines beside one long one: read for malicious indicators only.
+    ("const { exec } = require('child_process');\nexec('ls');\n" + PADDING, set()),
+    (PAYLOAD.replace("end(key)", "end('ready')") + PADDING, set()),
+    (PAYLOAD + PADDING, {"ST-SECRET-EXFIL"}),
+    # Code on long lines is a bundle: not read at all.
+    (PAYLOAD.replace("\n", "") + "f(1);" * 6_000, set()),
+], ids=["capability", "key-not-sent", "key-sent", "bundle"])
+def test_a_padded_file_nothing_runs_is_still_set_aside(tmp_path, text, expected):
     """Only what the package runs is read whatever its shape; other bundles keep the old rule."""
     (tmp_path / "package.json").write_text(
         json.dumps({"name": "x", "version": "1.0.0", "main": "index.js"}), encoding="utf-8")
     (tmp_path / "index.js").write_text("module.exports = 1;\n", encoding="utf-8")
-    (tmp_path / "vendor.js").write_text(PAYLOAD + PADDING, encoding="utf-8")
+    (tmp_path / "vendor.js").write_text(text, encoding="utf-8")
     report = _scan(tmp_path)
-    assert not any(e.file == "vendor.js" for f in report.findings for e in f.evidence)
+    assert {f.id for f in report.findings
+            if any(e.file == "vendor.js" for e in f.evidence)} == expected
 
 
 @pytest.mark.parametrize("bom,encoding", [

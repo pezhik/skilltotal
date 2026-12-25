@@ -77,14 +77,19 @@ def test_guard_json_carries_the_decision_a_script_reads(skilltotal, fixture_copy
     answer = json.loads(run.out)
     assert run.code == 2
     assert answer["decision"] == "block" and answer["reasons"]
-    assert answer["block_on"] == "high" and answer["risk_level"] == "high"
+    assert answer["block_on"] == "high" and answer["risk_level"] == "critical"
 
 
 def test_guard_at_the_malicious_level_lets_high_risk_through_and_says_what_it_saw(skilltotal,
-                                                                                 fixture_copy):
-    run = skilltotal("guard", str(fixture_copy("malicious_npm_pkg")), "--block-on", "malicious")
+                                                                                 risky_copy):
+    run = skilltotal("guard", str(risky_copy()), "--block-on", "malicious")
     assert run.code == 0
     assert "Decision  : ALLOW" in run.out and "HIGH" in run.out
+
+
+def test_guard_at_the_malicious_level_blocks_a_package_that_sends_keys(skilltotal, fixture_copy):
+    run = skilltotal("guard", str(fixture_copy("malicious_npm_pkg")), "--block-on", "malicious")
+    assert run.code == 2 and "Decision  : BLOCK" in run.out
 
 
 def test_inventory_lists_what_the_agents_run_and_names_the_one_to_look_at(machine):
@@ -102,7 +107,7 @@ def test_inventory_lists_what_the_agents_run_and_names_the_one_to_look_at(machin
     items = {item["name"]: item for item in json.loads(
         machine.run("inventory", "--no-extensions", "--json").out)}
     assert set(items) == {"helper", "tidy", "hosted"}
-    assert items["helper"]["guard"] == "block" and items["helper"]["risk_level"] == "high"
+    assert items["helper"]["guard"] == "block" and items["helper"]["risk_level"] == "critical"
     assert items["tidy"]["guard"] == "allow"
     assert items["hosted"]["remote"] and "guard" not in items["hosted"]
     assert all(item["host"] == "Cursor" for item in items.values())
@@ -120,7 +125,7 @@ def test_inventory_without_a_scan_only_lists_and_the_sbom_names_every_component(
     assert bom["bomFormat"] == "CycloneDX"
     properties = {c["name"]: {p["name"]: p["value"] for p in c["properties"]}
                   for c in bom["components"]}
-    assert properties["helper"]["skilltotal:risk_level"] == "high"
+    assert properties["helper"]["skilltotal:risk_level"] == "critical"
     assert properties["tidy"]["skilltotal:risk_level"] == "low"
 
 

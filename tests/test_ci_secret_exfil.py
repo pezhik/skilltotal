@@ -589,6 +589,12 @@ _NESTED = {
     {"pyproject.toml": _IGNORES, "tests/apps/a/conftest.py": _PY_SEND},
     _NESTED,
     {**_NESTED, "package.json": _pkg({"test": "jest"})},
+    # The workflow scans the sample with the SkillTotal action; it starts nothing in it.
+    {**_NESTED, ".github/workflows/ci.yml": _workflow(
+        "      - uses: pezhik/skilltotal@v1\n        with:\n          source: tests/apps/a\n")},
+    {**_NESTED, ".github/workflows/ci.yml": _workflow(
+        "      - name: Scan\n        uses: ./\n        with:\n          source: tests/apps/a\n"
+        "          fail-on: high\n")},
 ])
 def test_sample_project_in_tests_that_nothing_starts_stays_demoted(tmp_path, files):
     assert EXFIL not in _ids(_write(tmp_path / "n", files))
@@ -604,6 +610,15 @@ def test_sample_project_in_tests_that_nothing_starts_stays_demoted(tmp_path, fil
     {**_NESTED, "package.json": json.dumps({"name": "x", "workspaces": ["tests/apps/*"]})},
     {**_NESTED, ".github/workflows/ci.yml": _workflow(
         "      - run: npm run build\n        working-directory: ./tests/apps/a\n")},
+    # Scanned and started, handed to another action, or a `source` that is no input.
+    {**_NESTED, ".github/workflows/ci.yml": _workflow(
+        "      - uses: pezhik/skilltotal@v1\n        with:\n          source: tests/apps/a\n"
+        "      - run: npm --prefix tests/apps/a run build\n")},
+    {**_NESTED, ".github/workflows/ci.yml": _workflow(
+        "      - uses: other/build@v1\n        with:\n          source: tests/apps/a\n")},
+    {**_NESTED, ".github/workflows/ci.yml": _workflow(
+        "      - run: npm --prefix $source run build\n        env:\n"
+        "          source: tests/apps/a\n")},
     {"package.json": _pkg({"postbuild": "node tests/setup.js"}), "tests/setup.js": _JS_SEND},
 ])
 def test_project_in_tests_that_something_starts_fires(tmp_path, files):

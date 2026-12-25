@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 
 from skilltotal.baseline import evidence_fingerprint
-from skilltotal.cli import EXIT_OK, main
+from skilltotal.cli import EXIT_FAIL_ON_HIGH, EXIT_OK, main
 from skilltotal.combinations import COMBINATIONS
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -24,6 +24,9 @@ BASELINES = FIXTURES / "baselines"
 # them too, but once their sources are suppressed they are not derived again, so their entries
 # match nothing on a rescan by design.
 _SYNTHESIZED = {combination.id for combination in COMBINATIONS}
+# Rules that began to report a fixture after its baseline was written. A baseline accepts what was
+# there, never a finding of a rule the release did not have, so these must still trip the gate.
+_LATER = {"malicious_npm_pkg": {"ST-SECRET-EXFIL"}}
 
 
 def _scan(capsys, *argv: str) -> tuple[int, dict]:
@@ -32,7 +35,7 @@ def _scan(capsys, *argv: str) -> tuple[int, dict]:
 
 
 @pytest.mark.parametrize("fixture", ["prompt_injection", "malicious_npm_pkg"])
-def test_a_v0_78_baseline_still_suppresses_every_finding(fixture, capsys):
+def test_a_v0_78_baseline_still_suppresses_every_finding(fixture, tmp_path, capsys):
     target = str(FIXTURES / fixture)
     baseline = BASELINES / f"{fixture}.v0.78.json"
     entries = set(json.loads(baseline.read_text(encoding="utf-8"))["suppressed"])
@@ -43,6 +46,18 @@ def test_a_v0_78_baseline_still_suppresses_every_finding(fixture, capsys):
              for finding in plain["findings"] for ev in finding["evidence"]}
     # Every committed entry still names something this engine finds: none went stale.
     assert entries <= found, f"baseline entries that match nothing any more: {entries - found}"
+
+    later = _LATER.get(fixture, set())
+    if later:
+        code, gated = _scan(capsys, target, "--baseline", str(baseline), "--fail-on-high")
+        assert code == EXIT_FAIL_ON_HIGH
+        assert {finding["id"] for finding in gated["findings"]} == later
+        # Accepting just the new findings beside the old, unchanged entries closes the gate again.
+        new = {evidence_fingerprint(finding["id"], ev["file"], ev["snippet"])
+               for finding in gated["findings"] for ev in finding["evidence"]}
+        baseline = tmp_path / "baseline.json"
+        baseline.write_text(json.dumps({"version": 1, "suppressed": sorted(entries | new)}),
+                            encoding="utf-8")
 
     code, gated = _scan(capsys, target, "--baseline", str(baseline), "--fail-on-high")
     assert code == EXIT_OK

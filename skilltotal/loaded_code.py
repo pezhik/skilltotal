@@ -750,10 +750,19 @@ def _resolve_in(folder: str, spec: str, paths: set[str]) -> str | None:
     return None
 
 
+# The step that scans a folder with SkillTotal (`uses: ./` in its own repository) and its `source`
+# input: the action reads that folder and starts nothing in it.
+_SCANNED_SOURCE = re.compile(
+    r"(?m)^([ \t-]{0,40}uses:[ \t]{1,5}(?:\./|pezhik/skilltotal@[\w.-]{1,80})"
+    r"[ \t]{0,5}(?:#[^\n]{0,200})?\r?\n"
+    r"[ \t]{1,40}with:[ \t]{0,5}\r?\n)[ \t]{1,40}source:[^\n]{0,300}$"
+)
+
+
 def _starter_texts(index: FileIndex) -> list[str]:
     """Texts of the files outside test code that start other projects of the component."""
     return [
-        f.text for f in index.files
+        _SCANNED_SOURCE.sub(r"\1", f.text) for f in index.files
         if ("/.github/workflows/" in f"/{f.relpath}" or f.name in ("package.json", "Makefile"))
         and not is_test_path(f.relpath)
     ]
