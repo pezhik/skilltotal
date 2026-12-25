@@ -578,6 +578,10 @@ def test_a_limit_in_disguise_is_applied_or_an_error(raw, without_tomllib, home, 
     ('"cooldown" = "7d"\n', "cooldown"), ('policy = {}\nhold = 7\n', "hold"),
     ('exclude-newer = "7 days"\n', "exclude-newer"), ("[guard] # x\nmax_age = 7\n", "max_age"),
     ('cooldown = "7d"\n'.encode("utf-16"), "cooldown"), ('agents = ["a"]\n', "agents"),
+    # Named like a rule, but no rule takes such a value.
+    ('[policy]\n"ST-MIN-AGE" = "7d"\n', "policy.ST-MIN-AGE"),
+    (f'policy = {{ {WARN}, "ST-MIN-AGE" = 7 }}\n', "policy.ST-MIN-AGE"),
+    (f'[policy]\n"ST-NET-PY" = 0x{"f" * 6000}\n', "policy.ST-NET-PY"),
     # Not TOML: always a note, with the keys that are not of a config where there are any.
     ("cooldown: 7d\n", "cooldown"), ('{"cooldown": "7d"}\n', "cooldown"),
     ('cooldown "7d"\n', "not valid TOML"), ("x y\n", "not valid TOML"),

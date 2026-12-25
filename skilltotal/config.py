@@ -172,11 +172,12 @@ def load_config(path: Path) -> Config:
     data = _parse(text, path)
     unknown = sorted(k for k in data if k not in _KEYS)
     if unknown:
-        raise ConfigError(f"{path}: unknown key(s) {', '.join(unknown)}; "
+        raise ConfigError(f"{path}: unknown key(s) {_short(', '.join(unknown))}; "
                           f"known keys: {', '.join(_KEYS)}")
     unanalyzed = data.get("fail_on_unanalyzed", False)
     if not isinstance(unanalyzed, bool):
-        raise ConfigError(f"{path}: fail_on_unanalyzed must be true or false, not {unanalyzed!r}")
+        raise ConfigError(f"{path}: fail_on_unanalyzed must be true or false, "
+                          f"not {_shown(unanalyzed)}")
     config = Config(
         fail_on=_level_value(data, path),
         fail_on_score=_score_value(data, path),
@@ -190,6 +191,20 @@ def load_config(path: Path) -> Config:
     )
     _check_rule_ids(config, path)
     return config
+
+
+def _short(text: str) -> str:
+    return text if len(text) <= 200 else text[:200] + "..."
+
+
+def _shown(value: object) -> str:
+    """A value of the config for an error message."""
+    try:
+        return _short(repr(value))
+    # Python writes out no int of more than 4300 digits, and TOML can give one in hex; a value
+    # nested very deeply exhausts the stack.
+    except (ValueError, RecursionError):
+        return "a value too long to show"
 
 
 def _user_config() -> Path | None:
@@ -237,7 +252,10 @@ def user_min_age(notes: list[str] | None = None) -> timedelta | None:
     if (isinstance(data.get("policy", {}), dict)
             and not any(_names_age(table, key) for table, key, _ in keys)):
         _note(path, [f"{table}.{key}" if table else key for table, key, value in keys
-                     if (table or key) not in _KEYS and not isinstance(value, dict)], notes)
+                     if ((table or key) not in _KEYS and not isinstance(value, dict))
+                     # "ST-MIN-AGE" = "7d": named like a rule, with a value no rule takes.
+                     or (table == "policy" and not (
+                         isinstance(value, str) and value.lower() in _POLICY_ACTIONS))], notes)
         return None
     limit = load_config(path).min_age
     if limit is None:
@@ -391,7 +409,7 @@ def _min_age_value(data: dict[str, object], path: Path) -> timedelta | None:
     try:
         return parse_age(value if isinstance(value, str) else "")
     except ValueError as exc:
-        raise ConfigError(f"{path}: [policy] min_age = {value!r}: {exc}") from exc
+        raise ConfigError(f"{path}: [policy] min_age = {_shown(value)}: {exc}") from exc
 
 
 def _check_rule_ids(config: Config, path: Path) -> None:
@@ -409,7 +427,7 @@ def _check_rule_ids(config: Config, path: Path) -> None:
             if rule_id in known_set:
                 continue
             hint = unknown_rule_hint(rule_id, known)
-            raise ConfigError(f"{path}: {where}: unknown rule id {rule_id!r}; {hint}")
+            raise ConfigError(f"{path}: {where}: unknown rule id {_shown(rule_id)}; {hint}")
 
 
 def _parse(text: str, path: Path) -> dict[str, object]:
@@ -420,7 +438,7 @@ def _parse(text: str, path: Path) -> dict[str, object]:
         try:
             data = tomllib.loads(text)
         except (tomllib.TOMLDecodeError, ValueError) as exc:
-            raise ConfigError(f"{path}: not valid TOML: {exc}") from exc
+            raise ConfigError(f"{path}: not valid TOML: {_short(str(exc))}") from exc
         # tomllib recurses: a value nested a few thousand levels deep exhausts the stack.
         except RecursionError as exc:
             raise ConfigError(f"{path}: not valid TOML: nested too deeply") from exc
@@ -438,7 +456,7 @@ def _fallback_parse(text: str) -> dict[str, object]:
     try:
         return loads(text)
     except ValueError as exc:
-        raise ConfigError(f"not valid TOML: {exc}") from exc
+        raise ConfigError(f"not valid TOML: {_short(str(exc))}") from exc
 
 
 def _level_value(data: dict[str, object], path: Path) -> str | None:
@@ -448,7 +466,7 @@ def _level_value(data: dict[str, object], path: Path) -> str | None:
     if isinstance(value, str) and value.lower() in _LEVELS:
         return value.lower()
     raise ConfigError(f"{path}: fail_on must be one of low, medium, high, critical, "
-                      f"not {value!r}")
+                      f"not {_shown(value)}")
 
 
 def _score_value(data: dict[str, object], path: Path) -> int | None:
@@ -458,7 +476,7 @@ def _score_value(data: dict[str, object], path: Path) -> int | None:
     if isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 100:
         return value
     raise ConfigError(f"{path}: fail_on_score must be a whole number from 0 to 100, "
-                      f"not {value!r}")
+                      f"not {_shown(value)}")
 
 
 def _str_value(data: dict[str, object], key: str, path: Path) -> str | None:
@@ -467,7 +485,7 @@ def _str_value(data: dict[str, object], key: str, path: Path) -> str | None:
     value = data[key]
     if isinstance(value, str) and value:
         return value
-    raise ConfigError(f"{path}: {key} must be a non-empty string, not {value!r}")
+    raise ConfigError(f"{path}: {key} must be a non-empty string, not {_shown(value)}")
 
 
 def _str_list_value(data: dict[str, object], key: str, path: Path) -> list[str]:
@@ -476,7 +494,7 @@ def _str_list_value(data: dict[str, object], key: str, path: Path) -> list[str]:
     value = data[key]
     if isinstance(value, list) and all(isinstance(v, str) and v for v in value):
         return list(value)
-    raise ConfigError(f"{path}: {key} must be a list of non-empty strings, not {value!r}")
+    raise ConfigError(f"{path}: {key} must be a list of non-empty strings, not {_shown(value)}")
 
 
 def _policy_value(data: dict[str, object], path: Path) -> dict[str, str]:
@@ -491,7 +509,7 @@ def _policy_value(data: dict[str, object], path: Path) -> dict[str, str]:
     for rule_id, action in value.items():
         normalized = action.lower() if isinstance(action, str) else None
         if not (isinstance(rule_id, str) and rule_id) or normalized not in _POLICY_ACTIONS:
-            raise ConfigError(f"{path}: [policy] {rule_id!r} = {action!r}: the action must be "
-                              f"block, warn or ignore")
+            raise ConfigError(f"{path}: [policy] {_shown(rule_id)} = {_shown(action)}: the "
+                              f"action must be block, warn or ignore")
         out[rule_id] = normalized
     return out

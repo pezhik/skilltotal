@@ -103,6 +103,42 @@ def test_a_config_that_cannot_be_honored_is_an_error(tmp_path: Path, monkeypatch
         load_config(p)
 
 
+# Python refuses to write out an int of more than 4300 digits, and reads one given in hex.
+HUGE = "0x" + "f" * 6000
+
+
+@pytest.mark.parametrize("text", [
+    *(f"{key} = {value}\n" for value in (HUGE, f"[{HUGE}]", '"' + "a" * 9000 + '"')
+      for key in ("fail_on", "fail_on_score", "fail_on_unanalyzed", "exclude", "policy")),
+    f"ignore = {HUGE}\n", f"baseline = [{HUGE}]\n", f"[policy]\nmin_age = {HUGE}\n",
+    f'[policy]\n"ST-NET-PY" = {HUGE}\n', f'[policy]\n"ST-NET-PY" = "{"a" * 9000}"\n',
+    f'[policy]\n"ST-{"A" * 9000}" = "warn"\n', f'ignore = ["ST-{"A" * 9000}"]\n',
+    f"{'k' * 9000} = 1\n", f"{'k' * 9000} = 1\n{'k' * 9000} = 1\n",
+    f"fail_on_score = {'9' * 6000}\n",
+])
+@pytest.mark.parametrize("parser", ["tomllib", "fallback"])
+def test_a_huge_value_is_a_short_error(tmp_path: Path, monkeypatch, text, parser):
+    _use_parser(monkeypatch, parser)
+    p = tmp_path / ".skilltotal.toml"
+    p.write_text(text, encoding="utf-8")
+    monkeypatch.setattr(Path, "home", lambda: tmp_path)
+    with pytest.raises(ConfigError) as error:
+        load_config(p)
+    assert len(str(error.value)) < 700 + len(str(p))
+
+
+@pytest.mark.parametrize("parser", ["tomllib", "fallback"])
+def test_a_windows_path_in_double_quotes_is_an_error(tmp_path: Path, monkeypatch, parser):
+    _use_parser(monkeypatch, parser)
+    p = tmp_path / ".skilltotal.toml"
+    p.write_text('baseline = "D:\\ci\\base.json"\n', encoding="utf-8")
+    with pytest.raises(ConfigError, match="not valid TOML"):
+        load_config(p)
+    for text in ("'D:\\ci\\base.json'", '"D:/ci/base.json"'):
+        p.write_text(f"baseline = {text}\n", encoding="utf-8")
+        assert load_config(p).baseline == text[1:-1]
+
+
 def test_a_bad_config_fails_the_scan_with_exit_1(tmp_path: Path, monkeypatch, capsys):
     from skilltotal.cli import main
 
