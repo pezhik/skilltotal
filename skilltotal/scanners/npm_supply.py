@@ -19,7 +19,7 @@ import json
 import re
 from urllib.parse import urlparse
 
-from skilltotal import bounded_json
+from skilltotal import jsonc
 from skilltotal.file_index import FileIndex, IndexedFile
 from skilltotal.models import Capability, Evidence, Severity, ThreatClass
 from skilltotal.scanners.base import RuleSpec, Scanner, ScanResult, _finding_from_rule
@@ -68,6 +68,7 @@ _JS_SPAWN_PUBLISH = re.compile(
 )
 # The document `npm publish` PUTs to the registry: the tarball under `_attachments`, the new
 # version under `dist-tags`.
+_COLON = jsonc.GAP + ":" + jsonc.GAP
 _ATTACHMENTS = re.compile(r"""(?<![\w$])['"]?_attachments['"]?\s*:""")
 _DIST_TAGS = re.compile(r"""['"]dist-tags['"]\s*:""")
 _PUBLISH_DOC_WINDOW = 2000
@@ -203,7 +204,7 @@ class NpmSupplyScanner(Scanner):
 
 def _manifest(f: IndexedFile) -> dict | None:
     try:
-        data = bounded_json.loads(f.text)
+        data = jsonc.loads(f.text)
     except ValueError:
         return None
     return data if isinstance(data, dict) else None
@@ -222,8 +223,7 @@ def _dependencies(f: IndexedFile, manifest: dict, url_deps: list[Evidence],
             if kind is None:
                 continue
             evidence = _entry_evidence(f, section, name, spec)
-            if evidence is not None:
-                (url_deps if kind == "url" else git_deps).append(evidence)
+            (url_deps if kind == "url" else git_deps).append(evidence)
     pnpm = manifest.get("pnpm")
     sections = [(name, manifest.get(name)) for name in _OVERRIDE_SECTIONS]
     sections.append(("overrides", pnpm.get("overrides") if isinstance(pnpm, dict) else None))
@@ -257,15 +257,15 @@ def _remote_kind(spec: str) -> str | None:
     return "git" if _GIT_SPEC.search(spec) else None
 
 
-def _entry_evidence(f: IndexedFile, section: str, name: str, spec: str) -> Evidence | None:
+def _entry_evidence(f: IndexedFile, section: str, name: str, spec: str) -> Evidence:
     """The ``"name": "spec"`` line inside the ``section`` object (not a devDependencies copy)."""
     text = f.text
-    key = re.search(r'"' + re.escape(section) + r'"\s*:\s*\{', text)
+    key = re.search('"' + re.escape(section) + '"' + _COLON + r"\{", text)
     if key is None:
-        return None
+        return f.evidence_for_span(0, 1)  # the key is written with escapes
     end = text.find("}", key.end())
     end = len(text) if end < 0 else end
-    entry = re.compile(re.escape(json.dumps(name)) + r"\s*:\s*" + re.escape(json.dumps(spec)))
+    entry = re.compile(re.escape(json.dumps(name)) + _COLON + re.escape(json.dumps(spec)))
     m = entry.search(text, key.end(), end)
     if m is None:
         return f.evidence_for_span(key.start(), key.end())
@@ -282,25 +282,24 @@ def _bin_shadows(f: IndexedFile, manifest: dict) -> list[Evidence]:
     if package in _CORE_COMMAND_OWNERS:
         return []
     found: list[Evidence] = []
-    block = re.search(r'"bin"\s*:\s*\{', f.text)
+    block = re.search('"bin"' + _COLON + r"\{", f.text)
     for name, target in bins.items():
         if not isinstance(name, str) or not isinstance(target, str):
             continue
         command = name.lower().removesuffix(".exe").removesuffix(".cmd")
         if command not in _CORE_COMMANDS or command == package:
             continue
-        entry = re.compile(re.escape(json.dumps(name)) + r"\s*:\s*" + re.escape(json.dumps(target)))
+        entry = re.compile(re.escape(json.dumps(name)) + _COLON + re.escape(json.dumps(target)))
         m = entry.search(f.text, block.end() if block else 0) or block
-        if m is not None:
-            found.append(f.evidence_for_span(m.start(), m.end()))
+        found.append(f.evidence_for_span(*(m.span() if m else (0, 1))))
     return found
 
 
 def _override_evidence(f: IndexedFile, section: str, name: str, spec: str) -> Evidence:
     """The ``"name": "spec"`` line of an override, wherever it nests under ``section``."""
     text = f.text
-    key = re.search(r'"' + re.escape(section) + r'"\s*:\s*\{', text)
-    entry = re.compile(re.escape(json.dumps(name)) + r"\s*:\s*" + re.escape(json.dumps(spec)))
+    key = re.search('"' + re.escape(section) + '"' + _COLON + r"\{", text)
+    entry = re.compile(re.escape(json.dumps(name)) + _COLON + re.escape(json.dumps(spec)))
     m = entry.search(text, key.end() if key else 0) or entry.search(text)
     if m is not None:
         return f.evidence_for_span(m.start(), m.end())

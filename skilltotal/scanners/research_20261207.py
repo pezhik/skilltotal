@@ -18,7 +18,7 @@ from __future__ import annotations
 
 import re
 
-from skilltotal import bounded_json
+from skilltotal import jsonc
 from skilltotal.file_index import FileIndex, IndexedFile
 from skilltotal.models import Capability, Evidence, Severity, ThreatClass
 from skilltotal.regex_lead import quick
@@ -306,7 +306,7 @@ class Research20261207Scanner(Scanner):
     @staticmethod
     def _has_install_hook(f: IndexedFile) -> bool:
         try:
-            data = bounded_json.loads(f.text)
+            data = jsonc.loads(f.text)
         except ValueError:
             return False
         scripts = data.get("scripts") if isinstance(data, dict) else None

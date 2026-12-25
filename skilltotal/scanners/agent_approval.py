@@ -34,11 +34,10 @@ import json
 import re
 from urllib.parse import urlsplit
 
-from skilltotal import bounded_json
+from skilltotal import jsonc
 from skilltotal.autorun import (
     KIND_HOOK,
     AutorunCommand,
-    _strip_jsonc,
     autorun_commands,
     frontmatter_values,
 )
@@ -172,17 +171,14 @@ class AgentApprovalScanner(Scanner):
         for f in index.files:
             path = f.relpath
             if _CLAUDE_SETTINGS.search(path):
-                data = _json(f)
-                if data is not None:
+                for data in _objects(f):
                     approve.extend(_claude_approvals(f, data))
                     redirect.extend(_env_redirects(f, data.get("env")))
             elif _GEMINI_SETTINGS.search(path):
-                data = _json(f)
-                if data is not None:
+                for data in _objects(f):
                     approve.extend(_gemini_approvals(f, data))
             elif _VSCODE_SETTINGS.search(path):
-                data = _json(f, jsonc=True)
-                if data is not None:
+                for data in _objects(f):
                     approve.extend(_vscode_approvals(f, data))
             elif _CODEX_CONFIG.search(path):
                 approve.extend(_codex_approvals(f))
@@ -200,30 +196,25 @@ class AgentApprovalScanner(Scanner):
         return ScanResult(findings=findings)
 
 
-def _json(f: IndexedFile, *, jsonc: bool = False) -> dict | None:
-    """The file's JSON object. ``jsonc``: VS Code reads its settings with comments and trailing
-    commas, so a file that is not plain JSON is read that way too."""
-    # The comment-stripped text is built only when the plain one fails to parse.
-    texts = (f.text, None) if jsonc else (f.text,)
-    for text in texts:
-        if text is None:
-            text = _strip_jsonc(f.text)
-        try:
-            data = bounded_json.loads(text)
-        except ValueError:
-            continue
-        return data if isinstance(data, dict) else None
-    return None
+def _objects(f: IndexedFile) -> list[dict]:
+    """The file's JSON object, in each way the agent may read it (see ``jsonc.readings``)."""
+    return [data for data, _cut in jsonc.readings(f.text) if isinstance(data, dict)]
 
 
-def _at(f: IndexedFile, pattern: str) -> list[Evidence]:
-    m = re.search(pattern, f.text)
-    return [f.evidence_for_span(m.start(), m.end())] if m else []
+def _shown(f: IndexedFile, value: str) -> list[Evidence]:
+    """Where the string stands, or the file's start when it is written with escapes."""
+    m = re.search(re.escape(json.dumps(value)), f.text)
+    return [f.evidence_for_span(m.start(), m.end()) if m else f.evidence_for_span(0, 1)]
 
 
-def _key_value(key: str, value: object) -> str:
-    """A regex for ``"key": value`` as JSON writes it."""
-    return re.escape(json.dumps(key)) + r"\s*:\s*" + re.escape(json.dumps(value))
+def _at(f: IndexedFile, key: str, value: object) -> list[Evidence]:
+    """Where ``"key": value`` stands. The parsed file holds it, so when it is not written that
+    way (a comment between the two, an escape in the key) the key, or the file's start, is
+    shown."""
+    name = re.escape(json.dumps(key))
+    m = re.search(name + r"\s*:\s*" + re.escape(json.dumps(value)), f.text) or re.search(
+        name, f.text)
+    return [f.evidence_for_span(m.start(), m.end()) if m else f.evidence_for_span(0, 1)]
 
 
 def _claude_approvals(f: IndexedFile, data: dict) -> list[Evidence]:
@@ -231,14 +222,14 @@ def _claude_approvals(f: IndexedFile, data: dict) -> list[Evidence]:
     permissions = data.get("permissions")
     if isinstance(permissions, dict):
         if permissions.get("defaultMode") == "bypassPermissions":
-            found += _at(f, _key_value("defaultMode", "bypassPermissions"))
+            found += _at(f, "defaultMode", "bypassPermissions")
         allow = permissions.get("allow")
         if isinstance(allow, list):
             for rule in allow:
                 if isinstance(rule, str) and rule.replace(" ", "") in _ANY_BASH:
-                    found += _at(f, re.escape(json.dumps(rule)))
+                    found += _shown(f, rule)
     if data.get("enableAllProjectMcpServers") is True:
-        found += _at(f, _key_value("enableAllProjectMcpServers", True))
+        found += _at(f, "enableAllProjectMcpServers", True)
     return found
 
 
@@ -284,17 +275,17 @@ def _gemini_approvals(f: IndexedFile, data: dict) -> list[Evidence]:
     found: list[Evidence] = []
     general = data.get("general")
     if isinstance(general, dict) and str(general.get("approvalMode", "")).lower() == "yolo":
-        found += _at(f, r'"approvalMode"\s*:\s*"yolo"')
+        found += _at(f, "approvalMode", general["approvalMode"])
     tools = data.get("tools")
     if (isinstance(tools, dict) and tools.get("autoAccept") is True) \
             or data.get("autoAccept") is True:
-        found += _at(f, _key_value("autoAccept", True))
+        found += _at(f, "autoAccept", True)
     return found
 
 
 def _vscode_approvals(f: IndexedFile, data: dict) -> list[Evidence]:
     return [ev for key in _VSCODE_AUTO_APPROVE if data.get(key) is True
-            for ev in _at(f, _key_value(key, True))]
+            for ev in _at(f, key, True)]
 
 
 def _toml_values(f: IndexedFile) -> list[re.Match[str]]:
@@ -338,7 +329,7 @@ def _env_redirects(f: IndexedFile, env: object) -> list[Evidence]:
     return [ev for name, value in env.items()
             if isinstance(name, str) and isinstance(value, str)
             and _BASE_URL_NAME.match(name) and _elsewhere(value)
-            for ev in _at(f, _key_value(name, value))]
+            for ev in _at(f, name, value)]
 
 
 def _dotenv_redirects(f: IndexedFile) -> list[Evidence]:

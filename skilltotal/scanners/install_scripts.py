@@ -15,7 +15,7 @@ from collections.abc import Sequence
 from itertools import islice
 from pathlib import Path
 
-from skilltotal import bounded_json
+from skilltotal import jsonc
 from skilltotal.file_index import FileIndex, IndexedFile
 from skilltotal.loaded_code import NPM_LIFECYCLE_SCRIPTS, install_time_scripts
 from skilltotal.models import Capability, Evidence, NeedsReview, Severity, ThreatClass
@@ -199,7 +199,7 @@ def npm_install_commands(
     as npm reads them (JSON-decoded); the span is the script's key, or the ``scripts`` key when
     the key itself is written with escapes."""
     try:
-        data = bounded_json.loads(f.text)
+        data = jsonc.loads(f.text)
     except ValueError:
         return []
     scripts = data.get("scripts") if isinstance(data, dict) else None
@@ -243,7 +243,7 @@ def npm_package_config(f: IndexedFile) -> dict[str, str]:
     if '"config"' not in f.text:
         return {}
     try:
-        data = bounded_json.loads(f.text)
+        data = jsonc.loads(f.text)
     except ValueError:
         return {}
     config = data.get("config") if isinstance(data, dict) else None
@@ -433,7 +433,7 @@ class InstallScriptsScanner(PatternScanner):
             ),
             capability=Capability.INSTALL_TIME_EXECUTION,
             names=("package.json",),
-            pattern=re.compile(r'"(?:preinstall|install|postinstall)"\s*:'),
+            pattern=re.compile(r'"(?:preinstall|install|postinstall)"' + jsonc.GAP + ":"),
         ),
         RuleSpec(
             id="ST-INSTALL-NPM-PREPARE",
@@ -453,7 +453,9 @@ class InstallScriptsScanner(PatternScanner):
             ),
             capability=Capability.INSTALL_TIME_EXECUTION,
             names=("package.json",),
-            pattern=re.compile(r'"(?:prepublish|preprepare|prepare|postprepare|prepack)"\s*:'),
+            pattern=re.compile(
+                r'"(?:prepublish|preprepare|prepare|postprepare|prepack)"' + jsonc.GAP + ":"
+            ),
         ),
         RuleSpec(
             id=R_NPM_REMOTE_EXEC,

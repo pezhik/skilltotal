@@ -19,8 +19,8 @@ from dataclasses import replace
 from itertools import islice
 from urllib.parse import urlsplit
 
-from skilltotal import bounded_json
-from skilltotal.autorun import KIND_MCP_SERVER, _strip_jsonc, autorun_commands
+from skilltotal import bounded_json, jsonc
+from skilltotal.autorun import KIND_MCP_SERVER, autorun_commands
 from skilltotal.file_index import (
     FileIndex,
     IndexedFile,
@@ -2128,7 +2128,7 @@ class McpScanner(Scanner):
                 # Editors built on VS Code (Cursor, Windsurf, VS Code itself) read their MCP
                 # configuration as JSON with comments and trailing commas.
                 try:
-                    data, cut = bounded_json.loads_cut(_strip_jsonc(f.text))
+                    data, cut = jsonc.loads_cut(f.text)
                 except ValueError:
                     needs_review.append(_unparseable_manifest(f, exc))
                     continue
@@ -2583,7 +2583,7 @@ class McpScanner(Scanner):
             if f.relpath.count("/") > 1:
                 continue
             try:
-                data = bounded_json.loads(f.text)
+                data = jsonc.loads(f.text)
             except ValueError:
                 continue
             if isinstance(data, dict) and isinstance(data.get("mcpName"), str):

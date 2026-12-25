@@ -32,7 +32,7 @@ import json
 import re
 from itertools import islice
 
-from skilltotal import bounded_json
+from skilltotal import jsonc
 from skilltotal.autorun import KIND_MCP_SERVER, autorun_commands
 from skilltotal.file_index import FileIndex, IndexedFile
 from skilltotal.models import Evidence, Finding, Severity, ThreatClass
@@ -186,7 +186,7 @@ def _package_json(f: IndexedFile, check) -> None:
     if '"' not in f.text:
         return
     try:
-        data = bounded_json.loads(f.text)
+        data = jsonc.loads(f.text)
     except ValueError:
         return
     if not isinstance(data, dict):

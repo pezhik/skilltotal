@@ -21,7 +21,7 @@ import posixpath
 import re
 from collections.abc import Callable
 
-from skilltotal import bounded_json
+from skilltotal import jsonc
 from skilltotal.file_index import FileIndex, IndexedFile
 from skilltotal.loaded_code import _module_paths
 from skilltotal.models import Capability, Evidence, Severity, ThreatClass
@@ -569,7 +569,7 @@ def platform_fetch_evidence(index: FileIndex) -> list[Evidence]:
         if m is None or not _PLATFORM_NAME.search(m.group(1)):
             continue
         try:
-            data = bounded_json.loads(pkg.text)
+            data = jsonc.loads(pkg.text)
         except (ValueError, json.JSONDecodeError):
             continue
         scripts = data.get("scripts") if isinstance(data, dict) else None

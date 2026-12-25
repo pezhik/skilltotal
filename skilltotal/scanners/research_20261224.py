@@ -20,7 +20,7 @@ import ast
 import re
 from collections.abc import Callable
 
-from skilltotal import bounded_json
+from skilltotal import jsonc
 from skilltotal.concat_normalize import bound_strings
 from skilltotal.file_index import FileIndex, IndexedFile, is_test_path
 from skilltotal.models import Capability, Evidence, Severity, ThreatClass
@@ -57,7 +57,7 @@ def _has_install_script(index: FileIndex) -> bool:
         if f.name != "package.json" or is_test_path(f.relpath):
             continue
         try:
-            data = bounded_json.loads(f.text)
+            data = jsonc.loads(f.text)
         except ValueError:
             continue
         scripts = data.get("scripts") if isinstance(data, dict) else None

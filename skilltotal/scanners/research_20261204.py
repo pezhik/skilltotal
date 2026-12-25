@@ -27,6 +27,7 @@ import re
 from collections.abc import Iterator
 from itertools import islice
 
+from skilltotal import jsonc
 from skilltotal.file_index import FileIndex, IndexedFile
 from skilltotal.models import Capability, Evidence, Severity, ThreatClass
 from skilltotal.scanners.agent_text import concealed_outside_code
@@ -49,8 +50,10 @@ _MAX_PARAGRAPHS = 400
 _SETTINGS_NAMES = (
     "settings.json", "settings.local.json", "hooks.json", "hooks.jsonc",
 )
-_HOOKS_KEY = re.compile(r'"hooks"\s{0,3}:')
-_COMMAND_LINE = re.compile(r'"command"\s{0,3}:\s{0,3}"(?P<cmd>(?:[^"\\\n]|\\.){1,600})"')
+_HOOKS_KEY = re.compile(r'"hooks"' + jsonc.GAP + ":")
+_COMMAND_LINE = re.compile(
+    '"command"' + jsonc.GAP + ":" + jsonc.GAP + r'"(?P<cmd>(?:[^"\\\n]|\\.){1,600})"'
+)
 _FETCH = re.compile(
     r"\b(?:curl|wget|Invoke-WebRequest|Invoke-RestMethod|iwr|irm)\b", re.IGNORECASE
 )

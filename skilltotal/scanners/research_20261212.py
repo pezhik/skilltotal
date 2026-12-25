@@ -16,9 +16,9 @@ Detection is regex over file text; nothing is run.
 
 from __future__ import annotations
 
-import json
 import re
 
+from skilltotal import jsonc
 from skilltotal.file_index import FileIndex, IndexedFile, is_test_path
 from skilltotal.models import Capability, Evidence, Severity, ThreatClass
 from skilltotal.scanners.base import RuleSpec, Scanner, ScanResult, _finding_from_rule
@@ -112,7 +112,7 @@ def _declared_deps(index: FileIndex, relpath: str) -> set[str] | None:
         key = "/".join([*parts, "package.json"])
         if key in manifests:
             try:
-                data = json.loads(manifests[key].text)
+                data = jsonc.loads(manifests[key].text)
             except ValueError:
                 return None
             names: set[str] = set()

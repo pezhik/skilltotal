@@ -23,7 +23,7 @@ import json
 import re
 from itertools import islice
 
-from skilltotal import bounded_json
+from skilltotal import jsonc
 from skilltotal.file_index import FileIndex, IndexedFile, is_test_path
 from skilltotal.scanners.mcp import _CODE_SURFACE, _SCHEMA_KEYS, _dicts, is_mcp_listing
 
@@ -82,7 +82,7 @@ def tool_definitions(index: FileIndex) -> list[dict[str, str]]:
 
 def _json_tools(f: IndexedFile) -> list[dict[str, str]]:
     try:
-        data = bounded_json.loads(f.text)
+        data = jsonc.loads(f.text)
     except (ValueError, RecursionError):
         return []
     if not is_mcp_listing(data):

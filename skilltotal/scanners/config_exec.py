@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import re
 
-from skilltotal import bounded_json
+from skilltotal import jsonc
 from skilltotal.file_index import FileIndex, IndexedFile
 from skilltotal.models import Capability, Evidence, Severity, ThreatClass
 from skilltotal.scanners.base import (
@@ -161,7 +161,7 @@ class ConfigExecScanner(Scanner):
             if not any(k in f.text.lower() for k in _HELPER_KEYS):
                 continue
             try:
-                data, _cut = bounded_json.loads_cut(f.text)
+                data = jsonc.loads(f.text)
             except ValueError:
                 continue
             for key, value in _iter_json_pairs(data):

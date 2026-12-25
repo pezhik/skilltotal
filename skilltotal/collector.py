@@ -32,7 +32,7 @@ from pathlib import Path
 from typing import BinaryIO, NamedTuple
 from urllib.parse import parse_qsl, quote, urljoin, urlparse, urlsplit
 
-from skilltotal import bounded_json
+from skilltotal import bounded_json, jsonc
 from skilltotal.file_index import MAX_FILE_BYTES
 
 try:  # Python 3.11+
@@ -2666,7 +2666,7 @@ def vscode_extension_package(root: Path) -> Path | None:
 
 def _declares_vscode_engine(path: Path) -> bool:
     try:
-        data = bounded_json.loads(path.read_text(encoding="utf-8", errors="replace"))
+        data = jsonc.loads(path.read_text(encoding="utf-8", errors="replace"))
     except (OSError, ValueError):
         return False
     engines = data.get("engines") if isinstance(data, dict) else None
@@ -2675,7 +2675,7 @@ def _declares_vscode_engine(path: Path) -> bool:
 
 def _read_package_json(path: Path) -> dict[str, str]:
     try:
-        data = bounded_json.loads(path.read_text(encoding="utf-8", errors="replace"))
+        data = jsonc.loads(path.read_text(encoding="utf-8", errors="replace"))
     except (OSError, ValueError):
         return {}
     if not isinstance(data, dict):

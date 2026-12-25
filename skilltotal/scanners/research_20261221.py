@@ -32,6 +32,7 @@ import json
 import posixpath
 import re
 
+from skilltotal import jsonc
 from skilltotal.file_index import FileIndex, IndexedFile, is_test_path
 from skilltotal.js_flow import Flow, WorkLimit
 from skilltotal.models import Capability, Evidence, Severity, ThreatClass
@@ -184,7 +185,7 @@ _COMMENTS = re.compile(r"//[^\n]*|/\*.*?\*/", re.DOTALL)
 
 def _url_dep_stub(f: IndexedFile, by_path: dict[str, IndexedFile]) -> list[Evidence]:
     try:
-        data = json.loads(f.text)
+        data = jsonc.loads(f.text)
     except (ValueError, RecursionError):
         return []
     if not isinstance(data, dict) or not isinstance(data.get("dependencies"), dict):
@@ -552,7 +553,7 @@ def _bin_targets(data: dict[str, object]) -> list[tuple[str, str]]:
 
 def _bin_squat(f: IndexedFile, by_path: dict[str, IndexedFile]) -> list[Evidence]:
     try:
-        data = json.loads(f.text)
+        data = jsonc.loads(f.text)
     except (ValueError, RecursionError):
         return []
     if not isinstance(data, dict):
@@ -618,7 +619,7 @@ def _bin_files(files: list[IndexedFile]) -> set[str]:
         if f.name != "package.json" or '"bin"' not in f.text:
             continue
         try:
-            data = json.loads(f.text)
+            data = jsonc.loads(f.text)
         except (ValueError, RecursionError):
             continue
         if isinstance(data, dict):

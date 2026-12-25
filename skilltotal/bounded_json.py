@@ -30,20 +30,21 @@ def loads(text: str | bytes) -> Any:
     return loads_cut(text)[0]
 
 
-def loads_cut(text: str | bytes) -> tuple[Any, bool]:
+def loads_cut(text: str | bytes, *, strict: bool = True) -> tuple[Any, bool]:
     """``json.loads`` with values nested past MAX_DEPTH read as ``None``, and whether any was.
 
     Raises ``ValueError`` (``json.JSONDecodeError``) for text that is not JSON, as ``json.loads``
     does, and never ``RecursionError``: depth is counted on the text before parsing, so the result
-    is the same on every Python and platform.
+    is the same on every Python and platform. ``strict=False`` takes literal control
+    characters in strings, as ``json.loads`` does.
     """
     if isinstance(text, (bytes, bytearray)):
         text = bytes(text).decode(json.detect_encoding(text), "surrogatepass")  # as json.loads
-    text = text.removeprefix("\ufeff")  # npm and the agents skip a byte-order mark too
     if text.count("[") + text.count("{") <= MAX_DEPTH:
-        return json.loads(text), False  # cannot nest that deep: the common case, read as it is
+        # cannot nest that deep: the common case, read as it is
+        return json.loads(text, strict=strict), False
     shallow, cut = _cut_deep(text)
-    return json.loads(shallow), cut
+    return json.loads(shallow, strict=strict), cut
 
 
 def _cut_deep(text: str) -> tuple[str, bool]:

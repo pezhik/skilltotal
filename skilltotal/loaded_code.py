@@ -22,7 +22,7 @@ from collections.abc import Collection, Iterable, Iterator
 from itertools import islice
 from pathlib import Path
 
-from skilltotal import bounded_json
+from skilltotal import jsonc
 from skilltotal.concat_normalize import fold_string_concats
 from skilltotal.file_index import (
     SKIP_BUILD_OUTPUT,
@@ -177,7 +177,7 @@ def module_file(
     if path_is_dir(path):
         manifest = path / "package.json"
         try:
-            main = (bounded_json.loads(manifest.read_text(encoding="utf-8")).get("main")
+            main = (jsonc.loads(manifest.read_text(encoding="utf-8")).get("main")
                     if is_regular_file(manifest) else None)
         except (OSError, ValueError, AttributeError):
             main = None
@@ -630,7 +630,7 @@ def _indexed_module(
     manifest = paths.by_path.get(posixpath.join(joined, "package.json"))
     if manifest is not None:
         try:
-            main = bounded_json.loads(manifest.text).get("main")
+            main = jsonc.loads(manifest.text).get("main")
         except (ValueError, AttributeError):
             main = None
         if isinstance(main, str) and main:
@@ -668,7 +668,7 @@ def _entry_points(base: Path, py_roots: list[str]) -> list[Path | str]:
     manifest = base / "package.json"
     if is_regular_file(manifest):
         try:
-            data = bounded_json.loads(manifest.read_text(encoding="utf-8", errors="replace"))
+            data = jsonc.loads(manifest.read_text(encoding="utf-8", errors="replace"))
         except (OSError, ValueError):
             data = None
         if isinstance(data, dict):
@@ -818,7 +818,7 @@ def runner_hook_files(index: FileIndex) -> frozenset[str]:
         if f.name.lower() != "package.json":
             continue
         try:
-            data = bounded_json.loads(f.text)
+            data = jsonc.loads(f.text)
         except ValueError:
             continue
         scripts = data.get("scripts") if isinstance(data, dict) else None

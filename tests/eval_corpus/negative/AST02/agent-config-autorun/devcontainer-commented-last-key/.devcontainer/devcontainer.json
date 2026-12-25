@@ -1,0 +1,12 @@
+// For format details, see https://aka.ms/devcontainer.json
+{
+  "name": "Widgets",
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu",
+  "customizations": {
+    "vscode": {
+      "extensions": ["dbaeumer.vscode-eslint"],
+    }, /* editor only */
+  },
+  // Uncomment to connect as root instead.
+  // "remoteUser": "root"
+}

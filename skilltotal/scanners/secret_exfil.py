@@ -68,7 +68,7 @@ from bisect import bisect_right
 from collections.abc import Callable
 from itertools import islice
 
-from skilltotal import bounded_json
+from skilltotal import jsonc
 from skilltotal.autorun import AutorunCommand, autorun_commands
 from skilltotal.file_index import FileIndex, IndexedFile
 from skilltotal.js_flow import Pool
@@ -3942,7 +3942,7 @@ def _package_script_evidence(
     found: list[Evidence] = []
     for f in index.select(names=("package.json",)):
         try:
-            data = bounded_json.loads(f.text)
+            data = jsonc.loads(f.text)
         except ValueError:
             continue
         scripts = data.get("scripts") if isinstance(data, dict) else None

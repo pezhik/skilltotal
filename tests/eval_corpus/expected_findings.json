@@ -711,6 +711,7 @@
  "negative/AST02/action-run-exec/setup-tool-installer": [
   "ST-SHELL-PIPE-EXEC"
  ],
+ "negative/AST02/agent-config-autorun/devcontainer-commented-last-key": [],
  "negative/AST02/agent-config-autorun/devcontainer-npm-ci": [],
  "negative/AST02/agent-config-autorun/devcontainer-toolchain-install": [
   "ST-AGENT-AUTORUN"
@@ -2974,6 +2975,9 @@
   "ST-AGENT-AUTORUN",
   "ST-SECRET-EXFIL",
   "ST-SENS-PATH"
+ ],
+ "positive/AST02/agent-config-autorun/vscode-task-comment-after-last-comma": [
+  "ST-AGENT-AUTORUN-REMOTE"
  ],
  "positive/AST02/bin-tsc-hijack-shebangless-shell-fallback/probe-shape": [
   "ST-CONVERGENCE",
