@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 
 from skilltotal.file_index import FileIndex, is_ci_path, is_example_path, is_test_path
-from skilltotal.loaded_code import module_file
+from skilltotal.loaded_code import module_files
 from skilltotal.scanners.shell_script import _ACTION_NAMES, _yaml_value
 
 # How many values one manifest is asked for: an action has three at most. How much of the files is
@@ -56,7 +56,6 @@ def action_entry_files(index: FileIndex) -> list[str]:
     for manifest in manifests:
         folder = (base / manifest.relpath).parent
         for spec in _declared(manifest.text)[:_MAX_PER_MANIFEST]:
-            target = module_file(base, folder, spec)
-            if target is not None:
+            for target in module_files(base, folder, spec):
                 found[target.relative_to(base).as_posix()] = None
     return list(found)

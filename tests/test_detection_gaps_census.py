@@ -17,12 +17,15 @@ All samples are synthetic and inert (placeholder payloads, environment-variable 
 
 from __future__ import annotations
 
+import random
+import re
 from pathlib import Path
 
 import pytest
 
 from skilltotal.engine import analyze_directory
 from skilltotal.models import Component
+from skilltotal.scanners import obfuscation
 
 TELEGRAM = "ST-TELEGRAM-SESSION-EXFIL"
 DECODE_EXEC = "ST-OBF-DECODE-EXEC"
@@ -224,6 +227,57 @@ def test_decode_in_place_reaches_sink_fires(tmp_path, body):
 def test_no_number_of_comments_hides_an_assignment(tmp_path, body, comments):
     body = body.replace("GAP", "/* x */ " * comments)
     _fires(tmp_path, {"stage.js": _PLACE + body}, DECODE_EXEC)
+
+
+_SPAWN = 'require("child_process").execFile("node", ["-e", stage]);\n'
+
+
+@pytest.mark.parametrize("sink, rule", [
+    ("eval(stage);\n", DECODE_EXEC), (_SPAWN, "ST-OBF-DECODE-SPAWN"),
+])
+@pytest.mark.parametrize("target", [
+    # Inside a template the target is code too, whatever a view of the file blanks there.
+    "`${ (stage GAP = atob(payload)) }`;",
+    "`${ `${ ([stage] GAP = [atob(payload)]) }` }`;",
+    "(stage GAP) = atob(payload);",
+    "([stage] GAP) = [atob(payload)];",
+    "(stage) GAP += atob(payload);",
+])
+@pytest.mark.parametrize("gap", [
+    "/**/" * 5, "/**/" + ")" * 21, ")" * 21 + "/**/", "/**/)" * 21, "/* x */ )\n" * 30,
+    ") /**/ /**/" * 25, "/**/" + "\n" * 500, "/**/" + " )\t" * 300, "/*(*/" * 6 + ")" * 40,
+])
+def test_no_run_before_the_equals_sign_hides_an_assignment(tmp_path, gap, target, sink, rule):
+    if "[stage]" in target and sink == _SPAWN:
+        pytest.skip("a destructured value is followed to eval only")
+    body = target.replace("GAP", gap)
+    k = body.index("stage") - body[: body.index("stage")].endswith("[")
+    body = body[:k] + "(" * gap.count(")") + body[k:]
+    _fires(tmp_path, {"stage.js": _PLACE + "let stage = '';\n" + body + "\n" + sink}, rule)
+
+
+def test_assignment_targets_are_those_of_the_plain_pattern():
+    """``_js_targets`` against one pattern that skips comments itself: too slow for a hostile file,
+    right on a short one."""
+    gap = r"\s*(?:/\*(?:[^*]|\*(?!/)){0,400}\*/\s*)*"
+    plain = {
+        obfuscation._JS_ASSIGNMENT: re.compile(
+            r"(?<![\w$.])([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)(?=[\s)/:+=])"
+            rf"(?:{gap}\))*(?:\s*:\s*[\w$.<>\[\]| ]{{1,40}}?)?{gap}\+?=(?![=>])"),
+        obfuscation._JS_PATTERN_END: re.compile(rf"([\]}}])(?:{gap}\))*{gap}=(?![=>])"),
+    }
+    tokens = ["a", "b.c", "/*", "*/", "/**/", "/* n = */", ")", ")", " ", "\n", ":", ":", "=", "+=",
+              "=>", "==", "|", "[", "]", "}", "/", "(", ";", "`${", "/*" + "y" * 401 + "*/"]
+    pick = random.Random(7)
+    seen = 0
+    for _ in range(6000):
+        some = pick.sample(tokens, pick.randint(3, 9))
+        text = "".join(pick.choice(some) for _ in range(pick.randint(2, 30)))
+        for pattern, whole in plain.items():
+            wanted = [m.span() for m in whole.finditer(text)]
+            assert [(m.start(), m.end()) for m in obfuscation._js_targets(text, pattern)] == wanted
+            seen += len(wanted)
+    assert seen > 1000
 
 
 @pytest.mark.parametrize("comments", [0, 4, 5, 400])

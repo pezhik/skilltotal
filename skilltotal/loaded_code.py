@@ -10,7 +10,7 @@ TypeScript, of its Python imports, and of its ``package.json`` / ``pyproject.tom
 transitively. Only what lies in a skipped folder is added (everything else is read already), and a
 loaded file that could not be read is reported, so a report never vouches for code it did not see.
 
-Node's lookup (``module_file``) is shared with the install-script reader in ``skilltotal.engine``.
+Node's lookup (``module_files``) is shared with the install-script reader in ``skilltotal.engine``.
 Parsing only: nothing is run.
 """
 
@@ -158,22 +158,33 @@ _MAX_LOOKUPS = 2_000
 def module_file(
     base: Path, start: Path, spec: str, suffixes: tuple[str, ...] = MODULE_SUFFIXES
 ) -> Path | None:
+    """The first of ``module_files``."""
+    return next(iter(module_files(base, start, spec, suffixes)), None)
+
+
+def module_files(
+    base: Path, start: Path, spec: str, suffixes: tuple[str, ...] = MODULE_SUFFIXES
+) -> list[Path]:
     """The file ``spec`` names from ``start``, looked up as Node does (the path itself, then with
     each of ``suffixes``, then a folder's ``package.json`` main or ``index``), and only when it
-    lies inside the component ``base``."""
+    lies inside the component ``base``. One file, or none; more only when the ``package.json`` can
+    be read in more than one way (``jsonc.readings``), as one main must not hide the other."""
     if not _inside_by_name(base, start, spec):
-        return None
+        return []
     try:
         path = (start / spec).resolve()
         # Outside the component (`../x`, or a link out of it) nothing is read, not even the
         # `package.json` of a linked folder.
         path.relative_to(base)
     except (OSError, ValueError, RuntimeError):  # RuntimeError: a link that leads to itself
-        return None
+        return []
     candidates = [path, *(path.with_name(path.name + s) for s in suffixes)]
     if path.suffix in (".js", ".mjs", ".cjs") and ".ts" in suffixes:
         stem = path.with_suffix("")
         candidates += [stem.with_name(stem.name + s) for s in (".ts", ".tsx", ".mts", ".cts")]
+    if (found := _first_file(base, candidates)) is not None:
+        return [found]
+    files: dict[Path, None] = {}
     if path_is_dir(path):
         manifest = path / "package.json"
         try:
@@ -181,12 +192,20 @@ def module_file(
                      ] if is_regular_file(manifest) else []
         except (OSError, ValueError):
             mains = []
-        for main in mains:
+        for main in mains or [None]:
+            candidates = []
             if isinstance(main, str) and main and _inside_by_name(base, path, main):
                 entry = path / main
                 candidates += [entry, *(entry.with_name(entry.name + s) for s in suffixes)]
                 candidates += [entry / f"index{s}" for s in suffixes]
-        candidates += [path / f"index{s}" for s in suffixes]
+            candidates += [path / f"index{s}" for s in suffixes]
+            if (found := _first_file(base, candidates)) is not None:
+                files[found] = None
+    return list(files)
+
+
+def _first_file(base: Path, candidates: list[Path]) -> Path | None:
+    """The first of ``candidates`` that is a file inside the component ``base``."""
     for candidate in candidates:
         try:
             resolved = candidate.resolve()
@@ -198,8 +217,9 @@ def module_file(
     return None
 
 
-def bundled_module_file(base: Path, start: Path, spec: str) -> Path | None:
-    """The file a bare ``require("x")`` loads when ``x`` ships inside the package itself.
+def bundled_module_files(base: Path, start: Path, spec: str) -> list[Path]:
+    """The file a bare ``require("x")`` loads when ``x`` ships inside the package itself (see
+    ``module_files`` for when there are more).
 
     Node looks for ``node_modules/x`` in the requiring file's folder and each parent. Only the
     folders inside the component count: a bundled dependency is in the tarball and runs with the
@@ -207,11 +227,9 @@ def bundled_module_file(base: Path, start: Path, spec: str) -> Path | None:
     """
     folder = start
     while True:
-        loaded = module_file(base, folder / "node_modules", spec)
-        if loaded is not None:
+        loaded = module_files(base, folder / "node_modules", spec)
+        if loaded or folder == base or base not in folder.parents:
             return loaded
-        if folder == base or base not in folder.parents:
-            return None
         folder = folder.parent
 
 
@@ -432,7 +450,8 @@ def follow_skipped_references(
                         unread.append(joined)
                     continue
                 looked.add((folder, spec))
-                consider(module_file(base, f.path.parent, spec, suffixes))
+                for target in module_files(base, f.path.parent, spec, suffixes):
+                    consider(target)
         elif f.suffix in _PY:
             for rel in _python_targets(f, py_roots):
                 consider_relpath(rel)
@@ -515,13 +534,13 @@ def _loads(
         folder = posixpath.dirname(f.relpath)
         # The paths spelled another way follow the file's own text, so they have no place in it.
         for m in RELATIVE_MODULE.finditer(loads_written_out(f)):
-            rel = _indexed_module(paths, folder, m.group(2), suffixes)
-            if rel is None and index.links:
+            rels = _indexed_modules(paths, folder, m.group(2), suffixes)
+            if not rels and index.links:
                 # A link inside the component is not walked, but Node follows it.
-                target = module_file(base, f.path.parent, m.group(2), suffixes)
-                rel = paths.file(target.relative_to(base).as_posix()) if target else None
-            if rel is not None and not (m.start() < len(f.text) and f.in_c_comment(m.start())):
-                yield rel
+                rels = [rel for target in module_files(base, f.path.parent, m.group(2), suffixes)
+                        if (rel := paths.file(target.relative_to(base).as_posix())) is not None]
+            if rels and not (m.start() < len(f.text) and f.in_c_comment(m.start())):
+                yield from rels
     elif f.suffix in _PY:
         roots = ["", "src", "lib", *working_folders(f, paths)]
         for target in _python_targets(f, roots):
@@ -616,27 +635,37 @@ def _loaded_from_folder(
         yield path
 
 
-def _indexed_module(
+def _indexed_modules(
     paths: ComponentPaths, folder: str, spec: str, suffixes: tuple[str, ...]
-) -> str | None:
-    """``module_file`` among the files already read, without touching the disk."""
+) -> list[str]:
+    """``module_files`` among the files already read, without touching the disk."""
     joined = posixpath.normpath(posixpath.join(folder, spec))
     if joined.startswith(".."):
-        return None
+        return []
     joined = "" if joined == "." else joined
+
+    def first(candidates: list[str]) -> str | None:
+        return next((hit for c in candidates if (hit := paths.file(c))), None)
+
     candidates = [joined, *(joined + s for s in suffixes)] if joined else []
     stem, ext = posixpath.splitext(joined)
     if ext in (".js", ".mjs", ".cjs") and ".ts" in suffixes:
         candidates += [stem + s for s in (".ts", ".tsx", ".mts", ".cts")]
+    if (hit := first(candidates)) is not None:
+        return [hit]
     manifest = paths.by_path.get(posixpath.join(joined, "package.json"))
-    if manifest is not None:
-        for main in (d.get("main") for d in jsonc.objects(manifest.text)):
-            if isinstance(main, str) and main:
-                entry = posixpath.normpath(posixpath.join(joined, main))
-                candidates += [entry, *(entry + s for s in suffixes)]
-                candidates += [posixpath.join(entry, f"index{s}") for s in suffixes]
-    candidates += [posixpath.join(joined, f"index{s}") for s in suffixes]
-    return next((hit for c in candidates if (hit := paths.file(c))), None)
+    mains = [d.get("main") for d in jsonc.objects(manifest.text)] if manifest is not None else []
+    found: dict[str, None] = {}
+    for main in mains or [None]:
+        candidates = []
+        if isinstance(main, str) and main:
+            entry = posixpath.normpath(posixpath.join(joined, main))
+            candidates += [entry, *(entry + s for s in suffixes)]
+            candidates += [posixpath.join(entry, f"index{s}") for s in suffixes]
+        candidates += [posixpath.join(joined, f"index{s}") for s in suffixes]
+        if (hit := first(candidates)) is not None:
+            found[hit] = None
+    return list(found)
 
 
 def run_module_paths(prefix: str, parts: list[str]) -> list[str]:
@@ -685,7 +714,7 @@ def _entry_points(base: Path, py_roots: list[str]) -> list[Path | str]:
             for value in values:
                 if isinstance(value, str) and value and "*" not in value:
                     spec = value if value.startswith(".") else f"./{value}"
-                    found.append(module_file(base, base, spec, TS_MODULE_SUFFIXES))
+                    found += module_files(base, base, spec, TS_MODULE_SUFFIXES)
     for name in ("pyproject.toml", "setup.cfg", "setup.py"):
         path = base / name
         if not is_regular_file(path):

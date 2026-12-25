@@ -48,7 +48,7 @@ from skilltotal.loaded_code import (
     RELATIVE_MODULE,
     TS_MODULE_SUFFIXES,
     loads_written_out,
-    module_file,
+    module_files,
 )
 from skilltotal.untrusted_path import inside_by_name, path_is_dir
 
@@ -154,14 +154,14 @@ class PackageReader:
             rel for rel, _ in index.skipped_dirs if posixpath.basename(rel) == _FOLDER]
         self.started: list[IndexedFile] = []
         self._begun: set[str] = set()
-        self._entries: dict[Path, tuple[object, bool]] = {}
+        self._entries: dict[Path, list[tuple[dict, object, bool]]] = {}
         # The packages there are, so that an import of any other name looks nothing up on disk.
         self.names = {name for d in folders for name, _ in _package_names(index.root / d)}
         self.names.update(
             e for d in folders for e in _entries(index.root / d) if e.startswith("."))
-        self.found: dict[tuple[Path, str], Path | None] = {}
+        self.found: dict[tuple[Path, str], list[Path]] = {}
         self.has_folder: dict[Path, bool] = {}
-        self.manifests: dict[Path, object] = {}
+        self.manifests: dict[Path, list[dict]] = {}
         self.lookups = 0
         self.index = index
         self.base = index.root.resolve()
@@ -239,21 +239,22 @@ class PackageReader:
         self.out.files.append(f)
 
     # --- where Node finds a module ---------------------------------------------------------------
-    def lookup(self, folder: Path, spec: str, suffixes: tuple[str, ...]) -> Path | None:
+    def lookup(self, folder: Path, spec: str, suffixes: tuple[str, ...]) -> list[Path]:
         key = (folder, spec)
         if key not in self.found:
             self.lookups += 1
-            self.found[key] = module_file(self.base, folder, spec, suffixes)
+            self.found[key] = module_files(self.base, folder, spec, suffixes)
         return self.found[key]
 
-    def package_file(self, f: IndexedFile, folder: Path, spec: str) -> Path | None:
+    def package_files(self, f: IndexedFile, folder: Path, spec: str) -> list[Path]:
         """The file ``import spec`` loads from a ``node_modules`` inside the component, through the
-        package's ``exports`` when its ``main`` does not lead to one."""
+        package's ``exports`` when its ``main`` does not lead to one. When the package's manifest
+        can be read in more than one way (``jsonc.readings``), what each of them loads."""
         name, inner = _split_name(spec)
         # A package may hold a `node_modules` of its own, which is not in ``names``.
         if name not in self.names and f"{name}.js" not in self.names and (
                 _FOLDER not in f.relpath.split("/")):
-            return None
+            return []
         places = []
         while True:
             modules = folder / _FOLDER
@@ -264,41 +265,52 @@ class PackageReader:
             if folder == self.base or self.base not in folder.parents:
                 break
             folder = folder.parent
+        found: list[Path] = []
         for modules in places:
             found = self.lookup(modules, spec, MODULE_SUFFIXES)
-            if found is not None:
+            if found:
+                if inside_by_name(self.base, modules, name) and (
+                        len(self.manifest(modules / name)) > 1):
+                    found = [*found, *self.exported_files(modules / name, inner)]
                 return found
         for modules in places:
             if not inside_by_name(self.base, modules, name):
-                return None
-            package = modules / name
-            for path in self.exported(package, inner):
+                return []
+            found = self.exported_files(modules / name, inner)
+            if found:
+                return found
+        return []
+
+    def exported_files(self, package: Path, inner: str) -> list[Path]:
+        """The first file there is of what each reading of the package's manifest names."""
+        files: list[Path] = []
+        for paths in self.exported(package, inner):
+            for path in paths:
                 found = self.lookup(package, path, MODULE_SUFFIXES)
-                if found is not None:
-                    return found
-        return None
+                if found:
+                    files += found
+                    break
+        return files
 
-    def exported(self, package: Path, inner: str) -> list[str]:
-        """The files the package's manifest names for ``inner`` ("" for the package itself)."""
-        data = self.manifest(package)
-        if not isinstance(data, dict):
-            return []
+    def exported(self, package: Path, inner: str) -> Iterator[list[str]]:
+        """The files each reading of the package's manifest names for ``inner`` ("" for the
+        package itself)."""
         if package not in self._entries:
-            exports = data.get("exports")
-            self._entries[package] = exports, isinstance(exports, dict) and any(
-                str(k).startswith(".") for k in exports)
-        exports, by_path = self._entries[package]
-        if by_path:
-            exports = exports.get(f"./{inner}" if inner else ".")
-        elif inner:
-            return []
-        return _targets(exports, [] if inner else [data.get("module")])
+            self._entries[package] = [
+                (data, exports, isinstance(exports, dict) and any(
+                    str(k).startswith(".") for k in exports))
+                for data in self.manifest(package) for exports in (data.get("exports"),)
+            ]
+        for data, exports, by_path in self._entries[package]:
+            if by_path:
+                exports = exports.get(f"./{inner}" if inner else ".")
+            elif inner:
+                continue
+            yield _targets(exports, [] if inner else [data.get("module")])
 
-    def manifest(self, package: Path) -> object:
+    def manifest(self, package: Path) -> list[dict]:
         if package not in self.manifests:
-            path = package / "package.json"
-            data = None if is_link(package) else _json(path)
-            self.manifests[package] = data
+            self.manifests[package] = [] if is_link(package) else _json(package / "package.json")
         return self.manifests[package]
 
     def follow(self, start: Iterable[IndexedFile]) -> None:
@@ -316,7 +328,7 @@ class PackageReader:
                 if self.lookups >= _MAX_LOOKUPS:
                     self.past_bound(f"{_FOLDER}/{spec}", spec)
                     continue
-                self.loaded(self.package_file(f, folder, spec), queue)
+                self.loaded(self.package_files(f, folder, spec), queue)
             for spec in dict.fromkeys(m.group(2) for m in RELATIVE_MODULE.finditer(text)):
                 joined = posixpath.normpath(posixpath.join(posixpath.dirname(f.relpath), spec))
                 if not bundled:
@@ -334,16 +346,17 @@ class PackageReader:
         if name in self.names or f"{name}.js" in self.names:
             self.out.unread.append(path)
 
-    def loaded(self, target: Path | None, queue: deque[IndexedFile]) -> None:
-        if target is None or not _runs_as_code(target.name):
-            return
-        relpath = target.relative_to(self.base).as_posix()
-        if _FOLDER not in relpath.split("/"):
-            self.out.outside.add(relpath)
-            return
-        read = self.take(relpath, loaded=True)
-        if read is not None:
-            queue.append(read)
+    def loaded(self, targets: list[Path], queue: deque[IndexedFile]) -> None:
+        for target in targets:
+            if not _runs_as_code(target.name):
+                continue
+            relpath = target.relative_to(self.base).as_posix()
+            if _FOLDER not in relpath.split("/"):
+                self.out.outside.add(relpath)
+                continue
+            read = self.take(relpath, loaded=True)
+            if read is not None:
+                queue.append(read)
 
     def under_another_name(self, relpath: str, queue: deque[IndexedFile]) -> None:
         """A file of the component that its code loads and whose name is not one of code is read
@@ -360,14 +373,15 @@ class PackageReader:
         queue.append(code)
 
 
-def _json(path: Path) -> object:
-    """The JSON file, or None when it is missing, too large or not JSON."""
+def _json(path: Path) -> list[dict]:
+    """The object in the JSON file, in each way it can be read (``jsonc.objects``); none when it
+    is missing, too large or not JSON."""
     try:
         if not is_regular_file(path) or path.stat().st_size > MAX_FILE_BYTES:
-            return None
-        return jsonc.loads(path.read_text(encoding="utf-8", errors="replace"))
+            return []
+        return jsonc.objects(path.read_text(encoding="utf-8", errors="replace"))
     except (OSError, ValueError):
-        return None
+        return []
 
 
 def _targets(exports: object, found: list[object]) -> list[str]:
@@ -442,9 +456,8 @@ def _depended_on(
     known = {name for name in places if any(name in names for names in declared)}
     queue = deque(path for name in known for path in places[name])
     while queue:
-        data = _json(folder / queue.popleft() / "package.json")
-        for key in _NEEDS if isinstance(data, dict) else ():
-            value = data.get(key)
+        readings = _json(folder / queue.popleft() / "package.json")
+        for value in (data.get(key) for data in readings for key in _NEEDS):
             for name in value if isinstance(value, dict) else ():
                 if name in places and name not in known:
                     known.add(name)
@@ -497,9 +510,8 @@ def _declared(base: Path, folder: str, beside: dict[str, set[str]]) -> list[set[
 
 def _declared_in(here: Path) -> set[str]:
     names: set[str] = set()
-    data = _json(here / "package.json")
-    for key in _DEPENDENCY_KEYS if isinstance(data, dict) else ():
-        value = data.get(key)
+    readings = _json(here / "package.json")
+    for value in (data.get(key) for data in readings for key in _DEPENDENCY_KEYS):
         if isinstance(value, (dict, list)):
             names.update(str(k) for k in value)
     for lockfile in _LOCKFILES:

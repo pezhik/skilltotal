@@ -93,9 +93,10 @@ from skilltotal.loaded_code import (
 from skilltotal.loaded_code import MODULE_SUFFIXES as _MODULE_SUFFIXES
 from skilltotal.loaded_code import RELATIVE_MODULE as _RELATIVE_MODULE
 from skilltotal.loaded_code import _module_paths as _py_module_paths
-from skilltotal.loaded_code import bundled_module_file as _bundled_module_file
+from skilltotal.loaded_code import bundled_module_files as _bundled_module_files
 from skilltotal.loaded_code import loaded_by as _loaded_by
 from skilltotal.loaded_code import module_file as _module_file
+from skilltotal.loaded_code import module_files as _module_files
 from skilltotal.loaded_code import package_inits as _package_inits
 from skilltotal.loaded_code import run_module_paths as _run_module_paths
 from skilltotal.mcp_tools import tool_definitions
@@ -644,7 +645,7 @@ def analyze_directory(
         needs_review.extend(result.needs_review)
         regex_only.update(result.regex_only_files)
     from_packages, package_notes, unfinished_packages = _scan_bundled(index, packages.files)
-    findings = _with_bundled_findings(findings, from_packages)
+    findings = _shown_once(_with_bundled_findings(findings, from_packages), index)
     needs_review.extend(package_notes)
 
     before = {f.id: len(f.evidence) for f in findings}
@@ -994,11 +995,11 @@ def _install_script_files(root: Path, limits: list[str] | None = None) -> dict[s
             if len(words) >= _MAX_INSTALL_WORDS:
                 reached.append(f"{_MAX_INSTALL_WORDS} words of the {script} command")
             for word in words:
-                target = _module_file(base, package, word)
                 # A manifest a command only names (`cp package.json dist/`, `node -p
                 # "require('./package.json').version"`) is data, not a script the command starts.
-                if target is not None and target.name != "package.json":
-                    queue.append((target, script, package))
+                queue += [(target, script, package)
+                          for target in _module_files(base, package, word)
+                          if target.name != "package.json"]
     while queue:
         if len(found) >= _MAX_INSTALL_FILES:
             if any(target.relative_to(base).as_posix() not in found for target, _, _ in queue):
@@ -1024,13 +1025,11 @@ def _install_script_files(root: Path, limits: list[str] | None = None) -> dict[s
         if javascript:
             modules = module_paths_written_out(text, suffix)
             for match in _RELATIVE_MODULE.finditer(modules):
-                loaded = _module_file(base, target.parent, match.group(2))
-                if loaded is not None:
-                    queue.append((loaded, script, package))
+                queue += [(loaded, script, package)
+                          for loaded in _module_files(base, target.parent, match.group(2))]
             for match in _BARE_MODULE.finditer(modules):
-                loaded = _bundled_module_file(base, target.parent, match.group(2))
-                if loaded is not None:
-                    queue.append((loaded, script, package))
+                queue += [(loaded, script, package)
+                          for loaded in _bundled_module_files(base, target.parent, match.group(2))]
             script_file = IndexedFile(
                 path=target, relpath=relpath, text=text, run_as=".js",
                 _line_starts=FileIndex._compute_line_starts(text))
@@ -1039,9 +1038,8 @@ def _install_script_files(root: Path, limits: list[str] | None = None) -> dict[s
             if cut or (children and depth > MAX_START_DEPTH):
                 reached.append(f"the files {relpath} starts")
             for path in children if depth <= MAX_START_DEPTH else ():
-                child = (_module_file(base, target.parent, path)
-                         or _module_file(base, package, path))
-                if child is not None:
+                for child in (_module_files(base, target.parent, path)
+                              or _module_files(base, package, path)):
                     depths.setdefault(child.relative_to(base).as_posix(), depth)
                     queue.append((child, script, package))
         # A file the script starts runs at install too: `sh ./stage2.sh` in a shell script,
@@ -1049,9 +1047,9 @@ def _install_script_files(root: Path, limits: list[str] | None = None) -> dict[s
         # It is looked up next to the script and from the package folder, where npm runs it.
         for word in _started_file_words(text):
             for folder in (target.parent, package):
-                started = _module_file(base, folder, word)
-                if started is not None:
-                    queue.append((started, script, package))
+                started = _module_files(base, folder, word)
+                if started:
+                    queue += [(one, script, package) for one in started]
                     break
     if limits is not None:
         limits.extend(dict.fromkeys(reached))
@@ -1311,8 +1309,7 @@ def _entry_point_files(root: Path, package: Path | None = None) -> set[str]:
             break
         if "*" in spec:  # a subpath pattern names many files, not one entry point
             continue
-        target = _module_file(base, start, spec)
-        if target is not None:
+        for target in _module_files(base, start, spec):
             found.add(target.relative_to(base).as_posix())
     return found
 
@@ -2251,6 +2248,31 @@ def _with_bundled_findings(findings: list[Finding], bundled: list[Finding]) -> l
         out.append(finding if more is None else _finding_with_evidence(
             finding, [*finding.evidence, *more.evidence]))
     return [*out, *extra.values()]
+
+
+def _shown_once(findings: list[Finding], index: FileIndex) -> list[Finding]:
+    """``findings`` without what a rule reports again for the next reading of the same JSON file
+    (``jsonc.readings``). The offset counts too: one line can hold a match in a comment and the
+    same text as a live value, and the layers below tell them apart by it."""
+    by_path = {f.relpath: f for f in index.files}
+    several: dict[str, bool] = {}
+
+    def read_twice(path: str) -> bool:
+        if path not in several:
+            f = by_path.get(path)
+            several[path] = f is not None and len(jsonc.readings(f.text)) > 1
+        return several[path]
+
+    out = []
+    for finding in findings:
+        kept: dict[object, Evidence] = {}
+        for i, e in enumerate(finding.evidence):
+            key: object = (e, e.match_offset)
+            if key in kept and not read_twice(e.file):
+                key = i
+            kept.setdefault(key, e)
+        out.append(_finding_with_evidence(finding, list(kept.values())))
+    return out
 
 
 def _unseen_loads(index: FileIndex, run_paths: list[str]) -> list[str]:

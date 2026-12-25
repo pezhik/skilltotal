@@ -334,8 +334,18 @@ class _Collector:
         )
         if not candidate:
             return
-        for data in self._load(f):
+        readings = self._load(f)
+        first = len(self.commands), len(self.env_injections)
+        for data in readings:
             self._json_reading(f, data, lower, name)
+        if len(readings) > 1:  # what they agree on is one command, not one for each
+            self.commands[first[0]:] = {
+                (c.kind, c.origin, c.pieces, c.env, c.container, c.event, c.matcher): c
+                for c in self.commands[first[0]:]
+            }.values()
+            self.env_injections[first[1]:] = {
+                (e.name, e.origin, e.value): e for e in self.env_injections[first[1]:]
+            }.values()
 
     def _json_reading(self, f: IndexedFile, data: object, lower: str, name: str) -> None:
         hook_file = lower.endswith(_PROJECT_HOOK_FILES)
