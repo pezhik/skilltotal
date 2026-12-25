@@ -1927,6 +1927,13 @@ _NUL_REFUSED_SUFFIXES = BYTECODE_SUFFIXES | {
     ".json", ".jsonc", ".json5", ".yaml", ".yml", ".toml",
     ".exe", ".dll", ".so", ".dylib", ".node", ".wasm",
 }
+# The JSON files that name what npm, an agent or an editor starts. The MCP scanner has
+# its own note for a manifest that does not parse.
+START_CONFIG = re.compile(
+    r"(?i)^package\.json\Z|(?:^|/)(?:\.claude/settings(?:\.local)?\.json|hooks/hooks\.json"
+    r"|\.claude-plugin/plugin\.json|\.vscode/tasks\.json|\.?devcontainer\.json)\Z"
+)
+_MCP_CONFIG = re.compile(r"(?i)(?:^|/)\.?mcp\.json\Z")
 # How a compiled program starts (ELF, PE, WebAssembly, Mach-O): one named like a note is no note.
 _COMPILED_MAGIC = (b"\x7fELF", b"MZ", b"\x00asm", b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe")
 # Control bytes no text holds (all but tab, line ends, form feed and ESC). NUL is counted apart.
@@ -3180,6 +3187,10 @@ class FileIndex:
                 # engine reports it as unanalyzed when no source file stands beside it.
                 if path.suffix.lower() in BYTECODE_SUFFIXES:
                     compiled.append(path.relative_to(root).as_posix())
+                # A NUL in a file that says what starts: refused as data, never passed over.
+                rel = path.relative_to(root).as_posix()
+                if START_CONFIG.search(rel) or _MCP_CONFIG.search(rel):
+                    unreadable.append(rel)
                 continue
             # Strip a leading UTF-8 BOM (common in Windows-authored configs). Left in, it breaks
             # JSON parsing of manifests (e.g. an MCP config → missed ST-MCP-* findings) and is

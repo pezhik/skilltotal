@@ -60,6 +60,7 @@ from skilltotal.file_index import (
     SKIP_VCS,
     SKIP_VENDORED,
     SKIP_VIRTUALENV,
+    START_CONFIG,
     FileIndex,
     IndexedFile,
     _is_minified,
@@ -2447,13 +2448,6 @@ def _hook_switch_notes(index: FileIndex) -> list[NeedsReview]:
     return notes
 
 
-# The JSON files that name what npm, an agent or an editor starts. The MCP scanner has its own note.
-_START_CONFIG = re.compile(
-    r"(?i)^package\.json\Z|(?:^|/)(?:\.claude/settings(?:\.local)?\.json|hooks/hooks\.json"
-    r"|\.claude-plugin/plugin\.json|\.vscode/tasks\.json|\.?devcontainer\.json)\Z"
-)
-
-
 def _unread_notes(index: FileIndex) -> list[NeedsReview]:
     """What the walk found but did not read: files it could not open, links it did not follow,
     and the whole component when nothing in it could be analyzed. A file passed over in silence
@@ -2478,7 +2472,7 @@ def _unread_notes(index: FileIndex) -> list[NeedsReview]:
         ))
     broken = [
         f.relpath for f in index.files
-        if _START_CONFIG.search(f.relpath) and f.text.strip()
+        if START_CONFIG.search(f.relpath) and f.text.strip()
         and not (is_test_path(f.relpath) or is_example_path(f.relpath) or is_doc_path(f.relpath))
         and not parses_as_settings(f.text)
     ]
