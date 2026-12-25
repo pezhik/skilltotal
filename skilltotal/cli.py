@@ -1077,7 +1077,8 @@ def _cmd_scan(args: argparse.Namespace) -> int:
         _emit(structured)
     else:
         # Inline markers are honored only for a local folder (see `inline_ignores` above).
-        _emit(render_text(report, markers_apply=markers_apply))
+        _emit(render_text(report, markers_apply=markers_apply,
+                          gate_hint=_gate_hint(args, config, report)))
 
     # Only where a person reads the console: after a text report or the summary of --output. JSON
     # and SARIF on stdout get no extra line.
@@ -1162,6 +1163,19 @@ def _scan_gate(args: argparse.Namespace, config: Config) -> _Gate:
     if off:  # a `block` is a gate; `warn` and `ignore` are not
         policy = {rule: action for rule, action in policy.items() if action != "block"}
     return _Gate(level, level_label, score, score_label, unanalyzed, unanalyzed_label, policy)
+
+
+def _gate_hint(args: argparse.Namespace, config: Config, report) -> str:
+    """The option that would make this scan exit 2, for a person who set no gate and has a result
+    one would stop; empty otherwise. It names the highest level that trips on this very report."""
+    if args.fail_on or args.write_baseline:  # `--fail-on none` is a choice too
+        return ""
+    gate = _scan_gate(args, config)
+    if (gate.level or gate.score is not None or gate.unanalyzed
+            or "block" in gate.policy.values()):
+        return ""
+    return next((f"--fail-on {level}" for level in ("high", "medium", "low")
+                 if _gate_failures(report, level, None, gate.policy)), "")
 
 
 def _unanalyzed(report) -> list[str]:

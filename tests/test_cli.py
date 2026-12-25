@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -388,3 +389,31 @@ def test_a_program_planted_in_the_current_directory_never_runs(tmp_path):
     assert done.returncode == 0, done.stderr
     shown = done.stdout.strip()
     assert shown.startswith("git version") or shown == "not found", shown
+
+
+def test_the_report_says_which_gate_would_fail_a_job(tmp_path: Path, capsys):
+    # Exit 0 on a malicious component is by design; a person has to read it here, not in the docs.
+    bad = str(FIXTURES / "malicious_npm_pkg")
+    assert main(["scan", bad]) == EXIT_OK
+    out = capsys.readouterr().out
+    assert "To fail a script or CI job on this result: add --fail-on high (exit code 2)" in out
+    assert main(["scan", bad, "--fail-on", "high"]) == EXIT_FAIL_ON_HIGH  # the advice is true
+
+    # A gate that is set, or refused, needs no advice; a clean component trips none.
+    for gate in (["--fail-on", "high"], ["--fail-on-high"], ["--fail-on-score", "99"],
+                 ["--fail-on", "none"], ["--write-baseline", str(tmp_path / "b.json")]):
+        capsys.readouterr()
+        main(["scan", bad, *gate])
+        assert "To fail a script" not in capsys.readouterr().out, gate
+    main(["scan", str(FIXTURES / "clean_pkg")])
+    assert "To fail a script" not in capsys.readouterr().out
+
+
+def test_the_named_gate_is_one_that_trips(tmp_path: Path, capsys):
+    # Only a medium finding: `--fail-on high` would pass, so it must not be the advice.
+    (tmp_path / "load.py").write_text(
+        "import pickle\nobj = pickle.loads(b)\n", encoding="utf-8")
+    main(["scan", str(tmp_path)])
+    out = capsys.readouterr().out
+    level = re.search(r"add --fail-on (\w+) ", out)[1]
+    assert main(["scan", str(tmp_path), "--fail-on", level]) == EXIT_FAIL_ON_HIGH

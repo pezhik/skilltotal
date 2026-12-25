@@ -14,7 +14,7 @@ from skilltotal.config_hides import is_notable
 from skilltotal.diff import DiffReport
 from skilltotal.file_index import neutralize_hidden
 from skilltotal.guard import GuardDecision
-from skilltotal.models import Report, ThreatClass, finding_counts
+from skilltotal.models import Evidence, Report, ThreatClass, finding_counts
 from skilltotal.scanners.base import RuleSpec
 
 _INDENT = "  "
@@ -29,6 +29,12 @@ _BIDI_CONTROLS = re.compile(f"[{chr(0x202A)}-{chr(0x202E)}{chr(0x2066)}-{chr(0x2
 _WORKFLOW_COMMAND_START = re.compile(r"(?m)^([ \t]*)::")
 # The text report shows a few locations per finding; --json carries every one.
 _TEXT_EVIDENCE_SHOWN = 3
+# A rule's description can run to 1700 characters of what it covers. The text report shows its
+# first sentences, up to this many characters; --json carries all of it.
+_TEXT_DESCRIPTION_SHOWN = 400
+_SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z])")
+# Lines of the matched text shown at the top of the report; the finding itself shows them all.
+_TOP_SNIPPET_LINES = 2
 _CLASS_ORDER = {"malicious_indicator": 0, "risky_construct": 1, "exposure": 2, "capability": 3}
 _CLASS_LABEL = {
     "malicious_indicator": " - malicious indicator",
@@ -60,6 +66,45 @@ def render_json(report: Report) -> str:
     return json.dumps(report.to_dict(), indent=2, ensure_ascii=False)
 
 
+def _short_description(text: str) -> str:
+    """``text``, or its first sentences when it is long, saying where the rest is."""
+    if len(text) <= _TEXT_DESCRIPTION_SHOWN:
+        return text
+    sentences = _SENTENCE_END.split(text)
+    shown = sentences[0]
+    for sentence in sentences[1:]:
+        if len(shown) + 1 + len(sentence) > _TEXT_DESCRIPTION_SHOWN:
+            break
+        shown += f" {sentence}"
+    if len(shown) > _TEXT_DESCRIPTION_SHOWN:
+        shown = shown[:_TEXT_DESCRIPTION_SHOWN].rsplit(" ", 1)[0] + " ..."
+    return f"{shown} (full description in --json)"
+
+
+def _place(evidence: Evidence) -> str:
+    """``file:line``, or ``file:first-last``."""
+    end = "" if evidence.line_end == evidence.line_start else f"-{evidence.line_end}"
+    return f"{one_line(evidence.file)}:{evidence.line_start}{end}"
+
+
+def _first_step_lines(report: Report) -> list[str]:
+    """What to do and the exact place, for the finding that matters most: nobody should have to
+    look for them below the capabilities."""
+    risks = [f for f in report.findings if f.threat_class is not ThreatClass.CAPABILITY]
+    if not risks:
+        return []
+    first = min(risks, key=lambda f: (_CLASS_ORDER.get(f.threat_class.value, 4),
+                                      -f.severity.rank))
+    evidence = first.evidence[0]
+    lines = [f"What to do: {first.recommendation}",
+             f"Found at  : {_place(evidence)}  {first.title} ({first.id})"]
+    lines.extend(f"{_INDENT * 6}{line}"
+                 for line in evidence.snippet.splitlines()[:_TOP_SNIPPET_LINES])
+    if len(risks) > 1:
+        lines.append(f"{_INDENT * 6}and {len(risks) - 1} more risk finding(s) below")
+    return lines
+
+
 def _accept_hint(report: Report, markers_apply: bool) -> str:
     """How to accept a false positive, naming the inline marker only where it does something: in
     a local folder, and never for a malicious indicator (its author could hide it that way)."""
@@ -78,11 +123,14 @@ def _accept_hint(report: Report, markers_apply: bool) -> str:
                    else " (skilltotal:ignore markers apply only to a local folder).")
 
 
-def render_text(report: Report, *, markers_apply: bool = True) -> str:
+def render_text(report: Report, *, markers_apply: bool = True, gate_hint: str = "") -> str:
     """The full text report. ``markers_apply`` says whether inline ``skilltotal:ignore`` markers
     are honored for this source (only a local folder): the hint on how to accept a false positive
-    must not point a person at a marker that would do nothing."""
+    must not point a person at a marker that would do nothing. ``gate_hint`` is the option that
+    would make this scan fail a CI job, when no gate was set."""
     lines = _header_lines(report)
+    # Right under the verdict and the risk, before the blank line and the summary that end them.
+    lines[-3:-3] = _first_step_lines(report)
 
     lines.extend(_config_hidden_lines(report.metadata.get("config_hidden")))
 
@@ -104,13 +152,11 @@ def render_text(report: Report, *, markers_apply: bool = True) -> str:
     for f in sorted(report.findings, key=lambda f: _CLASS_ORDER.get(f.threat_class.value, 4)):
         label = _CLASS_LABEL.get(f.threat_class.value, "")
         lines.append(f"{_INDENT}[{f.severity.value.upper()}{label}] {f.id}  {f.title}")
-        lines.append(f"{_INDENT*2}{f.description}")
+        lines.append(f"{_INDENT*2}{_short_description(f.description)}")
         lines.append(f"{_INDENT*2}Recommendation: {f.recommendation}")
         lines.append(f"{_INDENT*2}Evidence:")
         for e in f.evidence[:_TEXT_EVIDENCE_SHOWN]:
-            lines_span = (f"{e.line_start}" if e.line_end == e.line_start
-                          else f"{e.line_start}-{e.line_end}")
-            lines.append(f"{_INDENT*3}- {one_line(e.file)}:{lines_span}")
+            lines.append(f"{_INDENT*3}- {_place(e)}")
             for snippet_line in e.snippet.splitlines() or [e.snippet]:
                 lines.append(f"{_INDENT*4}{snippet_line}")
         hidden = len(f.evidence) - _TEXT_EVIDENCE_SHOWN
@@ -125,7 +171,10 @@ def render_text(report: Report, *, markers_apply: bool = True) -> str:
                      "skilltotal:ignore marker.")
     if report.findings:
         lines.append(_accept_hint(report, markers_apply))
-    if suppressed > 0 or report.findings:
+    if gate_hint:
+        lines.append(f"To fail a script or CI job on this result: add {gate_hint} "
+                     "(exit code 2). Without a gate, scan exits 0 whatever it finds.")
+    if suppressed > 0 or report.findings or gate_hint:
         lines.append("")
 
     # Needs review

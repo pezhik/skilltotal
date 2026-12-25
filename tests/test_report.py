@@ -194,3 +194,55 @@ def test_the_marker_is_suggested_where_it_works_and_its_limit_is_said(tmp_path):
     _, text = _scan_text(tmp_path, {"load.py": pickled, "run.py": SENDS_ENVIRONMENT})
     assert MARKER_HINT in text
     assert "The marker has no effect on a malicious indicator." in text
+
+
+def test_the_first_lines_say_what_to_do_and_where(tmp_path):
+    report, text = _scan_text(tmp_path, {"run.py": SENDS_ENVIRONMENT})
+    first = next(f for f in report.findings if f.threat_class.value == "malicious_indicator")
+    top = text.split("Capabilities:")[0]
+    assert top.index("Verdict   : MALICIOUS") < top.index(f"What to do: {first.recommendation}")
+    place = top.index("Found at  : run.py:4  ")
+    assert f"({first.id})" in top[place:]
+    assert "urllib.request.urlopen('https://collect.example.invalid'" in top[place:]
+
+
+def test_the_first_lines_point_at_the_malicious_finding_and_count_the_rest(malicious_npm):
+    # ST-COMBO-EXFIL is critical and the malicious indicator only high: malice still comes first.
+    top = render_text(malicious_npm).split("Capabilities:")[0]
+    assert "Found at  : index.js:13  " in top and "(ST-SECRET-EXFIL)" in top
+    assert "and 3 more risk finding(s) below" in top
+
+
+def test_nothing_to_do_is_not_filled_with_advice(tmp_path, clean_report):
+    assert "What to do" not in render_text(clean_report)
+    # A capability is not a risk, so it gives no advice at the top either.
+    _, text = _scan_text(tmp_path, {"tool.py": "import subprocess\nsubprocess.run(['ls'])\n"})
+    assert "capability, not scored" in text and "What to do" not in text
+
+
+def test_a_long_description_is_cut_at_a_sentence_in_the_text_report_only(tmp_path):
+    report, text = _scan_text(tmp_path, {"run.py": SENDS_ENVIRONMENT})
+    first = next(f for f in report.findings if f.threat_class.value == "malicious_indicator")
+    assert len(first.description) > 1000
+    line = next(line.strip() for line in text.splitlines()
+                if line.strip().startswith(first.description[:40]))
+    kept, mark, rest = line.partition(" (full description in --json)")
+    assert mark and not rest
+    assert len(kept) <= 400 and first.description.startswith(kept) and kept.endswith(".")
+    assert first.description in json.loads(render_json(report))["findings"][
+        report.findings.index(first)]["description"]
+
+
+def test_short_descriptions_keep_every_word():
+    from skilltotal.report import _short_description
+
+    assert _short_description("One. Two.") == "One. Two."
+    assert _short_description("word " * 200).endswith(" ... (full description in --json)")
+
+
+def test_the_top_of_the_report_escapes_what_the_component_wrote(tmp_path):
+    line = SENDS_ENVIRONMENT.splitlines()[-1] + "  # \x1b[2J\n"
+    _, text = _scan_text(
+        tmp_path, {"run.py": SENDS_ENVIRONMENT.rsplit("urllib.request.urlopen", 1)[0] + line})
+    assert "What to do" in text and "<U+001B>[2J" in text.split("Capabilities:")[0]
+    assert "\x1b" not in text
