@@ -286,6 +286,9 @@ class _Request:
 
 
 def _rest_of_request(node: ast.expr) -> list[ast.expr]:
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add) \
+            and isinstance(node.right, ast.Constant):
+        return [node.left]  # `c + " 2>&1"`: what stands first is the command
     if isinstance(node, ast.Subscript):
         return [node.value]
     if not isinstance(node, ast.Call):
@@ -330,6 +333,9 @@ def _is_home(node: ast.AST) -> bool:
             and node.slice.value in ("HOME", "USERPROFILE")
     if not isinstance(node, ast.Call):
         return False
+    if leaf(node.func) == "getenv" or leaf(node.func) == "get" and owner(node.func) == "environ":
+        return bool(node.args) and isinstance(node.args[0], ast.Constant) \
+            and node.args[0].value in ("HOME", "USERPROFILE")
     if leaf(node.func) == "home":
         return owner(node.func) == "Path"
     return leaf(node.func) == "expanduser" and bool(node.args) and isinstance(

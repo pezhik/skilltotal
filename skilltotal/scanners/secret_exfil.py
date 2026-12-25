@@ -1552,33 +1552,6 @@ def _last_function(text: str, start: int, end: int) -> int:
     return m.start() + 1 if m else start
 
 
-_JS_RECEIVER = re.compile(r"(?<![\w$.])([A-Za-z_$][\w$]{0,60})\s{0,5}=\s{0,5}(?:await\s{1,5})?$")
-
-
-def _js_given_something_else(text: str, start: int, end: int) -> bool:
-    """Whether the name given text[start:end] gets a value without itself in it as the next thing
-    that happens to it in the same block: ``let key = <read>; check(key); key = "ready";``."""
-    name = _JS_RECEIVER.search(text, max(0, start - 90), start)
-    if name is None:
-        return False
-    word = re.escape(name.group(1))
-    again = re.compile(rf"(?<![\w$.]){word}\s{{0,5}}=(?![=>])([^;\n]{{0,300}})").search(
-        text, end, end + 2000)
-    if again is None or re.search(rf"(?<![\w$.]){word}(?![\w$])", again.group(1)):
-        return False
-    between = text[end:again.start()]
-    if between.rstrip()[-1:] not in (";", "}"):
-        return False  # `if (x) key = "ready"` leaves the key in the name on the other way
-    # Sent, kept in another name or handed on in between, it has already travelled.
-    depth = 0
-    for brace in re.findall(r"[{}]", between):
-        depth += 1 if brace == "{" else -1
-        if depth < 0:
-            return False
-    return not depth and not re.search(
-        rf"[=(,]\s{{0,5}}{word}\s{{0,5}}[),;]", re.sub(r"\bconsole\.\w+\([^()\n]*\)", "", between))
-
-
 def _js_dotenv_view(f: IndexedFile) -> IndexedFile | None:
     """``f`` with each read of a whole `.env` file (``fs.readFileSync(".env", "utf8")``, ``await
     readFile(path.join(root, ".env"))``) written ``process.env``: both are the component's keys,
@@ -1644,8 +1617,6 @@ def _js_dotenv_view(f: IndexedFile) -> IndexedFile | None:
         closing = re.compile(r"\s{0,5}\)").match(text, end) if parsed else None
         if parsed and closing:
             start, end = parsed.start(), closing.end()  # `dotenv.parse(<the file>)`: every key
-        if _js_given_something_else(text, start, end):
-            continue
         edits.append((start, end, "process.env"))
     return _rewritten(f, edits)
 

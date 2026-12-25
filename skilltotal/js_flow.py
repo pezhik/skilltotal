@@ -12,6 +12,7 @@ reading quadratic. Parsing only: nothing is run.
 from __future__ import annotations
 
 import bisect
+import copy
 import re
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
@@ -103,13 +104,16 @@ _WORK_MOST = 16_000_000
 _POOL_BASE = 20_000_000
 _POOL_PER_CHAR = 15
 _SLICE = 200_000
+_STEPS_PER_CALL = 16
 
 
 class Pool:
-    """The work one scan may spend on following values, whatever the number of files."""
+    """The work one scan may spend on following values, whatever the number of files. A flow takes
+    ``slice`` of it at a time."""
 
-    def __init__(self, chars: int = 0, base: int = _POOL_BASE) -> None:
+    def __init__(self, chars: int = 0, base: int = _POOL_BASE, slice: int = _SLICE) -> None:
         self.left = base + _POOL_PER_CHAR * chars
+        self.slice = slice
 
 
 class WorkLimit(Exception):
@@ -173,11 +177,19 @@ class Flow:
         self._sources: list[int] = []
         self._changes = 0
 
+    def again(self) -> Flow:
+        """The same file with nothing marked, to follow another value without reading it anew."""
+        other = copy.copy(self)
+        other.marked, other._members, other._returning = {}, {}, {}
+        other._returning_methods, other._sources, other._hot = {}, [], []
+        other._changes = other.left = 0
+        return other
+
     def spend(self, steps: int = 1, chars: int = 0) -> None:
         """Take work out of the budget, before it is done."""
         self.left -= steps + chars // _CHARS_PER_UNIT
         while self.left < 0:
-            more = min(self._quota, self.pool.left, max(_SLICE, -self.left))
+            more = min(self._quota, self.pool.left, max(self.pool.slice, -self.left))
             if more <= 0:
                 self.exhausted = True
                 raise WorkLimit
@@ -725,7 +737,10 @@ class Flow:
             elif origin is not None:
                 self._mark(self._returning_methods, f.method, origin)
         for at, name, opened in calls:
-            for f in self._by_holder.get(self.variable(name, at), ()):
+            meant = self._by_holder.get(self.variable(name, at), ())
+            if len(meant) > 1:  # one name declared over and over: each call reaches them all
+                self.spend(_STEPS_PER_CALL * len(meant))
+            for f in meant:
                 self._pass_arguments(f, opened)
         for _, name, opened in members:
             if len(self._by_method[name]) <= _MAX_NAMESAKES:

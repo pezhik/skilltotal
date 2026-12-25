@@ -25,6 +25,7 @@ from pathlib import Path
 from skilltotal import bounded_json
 from skilltotal.concat_normalize import fold_string_concats
 from skilltotal.js_declarations import one_per_name
+from skilltotal.js_flow import Pool
 from skilltotal.models import Evidence
 from skilltotal.node_interop import call_sites, fold
 from skilltotal.regex_lead import quick
@@ -2076,6 +2077,8 @@ class IndexedFile:
     _c_regex_spans_cache: list[tuple[int, int]] | None = field(
         default=None, repr=False, compare=False
     )
+    # What is left of the work the rules of ``scanners/js_carried.py`` may do on this file.
+    _js_carried_work: Pool | None = field(default=None, repr=False, compare=False)
     # The C-family openers (a backtick, `/*`, ...) the lexing pass found never closed.
     _c_unclosed_cache: frozenset[str] = field(default=frozenset(), repr=False, compare=False)
     # Lazily-computed char-spans of Python strings a model reads (tool docstrings, sampling

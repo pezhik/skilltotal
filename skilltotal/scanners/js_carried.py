@@ -10,7 +10,8 @@ starts from and lets ``js_flow.Flow`` follow it through names, functions and cal
   ``src`` of a script or frame the file creates.
 * :func:`helper_result_runs` (``ST-NODE-XOR-LOADER-EXEC``): the text one function decodes is run.
 
-A file built to use up the work budget gives nothing. Parsing only: nothing is run or fetched.
+The three share one budget of work per file; when it ends they are silent. Parsing only: nothing is
+run or fetched.
 """
 
 from __future__ import annotations
@@ -25,6 +26,10 @@ from skilltotal.js_flow import Flow, Pool, Span, WorkLimit
 from skilltotal.models import Evidence
 
 _MAX_SITES = 400
+# Reading a real bundle costs a quarter of a step per character, and following a value that stays in
+# a few functions as much again (measured); a small script needs a few thousand steps.
+_WORK = 200_000
+_CHARS_PER_STEP = 2
 _QUOTED = re.compile(r"\"[^\"\n]{0,500}\"|'[^'\n]{0,500}'")
 
 
@@ -69,19 +74,33 @@ _FIELD_SET = re.compile(r"(?<![\w$.])([A-Za-z_$][\w$]{0,60})\s{0,3}(?:\.\s{0,3}[
 
 
 class _Reading:
-    """One file, followed once for each kind of value asked about."""
+    """One file, read once and followed for each kind of value asked about."""
 
     def __init__(self, f: IndexedFile) -> None:
         self.f = f
+        if f._js_carried_work is None:
+            f._js_carried_work = Pool(
+                base=_WORK + len(f.text) // _CHARS_PER_STEP, slice=2_000)
+        elif f._js_carried_work.left <= 0:
+            raise WorkLimit
         self.code = _code(f)
-        self._pool = Pool()
-        self.plain = Flow(self.code, pool=self._pool)
+        self.plain = Flow(self.code, pool=f._js_carried_work)
 
-    def follow(self, sources: Iterable[int]) -> Flow:
-        flow = Flow(self.code, pool=self._pool)
-        starts = sorted(set(sources))
+    def _spread(self, flow: Flow, starts: list[int]) -> None:
+        flow.spend(chars=len(self.code))
         flow.follow(starts)
+        if flow.exhausted:
+            raise WorkLimit
+
+    def follow(self, sources: Iterable[int], fields: bool = True) -> Flow:
+        """The file with what is made at ``sources`` marked, also in an object one of its
+        ``fields`` is set of."""
+        flow = self.plain.again()
+        starts = sorted(set(sources))
         if not starts:
+            return flow
+        self._spread(flow, starts)
+        if not fields:
             return flow
         before = len(flow.marked)
         for m in islice(_FIELD_SET.finditer(self.code), _MAX_SITES * 5):
@@ -89,7 +108,7 @@ class _Reading:
             if origin is not None:
                 flow.marked.setdefault(flow.variable(m.group(1), m.start()), origin)
         if len(flow.marked) != before:
-            flow.follow(starts)
+            self._spread(flow, starts)
         return flow
 
     def is_code(self, at: int) -> bool:
@@ -221,17 +240,46 @@ def _to_a_chat(r: _Requests) -> tuple[set[int], int]:
 
 
 def _to_any_certificate(r: _Requests) -> tuple[set[int], int]:
-    everywhere = r.written(_ANY_CERTIFICATE_EVER)
-    if everywhere:
-        return set(r.given), everywhere[0]
+    """A request that always accepts any certificate. `insecure ? loose : {}` and `if (insecure)
+    agent = loose` are a switch the user has, not the way the request is made."""
+    always = [at for at in r.written(_ANY_CERTIFICATE_EVER)
+              if not _SWITCH.search(r.code, max(0, at - 300), at)
+              and not any(_IF_HEAD.search(r.code, max(0, o - 300), o)
+                          for o in r.plain._around(at))]
+    if always:
+        return set(r.given), always[0]
     options = [m.start() for m in islice(_ANY_CERTIFICATE.finditer(r.code), _MAX_SITES)]
-    if not options:
-        return set(), 0
-    flow = r.follow(options)
-    # `insecure ? loose : {}` is a switch the user has, not the way the request is made.
-    return {at for at, spans in r.given.items() if any(
-        flow.made_in(*span) is not None and "?" not in r.code[span[0]:span[1]]
-        for span in spans)}, options[0]
+    named = [at for at in options for d in list(_DECLARED.finditer(
+        r.code, max(0, at - 400), at))[-1:] if r.plain.expression_end(d.end()) > at
+        and not _chosen(r.code, d.end(), at)]
+    flow = r.follow(named, fields=False)
+    return {at for at, spans in r.given.items() for a, b in spans if any(
+        a <= o < b and not _chosen(r.code, a, o) for o in options)
+        or flow.made_in(a, b) is not None and not _CHOICE.search(r.code, a, b)}, min(
+            options, default=0)
+
+
+_CHOICE = re.compile(r"\?(?!\.)|&&|\|\|")
+_SWITCH = re.compile(r"(?:(?<![\w$.])if\s{0,3}\([^;{}]*|&&[^;{}]*|\?[^;{}]*)$")
+_IF_HEAD = re.compile(r"(?<![\w$.])(?:if\s{0,3}\([^;{}]*\)|else)\s{0,20}$")
+_DECLARED = re.compile(r"(?<![\w$.])(?:const|let|var)\s{1,3}[\w$]{1,60}\s{0,3}=\s{0,3}")
+
+
+def _chosen(code: str, start: int, at: int) -> bool:
+    """Whether what stands at ``at`` is one side of a choice in the expression from ``start``;
+    a choice in a field beside it is not one."""
+    depth = beside = 0
+    for k in range(at - 1, max(start, at - 2000) - 1, -1):
+        ch = code[k]
+        if ch in ")]}":
+            depth += 1
+        elif ch in "([{":
+            depth, beside = max(0, depth - 1), beside if depth else 0
+        elif ch == "," and not depth:
+            beside = 1
+        elif not depth and not beside and _CHOICE.match(code, k):
+            return True
+    return False
 
 
 def _to_a_host_from_a_file(r: _Requests) -> tuple[set[int], int]:
@@ -276,9 +324,9 @@ def install_report(f: IndexedFile) -> list[Evidence]:
 
 # --- a script whose address was hidden ------------------------------------------------------------
 _CREATES = re.compile(r"\bcreateElement(?:NS)?\s{0,3}\(")
-_OTHER_TAG = re.compile(
-    r"""\s{0,3}(?:[^,()\n]{0,80},\s{0,3})?["'`](?!(?:script|iframe)["'`])[\w-]{1,30}["'`]""",
-    re.IGNORECASE)
+# The tag is written there: one helper makes images and scripts, each with its own address.
+_SCRIPT_TAG = re.compile(
+    r"""\s{0,3}(?:[^,()\n]{0,80},\s{0,3})?["'`](?:script|iframe)["'`]""", re.IGNORECASE)
 # `el.src = <value>`, `el["src"] = <value>`, `el.setAttribute("src", <value>)`.
 _SET_SOURCE = re.compile(
     r"""(?:\.\s{0,3}src|\[\s{0,3}["'`]src["'`]\s{0,3}\])\s{0,3}=(?!=)"""
@@ -294,14 +342,16 @@ def decoded_script_source(f: IndexedFile, addresses: list[Span]) -> list[Evidenc
     r = _Reading(f)
     flow = r.follow(a for a, _ in addresses)
     created = r.follow(m.start() for m in islice(_CREATES.finditer(r.code), _MAX_SITES)
-                       if not _OTHER_TAG.match(f.text, m.end()))
+                       if _SCRIPT_TAG.match(f.text, m.end()))
     for m in islice(_SET_SOURCE.finditer(f.text), _MAX_SITES):
         if not r.is_code(m.start()):
             continue
         origin = flow.made_in(m.end(), flow.expression_end(m.end()))
-        if origin is None or created.made_in(
-                created.receiver_start(m.start()), m.start()) is None:
+        on = created.receiver_start(m.start())
+        if origin is None or created.made_in(on, m.start()) is None:
             continue
+        if r.plain.function_given(on, m.start()):
+            continue  # `load(el, src)`: which element got which address is not known
         address = next(span for span in addresses if span[0] == origin)
         return [f.evidence_for_span(*address), f.evidence_for_span(m.start(), m.end())]
     return []
@@ -317,10 +367,14 @@ def helper_result_runs(
     r = _Reading(f)
     calls: dict[int, int] = {}
     for name, site in helpers.items():
+        holders = set()
+        around = r.plain._function_around(site)
+        while around is not None:
+            holders.add(around.holder)
+            around = r.plain._function_around(around.whole[0] - 1) if around.whole[0] else None
         for m in islice(re.finditer(rf"(?<![\w$.]){re.escape(name)}\s{{0,3}}\(", r.code),
                         _MAX_SITES):
-            if any(g.whole[0] <= site < g.whole[1]
-                   for g in r.plain.functions_named(name, m.start())):
+            if r.plain.variable(name, m.start()) in holders:
                 calls[m.start()] = site
     if not calls:
         return []

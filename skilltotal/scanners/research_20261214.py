@@ -162,7 +162,9 @@ _PY_PROGRAM = frozenset({
 def _runs_on_import(index: FileIndex) -> set[str]:
     """The files that run when a package is installed or imported by its name: ``setup.py``, each
     ``__init__.py``, and the modules beside it that it imports."""
-    found: set[str] = set()
+    found = {f"{f.relpath.rpartition('/')[0]}/{m.group(1).replace('-', '_')}.py".lstrip("/")
+             for f in index.files if f.name in ("pyproject.toml", "setup.cfg")
+             for m in _PY_PACKAGE_NAME.finditer(f.text)}  # a package of one module
     beside = {f.relpath for f in index.files if f.suffix == ".py"}
     for f in index.files:
         folder, _, name = f.relpath.rpartition("/")
@@ -178,6 +180,7 @@ def _runs_on_import(index: FileIndex) -> set[str]:
 
 
 _PY_IMPORT_LINE = re.compile(r"^(?:from|import)[ \t][^\n]{1,300}", re.MULTILINE)
+_PY_PACKAGE_NAME = re.compile(r"^name[ \t]{0,9}=[ \t]{0,9}[\"']?([\w-]{1,80})", re.MULTILINE)
 _PY_WORD = re.compile(r"[A-Za-z_]\w*")
 
 

@@ -28,6 +28,7 @@ from skilltotal.models import Capability, Evidence, Severity, ThreatClass
 from skilltotal.regex_lead import quick
 from skilltotal.scanners.base import RuleSpec, Scanner, ScanResult, _finding_from_rule
 from skilltotal.scanners.js_carried import helper_result_runs
+from skilltotal.scanners.py_values import started
 
 R_XOR_LOADER = "ST-NODE-XOR-LOADER-EXEC"  # nosec B105 - rule id, not a credential
 R_NEWSLETTER = "ST-NODE-NEWSLETTER-AUTOFOLLOW"  # nosec B105 - rule id, not a credential
@@ -107,7 +108,8 @@ def _xor_helper(text: str, at: int) -> str | None:
 
 # A name a sink runs, or a function whose result it runs: `eval(src)`, `new Function(unmask(b))`.
 _RUN_NAME = re.compile(
-    r"(?<![\w$.])(?:Function|eval)\s{0,3}\(\s{0,3}([A-Za-z_$][\w$]{0,40})\s{0,3}(?=[()])"
+    r"(?<![\w$.])(?:Function|eval)\s{0,3}\(\s{0,3}(?:[\"'][\w$, ]{0,60}[\"']\s{0,3},\s{0,3}){0,4}"
+    r"(?:`\$\{\s{0,3})?([A-Za-z_$][\w$]{0,40})\s{0,3}(?=[()}])"
     r"|\b(?:runInThisContext|runInNewContext|runInContext|(?:vm\s{0,3}\.\s{0,3}|new\s{1,3})Script)"
     r"\s{0,3}\(\s{0,3}([A-Za-z_$][\w$]{0,40})\b"
 )
@@ -267,9 +269,10 @@ def _import_time_nodes(tree: ast.Module) -> list[ast.AST]:
             continue
         for node in _walk_pruned(stmt):
             out.append(node)
-            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-                    and node.func.id in functions):
-                called.add(node.func.id)
+            if isinstance(node, ast.Call):
+                target = started(node)[0]  # also `Thread(target=beacon).start()`
+                if isinstance(target, ast.Name) and target.id in functions:
+                    called.add(target.id)
     for name in sorted(called):
         for stmt in functions[name].body:
             out.extend(_walk_pruned(stmt))

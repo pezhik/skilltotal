@@ -21,7 +21,8 @@ from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 
 MAX_CHARS = 400_000
-_MAX_WORK = 1_000_000
+_MAX_WORK = 250_000
+_MAX_NODES = 80_000  # some 300 KB of ordinary code
 _FUNCS = (ast.FunctionDef, ast.AsyncFunctionDef)
 _COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
 _LEAVES = (ast.Return, ast.Raise, ast.Continue, ast.Break)
@@ -44,7 +45,9 @@ def parse(text: str) -> ast.Module | None:
     except (SyntaxError, ValueError, RecursionError, MemoryError):
         return None
     usual: dict[str, str] = {}
-    for node in ast.walk(tree):
+    for count, node in enumerate(ast.walk(tree)):
+        if count > _MAX_NODES:
+            return None
         if isinstance(node, ast.Import):
             usual.update({a.asname: a.name for a in node.names if a.asname and a.name in _MODULES})
         elif isinstance(node, ast.ImportFrom) and node.module in _MODULES:
