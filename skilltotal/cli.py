@@ -1432,11 +1432,14 @@ def _cmd_guard(args: argparse.Namespace) -> int:
     if args.installed == bool(args.source):
         print("error: pass a source to check, or --installed (not both)", file=sys.stderr)
         return EXIT_ERROR
+    notes: list[str] = []
     try:
-        limit = (user_min_age() if args.min_age is None else args.min_age) or None
+        limit = (user_min_age(notes) if args.min_age is None else args.min_age) or None
     except ConfigError as exc:
         print(f"error: {_diagnostic(str(exc))}", file=sys.stderr)
         return EXIT_ERROR
+    for note in notes:
+        print(f"note: {_diagnostic(note)}", file=sys.stderr)
     if args.installed:
         return _guard_installed(args, limit)
     if args.state or args.no_extensions or args.known_malware:

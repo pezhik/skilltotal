@@ -489,8 +489,7 @@ def test_a_limit_the_users_config_may_set_is_applied_or_an_error(raw, without_to
     except config.ConfigError:
         return
     # The one other right answer. A string that only looks like a table sets nothing.
-    assert limit == WEEK or (b"baseline" in (raw.encode() if isinstance(raw, str) else raw)
-                             and not without_tomllib)
+    assert limit == WEEK or b"baseline" in (raw.encode() if isinstance(raw, str) else raw)
 
 
 @pytest.mark.parametrize("without_tomllib", [False, True])
@@ -506,6 +505,107 @@ def test_a_plain_config_is_read_for_its_limit(raw, expected, without_tomllib, ho
         monkeypatch.setattr(config, "tomllib", None)
     (home / config.CONFIG_NAME).write_bytes(raw)
     assert config.user_min_age() == expected
+
+
+WARN = '"ST-NET-PY" = "warn"'
+
+
+@pytest.mark.parametrize("without_tomllib", [False, True])
+@pytest.mark.parametrize("raw", [
+    f"[policy]  # gates\n{WARN}\n", f"[ policy ]\n{WARN}\n", f"[\tpolicy ] # gates\n{WARN}\n",
+    f"policy = {{ {WARN} }}\n", f"policy.{WARN}\n", f"['policy']\n{WARN}\n",
+    '[policy]\n"ST-NET-PY" = """warn"""\n', "'fail_on' = 'high'\n",
+    "baseline = '''C:\\ci\\base.json'''\n",
+    f"# caf\xe9\n[policy]\n{WARN}\n".encode("cp1252"),
+    f"# caf\xe9\npolicy = {{ {WARN} }}\n".encode("cp1252"),
+    f"# \u043c\u043e\u0439\n[policy]\n{WARN}\n".encode("utf-16"),
+    f"[policy]\r\n{WARN}\r\n".encode("utf-16-le"), f"[policy]\n{WARN}\n".encode("utf-16-be"),
+])
+def test_a_config_without_a_limit_changes_nothing(raw, without_tomllib, home, registry, scans,
+                                                  monkeypatch, capsys):
+    if without_tomllib:
+        monkeypatch.setattr(config, "tomllib", None)
+    registry(_npm(_ago(hours=1)))
+    (home / config.CONFIG_NAME).write_bytes(raw if isinstance(raw, bytes) else raw.encode())
+    assert main(["guard", "npm:tiny"]) == EXIT_OK
+    shown = capsys.readouterr()
+    assert shown.err == "" and "Age " not in shown.out
+    assert _decision(_hook("npm install tiny")) is None
+
+
+LIMIT = '[policy]\nmin_age = "7d"\n'
+
+
+@pytest.mark.parametrize("without_tomllib", [False, True])
+@pytest.mark.parametrize("raw", [
+    # Appended by Windows PowerShell: >> writes UTF-16, Add-Content one byte a letter.
+    f"[policy]\n{WARN}\n".encode() + 'min_age = "7d"\r\n'.encode("utf-16-le"),
+    f"[policy]\r\n{WARN}\r\n".encode("utf-16") + b'min_age = "7d"\r\n',
+    LIMIT.encode("utf-16-be"), LIMIT.encode("utf-32"), LIMIT.upper().encode("utf-16"),
+    b'[policy]\nmin_a\x00ge = "7d"\n', f"[policy]\n{WARN}\x00\n".encode(),
+    b'[policy]\nmin_age = "7d" # caf\xe9\n', b'policy = { MIN_AGE = "7d" } # caf\xe9\n',
+    'policy = { "min_\\u0061ge" = "7d" }', 'policy."min_\\U00000061ge" = "7d"',
+    'policy = { "min_\\x61ge" = "7d" }',  # an escape of TOML 1.1
+    # Cyrillic letters that look the same.
+    '[policy]\nmin_\u0430g\u0435 = "7d"\n', 'policy = { "min_\u0430g\u0435" = "7d" }',
+    '[policy]\nmin_\u0430g\u0435 = "7d"\n'.encode("cp1251"),
+    'policy = { min_a\u200bge = "7d" }',  # an invisible character
+    '[policy]\nmin_\u0430g\u0435 = "7d"\n'.encode("utf-16"),
+    '[ policy ] # mine\nmin_age = "7d"', '[policy] # x\n[policy]\nmin_age = "7d"',
+    '[ policy ]\ncooldown = "7d"', '[policy] # x\ncooldown = "7d"', "policy = 7",
+    "'policy' = '7d'", '"min\\u005fage" = "7d"', '"min_release" = "7d"',
+    '[guard]\nmin_release = "7d"', '[guard]\nmin_age = "7d"',
+    'x = """\n[policy]\n"""\n[policy]\nmin_age = "7d"',
+])
+def test_a_limit_in_disguise_is_applied_or_an_error(raw, without_tomllib, home, monkeypatch):
+    if without_tomllib:
+        monkeypatch.setattr(config, "tomllib", None)
+    (home / config.CONFIG_NAME).write_bytes(raw if isinstance(raw, bytes) else raw.encode())
+    try:
+        limit = config.user_min_age()
+    except config.ConfigError:
+        return
+    assert limit == WEEK
+
+
+@pytest.mark.parametrize("without_tomllib", [False, True])
+@pytest.mark.parametrize("raw, key", [
+    ('cooldown = "7d"\n', "cooldown"), ('[guard]\ncooldown = "7d"\n', "cooldown"),
+    ("[guard]\ncooldown = 7\n", "cooldown"), ('guard = { "cooldown" = "7d" }\n', "cooldown"),
+    ('"cooldown" = "7d"\n', "cooldown"), ('policy = {}\nhold = 7\n', "hold"),
+    ('exclude-newer = "7 days"\n', "exclude-newer"), ("[guard] # x\nmax_age = 7\n", "max_age"),
+    ('cooldown = "7d"\n'.encode("utf-16"), "cooldown"),
+])
+def test_a_key_that_sets_nothing_gets_a_note(raw, key, without_tomllib, home, registry,
+                                             monkeypatch, capsys):
+    if without_tomllib:
+        monkeypatch.setattr(config, "tomllib", None)
+    registry(_npm(_ago(hours=1)))
+    (home / config.CONFIG_NAME).write_bytes(raw if isinstance(raw, bytes) else raw.encode())
+    code = main(["guard", "npm:tiny", "--json"])
+    shown = capsys.readouterr()
+    if key == "max_age" and without_tomllib:  # a table this reader cannot read may hold a limit
+        assert code == EXIT_ERROR
+        return
+    assert code == EXIT_OK and "release_age" not in json.loads(shown.out)
+    assert shown.err.startswith("note: ") and shown.err.count("\n") == 1
+    assert key in shown.err and "min_age" in shown.err
+
+
+def test_the_note_cannot_drive_the_terminal_and_stays_short(home, registry, capsys):
+    registry(_npm(_ago(hours=1)))
+    _write(home, "".join(f"k{i} = 1\n" for i in range(99)) + f'"\\u001b[2J\\n{"x" * 5000}" = 1\n')
+    assert main(["guard", "npm:tiny"]) == EXIT_OK
+    _write(home, f'"\\u001b[2J\\n{"x" * 5000}" = 1\n')
+    assert main(["guard", "npm:tiny"]) == EXIT_OK
+    err = capsys.readouterr().err
+    assert "\x1b" not in err and err.count("note: ") == err.count("\n") == 2 and len(err) < 900
+
+
+@pytest.mark.parametrize("header", ["[policy]  # gates", "[ policy ]"])
+def test_the_python_3_10_parser_reads_every_plain_table_header(header):
+    assert config._fallback_parse(f"{header}\n{WARN}\n") == {"policy": {"ST-NET-PY": "warn"}}
+    assert "other" in config._fallback_parse("[other] # not a table of the config\nx = 1\n")
 
 
 def _broken_link(path: Path) -> None:

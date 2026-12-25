@@ -16,6 +16,10 @@ All notable changes to the SkillTotal engine. Format loosely follows
   the verdict. The guard JSON has it in `release_age`.
 - Accept file: `"release_age": true` lets one exact version through before it is old enough.
 
+### Fixed
+- On Python 3.10, a `[policy]` header with a comment after it or spaces inside the brackets
+  (`[policy]  # gates`, `[ policy ]`) was skipped without a word, and its rules did not apply.
+
 ### Deprecated
 These go on working as before and are removed in 2.0.0. The options print a warning on stderr and are
 no longer in the help.
