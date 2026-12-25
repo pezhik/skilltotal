@@ -4,6 +4,26 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
+## ruleset 167 (engine 1.74.0)
+
+Released 2026-12-25.
+
+- Rules that read JSON settings and `package.json` accept comments, trailing commas and a byte-order
+  mark. A command that `.vscode/tasks.json` runs when the folder is opened is reported with a comment
+  after the last comma too. A copy of a setting inside a comment is not used as evidence.
+- Some JSON files can be read in two ways: a line comment holds U+2028 or U+2029, or a template writes
+  a key twice. The rules check both readings, and a line found in both is listed once as evidence.
+- A lone carriage return ends a line in languages whose parser ends it there, such as Python,
+  JavaScript and PowerShell. Shell scripts keep it inside the line. In JavaScript, U+2028 and U+2029
+  outside a string end a line too.
+- `ST-OBF-DECODE-EXEC` and the rules that share its flow follow a JavaScript assignment past any
+  number of block comments and closing parentheses before the `=`.
+- `ST-SKILL-FETCH-EXEC-HIDDEN` no longer covers a visible command below a comment closed with `--!>`
+  when no `-->` follows it. `ST-SKILL-FETCH-EXEC` reports such a command. HTML parsers end a comment
+  at `--!>`, CommonMark only at `-->`, so a command that either of them hides is still hidden.
+- New note in `needs_review`: "Unparseable manifest or agent settings". Tests, examples and
+  documentation are left out.
+
 ## ruleset 166 (engine 1.73.0)
 
 Released 2026-12-25.

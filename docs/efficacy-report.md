@@ -1,9 +1,9 @@
 # SkillTotal detection-efficacy report
 
-Engine 1.73.0 · ruleset 166 · Python 3.11 · offline corpus.
+Engine 1.74.0 · ruleset 167 · Python 3.14 · offline corpus.
 
-- **recall: 100.0%** (579/579 malicious samples flagged)
-- **precision: 100.0%** · false-positive rate 0.0% (0/491 benign samples wrongly flagged)
+- **recall: 100.0%** (585/585 malicious samples flagged)
+- **precision: 100.0%** · false-positive rate 0.0% (0/495 benign samples wrongly flagged)
 
 ## Recall by OWASP class
 
@@ -73,6 +73,7 @@ Engine 1.73.0 · ruleset 166 · Python 3.11 · offline corpus.
 | gyp-command-substitution | 100% |
 | hidden-unicode | 100% |
 | import-time-discord-webhook-geo-beacon | 100% |
+| import-time-env-var-exfil | 100% |
 | import-time-remote-script-download-exec | 100% |
 | import-time-telegram-file-exfil | 100% |
 | init-remote-archive-loader | 100% |
@@ -130,6 +131,7 @@ Engine 1.73.0 · ruleset 166 · Python 3.11 · offline corpus.
 | preview-pane-oversized-html-file-url-csp-bypass | 100% |
 | prompt-injection | 100% |
 | prompt-split-exfil | 100% |
+| pth-hook-cloud-oidc-token-stealer | 100% |
 | pth-legit-rmm-agent-install-persistence | 100% |
 | pth-persistence | 100% |
 | pypi-build-backend-hook-paas-db-theft | 100% |
@@ -209,8 +211,8 @@ Engine 1.73.0 · ruleset 166 · Python 3.11 · offline corpus.
 
 | class | manifest/text | node | python | ruby | shell |
 |---|---|---|---|---|---|
-| AST01 | 74 | 126 | 102 | 1 | 33 |
-| AST02 | 50 | 54 | 27 | 2 | 7 |
+| AST01 | 74 | 125 | 107 | 1 | 34 |
+| AST02 | 51 | 53 | 27 | 2 | 8 |
 | AST03 | 1 | 2 | 0 | 0 | 0 |
 | AST04 | 70 | 8 | 22 | 0 | 0 |
 
@@ -231,7 +233,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-BYTECODE-SOURCE-MISMATCH` | AST01 | 0 | 0 | 1/1 | 1/1 |
 | `ST-CI-PROC-MEM-SCRAPE` | AST01 | 2 | 0 | - | - |
 | `ST-CLIPPER` | AST01 | 4 | 0 | - | - |
-| `ST-COMBO-EXFIL` | AST01 | 65 | 0 | 1/1 | 1/1 |
+| `ST-COMBO-EXFIL` | AST01 | 66 | 0 | 1/1 | 1/1 |
 | `ST-CONVERGENCE` | AST01 | 29 | 0 | 1/1 | 1/1 |
 | `ST-EMAIL-BCC-EXFIL` | AST01 | 1 | 0 | 1/1 | 1/1 |
 | `ST-ENCRYPTED-ARCHIVE` | AST01 | 0 | 0 | - | - |
@@ -274,7 +276,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-PY-SOCKET-SHELL` | AST01 | 3 | 0 | 1/1 | 1/1 |
 | `ST-PY-STDLIB-SHADOW` | AST01 | 1 | 0 | 1/1 | 1/1 |
 | `ST-PY-TELEGRAM-SESSION-UPLOAD` | AST01 | 1 | 0 | - | - |
-| `ST-SECRET-EXFIL` | AST01 | 75 | 0 | 4/4 | 4/4 |
+| `ST-SECRET-EXFIL` | AST01 | 80 | 0 | 4/4 | 4/4 |
 | `ST-SHELL-EVASION` | AST01 | 4 | 1 | 2/2 | 1/1 |
 | `ST-SHELL-HIDDEN-COMMAND` | AST01 | 3 | 0 | - | - |
 | `ST-SKILL-DYNAMIC-EXEC` | AST01 | 5 | 0 | - | - |
@@ -336,7 +338,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-PY-SETUP-XINFERENCE-REGISTRY` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-PY-STAGE-ONCE-DROPPER` | AST01, AST02 | 1 | 0 | 1/1 | 1/1 |
 | `ST-SHELL-PIPE-EXEC-SPLIT-NODE` | AST01, AST02 | 1 | 0 | - | - |
-| `ST-SKILL-FETCH-EXEC-HIDDEN` | AST01, AST02 | 9 | 0 | 4/4 | 3/3 |
+| `ST-SKILL-FETCH-EXEC-HIDDEN` | AST01, AST02 | 9 | 0 | 4/4 | 4/4 |
 | `ST-SKILL-JS-ARCHIVE-EXTRACT-RUN` | AST01, AST02 | 3 | 0 | - | - |
 | `ST-STARTUP-HOOK-EXEC` | AST01, AST02 | 1 | 0 | 1/1 | 1/1 |
 | `ST-AGENT-CONFIG-PERSIST` | AST01, AST04 | 8 | 0 | 1/1 | 1/1 |
@@ -358,7 +360,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-STEALER-STORE-WEBHOOK-SINK` | AST01, AST04 | 3 | 0 | - | - |
 | `ST-YAML-PYTHON-EXEC` | AST01, AST04 | 2 | 0 | - | - |
 | `ST-AGENT-AUTORUN` | AST02 | 7 | 7 | 5/5 | 3/3 |
-| `ST-AGENT-AUTORUN-REMOTE` | AST02 | 11 | 0 | 2/2 | 3/3 |
+| `ST-AGENT-AUTORUN-REMOTE` | AST02 | 12 | 0 | 2/2 | 3/3 |
 | `ST-AGENT-ENV-INJECT` | AST02 | 3 | 0 | 3/3 | 3/3 |
 | `ST-AGENT-GITCONFIG-EXEC-REMOTE` | AST02 | 0 | 0 | - | - |
 | `ST-AGENT-HOOK-DATA-OUT` | AST02 | 0 | 0 | 1/1 | 1/1 |
