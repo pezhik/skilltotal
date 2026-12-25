@@ -17,7 +17,7 @@ from skilltotal.mcp_server import TOOLS
 
 ROOT = Path(__file__).resolve().parent.parent
 # Surfaces written `= none: <reason>`. It may only go down.
-WITHOUT_A_TEST = 3
+WITHOUT_A_TEST = 4
 
 
 def _commands(parser: argparse.ArgumentParser, path: str = "") -> Iterator[str]:

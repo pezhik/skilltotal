@@ -66,7 +66,7 @@ rules list --json = tests/test_cli.py::test_rules_list_json
 mcp = tests/journeys/test_mcp.py::test_an_agent_scans_a_component_over_stdio
 hook claude-code = tests/journeys/test_devops.py::test_in_ci_an_install_from_a_lockfile_is_denied_with_the_way_to_allow_it
 hook claude-code --protocol = tests/test_plugin_package.py::test_a_cli_older_than_the_protocol_asked_for_fails
-hook claude-code --plugin = tests/test_plugin_directory.py::test_an_event_that_is_gone_is_a_failure_not_a_pass
+hook claude-code --plugin = tests/test_plugin_directory.py::test_a_cli_older_than_the_plugin_says_it_could_not_judge
 hook cursor = tests/journeys/test_developer_machine.py::test_a_cursor_hook_never_allows_what_it_blocks_or_could_not_check
 hook cursor --fail-closed = tests/journeys/test_developer_machine.py::test_a_cursor_fleet_hook_lets_an_ordinary_command_run
 hook windsurf = tests/test_agent_adapters.py::test_a_failure_of_ours_is_never_a_silent_pass
@@ -86,7 +86,7 @@ hook status = tests/journeys/test_developer_machine.py::test_hook_install_protec
 hook status --json = tests/test_hook_setup.py::test_install_and_status_through_the_cli
 
 action source = tests/test_action_run.py::test_a_subfolder_source_uploads_repository_paths_and_says_why_the_gate_failed
-action version = tests/test_action_hardening.py::test_new_inputs_reach_the_cli_through_env
+action version = none: needs a release on PyPI; .github/workflows/weekly.yml checks which one ran
 action fail-on = tests/test_action_run.py::test_fail_on_none_never_fails_even_when_the_config_sets_a_gate
 action fail-on-score = tests/test_action_run.py::test_exclude_and_fail_on_score_inputs
 action fail-on-unanalyzed = tests/test_action_run.py::test_the_baseline_category_and_unanalyzed_inputs_reach_the_scan
