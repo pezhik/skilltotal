@@ -4,6 +4,25 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.74.0]
+
+### Fixed
+- JSON settings and manifests are read with comments and trailing commas, as the tools that accept
+  them do. This covers `.vscode/tasks.json`, `devcontainer.json`, `package.json` and the settings of
+  AI agents. Where a file can be read in two ways, both readings are checked.
+- A byte-order mark at the start of a manifest no longer hides what the manifest says.
+- Long runs of comments in JavaScript no longer make a scan slow, and any number of comments or
+  closing parentheses before the `=` no longer hides an assignment.
+- The scan finishes on a Python file with lone carriage returns as line ends, on half of a surrogate
+  pair in a name and on a script cut off after an equals sign.
+
+### Changed
+- `needs_review` names a file that says what starts and was not read: the root `package.json`, Claude
+  Code settings, hooks and plugin manifests, `.vscode/tasks.json` and `devcontainer.json`. One that is
+  not valid JSON is under "Unparseable manifest or agent settings". One taken for binary because of a
+  NUL byte is under "Files could not be read", and so is such an MCP config. The score stays the same;
+  `--fail-on-unanalyzed` counts both notes.
+
 ## [1.73.0]
 
 ### Fixed

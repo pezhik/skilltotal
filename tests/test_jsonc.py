@@ -64,9 +64,9 @@ def test_a_line_end_only_some_parsers_know_gives_both_readings():
 
 @pytest.mark.parametrize("unit", ["//", "/*", "/* */", ",", '"', '"\\', "{{", ", // x\n", ",\n"])
 def test_time_stays_linear(unit):
-    start = time.perf_counter()
+    start = time.process_time()
     jsonc.readings("{" + unit * (400_000 // len(unit)))
-    assert time.perf_counter() - start < 5
+    assert time.process_time() - start < 5
 
 
 def _task(tail):
@@ -186,7 +186,8 @@ _HOSTILE = [
 
 def _growth(tmp_path, name, head, unit):
     """How many times longer a scan of 80 KB takes than one of 20 KB: 4 when time is linear, 16
-    when it is quadratic. The smallest of three tries, as a busy machine only adds."""
+    when it is quadratic. Processor time and the smallest of three tries, as a busy machine only
+    adds; under 0.05 s the clock is too coarse to divide by."""
     took = {}
     for size in (20_000, 80_000):
         root = tmp_path / str(size)
@@ -194,14 +195,14 @@ def _growth(tmp_path, name, head, unit):
         _scan(root, {name: text})
         best = None
         for _ in range(3):
-            start = time.perf_counter()
+            start = time.process_time()
             analyze(str(root))
-            spent = time.perf_counter() - start
+            spent = time.process_time() - start
             best = spent if best is None else min(best, spent)
             if spent > 5:
                 break
         took[size] = best
-    return took[80_000] / took[20_000]
+    return took[80_000] / max(took[20_000], 0.05)
 
 
 @pytest.mark.parametrize("name, head, unit", _HOSTILE)
