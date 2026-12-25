@@ -9,6 +9,7 @@ same failure already happened once with the documented GitHub Action pin, which 
 from __future__ import annotations
 
 import json
+import urllib.error
 import urllib.request
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -99,9 +100,18 @@ def test_readme_carries_the_ownership_marker(manifest):
 
 
 def test_matches_the_official_schema(manifest):
-    """Validated against the schema the registry publishes, when its host can be looked up."""
+    """Validated against the schema the registry publishes. An outage of that server is not ours and
+    skips with its reason; an address that is gone (4xx) or a schema that is not JSON fails."""
     jsonschema = pytest.importorskip("jsonschema")
     needs_host(urlsplit(manifest["$schema"]).hostname)
-    with urllib.request.urlopen(manifest["$schema"], timeout=15) as resp:  # nosec B310
-        schema = json.loads(resp.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(manifest["$schema"], timeout=15) as resp:  # nosec B310
+            raw = resp.read()
+    except urllib.error.HTTPError as exc:
+        if exc.code < 500:
+            raise
+        pytest.skip(f"the schema server answers {exc.code}")
+    except OSError as exc:
+        pytest.skip(f"the schema server does not answer: {exc}")
+    schema = json.loads(raw.decode("utf-8"))
     jsonschema.validate(manifest, schema)
