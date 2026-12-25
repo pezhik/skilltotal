@@ -177,7 +177,8 @@ def test_a_separator_inside_a_string_stays_text():
     "package.json", ".claude/settings.json", ".mcp.json", ".vscode/tasks.json",
     ".claude-plugin/plugin.json"])
 def test_an_unreadable_manifest_is_never_clean(tmp_path, name, damage):
-    report = _scan(tmp_path, {name: _DAMAGE[damage](_FILES[name].encode())})
+    files = {name: _DAMAGE[damage](_FILES[name].encode()), "notes.txt": b"Hello.\n"}
+    report = _scan(tmp_path, files)
     if damage == "form-feed" and "\n" not in _FILES[name]:
         return  # one line: nothing was damaged
     assert report.findings or report.needs_review
