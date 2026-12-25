@@ -417,3 +417,56 @@ def test_the_named_gate_is_one_that_trips(tmp_path: Path, capsys):
     out = capsys.readouterr().out
     level = re.search(r"add --fail-on (\w+) ", out)[1]
     assert main(["scan", str(tmp_path), "--fail-on", level]) == EXIT_FAIL_ON_HIGH
+
+
+def test_no_arguments_shows_where_to_start(capsys, monkeypatch):
+    with pytest.raises(SystemExit) as stopped:
+        main([])
+    assert stopped.value.code == EXIT_ERROR
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "skilltotal scan npm:express" in captured.err and "--help" in captured.err
+    assert "error:" not in captured.err and len(captured.err.splitlines()) < 10
+    monkeypatch.setattr("sys.argv", ["skilltotal"])  # as the console script calls it
+    with pytest.raises(SystemExit) as stopped:
+        main()
+    assert stopped.value.code == EXIT_ERROR
+    assert capsys.readouterr().err == captured.err
+
+
+@pytest.mark.parametrize("command", [
+    ["scan", "https://user:hidden@git.example.com/o/r"], ["guard", "npm:express"],
+    ["diff", "npm:express@1", "npm:express@2"]])
+@pytest.mark.parametrize(("message", "host"), [
+    ("failed to fetch https://registry.npmjs.org/express: <urlopen error [WinError 10061] No "
+     "connection could be made because the target machine actively refused it>",
+     "registry.npmjs.org"),
+    ("git clone failed for https://user:hidden@git.example.com/o/r: fatal: unable to access "
+     "'https://git.example.com/o/r/': Could not resolve host: git.example.com",
+     "git.example.com"),
+])
+def test_offline_is_said_in_plain_words(command, message, host, capsys, monkeypatch):
+    from skilltotal.collector import CollectionError
+
+    def refuse(*args, **kwargs):
+        raise CollectionError(message)
+
+    monkeypatch.setattr("skilltotal.collector.collect", refuse)
+    monkeypatch.setattr("skilltotal.engine.collect", refuse, raising=False)
+    assert main(command) == EXIT_ERROR
+    err = capsys.readouterr().err
+    source = command[1].replace("user:hidden@", "")
+    assert f"error: could not reach {host}, so {source}" in err and "was not scanned" in err
+    assert "WinError" not in err and "fatal:" not in err and "hidden" not in err
+
+
+def test_other_fetch_errors_keep_their_words(capsys, monkeypatch):
+    from skilltotal.collector import CollectionError
+
+    def refuse(*args, **kwargs):
+        raise CollectionError("npm package 'express' has no version '9'")
+
+    monkeypatch.setattr("skilltotal.collector.collect", refuse)
+    monkeypatch.setattr("skilltotal.engine.collect", refuse, raising=False)
+    assert main(["scan", "npm:express@9"]) == EXIT_ERROR
+    assert "npm package 'express' has no version '9'" in capsys.readouterr().err

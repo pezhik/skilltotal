@@ -92,6 +92,18 @@ EXIT_ERROR = 1
 EXIT_FAIL_ON_HIGH = 2
 
 
+# What `skilltotal` alone prints. The exit code stays that of a usage error.
+_START_HERE = """\
+SkillTotal checks a package, MCP server, agent skill or repository before you install it.
+
+  skilltotal scan npm:express     report on a package (npm:NAME, pypi:NAME or a git URL)
+  skilltotal scan ./my-skill      report on a folder, an archive or a file
+  skilltotal guard npm:express    allow or block; exit code 2 means block
+
+All commands: skilltotal --help
+"""
+
+
 class _Parser(argparse.ArgumentParser):
     """argparse, except that a usage error exits 1 rather than 2: exit code 2 means a gate tripped,
     and a CI job must be able to tell a mistyped flag from a component that failed its check.
@@ -571,6 +583,8 @@ def main(argv: list[str] | None = None) -> int:
             else:
                 stream.reconfigure(encoding="utf-8", errors="replace")
     parser = build_parser()
+    if not (sys.argv[1:] if argv is None else argv):
+        parser.exit(EXIT_ERROR, _START_HERE)
     args = parser.parse_args(argv)
     bad = invalid_settings(os.environ)
     if bad:
@@ -969,7 +983,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
             print(f"error: {_one_line(args.source)}: the repository was not found, or it is "
                   "private (a private repository needs git credentials)", file=sys.stderr)
         else:
-            print(f"error: {_diagnostic(str(exc))}", file=sys.stderr)
+            print(f"error: {_fetch_error(exc, args.source)}", file=sys.stderr)
         if _joined_by_trailing_backslash(args.source):
             print("hint: a trailing backslash before the closing quote joined your arguments; "
                   "drop the trailing \\ (write '.\\my folder', not '.\\my folder\\')",
@@ -1206,7 +1220,7 @@ def _cmd_diff(args: argparse.Namespace) -> int:
         old_report, old_saved = _resolve_diff_side(args.old, config, args)
         new_report, new_saved = _resolve_diff_side(args.new, config, args)
     except CollectionError as exc:
-        print(f"error: {_diagnostic(str(exc))}", file=sys.stderr)
+        print(f"error: {_fetch_error(exc, f'{args.old} or {args.new}')}", file=sys.stderr)
         return EXIT_ERROR
     except (OSError, ValueError) as exc:
         print(f"error: cannot read report: {_diagnostic(str(exc))}", file=sys.stderr)
@@ -1331,7 +1345,7 @@ def _cmd_guard(args: argparse.Namespace) -> int:
     try:
         report, version, accepted = _scan_accepting(analyze, args.source, acc.entries, key)
     except CollectionError as exc:
-        print(f"error: {_diagnostic(str(exc))}", file=sys.stderr)
+        print(f"error: {_fetch_error(exc, args.source)}", file=sys.stderr)
         return EXIT_ERROR
     if classify_source(args.source) in ("vscode", "openvsx"):
         # The same extension is judged the same before and after it is installed.
@@ -2969,6 +2983,23 @@ def _diagnostic(text: str) -> str:
     from skilltotal.report import _terminal_safe
 
     return _terminal_safe(text)
+
+
+_FETCHED_HOST = re.compile(r"https?://(?:[^/\s@]*@)?([^/\s:?#]+)")
+
+
+def _fetch_error(exc: Exception, source: str) -> str:
+    """A CollectionError as the CLI prints it. When the network is the reason, a sentence that
+    says so in place of the system's own words (`<urlopen error [WinError 10061] ...>`)."""
+    from skilltotal.collector import failure_category, without_credentials
+
+    if failure_category(exc) != "offline":
+        return _diagnostic(str(exc))
+    host = _FETCHED_HOST.search(str(exc))
+    return (f"could not reach {_one_line(host[1]) if host else 'the server'}, so "
+            f"{_one_line(without_credentials(source))} was not scanned. Check the network "
+            "connection, and whether a proxy or firewall blocks it. A local folder, archive or "
+            "file is scanned without a network.")
 
 
 # A quote inside one argument, then the end of it or what reads as a flag: on Windows, `\"` in a
