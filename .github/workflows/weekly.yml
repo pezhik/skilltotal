@@ -1,0 +1,70 @@
+name: Weekly checks
+
+# What only GitHub itself can show about the Action: its SARIF really reaches Code Scanning, and it
+# runs the release a workflow pins. ci.yml covers the rest on every push, with the upload off.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "41 6 * * 3"  # Wednesday 06:41 UTC
+
+permissions:
+  contents: read
+
+jobs:
+  action:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write  # upload the analysis, read it back, delete it
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Last release on PyPI
+        id: last
+        run: |
+          VERSION=$(curl -fsS https://pypi.org/pypi/skilltotal/json | jq -r .info.version)
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Scan with that release
+        uses: ./
+        with:
+          source: tests/fixtures/clean_pkg
+          version: ${{ steps.last.outputs.version }}
+          upload-sarif: false
+          sarif-file: pinned.sarif
+
+      - name: Assert the pinned release did the scan
+        env:
+          VERSION: ${{ steps.last.outputs.version }}
+        run: |
+          RAN=$(jq -r '.runs[0].tool.driver.version' pinned.sarif)
+          [ "$RAN" = "$VERSION" ] || { echo "::error::asked for $VERSION, $RAN ran"; exit 1; }
+
+      - name: Scan a risky fixture and upload to Code Scanning
+        uses: ./
+        with:
+          source: tests/fixtures/malicious_npm_pkg
+          fail-on: none
+          upload-sarif: true
+          sarif-category: weekly-upload-check
+
+      - name: Assert Code Scanning has the findings, then delete them
+        # A failed upload is only a warning in the Action, so the build alone proves nothing.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          API="repos/$GITHUB_REPOSITORY/code-scanning/analyses"
+          FOUND=
+          for _ in $(seq 12); do
+            FOUND=$(gh api "$API?tool_name=SkillTotal&ref=$GITHUB_REF&per_page=100" \
+              --jq "map(select(.commit_sha == \"$GITHUB_SHA\" and (.category | startswith(\"weekly-upload-check\")))) | first // empty | \"\(.id) \(.results_count)\"" \
+              || true)
+            [ -n "$FOUND" ] && break
+            sleep 10
+          done
+          read -r ID COUNT <<< "$FOUND"
+          [ -n "$ID" ] || { echo "::error::Code Scanning has no SkillTotal analysis"; exit 1; }
+          gh api -X DELETE "$API/$ID?confirm_delete=true" > /dev/null
+          [ "$COUNT" -gt 0 ] || { echo "::error::the analysis holds no finding"; exit 1; }

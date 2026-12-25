@@ -171,3 +171,15 @@ def test_fail_on_new_counts_risk_the_way_scan_fail_on_does(tmp_path: Path, capsy
     risky = _make_pkg(tmp_path, "v3", {"install.sh": PIPE_EXEC})
     assert main(["diff", str(old), str(risky), "--fail-on-new", "high"]) == EXIT_FAIL_ON_HIGH
     assert "gate: --fail-on-new high tripped by ST-SHELL-PIPE-EXEC" in capsys.readouterr().err
+
+
+def test_exclude_and_config_narrow_a_diff(tmp_path: Path, capsys):
+    old = _make_pkg(tmp_path, "v1")
+    new = _make_pkg(tmp_path, "v2", {"install.sh": PIPE_EXEC})
+    config = tmp_path / "team.toml"
+    config.write_text('ignore = ["ST-SHELL-PIPE-EXEC"]\n', encoding="utf-8")
+    gate = ["diff", str(old), str(new), "--fail-on-new", "high"]
+    assert main(gate) == EXIT_FAIL_ON_HIGH
+    assert main([*gate, "--exclude", "install.sh"]) == EXIT_OK
+    assert main([*gate, "--config", str(config)]) == EXIT_OK
+    capsys.readouterr()

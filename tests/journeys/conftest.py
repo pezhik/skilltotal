@@ -11,6 +11,7 @@ from __future__ import annotations
 import os
 import shlex
 import shutil
+import socket
 import subprocess  # nosec B404 - runs the CLI under test with fixed arguments
 import sys
 from dataclasses import dataclass
@@ -82,6 +83,81 @@ def risky_copy(fixture_copy):
             (repo / name).write_text(text.replace(sent, "body: 'ready'"), encoding="utf-8")
         return repo
     return copy
+
+
+# Python runs a sitecustomize it finds on PYTHONPATH before anything else, in a worker process too.
+# The log is the proof, not the exception: code under test may swallow what it cannot reach.
+_NETWORK_GUARD = r"""
+import os, sys
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_TO_ADDRESS = {"socket.connect", "socket.sendto", "socket.sendmsg"}
+_LOOKUP = {"socket.getaddrinfo", "socket.gethostbyname", "socket.gethostbyaddr",
+           "socket.getnameinfo"}
+_PROGRAM = {"subprocess.Popen", "os.system", "os.exec", "os.posix_spawn", "os.startfile"}
+
+def _note(name, line):
+    with open(os.path.join(_HERE, name), "a", encoding="utf-8") as log:
+        log.write(line + "\n")
+
+def _guard(event, args):
+    if event in _TO_ADDRESS:
+        what = args[1]
+        if not isinstance(what, tuple):
+            return  # a Unix socket: a file on this machine
+    elif event in _LOOKUP:
+        what = args[0]
+    elif event in _PROGRAM:  # git first of all: the guard cannot follow it there
+        what = args[:2]
+    else:
+        return
+    _note("attempts", f"{event} {what!r}")
+    raise OSError(f"the network guard refused {event}")
+
+sys.addaudithook(_guard)
+_note("started", str(os.getpid()))
+"""
+
+
+class NetworkGuard:
+    """An environment in which the CLI and its worker processes can reach no network and start no
+    other program, and what they tried."""
+
+    def __init__(self, folder: Path) -> None:
+        folder.mkdir()
+        (folder / "sitecustomize.py").write_text(_NETWORK_GUARD, encoding="utf-8")
+        self.env = {"PYTHONPATH": os.pathsep.join(
+            filter(None, [str(folder), clean_env().get("PYTHONPATH")]))}
+        self._folder = folder
+
+    def _lines(self, name: str) -> list[str]:
+        path = self._folder / name
+        return path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+
+    @property
+    def attempts(self) -> list[str]:
+        return self._lines("attempts")
+
+    @property
+    def processes(self) -> int:
+        """How many Python processes the guard was loaded in."""
+        return len(self._lines("started"))
+
+
+@pytest.fixture
+def network_guard(tmp_path):
+    return NetworkGuard(tmp_path / "network-guard")
+
+
+@pytest.fixture
+def offline():
+    """The environment of a machine whose way out is down: every request goes to a proxy on a
+    local port that is taken and answers no connection (bound, not listening)."""
+    with socket.socket() as taken:
+        taken.bind(("127.0.0.1", 0))
+        proxy = f"http://127.0.0.1:{taken.getsockname()[1]}"
+        yield {**{name: proxy for name in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY",
+                                           "http_proxy", "ALL_PROXY", "all_proxy")},
+               "NO_PROXY": "", "no_proxy": ""}
 
 
 def git(repo: Path, *argv: str) -> None:

@@ -25,6 +25,7 @@ _COMMIT = "0e5d690153ca3da8a4a1aef2d053406f408f531c"
 SOURCES = [
     pytest.param("npm:left-pad@1.3.0", "1.3.0", id="npm"),
     pytest.param("pypi:six==1.16.0", "1.16.0", id="pypi"),
+    pytest.param("openvsx:EditorConfig.EditorConfig@0.16.4", "0.16.4", id="open-vsx"),
     pytest.param(f"{_REPO}/commit/{_COMMIT}", None, id="github-commit", marks=needs_git),
     pytest.param(f"{_REPO}/tree/{_COMMIT}/Global", None, id="github-subfolder", marks=needs_git),
 ]
