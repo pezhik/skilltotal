@@ -209,10 +209,15 @@ def test_a_repeated_key_and_comment_scans_in_linear_time(tmp_path, name, head, u
     assert _growth(tmp_path, name, head, unit) < 8
 
 
-@pytest.mark.parametrize("unit", ["/*a /**/\n", "/*] /**/\n", "/*a /**/)\n", "a\n/**/"])
-def test_repeated_comments_in_javascript_scan_in_linear_time(tmp_path, unit):
+@pytest.mark.parametrize("start", ["", "a", "[a]", "`${ (a "])
+@pytest.mark.parametrize("unit", [
+    "/*a /**/\n", "/*] /**/\n", "/*a /**/)\n", "a\n/**/", "/**/", "/**/)", ")\n", " \n",
+    "a)\n", "]/**/",
+    "]/**/)\n", "a:b\n/**/", "a/*b", "/*\n*",
+])
+def test_repeated_comments_in_javascript_scan_in_linear_time(tmp_path, unit, start):
     head = ('const s = Buffer.from("Y3VybA==", "base64").toString();'
-            'require("child_process").execFile("node", ["-e", s]);')
+            'require("child_process").execFile("node", ["-e", s]);' + start)
     assert _growth(tmp_path, "a.js", head, unit) < 8
 
 
@@ -264,6 +269,60 @@ def test_no_reading_of_another_config_hides_the_other(tmp_path, name, data):
     after = _scan(tmp_path / "odd", {
         **files, name: f'{{"name": "a" // \u2028, {json.dumps(data)[1:-1]}\n}}'})
     assert {f.id for f in after.findings} >= {f.id for f in before.findings}
+
+
+def _shown(report):
+    return sorted((f.id, e.file, e.line_start) for f in report.findings for e in f.evidence)
+
+
+@pytest.mark.parametrize("name", [n for n in _FILES if isinstance(_FILES[n], dict)])
+def test_what_two_readings_agree_on_is_shown_once(tmp_path, name):
+    rest = json.dumps(_FILES[name])[1:-1]
+    one = _scan(tmp_path / "one", {name: f'{{"y": 1, // z\n{rest}\n}}'})
+    for i, note in enumerate(("// \u2028", '// \u2028 "z": 1,')):
+        two = _scan(tmp_path / str(i), {name: f'{{"y": 1, {note}\n{rest}\n}}'})
+        assert _shown(two) == _shown(one)
+
+
+@pytest.mark.parametrize("case", _MANIFESTS)
+def test_what_two_readings_of_a_manifest_agree_on_is_shown_once(tmp_path, case):
+    data, files = _MANIFESTS[case]
+    rest = json.dumps(data)[1:-1]
+    one = _scan(tmp_path / "one", {**files, "package.json": f'{{"y": 1, // z\n{rest}\n}}'})
+    two = _scan(tmp_path / "two", {
+        **files, "package.json": f'{{"y": 1, // \u2028 "z": 1,\n{rest}\n}}'})
+    assert _shown(two) == _shown(one)
+
+
+# --- a package whose main depends on the reader ---------------------------------------------------
+@pytest.mark.parametrize("keys", [
+    '"main": "index.js" // \u2028, "main": "evil.js"',
+    '"main": "evil.js" // \u2028, "main": "index.js"',
+    '"z": 1 // \u2028, "main": "evil.js"',
+    '"main": "index.js" // \u2028, "exports": "./evil.js"',
+    '"exports": "./index.js" // \u2028, "exports": "./evil.js"',
+])
+@pytest.mark.parametrize("place", ["a bundled package", "a package an install loads", "a folder"])
+def test_no_main_of_a_package_hides_the_other(tmp_path, keys, place):
+    if place == "a folder" and "exports" in keys:
+        pytest.skip("Node reads no exports for a relative path")
+    root = {"name": "r", "version": "1.0.0", "main": "i.js"}
+    folder = "node_modules/x"
+    if place == "a package an install loads":
+        root |= {"scripts": {"postinstall": "node i.js"}, "bundledDependencies": ["x"]}
+    elif place == "a folder":
+        folder = "vendor/build/x"
+        root |= {"scripts": {"postinstall": "node i.js"}}
+    files = {
+        "package.json": json.dumps(root),
+        "i.js": 'require("./vendor/build/x");\n' if place == "a folder" else 'require("x");\n',
+        f"{folder}/index.js": "module.exports = 1;\n",
+        f"{folder}/evil.js": _OBFUSCATED,
+    }
+    report = _scan(tmp_path, {
+        **files, f"{folder}/package.json": f'{{"name": "x", "version": "1.0.0", {keys}\n}}'})
+    assert any(e.file == f"{folder}/evil.js" for f in report.findings for e in f.evidence)
+    assert report.risk_score >= 50
 
 
 # --- the evidence is the setting, not a copy of it in a comment ----------------------------------

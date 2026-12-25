@@ -36,6 +36,7 @@ from skilltotal.scanners.obfuscation import (
     _chain_start,
     _DecodeFlow,
     _expression_names,
+    _JsTarget,
     _names,
     _Shadows,
     _sink_aliases,
@@ -304,7 +305,7 @@ def _first_argument_end(text: str, start: int, close: int) -> int:
 
 
 def _callback_names(
-    text: str, start: int, end: int, assigned: Sequence[re.Match[str]]
+    text: str, start: int, end: int, assigned: Sequence[re.Match[str] | _JsTarget]
 ) -> set[str]:
     """The names that hold what the callbacks of the statement ``text[start:end]`` are given: the
     callbacks' parameters, and the names in that statement assigned or appended from them

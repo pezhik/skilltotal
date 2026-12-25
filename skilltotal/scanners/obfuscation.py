@@ -13,6 +13,7 @@ import re
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field, replace
 from itertools import chain, islice
+from typing import NamedTuple
 
 from skilltotal.concat_normalize import assigned_once
 from skilltotal.file_index import (
@@ -2596,31 +2597,126 @@ _JS_SPAWN_EVAL = re.compile(
     r"(?:node|nodejs|python[\d.]*|pwsh|powershell)(?:\.exe)?\s+"
     r"(?:-e|--eval|-c|-p|--print|-Command|-EncodedCommand|-enc)\b"
 )
-# Space between tokens: whitespace and block comments (`stage /* next */ = ...` assigns `stage`).
-# Whitespace is read in one run, a comment only where a `/` follows, so the regex cannot
-# backtrack between them and stays as fast as a plain `\s*` where there is no comment. A few
-# comments at most: a comment can hold a name too, and with no limit every name in a run of
-# comments was followed to the end of the run (quadratic). Longer runs: ``_with_comment_runs``.
-_JS_BLOCK_COMMENT = r"/\*(?:[^*]|\*(?!/)){0,400}\*/"
-_JS_GAP = rf"\s*(?:{_JS_BLOCK_COMMENT}\s*){{0,4}}"
-_JS_COMMENT_RUN = re.compile(rf"(?:{_JS_BLOCK_COMMENT}[\s)]*){{5}}")
 # How a decoded value travels to a launch: an assignment or `+=`, also to a member (`this.stage`),
-# to a name in parentheses (`(stage) = ...`) and with a TypeScript annotation.
-_JS_ASSIGNMENT_IN = (
+# to a name in parentheses (`(stage) = ...`) and with a TypeScript annotation. Block comments may
+# stand anywhere between (`stage /* next */ = ...`): a pattern stops at the first (``note``) and
+# ``_js_targets`` reads on from there. A pattern that skipped them itself was quadratic, because a
+# comment can hold a name too, and with a limit on their number one more comment hid the target.
+_JS_TYPE = r"(?P<type>:(?:\s*[\w$.<>\[\]|][\w$.<>\[\]| ]{0,39}?|[^\S ]*[ ]))"
+_JS_EQUALS = r"\+?=(?![=>])"
+_JS_ASSIGNMENT = re.compile(
     r"(?<![\w$.])([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)"
     # Only what can come between a target and its `=`; most names fail here, which keeps the
     # regex fast over a bundle.
     r"(?=[\s)/:+=])"
-    r"(?:\s*\))*(?:GAP\)){0,20}"
-    r"(?:\s*:\s*[\w$.<>\[\]| ]{1,40}?)?GAP\+?=(?![=>])"
+    rf"[\s)]*(?:{_JS_TYPE}\s*)?(?:{_JS_EQUALS}|(?P<note>(?=/\*)))"
 )
-_JS_ASSIGNMENT = re.compile(_JS_ASSIGNMENT_IN.replace("GAP", _JS_GAP))
-_JS_ASSIGNMENT_NO_COMMENTS = re.compile(_JS_ASSIGNMENT_IN.replace("GAP", r"\s*"))
 # An assignment whose target ends in a bracket: a destructuring pattern (`[stage] = ...`,
 # `({ stage } = ...)`) or a member (`list[0] = ...`). See ``_target_names``.
-_JS_PATTERN_END_IN = r"[\]}](?:\s*\))*(?:GAP\)){0,20}GAP=(?![=>])"
-_JS_PATTERN_END = re.compile(_JS_PATTERN_END_IN.replace("GAP", _JS_GAP))
-_JS_PATTERN_END_NO_COMMENTS = re.compile(_JS_PATTERN_END_IN.replace("GAP", r"\s*"))
+_JS_PATTERN_END = re.compile(r"[\]}][\s)]*(?:=(?![=>])|(?P<note>(?=/\*)))")
+_JS_BLOCK_COMMENT = re.compile(r"/\*(?:[^*]|\*(?!/)){0,400}\*/")
+_JS_TYPE_TO_EQUALS = re.compile(rf"{_JS_TYPE}\s*(?:{_JS_EQUALS}|(?P<note>(?=/\*)))")
+_JS_AFTER_NAME = re.compile(_JS_EQUALS)
+_JS_AFTER_BRACKET = re.compile(r"=(?![=>])")
+_JS_SPACE_OR_CLOSE = re.compile(r"[\s)]*")
+_JS_SPACE = re.compile(r"\s*")
+
+
+class _JsTarget(NamedTuple):
+    """What ``_js_targets`` gives for a target with comments before its `=`, read like the
+    ``re.Match`` it gives for the others."""
+
+    name: str
+    first: int
+    last: int
+
+    def group(self, _number: int = 1) -> str:
+        return self.name
+
+    def start(self) -> int:
+        return self.first
+
+    def end(self) -> int:
+        return self.last
+
+
+class _CommentRuns:
+    """Where a run of block comments, whitespace and what else ``between`` takes ends. Each place
+    is read once however many names stand in the comments."""
+
+    def __init__(self, text: str, between: re.Pattern[str]) -> None:
+        self.text = text
+        self.between = between
+        self.known: dict[int, tuple[int, bool] | None] = {}  # by where a comment ends
+
+    def end(self, at: int) -> tuple[int, bool] | None:
+        """The end of the run whose first comment starts at ``at``, and whether a `)` stands after
+        its last comment; None when a comment in it is not closed soon enough."""
+        read = []
+        while True:
+            comment = _JS_BLOCK_COMMENT.match(self.text, at)
+            if comment is None:
+                found = None
+                break
+            after = comment.end()
+            if after in self.known:
+                found = self.known[after]
+                break
+            read.append(after)
+            gap = self.between.match(self.text, after)
+            at = gap.end() if gap is not None else after
+            if not self.text.startswith("/*", at):
+                found = (at, ")" in self.text[after:at])
+                break
+        self.known.update(dict.fromkeys(read, found))
+        return found
+
+
+def _js_targets(text: str, pattern: re.Pattern[str]) -> list[re.Match[str] | _JsTarget]:
+    """Every assignment target ``pattern`` finds (`_JS_ASSIGNMENT` or `_JS_PATTERN_END`), up to
+    and with its `=`, with any number of comments and `)` before it."""
+    if "/*" not in text:
+        return list(pattern.finditer(text))
+    named = pattern is _JS_ASSIGNMENT
+    equals = _JS_AFTER_NAME if named else _JS_AFTER_BRACKET
+    closing = _CommentRuns(text, _JS_SPACE_OR_CLOSE)
+    spaces = _CommentRuns(text, _JS_SPACE)
+
+    def past_comments(m: re.Match[str]) -> int | None:
+        """Where the `=` of the target ``m``, read up to a comment, ends."""
+        if named and m["type"]:
+            run = spaces.end(m.end())
+        else:
+            run = closing.end(m.end())
+            if named and run is not None and run[1] and text.startswith(":", run[0]):
+                typed = _JS_TYPE_TO_EQUALS.match(text, run[0])
+                if typed is None:
+                    return None
+                if typed["note"] is None:
+                    return typed.end()
+                run = spaces.end(typed.end())
+        end = equals.match(text, run[0]) if run is not None else None
+        return end.end() if end is not None else None
+
+    found: list[re.Match[str] | _JsTarget] = []
+    at: int | None = 0
+    while at is not None:
+        start, at = at, None
+        for m in pattern.finditer(text, start):
+            if m["note"] is None:
+                found.append(m)
+                continue
+            end = past_comments(m)
+            if end is not None:
+                found.append(_JsTarget(m.group(1) if named else "", m.start(), end))
+                at = end
+            elif named and m["type"]:
+                at = m.end(1)  # the annotation may hold a target of its own
+            if at is not None:
+                break
+    return found
+
+
 # A value given as a property of an object literal: `{ stage: value }`, `{ "stage": value }`.
 _JS_PROPERTY_KEY = re.compile(
     r"[{,]\s*(?:([A-Za-z_$][\w$]{0,60})|(['\"])([A-Za-z_$][\w$]{0,60})\2)\s*:\s*$"
@@ -3777,9 +3873,6 @@ class _DecodeFlow:
     # True for an offset inside a comment. `// const x = atob(...)` above a helper is no
     # assignment, yet with no `;` it reached over the helper and took its decode.
     comment_at: Callable[[int], bool] | None = None
-    # The view of ``code_view`` for a caller that gives neither it nor ``parse_view``, used only
-    # to read assignments with a long run of comments in them (``_with_comment_runs``).
-    blank_view: Callable[[], str] | None = None
 
     def parsed(self) -> tuple[str, list[tuple[int, int]]]:
         """``parse_view()``, read once."""
@@ -3793,13 +3886,13 @@ class _DecodeFlow:
         self.declared: dict[str, tuple[str, int]] = {}
         self.again: dict[str, list[tuple[int, tuple[int, int], tuple[str, int]]]] = {}
         self._code: str | None = None
-        self.assignments = self._with_comment_runs(_JS_ASSIGNMENT, _JS_ASSIGNMENT_NO_COMMENTS)
+        self.assignments = _js_targets(self.text, _JS_ASSIGNMENT)
         self.functions = list(_JS_FUNCTION.finditer(self.text))
         self.decode_starts = [start for start, _ in self.decodes]
         self.assignment_starts = [m.start() for m in self.assignments]
         self.function_starts = [m.start() for m in self.functions]
         self.statement_ends: dict[int, int] = {}
-        self._patterns: list[re.Match[str]] | None = None
+        self._patterns: list[re.Match[str] | _JsTarget] | None = None
         self._pattern_ends: list[int] = []
         # Strict scopes: declaration -> where its scope closes (None: it does not, or cannot be
         # told to), the regex literals and their starts, and the reads left to follow.
@@ -3807,22 +3900,7 @@ class _DecodeFlow:
         self._regexes: tuple[Sequence[tuple[int, int]], list[int]] | None = None
         self._steps = _MAX_STRICT_FLOW_STEPS
 
-    def _with_comment_runs(
-        self, pattern: re.Pattern[str], no_comments: re.Pattern[str]
-    ) -> list[re.Match[str]]:
-        """The matches of ``pattern``, which reads over a few comments, and where the file has a
-        longer run of them, also those of ``no_comments`` in the source with comments blanked."""
-        found = list(pattern.finditer(self.text))
-        if not _JS_COMMENT_RUN.search(self.text):
-            return found
-        view = self.code_view or self.blank_view
-        blank = view() if view is not None else self.parsed()[0]
-        known = {m.start() for m in found}
-        found += [m for m in no_comments.finditer(blank) if m.start() not in known]
-        found.sort(key=re.Match.start)
-        return found
-
-    def _assignment_before(self, offset: int) -> re.Match[str] | None:
+    def _assignment_before(self, offset: int) -> re.Match[str] | _JsTarget | None:
         """The last assignment in code that starts at or before ``offset``."""
         k = bisect.bisect_right(self.assignment_starts, offset) - 1
         if k >= 0 and self.comment_at is not None and self.comment_at(
@@ -3921,8 +3999,7 @@ class _DecodeFlow:
     def _pattern_targets(self, offset: int) -> list[tuple[str, int]]:
         """The names an assignment to a pattern or a member gives the value at ``offset`` to."""
         if self._patterns is None:
-            self._patterns = self._with_comment_runs(
-                _JS_PATTERN_END, _JS_PATTERN_END_NO_COMMENTS)
+            self._patterns = _js_targets(self.text, _JS_PATTERN_END)
             self._pattern_ends = [m.end() for m in self._patterns]
         k = bisect.bisect_right(self._pattern_ends, offset) - 1
         if k < 0:
@@ -3950,7 +4027,7 @@ class _DecodeFlow:
         caught = _JS_CATCH.search(self.text, offset, offset + _FLOW_REACH)
         return [] if caught is None else [(caught.group(1), caught.end())]
 
-    def _statement_end(self, assignment: re.Match[str]) -> int:
+    def _statement_end(self, assignment: re.Match[str] | _JsTarget) -> int:
         at = assignment.start()
         if at not in self.statement_ends:
             self.statement_ends[at] = _balanced_end(self.text, assignment.end(), statement=True)
@@ -4788,8 +4865,7 @@ def _decoded_reaches_spawn(f: IndexedFile) -> tuple[tuple[int, int], tuple[int, 
     # `t` a file writer far on takes. Markup (no bracket view) reads names file-wide as before.
     brackets = _bracket_view(f)
     if brackets is None:
-        flow = _DecodeFlow(
-            f.text, decodes, comment_at=f.in_c_comment, blank_view=lambda: _code_view(f))
+        flow = _DecodeFlow(f.text, decodes, comment_at=f.in_c_comment)
     else:
         flow = _DecodeFlow(
             f.text, decodes, code_view=lambda: brackets[0], regex_spans=lambda: brackets[1],
@@ -4858,8 +4934,7 @@ def _decrypted_reaches_sink(f: IndexedFile) -> tuple[tuple[int, int], tuple[int,
         for decrypt in decrypts:
             if abs(sink.start() - decrypt[0]) < _FLOW_REACH:
                 return decrypt, sink.span()
-    flow = _DecodeFlow(
-        f.text, decrypts + rsa, comment_at=f.in_c_comment, blank_view=lambda: _code_view(f))
+    flow = _DecodeFlow(f.text, decrypts + rsa, comment_at=f.in_c_comment)
     flow.follow()
     for sink in sinks:
         origin = flow.reaches_launch(sink.start(), sink.end())
