@@ -18,6 +18,9 @@ jobs:
     permissions:
       contents: read
       security-events: write  # upload the analysis, read it back, delete it
+    env:
+      # One category per run: what an earlier run left behind never passes for this run's upload.
+      UPLOAD_CATEGORY: weekly-upload-check/${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -50,7 +53,7 @@ jobs:
           source: tests/fixtures/malicious_npm_pkg
           fail-on: none
           upload-sarif: true
-          sarif-category: weekly-upload-check
+          sarif-category: ${{ env.UPLOAD_CATEGORY }}
 
       - name: Assert Code Scanning has the findings
         # A failed upload is only a warning in the Action, so the build alone proves nothing. With no
@@ -61,10 +64,9 @@ jobs:
           COUNT=
           for _ in $(seq 12); do
             LIST=$(gh api "repos/$GITHUB_REPOSITORY/code-scanning/analyses?tool_name=SkillTotal&ref=$GITHUB_REF&per_page=100" \
-              --jq '.[] | select(.category | test("^weekly-upload-check(/|$)")) | "\(.id) \(.results_count) \(.commit_sha)"' \
-              || true)
-            while read -r ID FOUND SHA; do
-              if [[ $ID =~ ^[0-9]+$ && $FOUND =~ ^[0-9]+$ && $SHA == "$GITHUB_SHA" ]]; then
+              --jq '.[] | "\(.results_count) \(.category)"' || true)
+            while read -r FOUND CATEGORY; do
+              if [[ $FOUND =~ ^[0-9]+$ && ${CATEGORY%/} == "$UPLOAD_CATEGORY" ]]; then
                 COUNT=$FOUND
                 break
               fi
@@ -76,9 +78,9 @@ jobs:
           [ "$COUNT" -gt 0 ] || { echo "::error::the analysis holds no finding"; exit 1; }
 
       - name: Delete the uploaded analyses
-        # The fixture's alerts must not stay on the branch: every analysis of this category goes,
-        # an earlier run's too, and one that arrives late is waited for. Newest first, as listed:
-        # GitHub deletes only the newest of a category.
+        # The fixture's alerts must not stay on the branch: every weekly-upload-check analysis goes,
+        # an earlier run's too, and this run's is waited for. Done only when a later list shows none:
+        # a list call that failed is no answer, except GitHub's 404 for a tool with no analysis.
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
@@ -86,19 +88,17 @@ jobs:
           API="repos/$GITHUB_REPOSITORY/code-scanning/analyses"
           OURS=
           for _ in $(seq 12); do
+            LEFT=
             LIST=$(gh api --paginate "$API?tool_name=SkillTotal&per_page=100" \
-              --jq '.[] | select(.category | test("^weekly-upload-check(/|$)")) | "\(.id) \(.commit_sha)"' \
-              || true)
-            FAILED=
-            while read -r ID SHA; do
+              --jq '.[] | select(.category | test("^weekly-upload-check(/|$)")) | "\(.id) \(.category)"') \
+              || [[ $LIST == *'"no analysis found"'* ]] || LEFT=unknown
+            while read -r ID CATEGORY; do
               [[ $ID =~ ^[0-9]+$ ]] || continue
-              if ! gh api -X DELETE "$API/$ID?confirm_delete=true" > /dev/null; then
-                FAILED=1
-                break
-              fi
-              if [ "$SHA" = "$GITHUB_SHA" ]; then OURS=1; fi
+              LEFT=1
+              if [[ ${CATEGORY%/} == "$UPLOAD_CATEGORY" ]]; then OURS=1; fi
+              gh api -X DELETE "$API/$ID?confirm_delete=true" > /dev/null || true
             done <<< "$LIST"
-            if [ -n "$OURS" ] && [ -z "$FAILED" ]; then exit 0; fi
+            if [ -n "$OURS" ] && [ -z "$LEFT" ]; then exit 0; fi
             sleep 10
           done
           echo "::error::a weekly-upload-check analysis may be left in Code Scanning; delete it there"
