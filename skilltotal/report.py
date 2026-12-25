@@ -40,9 +40,11 @@ _WORKFLOW_COMMAND_START = re.compile(r"(?m)^([ \t]*)::")
 # The text report shows a few locations per finding; --json carries every one.
 _TEXT_EVIDENCE_SHOWN = 3
 # A rule's description can run to 1700 characters of what it covers. The text report shows its
-# first sentences, up to this many characters; --json carries all of it.
+# first sentences, up to this many characters (the first one whole, however long); --json
+# carries all of it.
 _TEXT_DESCRIPTION_SHOWN = 400
-_SENTENCE_END = re.compile(r"(?<=[.!?])\s+(?=[A-Z])")
+_SENTENCE_END = re.compile(
+    r"(?<=[.!?])(?<!e\.g\.)(?<!i\.e\.)(?<!cf\.)(?<!\.\.\.)\s+(?=[A-Z])")
 # Lines of the matched text shown at the top of the report; the finding itself shows them all.
 _TOP_SNIPPET_LINES = 2
 _CLASS_ORDER = {"malicious_indicator": 0, "risky_construct": 1, "exposure": 2, "capability": 3}
@@ -105,8 +107,6 @@ def _short_description(text: str) -> str:
         if len(shown) + 1 + len(sentence) > _TEXT_DESCRIPTION_SHOWN:
             break
         shown += f" {sentence}"
-    if len(shown) > _TEXT_DESCRIPTION_SHOWN:
-        shown = shown[:_TEXT_DESCRIPTION_SHOWN].rsplit(" ", 1)[0] + " ..."
     return shown
 
 

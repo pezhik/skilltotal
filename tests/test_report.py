@@ -263,6 +263,28 @@ def test_text_added_to_any_rule_during_the_scan_is_printed():
             assert added in shown, rule.id
 
 
+def test_every_rule_description_is_cut_at_the_end_of_a_sentence():
+    from skilltotal.report import _short_description
+    from skilltotal.rules import get_rules
+
+    shortened = 0
+    for rule in get_rules():
+        shown = _short_description(rule.description)
+        assert rule.description.startswith(shown), rule.id
+        rest = rule.description[len(shown):]
+        if not rest:
+            continue
+        shortened += 1
+        assert shown.endswith((".", "!", "?")), (rule.id, shown[-40:])
+        assert not shown.endswith(("e.g.", "i.e.", "cf.", "...")), (rule.id, shown[-40:])
+        assert rest.startswith(" ") and rest[1].isupper(), (rule.id, rest[:40])
+        for opening, closing in ("()", "[]"):
+            # Not inside a bracket (a literal `$(` leaves some texts uneven as a whole).
+            assert rest.count(opening) == rest.count(closing), (rule.id, shown[-60:])
+        assert shown.count("`") % 2 == 0, (rule.id, shown[-60:])
+    assert shortened > 20
+
+
 def test_the_top_of_the_report_escapes_what_the_component_wrote(tmp_path):
     line = SENDS_ENVIRONMENT.splitlines()[-1] + "  # \x1b[2J\n"
     _, text = _scan_text(
