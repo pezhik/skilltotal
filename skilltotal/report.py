@@ -26,6 +26,7 @@ from skilltotal.models import (
 )
 from skilltotal.rules import get_rules
 from skilltotal.scanners.base import RuleSpec
+from skilltotal.scoring import CONVERGENCE_FINDING_ID
 
 _INDENT = "  "
 # Control characters other than tab and newline. Paths and snippets come from the scanned
@@ -136,11 +137,14 @@ def _first_step_lines(report: Report) -> list[str]:
 
 def _accept_hint(report: Report, markers_apply: bool) -> str:
     """How to accept a false positive, naming the inline marker only where it does something: in
-    a local folder, and never for a malicious indicator (its author could hide it that way)."""
-    classes = {f.threat_class for f in report.findings}
+    a local folder, and never for a malicious indicator (its author could hide it that way).
+    Empty when malice is all there is: a baseline or a policy would only hide it."""
+    # The convergence finding only says that there are several malicious indicators.
+    classes = {f.threat_class for f in report.findings if f.id != CONVERGENCE_FINDING_ID}
     malicious = ThreatClass.MALICIOUS_INDICATOR in classes
-    if markers_apply and (not malicious
-                          or classes - {ThreatClass.MALICIOUS_INDICATOR, ThreatClass.CAPABILITY}):
+    if malicious and not classes - {ThreatClass.MALICIOUS_INDICATOR, ThreatClass.CAPABILITY}:
+        return ""
+    if markers_apply:
         return ("To accept a false positive: put `# skilltotal:ignore[RULE-ID]` on its "
                 "line, or record the current findings with --write-baseline FILE."
                 + (" The marker has no effect on a malicious indicator." if malicious else ""))
@@ -148,8 +152,7 @@ def _accept_hint(report: Report, markers_apply: bool) -> str:
             "--write-baseline FILE and scan with --baseline FILE, or set the rule "
             "to \"warn\" or \"ignore\" under [policy] in .skilltotal.toml")
     # A marker in a fetched package or repository is never honored: it is the author's.
-    return hint + ("." if markers_apply
-                   else " (skilltotal:ignore markers apply only to a local folder).")
+    return hint + " (skilltotal:ignore markers apply only to a local folder)."
 
 
 def render_text(report: Report, *, markers_apply: bool = True, gate_hint: str = "") -> str:
@@ -198,12 +201,13 @@ def render_text(report: Report, *, markers_apply: bool = True, gate_hint: str = 
     if suppressed > 0:
         lines.append(f"{suppressed} finding occurrence(s) suppressed by an inline "
                      "skilltotal:ignore marker.")
-    if report.findings:
-        lines.append(_accept_hint(report, markers_apply))
+    accept_hint = _accept_hint(report, markers_apply) if report.findings else ""
+    if accept_hint:
+        lines.append(accept_hint)
     if gate_hint:
         lines.append(f"To fail a script or CI job on this result: add {gate_hint} "
                      "(exit code 2). Without a gate, scan exits 0 whatever it finds.")
-    if suppressed > 0 or report.findings or gate_hint:
+    if suppressed > 0 or accept_hint or gate_hint:
         lines.append("")
 
     # Needs review

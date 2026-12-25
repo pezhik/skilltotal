@@ -179,12 +179,25 @@ def _scan_text(tmp_path, files, **options):
     return report, render_text(report, **options)
 
 
-def test_the_marker_is_not_suggested_for_a_malicious_indicator(tmp_path):
-    # The scanner refuses the marker there, so the advice sent a person to do nothing.
-    report, text = _scan_text(tmp_path, {"run.py": SENDS_ENVIRONMENT})
-    assert {f.threat_class.value for f in report.findings} == {"malicious_indicator", "capability"}
-    assert "skilltotal:ignore" not in text
-    assert "--write-baseline FILE and scan with --baseline FILE" in text
+def test_no_way_to_hide_the_findings_is_suggested_when_all_are_malicious(tmp_path):
+    # The scanner refuses the marker there, and a baseline or a policy would only hide malice.
+    for apply in (True, False):
+        report, text = _scan_text(tmp_path, {"run.py": SENDS_ENVIRONMENT}, markers_apply=apply)
+        assert {f.threat_class.value for f in report.findings} == {
+            "malicious_indicator", "capability"}
+        for advice in ("skilltotal:ignore", "baseline", '"ignore"', "false positive"):
+            assert advice not in text, advice
+        assert "\n\n\n" not in text
+
+
+def test_several_malicious_indicators_alone_do_not_bring_the_advice_back(tmp_path):
+    # Two of them add a convergence finding, which is a risk by class.
+    report, text = _scan_text(tmp_path, {
+        "run.py": SENDS_ENVIRONMENT,
+        "x.js": 'eval(Buffer.from("Y29uc29sZS5sb2coMSk=", "base64").toString());\n'})
+    risks = {f.id for f in report.findings if f.threat_class.value == "risky_construct"}
+    assert risks == {"ST-CONVERGENCE"}
+    assert "false positive" not in text
 
 
 def test_the_marker_is_suggested_where_it_works_and_its_limit_is_said(tmp_path):
