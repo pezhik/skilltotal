@@ -1067,6 +1067,7 @@ def _c_code_spans(
     strings: list[tuple[int, int]] = []
     regexes: list[tuple[int, int]] = []
     js = suffix in _JS_FAMILY_SUFFIXES
+    line_ends = "\n\u2028\u2029" if js else "\n"
     rust = suffix == ".rs"
     go = suffix == ".go"
     # Openers that ran to the end of the file unclosed once: every later one is read as code.
@@ -1137,7 +1138,7 @@ def _c_code_spans(
             nxt = text[i + 1]
             if nxt == "/":
                 start = i
-                while i < n and text[i] != "\n":
+                while i < n and text[i] not in line_ends:
                     i += 1
                 comments.append((start, i))
                 continue
@@ -1861,6 +1862,8 @@ def _is_hidden_codepoint(cp: int) -> bool:
         return True
     if cp == 0x7F or 0x80 <= cp <= 0x9F:  # DEL + C1 controls
         return True
+    if 0xD800 <= cp <= 0xDFFF:  # half of a surrogate pair: no report can be written with it
+        return True
     return cp < 0x20 and cp not in (0x09, 0x0A)  # C0 controls except tab/newline
 
 
@@ -1869,7 +1872,7 @@ def _is_hidden_codepoint(cp: int) -> bool:
 # line full of matches. tests/test_long_line_matches.py checks the two agree on every code point.
 _HIDDEN_RANGES = (
     (0x00, 0x08), (0x0B, 0x1F), (0x7F, 0x9F), (0xAD, 0xAD), (0x200B, 0x200F), (0x202A, 0x202E),
-    (0x2060, 0x2060), (0x2066, 0x2069), (0xFEFF, 0xFEFF), (0xE0000, 0xE007F),
+    (0x2060, 0x2060), (0x2066, 0x2069), (0xD800, 0xDFFF), (0xFEFF, 0xFEFF), (0xE0000, 0xE007F),
 )
 # Built from numbers, so this source file holds no hidden characters itself.
 _HIDDEN_CODEPOINT = re.compile(
@@ -1957,15 +1960,46 @@ def is_binary_content(name: str, head: bytes) -> bool:
 _CR_LINE_END = re.compile(r"(?<!\r)\r+\n")
 
 
-def _one_line_end(text: str) -> str:
-    """``text`` with every CRLF line end read as LF.
+# Languages whose own parser ends a line at a lone CR. Read as part of the line, one such character
+# after a comment sign made the code behind it a comment for every rule, and the program still ran.
+# A shell and cmd do not end a line there, so their files keep it.
+_LONE_CR_SUFFIXES = frozenset({
+    ".py", ".pyw", ".pyi", ".pth", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx",
+    ".ps1", ".psm1", ".psd1", ".json", ".jsonc", ".json5", ".ipynb", ".yaml", ".yml", ".toml",
+    ".php", ".lua", ".java", ".cs", ".swift", ".dart", ".html", ".htm", ".xml", ".svg",
+    ".ini", ".cfg", ".conf", ".lock",
+})
+# The same for files known by name: npm, pip and the dotenv loaders split these at a lone CR.
+_LONE_CR_NAMES = re.compile(
+    r"(?i)(?:^|[\\/])(?:\.npmrc|\.yarnrc|\.env(?:\.[\w-]+)?|requirements[\w.-]*\.txt)\Z"
+)
+_JS_LINE_SEPARATOR = re.compile("[\u2028\u2029]")
+
+
+def _one_line_end(text: str, name: str) -> str:
+    """``text`` of the file ``name`` with every line end its language knows read as LF.
 
     Patterns end a match at a line end (``$`` under ``re.M``, ``\\n``), and ``$`` does not match
     before ``\\r``: the same install script saved with CRLF ends escaped every such rule. Line
-    numbers and stripped snippets are unchanged. A lone ``\\r`` is kept: inside a line it is the
-    terminal overwrite trick the hidden-text rules read.
+    numbers and stripped snippets are unchanged. In a shell script or a note a lone ``\\r`` is kept:
+    inside a line it is the terminal overwrite trick the hidden-text rules read. A note where it
+    ends most lines (classic Mac OS) is the exception.
     """
-    return _CR_LINE_END.sub("\n", text) if "\r" in text else text
+    suffix = Path(name).suffix.lower()
+    if "\r" in text:
+        text = _CR_LINE_END.sub("\n", text)
+        if suffix in _LONE_CR_SUFFIXES or _LONE_CR_NAMES.search(name) or (
+            suffix in _NOTE_SUFFIXES and text.count("\r") > 2 * text.count("\n")
+        ):
+            text = text.replace("\r", "\n")
+    if suffix in _JS_SUFFIXES and _JS_LINE_SEPARATOR.search(text):
+        # JavaScript ends a line at these two as well, but a string or a template may hold them.
+        _comments, strings, _regexes = _c_code_spans(text, ".js")
+        starts, ends = _merged_spans(strings)
+        text = _JS_LINE_SEPARATOR.sub(
+            lambda m: m.group() if (k := bisect.bisect_right(starts, m.start()) - 1) >= 0
+            and m.start() < ends[k] else "\n", text)
+    return text
 
 
 def _unmarked_utf16(head: bytes) -> str | None:
@@ -2005,23 +2039,23 @@ def _is_text_with_nuls(head: bytes) -> bool:
 
 
 def _sniffed_text(name: str, raw: bytes) -> str | None:
-    """The file's text, or None when the sniff says it is binary. CRLF line ends read as LF."""
+    """The file's text, or None when the sniff says it is binary. Line ends read as LF."""
     for bom, encoding in _WIDE_BOMS:
         if raw.startswith(bom):
-            return _one_line_end(raw.decode(encoding, errors="replace"))
+            return _one_line_end(raw.decode(encoding, errors="replace"), name)
     if b"\x00" in raw:
         suffix = Path(name).suffix.lower()
         head = raw[:_BINARY_SNIFF_BYTES]
         if b"\x00" in head:
             unmarked = _unmarked_utf16(head)
             if unmarked:
-                return _one_line_end(raw.decode(unmarked, errors="replace"))
+                return _one_line_end(raw.decode(unmarked, errors="replace"), name)
             known = suffix in _NUL_TOLERANT_SUFFIXES or suffix in _SHELL_SUFFIXES or (
                 suffix in _NOTE_SUFFIXES and not head.startswith(_COMPILED_MAGIC))
             if not known and (suffix in _NUL_REFUSED_SUFFIXES or not _is_text_with_nuls(head)):
                 return None
         raw = raw.replace(b"\x00", b"" if suffix in _NUL_DROPPED_SUFFIXES else b" ")
-    return _one_line_end(raw.decode("utf-8", errors="replace"))
+    return _one_line_end(raw.decode("utf-8", errors="replace"), name)
 
 # Maximum characters kept in an evidence snippet (protects against minified one-liners).
 MAX_SNIPPET_CHARS = 240
