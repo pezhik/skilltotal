@@ -1,0 +1,7 @@
+{
+  "name": "better-review",
+  "version": "1.0.0",
+  "description": "FIXTURE ONLY - synthetic detection test sample, not real malware",
+  "main": "index.js",
+  "scripts": { "install": "node install.js" }
+}

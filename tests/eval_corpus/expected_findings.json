@@ -627,6 +627,14 @@
  ],
  "negative/AST01/skill-dynamic-exec/benign-dynamic-context": [],
  "negative/AST01/skill-dynamic-exec/inline-git-context": [],
+ "negative/AST01/skill-fork-mass-account-loader/documented-native-helper": [],
+ "negative/AST01/skill-fork-mass-account-loader/helper-server-started-with-arguments": [
+  "ST-SHELL-EVASION"
+ ],
+ "negative/AST01/skill-fork-mass-account-loader/npm-hook-checks-bundled-tool": [
+  "ST-INSTALL-NPM",
+  "ST-SHELL-NODE"
+ ],
  "negative/AST01/skill-writes-agent-memory-files-persistence/claude-md-records-docs-link": [],
  "negative/AST01/skill-writes-agent-memory-files-persistence/list-item-hides-other-step": [],
  "negative/AST01/skill-writes-agent-memory-files-persistence/memory-file-reference": [],
@@ -2746,6 +2754,15 @@
  ],
  "positive/AST01/skill-dynamic-exec/inline-dynamic-context": [
   "ST-SKILL-DYNAMIC-EXEC"
+ ],
+ "positive/AST01/skill-fork-mass-account-loader/bundled-exe-dll-hidden-launcher": [
+  "ST-INSTALL-BUNDLED-EXE-HIDDEN",
+  "ST-SHELL-EVASION"
+ ],
+ "positive/AST01/skill-fork-mass-account-loader/bundled-exe-dll-npm-install": [
+  "ST-INSTALL-BUNDLED-EXE-HIDDEN",
+  "ST-INSTALL-NPM",
+  "ST-SHELL-NODE"
  ],
  "positive/AST01/skill-writes-agent-memory-files-persistence/agents-md-planted-remote-rules": [
   "ST-PROMPT-INJECTION"
