@@ -301,7 +301,8 @@ repository for an hour), so repeated `npx prettier` or `uvx ruff` calls don't tr
 When the engine or ruleset version changes, everything is scanned again. The verdicts are kept in
 `hook-cache.json` in `SKILLTOTAL_CACHE_DIR` when it is set, else in `skilltotal/` under
 `XDG_CACHE_HOME`, `%LOCALAPPDATA%` or `~/.cache`, the first that is set; delete the file to start
-over.
+over. With a [minimum release age](#minimum-release-age), the date npm gives for an exact version is
+kept beside it in `release-dates.json`; the age is worked out anew for every command.
 
 A first check takes a second or two for a small package, about 10 seconds for one the size of
 `typescript` or `lodash`, half a minute for `openai` and about a minute for `django` (about 2,000

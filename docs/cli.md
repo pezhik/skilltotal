@@ -327,9 +327,9 @@ The age never changes the findings, the risk score or the verdict.
 PyPI, the Visual Studio Marketplace or Open VSX. A PyPI release can gain files later, so its newest
 file counts.
 
-**When the age is not known.** The release blocks, with that as the reason, when the registry gives no
-date, or one that cannot be read or is in the future. So does a git repository, a local folder and an
-archive: the author of a git commit chooses its date.
+**When the age is not known.** The release blocks, with that as the reason, when the registry does not
+answer, gives no date, or gives one that cannot be read or is in the future. So does a git
+repository, a local folder and an archive: the author of a git commit chooses its date.
 
 **With `--installed`.** A package that a launcher fetches (`npx`, `uvx`) is judged like a `<source>`.
 A plugin, skill or editor extension already on disk has only the version it gives itself, so its age
@@ -341,8 +341,10 @@ what a lockfile installs.
 
 **Who can change the limit.** Only you: `--min-age` and the file in your home folder. `min_age` in any
 other `.skilltotal.toml` never changes the limit; a command that reads such a file as its config stops
-with an error. A `min_age` that cannot be read also stops `guard` (exit 1) instead of turning the
-limit off.
+with an error. If your own file cannot be read or parsed, or has a key that looks like a misspelled
+`min_age`, `guard` stops too (exit 1) instead of taking the limit as off. The environment counts as
+yours: `HOME` (`USERPROFILE` on Windows) decides which folder your file is read from, and
+`SKILLTOTAL_NPM_REGISTRY` and `SKILLTOTAL_PYPI_INDEX` decide which server supplies the date.
 
 To let one exact version through early, for example an urgent security fix, use an accept file
 ([Letting a new release through](accepting-findings.md#letting-a-new-release-through)).

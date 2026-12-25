@@ -42,6 +42,7 @@ from skilltotal.bundled_packages import BundledCode, PackageReader, is_real_bund
 from skilltotal.capabilities import extract_capabilities
 from skilltotal.collector import (
     _NON_TEXT_SUFFIXES,
+    Release,
     SourceContext,
     collect,
     vscode_extension_package,
@@ -179,15 +180,13 @@ def analyze(
     suppressed_out: dict[str, str] | None = None,
     scan_cache: ScanCache | FirstScan | None = None,
     then: Callable[[Path, Report], None] | None = None,
-    on_source: Callable[[SourceContext], None] | None = None,
+    on_release: Callable[[Release], None] | None = None,
 ) -> Report:
     """Resolve ``source`` (path or URL), analyze it, and return a Report. ``then`` is called with
     the folder that was analyzed and the report while that folder still exists (a download, a
-    clone and an unpacked archive are removed at the end). ``on_source`` is called with what
-    ``source`` resolved to, before the analysis."""
-    with collect(source) as ctx:
-        if on_source is not None:
-            on_source(ctx)
+    clone and an unpacked archive are removed at the end). ``on_release`` is
+    passed to :func:`~skilltotal.collector.collect`."""
+    with collect(source, **({"on_release": on_release} if on_release else {})) as ctx:
         report = analyze_directory(
             ctx.root,
             ctx.component,

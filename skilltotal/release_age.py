@@ -27,6 +27,9 @@ _TIME_RE = re.compile(
 NO_REGISTRY = "only a registry package has a publication date that its author does not choose"
 NO_DATE = "the registry gave no usable publication date for this release"
 FUTURE = "the registry's publication date is in the future"
+NO_ANSWER = "the registry did not answer in time with the publication date"
+NOT_READ = "the registry could not be asked for the publication date"
+NO_RELEASE = "the exact release could not be looked up on the registry"
 
 OLD_ENOUGH, TOO_NEW, UNKNOWN, ACCEPTED = "old enough", "too new", "unknown", "accepted"
 

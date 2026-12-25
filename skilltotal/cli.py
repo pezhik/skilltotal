@@ -91,6 +91,7 @@ if TYPE_CHECKING:
     from datetime import date, timedelta
 
     from skilltotal.accept import AcceptList, Applied
+    from skilltotal.collector import Release
     from skilltotal.config import Config
     from skilltotal.hook_scan import Marker, Pending, ScanContinues
     from skilltotal.release_age import ReleaseAge
@@ -1343,24 +1344,68 @@ def _resolve_diff_side(source: str, config: Config, args: argparse.Namespace) ->
 AGE_NOT_KNOWN = "age not known"
 
 
-def _with_sources(analyze, limit: timedelta | None) -> tuple:
-    """``analyze`` and the list it adds each source it resolves to, for a minimum release age;
-    without a limit ``analyze`` as it is."""
-    sources: list = []
-    return (functools.partial(analyze, on_source=sources.append) if limit else analyze), sources
+# How long guard waits, once a scan is done, for a date it asked for when the scan began.
+AGE_WAIT_S = 120.0
 
 
-def _release_age(limit: timedelta, sources: list, acc: _Accept, key: str) -> ReleaseAge:
+def _ask_dates(release: Release, keep=None, **options):
+    """Asks for a release's publication dates in a thread, beside its scan. Returns a function of
+    the seconds left that gives the answer of ``release_dates``; a thread, for the same reason as
+    ``_hook_lookup``. ``keep`` is called with dates that cost a request. No request, and no thread,
+    when ``release`` already has them."""
+    from skilltotal.collector import release_dates
+    from skilltotal.release_age import NO_ANSWER, NOT_READ
+
+    if release.published is not None:
+        known = release_dates(release)
+        return lambda wait_s: known
+    found: list = []
+
+    def ask() -> None:
+        try:
+            found.append(release_dates(release, **options))
+        except Exception:  # noqa: BLE001 - an age that is not known, whatever went wrong
+            found.append((None, NOT_READ))
+        if keep is not None and found[0][0] is not None:
+            with contextlib.suppress(Exception):  # the date is good, kept or not
+                keep(found[0][0])
+
+    lookup = threading.Thread(target=ask, daemon=True)
+    lookup.start()
+
+    def answer(wait_s: float) -> tuple:
+        lookup.join(max(0.0, wait_s))
+        return found[0] if found else (None, NO_ANSWER)
+
+    return answer
+
+
+def _with_dates(analyze, limit: timedelta | None) -> tuple:
+    """``analyze`` with the publication date asked for as soon as the registry names the release,
+    and a dict that then holds that ``release`` and its ``dates``; without a limit ``analyze`` as
+    it is, which asks for nothing."""
+    seen: dict = {}
+
+    def on_release(release: Release) -> None:
+        # A second scan of the same release (_scan_accepting) sends no second request.
+        if (not seen or seen["release"].source != release.source
+                or release.published is not None):
+            seen["release"], seen["dates"] = release, _ask_dates(release)
+
+    return (functools.partial(analyze, on_release=on_release) if limit else analyze), seen
+
+
+def _release_age(limit: timedelta, seen: dict, acc: _Accept, key: str) -> ReleaseAge:
     """The age of the release scanned last. Its version is the registry's: the package's own
     manifest can name another, an accepted one for example."""
-    from skilltotal.collector import release_dates
     from skilltotal.release_age import NO_REGISTRY, ReleaseAge, judge
 
-    release = sources[-1].release if sources else None
-    if release is None:
+    if not seen:
         return ReleaseAge(limit, why=NO_REGISTRY)
-    age = judge(limit, release.version, release_dates(release))
-    reason = acc.entries.release_age(key, release.version) if acc.entries is not None else None
+    version = seen["release"].version
+    dates, why = seen["dates"](AGE_WAIT_S)
+    age = judge(limit, version, dates, why=why)
+    reason = acc.entries.release_age(key, version) if acc.entries is not None else None
     return replace(age, accepted=reason) if reason else age
 
 
@@ -1405,7 +1450,7 @@ def _cmd_guard(args: argparse.Namespace) -> int:
     from skilltotal.accept import source_key
 
     key = source_key(args.source)
-    analyze, sources = _with_sources(analyze, limit)
+    analyze, seen = _with_dates(analyze, limit)
     try:
         report, version, accepted = _scan_accepting(analyze, args.source, acc.entries, key)
     except CollectionError as exc:
@@ -1417,7 +1462,7 @@ def _cmd_guard(args: argparse.Namespace) -> int:
     else:
         decision = evaluate(report, args.block_on or DEFAULT_BLOCK_LEVEL)
     found_clean = decision.allow
-    age = _release_age(limit, sources, acc, key) if limit else None
+    age = _release_age(limit, seen, acc, key) if limit else None
     if age is not None:
         decision = with_release_age(decision, age)
     shown = accepted.to_dict() if accepted else None
@@ -1485,7 +1530,7 @@ def _guard_installed(args: argparse.Namespace, limit: timedelta | None = None) -
             items.append(item)
             continue
         key = component_key(c.host, c.kind, c.name, c.version)
-        analyze, sources = _with_sources(engine.analyze, limit)
+        analyze, seen = _with_dates(engine.analyze, limit)
         try:
             report, version, accepted = _scan_accepting(analyze, c.source, acc.entries,
                                                         key, c.version)
@@ -1498,7 +1543,7 @@ def _guard_installed(args: argparse.Namespace, limit: timedelta | None = None) -
         drift = _track_drift(state, c, report, item, accepted) if args.state else None
         decision = evaluate_installed(report, c.kind, args.block_on, drift)
         found_clean = decision.allow
-        age = _release_age(limit, sources, acc, key) if limit else None
+        age = _release_age(limit, seen, acc, key) if limit else None
         on_disk = age is not None and classify_source(c.source) == "local"
         if age is not None:
             item["release_age"] = age.to_dict()
@@ -2704,26 +2749,48 @@ def _hook_scan_aged(source: str, timeout: float, mirror: bool = False, **part) -
 def _hook_age_gate(limit: timedelta, source: str, release, mirror: bool, deadline: float):
     """A function that adds ``release_age`` to the report of a release the limit holds back.
 
-    The age is judged for this answer and never kept with the verdict: a release grows older while
-    its verdict is cached. The date is asked for right away, beside the scan, in a thread for the
-    same reason as ``_hook_lookup``."""
-    from skilltotal.collector import classify_source, release_dates
-    from skilltotal.release_age import NO_DATE, NO_REGISTRY, judge
+    The age is judged for this answer and never kept: a release grows older while its verdict is
+    cached. What is kept is npm's date of one exact version, which never changes and otherwise
+    costs a document of up to tens of megabytes on every command. The other registries cost one
+    small request at most, and a file or a platform build can be added to their releases later, so
+    a kept date could hide a new one."""
+    from skilltotal.collector import classify_source
+    from skilltotal.release_age import NO_REGISTRY, NO_RELEASE, judge
 
     if release is None:
-        why = NO_REGISTRY if classify_source(source) in ("git", "local") else NO_DATE
+        why = NO_REGISTRY if classify_source(source) in ("git", "local") else NO_RELEASE
         return lambda report: _held(report, judge(limit, "", None, why=why))
-    options = {"use_mirror": False} if not mirror and _hook_mirror_set() else {}
-    found: list = []
-    lookup = threading.Thread(target=lambda: found.append(release_dates(
-        release, timeout=max(1.0, deadline - time.monotonic()), **options)), daemon=True)
-    lookup.start()
+    options: dict = {"timeout": max(1.0, deadline - time.monotonic())}
+    if not mirror and _hook_mirror_set():
+        options["use_mirror"] = False
+    if release.published is None and release.source.startswith("npm:"):
+        path = _hook_cache_path().parent / "release-dates.json"
+        key = release.source + (f" via {_hook_mirror_base(source)}" if mirror else "")
+        entry = _hook_cache_read(path).get(key)
+        if (isinstance(entry, dict) and _fresh(entry, time.time(), _hook_cache_ttl(key))
+                and isinstance(entry.get("published"), str)
+                and judge(limit, "", [entry["published"]]).published):
+            release = release._replace(published=(entry["published"],))
+        options["keep"] = functools.partial(_hook_keep_date, path, key, deadline)
+    dates = _ask_dates(release, **options)
 
     def gate(report: dict) -> dict:
-        lookup.join(max(0.0, deadline - time.monotonic()))
-        return _held(report, judge(limit, release.version, found[0] if found else None))
+        found, why = dates(deadline - time.monotonic())
+        return _held(report, judge(limit, release.version, found, why=why))
 
     return gate
+
+
+def _hook_keep_date(path: Path, key: str, deadline: float, dates: tuple[str, ...]) -> None:
+    """Keeps npm's date of one release the way a verdict is kept. A date that gives no age (none, in
+    the future) is asked for again: the registry may correct it."""
+    from datetime import timedelta
+
+    from skilltotal.release_age import judge
+
+    if judge(timedelta(0), "", dates).published:
+        entry = {"at": time.time(), "ttl": _hook_cache_ttl(key), "published": dates[0]}
+        _hook_cache_store(path, key, entry, min(deadline, time.monotonic() + 2.0))
 
 
 def _held(report: dict, age: ReleaseAge) -> dict:
@@ -2910,7 +2977,7 @@ def _hook_cache_read(path: Path) -> dict:
     """The verdict cache; a missing or corrupt file is an empty one."""
     try:
         cache = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return {}
     return cache if isinstance(cache, dict) else {}
 
@@ -3044,7 +3111,7 @@ def _number(value: object) -> float:
     """A cache timestamp or TTL as a float; anything malformed counts as 0 (expired)."""
     try:
         return float(value)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return 0.0
 
 

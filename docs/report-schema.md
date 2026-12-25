@@ -312,6 +312,8 @@ Present when an accept file removed findings from the component's scan
 | `rules` | array of string | Rule ids of the removed findings |
 | `count` | integer | Evidence occurrences removed |
 | `reason` | string | The entry's reason (the reasons of several entries are joined with `; `) |
+| `expires` | string | Optional; the earliest `expires` date of the entries used |
+| `accepted_by` | string | Optional |
 
 ### `release_age`
 
@@ -327,8 +329,6 @@ the scan report and does not change its score or verdict:
 | `min_age_days` | number | The limit |
 | `why` | string | Present when the age is not known: why |
 | `accepted_reason` | string | Present when `status` is `accepted`: the reason in the accept file |
-| `expires` | string | Optional; the earliest `expires` date of the entries used |
-| `accepted_by` | string | Optional |
 
 ## AI-BOM properties
 

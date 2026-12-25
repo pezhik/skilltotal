@@ -40,7 +40,9 @@ A relative `baseline` path is read relative to the config file, not to the curre
 
 from __future__ import annotations
 
+import os
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from datetime import timedelta
 from pathlib import Path
@@ -65,7 +67,6 @@ _KEYS = ("fail_on", "fail_on_score", "fail_on_unanalyzed", "exclude", "ignore", 
 # fallback is a set of regexes, slow on long blank runs too, so it reads less.
 _MAX_CONFIG_BYTES = 256 * 1024 if tomllib is not None else 16 * 1024
 _MAX_LINE_DOTS = 16
-_SETS_MIN_AGE = re.compile(r"""^[^#\n]*min[_-]?age["']?\s*=""", re.IGNORECASE | re.MULTILINE)
 _TOML_TEXT = re.compile(r'''"(?:[^"\\\n]|\\.)*"?|'[^'\n]*'?|#[^\n]*''')
 
 
@@ -188,24 +189,111 @@ def user_min_age() -> timedelta | None:
 
     No other config is read for it. The file in the current folder belongs to the project, and one
     inside a component to its author: either could turn the limit off for the person it protects.
-    A file that names the setting and cannot be honored is a ``ConfigError``, never "no limit".
+    None means that there is no file, or that it was parsed and nothing in it looks like a limit.
+    Anything that leaves this open is a ``ConfigError``: a file that cannot be read or parsed, and
+    a key that looks like a misspelled ``min_age``. What the file sets apart from that is not
+    judged here, since guard and the hook use nothing else of it.
     """
     path = _user_config()
-    if path is None or not path.is_file():
+    if path is None or not _exists(path):
         return None
-    try:
-        with path.open("rb") as handle:
-            text = handle.read(_MAX_CONFIG_BYTES + 1).decode("utf-8-sig", errors="replace")
-    except OSError as exc:
-        raise ConfigError(f"cannot read config {path}: {exc.strerror or exc}") from exc
-    # A file that has nothing to do with the limit stays unread by guard and the hook, as before.
-    if not _SETS_MIN_AGE.search(text) and len(text) <= _MAX_CONFIG_BYTES:
+    # os.path: Path.is_file raises for some of what it cannot look at.
+    if not os.path.isfile(path):
+        raise ConfigError(f"{path}: not a file that can be read (a folder or a broken link?)")
+    text = _user_text(path)
+    if tomllib is None:
+        _check_simple(text, path)
+    data = _parse(text, path)
+    if (isinstance(data.get("policy", {}), dict)
+            and not any(_names_age(table, key) for table, key in _keys(data))):
         return None
     limit = load_config(path).min_age
     if limit is None:
-        # A spelling the Python 3.10 parser passes over, such as `policy.min_age = "7d"`.
-        raise ConfigError(f"{path}: write the limit as a line min_age = \"7d\" under [policy]")
+        raise ConfigError(f"{path}: to hold back new releases, write a line min_age = \"7d\" "
+                          "under [policy]; no other key sets the limit")
     return limit or None
+
+
+def _exists(path: Path) -> bool:
+    """Whether anything has this name, a broken link too. A folder that cannot be looked into, or a
+    home on a server that does not answer, is an error: the file may be there."""
+    try:
+        os.lstat(path)
+    except OSError as exc:
+        # Windows reports an unreachable server as "not found" as well; 2 and 3 are a missing
+        # file and a missing folder.
+        if (isinstance(exc, (FileNotFoundError, NotADirectoryError))
+                and getattr(exc, "winerror", None) in (None, 2, 3)):
+            return False
+        raise ConfigError(f"cannot read config {path}: {exc.strerror or exc}") from exc
+    return True
+
+
+def _user_text(path: Path) -> str:
+    try:
+        with path.open("rb") as handle:
+            raw = handle.read(_MAX_CONFIG_BYTES + 1)
+    except OSError as exc:
+        raise ConfigError(f"cannot read config {path}: {exc.strerror or exc}") from exc
+    if len(raw) > _MAX_CONFIG_BYTES:
+        raise ConfigError(f"{path}: larger than {_MAX_CONFIG_BYTES // 1024} KB, too large for a "
+                          "config")
+    try:
+        text = raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        text = "\0"
+    if "\0" in text:
+        raise ConfigError(f"{path}: not UTF-8 text; save it as UTF-8 (the > of Windows "
+                          "PowerShell writes UTF-16)")
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _keys(data: dict[str, object]) -> Iterator[tuple[str, str]]:
+    """Every key of a parsed config with the top-level key it is under ("" for one of its own)."""
+    todo: list[tuple[str, object]] = [("", data)]
+    while todo:
+        table, value = todo.pop()
+        if isinstance(value, dict):
+            for key, inner in value.items():
+                yield table, key
+                todo.append((table or key, inner))
+        elif isinstance(value, list):
+            todo.extend((table, inner) for inner in value)
+
+
+def _names_age(table: str, key: str) -> bool:
+    """Whether a key could be meant as ``min_age``. ``[policy]`` holds rule ids and ``min_age``, so
+    there it is any key that is no rule id; elsewhere, one that reads like a shortest age."""
+    if key.upper().startswith("ST-"):
+        return False
+    if table == "policy":
+        return True
+    letters = re.sub("[^a-z]", "", key.lower())
+    return key not in _KEYS and re.search("^(min|age)|min.*age|releaseage", letters) is not None
+
+
+def _check_simple(text: str, path: Path) -> None:
+    """Python 3.10 has no TOML parser, and the fallback passes over what it does not know: a quoted
+    or dotted key, an inline table, a table header with a comment. A limit could be in any of
+    them, so a line that is not in the plain form the fallback reads is an error."""
+    in_list = in_policy = False
+    for line in text.split("\n"):
+        bare = _TOML_TEXT.sub(lambda m: "" if m[0].startswith("#") else "S", line).strip()
+        if in_list:
+            in_list = "]" not in bare
+            plain = re.fullmatch(r"[S,\s]*\]?", bare)
+        elif in_policy:
+            # The fallback refuses any other line it cannot read, but ends the table here.
+            plain = not bare.startswith("[")
+        elif re.fullmatch(r"\s*\[policy\]\s*", line):
+            in_policy = plain = True
+        else:
+            plain = not bare or re.fullmatch(r"(?!policy\b)[A-Za-z_][\w-]*\s*=\s*"
+                                             r"(?:S|[\w.+-]+|\[[S,\s]*\]?)", bare)
+            in_list = "[" in bare and "]" not in bare
+        if not plain:
+            raise ConfigError(f"{path}: Python 3.10 cannot read the line {line.strip()[:80]!r}; "
+                              "write one plain key = value on a line, min_age under [policy]")
 
 
 def _min_age_value(data: dict[str, object], path: Path) -> timedelta | None:

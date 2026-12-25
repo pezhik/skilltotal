@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import io
 import json
+import re
+import threading
 import urllib.error
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -16,14 +18,17 @@ import pytest
 
 import skilltotal.cli as cli
 from skilltotal import collector, config
-from skilltotal.accept import AcceptError, load_accept
+from skilltotal.accept import AcceptError, Applied, load_accept
 from skilltotal.agent_hook import hook_response
 from skilltotal.cli import EXIT_ERROR, EXIT_FAIL_ON_HIGH, EXIT_OK, main
 from skilltotal.release_age import (
     ACCEPTED,
     FUTURE,
+    NO_ANSWER,
     NO_DATE,
     NO_REGISTRY,
+    NO_RELEASE,
+    NOT_READ,
     OLD_ENOUGH,
     TOO_NEW,
     UNKNOWN,
@@ -250,7 +255,7 @@ def test_off_by_default_asks_and_says_nothing_more(source, registry, capsys):
     after = registry(routes)
     _guard(capsys, source, "--min-age", "7d")
     # npm's per-version document has no date, so it costs one more; the others already said.
-    assert after == [*before, NPM] if source.startswith("npm") else after == before
+    assert sorted(after) == sorted([*before, NPM] if source.startswith("npm") else before)
 
 
 def test_a_file_added_to_an_old_pypi_release_makes_it_new(registry, capsys):
@@ -299,6 +304,105 @@ def test_a_source_without_a_registry_has_no_known_age(home, tmp_path, monkeypatc
                         lambda source, on_size=None: collector._collect_local(str(folder)))
     code, out = _guard(capsys, "https://github.com/acme/tiny", "--min-age", "7d")
     assert (code, out["release_age"]["why"]) == (EXIT_FAIL_ON_HIGH, NO_REGISTRY)
+
+
+# ------------------------------------------------------------------ the date beside the scan
+
+
+def _slow(monkeypatch, wait_for) -> None:
+    """``wait_for(url)`` runs before the stand-in registry answers ``url``."""
+    answer = collector._open
+
+    def opened(url, **kw):
+        wait_for(url if isinstance(url, str) else url.full_url)
+        return answer(url, **kw)
+
+    monkeypatch.setattr(collector, "_open", opened)
+
+
+@pytest.mark.parametrize("source, installed", [
+    ("npm:tiny", False), ("npm:tiny@1.2.3", False), ("npm:tiny", True)])
+def test_the_date_is_asked_for_beside_the_scan(source, installed, registry, monkeypatch, capsys):
+    registry(_npm(_ago(days=3)))
+    asked = threading.Event()
+    beside: list[bool] = []
+
+    def wait_for(url: str) -> None:
+        if url == NPM:
+            asked.set()
+        elif url.endswith(".tgz"):  # the download goes on only once the date was asked for
+            beside.append(asked.wait(20))
+
+    _slow(monkeypatch, wait_for)
+    if installed:
+        _installed(monkeypatch, ("tiny", "mcp_server", source))
+    assert main(["guard", "--installed" if installed else source, "--min-age", "7d"]) == (
+        EXIT_FAIL_ON_HIGH)
+    assert beside == [True] and "published 3 days ago" in capsys.readouterr().out
+
+
+def test_a_new_release_is_still_scanned_and_both_reasons_are_given(registry, capsys):
+    registry(_npm(_ago(hours=3), files={"package/index.js": EVAL_JS}))
+    code, out = _guard(capsys, "npm:tiny", "--min-age", "7d")
+    assert code == EXIT_FAIL_ON_HIGH and out["risk_score"] > 0
+    assert any(r.startswith("published 3 hours ago") for r in out["reasons"])
+    assert any(not r.startswith("published") for r in out["reasons"])
+
+
+def test_a_second_scan_for_an_accept_file_asks_for_the_date_once(registry, tmp_path, capsys):
+    asked = registry(_npm(_ago(hours=3), files={"package/index.js": EVAL_JS}))
+    _guard(capsys, "npm:tiny", "--min-age", "7d", "--accept", str(_accept(tmp_path / "a.json")))
+    assert asked.count(NPM) == 1
+
+
+def test_without_a_limit_no_lookup_is_started(registry, monkeypatch, capsys):
+    registry(_npm(_ago(hours=3)))
+    monkeypatch.setattr(cli, "_ask_dates", lambda *a, **kw: pytest.fail("asked for a date"))
+    assert _guard(capsys, "npm:tiny")[0] == EXIT_OK
+    _installed(monkeypatch, ("tiny", "mcp_server", "npm:tiny"))
+    assert main(["guard", "--installed"]) == EXIT_OK
+
+
+@pytest.mark.parametrize("error, why", [
+    (TimeoutError("timed out"), NO_ANSWER), (urllib.error.URLError(TimeoutError()), NO_ANSWER),
+    (urllib.error.URLError("refused"), NOT_READ), (RuntimeError("a bug"), NOT_READ),
+])
+def test_why_there_is_no_date_is_said_truthfully(error, why, home, registry, scans, monkeypatch,
+                                                 capsys):
+    registry(_npm(_ago(days=300)))
+
+    def wait_for(url: str) -> None:
+        if url == NPM:
+            raise error
+
+    _slow(monkeypatch, wait_for)
+    code, out = _guard(capsys, "npm:tiny", "--min-age", "7d")
+    assert (code, out["release_age"]["why"]) == (EXIT_FAIL_ON_HIGH, why)
+    _write(home, '[policy]\nmin_age = "7d"\n')
+    assert why in json.dumps(_hook("npm install tiny"))
+
+
+def test_a_registry_that_never_ends_its_answer_is_a_timeout(registry, monkeypatch, capsys):
+    registry(_npm(_ago(days=300)))
+    over = threading.Event()
+    _slow(monkeypatch, lambda url: over.wait(30) if url == NPM else None)
+    monkeypatch.setattr(cli, "AGE_WAIT_S", 0.05)
+    try:
+        code, out = _guard(capsys, "npm:tiny", "--min-age", "7d")
+    finally:
+        over.set()
+    assert (code, out["release_age"]["why"]) == (EXIT_FAIL_ON_HIGH, NO_ANSWER)
+
+
+def test_a_marketplace_timeout_keeps_its_reason(registry, monkeypatch):
+    registry({})
+
+    def send(request, timeout):
+        raise urllib.error.URLError(TimeoutError("timed out"))
+
+    monkeypatch.setattr(collector, "_marketplace_send", send)
+    release = collector.Release("openvsx:acme.tiny@1.2.3")
+    assert collector.release_dates(release) == (None, NO_ANSWER)
 
 
 # ------------------------------------------------------------------ option and config
@@ -354,9 +458,96 @@ def test_the_python_3_10_parser_never_drops_the_limit(text, home, monkeypatch):
             config.user_min_age()
 
 
-def test_a_config_that_has_no_limit_stays_unread(home, registry, capsys):
+AFTER_POLICY = '[policy]\n"ST-SENS-WORD" = "warn"\n'
+
+
+@pytest.mark.parametrize("without_tomllib", [False, True])
+@pytest.mark.parametrize("raw", [
+    '[policy]\nmin_age = "7d"\n'.encode("utf-16"),       # what > writes in Windows PowerShell
+    '[policy]\nmin_age = "7d"\n'.encode("utf-16-le"),
+    b'[policy]\nmin_age = "7d"\x00\n',
+    b'# caf\xe9\n[policy]\nmin_age = "7d"\n',
+    'policy = { "ST#X" = "warn", min_age = "7d" }',
+    '[policy]\n"min\\u005fage" = "7d"',
+    '"polic\\u0079" = { "min\\u005fage" = "7d" }',
+    '[policy]\nminimum_age = "7d"', '[policy]\nmin_release_age = "7d"', '[policy]\nminage = "7d"',
+    '[policy]\nage = "7d"', '[policy]\ncooldown = "7d"', 'minimum_age = "7d"',
+    'minimum_release_age = "7d"', 'MIN_AGE = "7d"',
+    '[polcy]\nmin_age = "7d"', '[policy.guard]\nmin_age = "7d"', '[[policy]]\nmin_age = "7d"',
+    '[policy] # mine\nmin_age = "7d"', "['policy']\nmin_age = '7d'",
+    AFTER_POLICY + '[policy]\nmin_age = "7d"', AFTER_POLICY + '[other]\nmin_age = "7d"',
+    'policy = "7d"', '[policy]\nmin_age = "7d"\nthis is not TOML', 'min_age: 7d',
+    'exclude = [\n  "a", # one\n]\npolicy.min_age = "7d"', 'baseline = """\n[policy]"""\nx = 1',
+])
+def test_a_limit_the_users_config_may_set_is_applied_or_an_error(raw, without_tomllib, home,
+                                                                monkeypatch):
+    if without_tomllib:
+        monkeypatch.setattr(config, "tomllib", None)
+    (home / config.CONFIG_NAME).write_bytes(raw if isinstance(raw, bytes) else raw.encode())
+    try:
+        limit = config.user_min_age()
+    except config.ConfigError:
+        return
+    # The one other right answer. A string that only looks like a table sets nothing.
+    assert limit == WEEK or (b"baseline" in (raw.encode() if isinstance(raw, str) else raw)
+                             and not without_tomllib)
+
+
+@pytest.mark.parametrize("without_tomllib", [False, True])
+@pytest.mark.parametrize("raw, expected", [
+    (b'# my limit\r[policy]\rmin_age = "7d"\r', WEEK),
+    (b'\xef\xbb\xbf[policy]\r\nmin_age = "7d"', WEEK),
+    (b'exclude = [ # some\n  "a",\n  "b[]", # more\n]\n[policy]\nmin_age = "7d"\n', WEEK),
+    (b'[policy]\n# min_age = "7d"\n"ST-SENS-WORD" = "warn"\n', None),
+    (b'fail_on = "high" # not an age\nfail_on_score = 50\npackage = "x"\n', None), (b"", None),
+])
+def test_a_plain_config_is_read_for_its_limit(raw, expected, without_tomllib, home, monkeypatch):
+    if without_tomllib:
+        monkeypatch.setattr(config, "tomllib", None)
+    (home / config.CONFIG_NAME).write_bytes(raw)
+    assert config.user_min_age() == expected
+
+
+def _broken_link(path: Path) -> None:
+    try:
+        path.symlink_to(path.parent / "gone.toml")
+    except OSError:
+        pytest.skip("this account cannot make symbolic links")
+
+
+@pytest.mark.parametrize("put", [
+    Path.mkdir, _broken_link, lambda path: path.write_bytes('min_age = "7d"'.encode("utf-16")),
+    lambda path: path.write_bytes(b"#" * (config._MAX_CONFIG_BYTES + 1)),
+], ids=["folder", "broken link", "utf-16", "too large"])
+def test_an_unreadable_users_config_stops_guard_and_makes_the_hook_ask(put, home, registry, scans,
+                                                                       capsys):
+    registry(_npm(_ago(days=300)))
+    put(home / config.CONFIG_NAME)
+    assert main(["guard", "npm:tiny"]) == EXIT_ERROR
+    assert ".skilltotal.toml" in capsys.readouterr().err
+    answer = _hook("npm install tiny")
+    assert _decision(answer) == "ask" and "has an error" in json.dumps(answer)
+
+
+@pytest.mark.parametrize("error, code", [
+    (PermissionError(13, "denied"), "error"), (FileNotFoundError(2, "missing"), None),
+    (NotADirectoryError(20, "not a folder"), None), (OSError(5, "input/output error"), "error"),
+])
+def test_a_config_that_cannot_be_looked_for_is_not_a_missing_one(error, code, home, monkeypatch):
+    def lstat(path, **kw):
+        raise error
+
+    monkeypatch.setattr(config.os, "lstat", lstat)
+    if code is None:
+        assert config.user_min_age() is None
+    else:
+        with pytest.raises(config.ConfigError, match="cannot read config"):
+            config.user_min_age()
+
+
+def test_a_config_without_a_limit_does_not_stop_guard(home, registry, capsys):
     registry(_npm(_ago(hours=1)))
-    _write(home, 'fail_onn = "high"  # not valid; guard never read this file\n# min_age is off\n')
+    _write(home, 'fail_onn = "high"  # not a key; guard does not mind\n# min_age is off\n')
     assert _guard(capsys, "npm:tiny")[0] == EXIT_OK
 
 
@@ -558,8 +749,11 @@ def test_the_hook_asks_about_a_new_release_and_denies_it_in_ci(command, routes, 
     if "npm" in command:  # the verdict is kept as always, the age is judged for each answer
         assert len(scans) == 1
 
+    dates = cli._hook_cache_path().parent / "release-dates.json"
+    dates.unlink(missing_ok=True)
     registry(routes(_ago(days=8)))
     assert _decision(_hook(command)) is None
+    dates.unlink(missing_ok=True)
     registry(routes(None))
     answer = _hook(command)
     assert _decision(answer) == "ask" and "release age not known" in json.dumps(answer)
@@ -568,9 +762,75 @@ def test_the_hook_asks_about_a_new_release_and_denies_it_in_ci(command, routes, 
 def test_the_hook_asks_when_the_age_cannot_be_known(home, registry, scans):
     _write(home, '[policy]\nmin_age = "7d"\n')
     registry({})
-    assert NO_DATE in json.dumps(_hook("npm install tiny"))
+    assert NO_RELEASE in json.dumps(_hook("npm install tiny"))
     answer = _hook("npx skills add acme/tiny")
     assert _decision(answer) == "ask" and NO_REGISTRY in json.dumps(answer)
+
+
+def _dates_file() -> Path:
+    return cli._hook_cache_path().parent / "release-dates.json"
+
+
+def test_the_hook_keeps_npms_date_and_works_the_age_out_anew(home, registry, scans, monkeypatch):
+    _write(home, '[policy]\nmin_age = "7d"\n')
+    published = _ago(days=6, hours=23)
+    asked = registry(_npm(published))
+    assert _decision(_hook("npm install tiny@1.2.3")) == "ask"
+    entry, = json.loads(_dates_file().read_text(encoding="utf-8")).values()
+    assert set(entry) == {"at", "ttl", "published"} and entry["published"] == published
+    assert _decision(_hook("npm install tiny@1.2.3")) == "ask"
+    assert asked.count(NPM) == 1
+
+    # The kept date gives a new age and is held to the limit of today.
+    _write(home, '[policy]\nmin_age = "6d"\n')
+    assert _decision(_hook("npm install tiny@1.2.3")) is None
+    assert asked.count(NPM) == 1
+
+    # Another version is another date.
+    asked = registry(_npm(_ago(hours=1), version="1.2.4"))
+    assert _decision(_hook("npm install tiny@1.2.4")) == "ask"
+    assert asked.count(NPM) == 1
+
+
+def test_a_date_is_kept_apart_for_each_registry(home, registry, scans, monkeypatch):
+    base = "https://npm.corp.example"
+    release = collector.Release("npm:tiny@1.2.3")
+    asked = registry({NPM: _npm(_ago(days=300))[NPM], f"{base}/tiny": _npm(_ago(hours=1))[NPM]})
+    monkeypatch.setenv(collector.NPM_REGISTRY_ENV, base)
+    for mirror, held in ((True, True), (False, False), (True, True), (False, False)):
+        gate = cli._hook_age_gate(WEEK, "npm:tiny", release, mirror, cli.time.monotonic() + 20)
+        assert ("release_age" in gate({})) is held
+    assert sorted(asked) == sorted([NPM, f"{base}/tiny"])
+
+
+@pytest.mark.parametrize("spoil", [
+    lambda entry: {"published": 5}, lambda entry: {"published": ["2020-01-01T00:00:00Z"]},
+    lambda entry: {"published": "long ago"}, lambda entry: {"published": "2999-01-01T00:00:00Z"},
+    lambda entry: {"at": entry["at"] + 9e6}, lambda entry: {"at": 0}, lambda entry: {"at": 10**400},
+    lambda entry: {"ttl": 9e9}, lambda entry: {"at": None}, lambda entry: None,
+    lambda entry: "[" * 100_000, lambda entry: "not JSON", lambda entry: "[]",
+])
+def test_a_spoiled_date_is_looked_up_again(spoil, home, registry, scans):
+    _write(home, '[policy]\nmin_age = "7d"\n')
+    asked = registry(_npm(_ago(days=3)))
+    _hook("npm install tiny@1.2.3")
+    cache = json.loads(_dates_file().read_text(encoding="utf-8"))
+    (key, entry), = cache.items()
+    spoiled = spoil(entry)
+    _dates_file().write_text(spoiled if isinstance(spoiled, str) else json.dumps(
+        {key: {**entry, **spoiled} if spoiled else spoiled}), encoding="utf-8")
+    answer = _hook("npm install tiny@1.2.3")
+    assert _decision(answer) == "ask" and "published 3 days ago" in json.dumps(answer)
+    assert asked.count(NPM) == 2
+
+
+@pytest.mark.parametrize("published", [None, "soon", "2999-01-01T00:00:00Z"])
+def test_no_date_is_never_kept(published, home, registry, scans):
+    _write(home, '[policy]\nmin_age = "7d"\n')
+    asked = registry(_npm(published))
+    for _ in range(2):
+        assert _decision(_hook("npm install tiny@1.2.3")) == "ask"
+    assert asked.count(NPM) == 2 and not _dates_file().exists()
 
 
 def test_malicious_is_denied_whatever_its_age(home, registry, scans):
@@ -601,3 +861,30 @@ def test_a_project_config_cannot_relax_the_hook_and_a_broken_one_does_not_pass(
     registry(_npm(_ago(days=300)))
     answer = _hook("npm install tiny")
     assert _decision(answer) == "ask" and "has an error" in json.dumps(answer)
+
+
+# ------------------------------------------------------------------ docs
+
+
+DOCS = Path(__file__).parents[1] / "docs"
+
+
+def test_each_table_of_the_schema_lists_its_own_fields():
+    text = (DOCS / "report-schema.md").read_text(encoding="utf-8")
+    new = judge(WEEK, "1.0.0", ["2026-12-24T12:00:00Z"], now=NOW)
+    accepted = Applied(["ST-X"], 1, "reason", "2027-01-01", "me", [], set())
+    given = {
+        "release_age": {*new.to_dict(), *judge(WEEK, "1.0.0", None, now=NOW).to_dict(),
+                        *cli.replace(new, accepted="urgent").to_dict()},
+        "accepted": set(accepted.to_dict()),
+    }
+    for name, fields in given.items():
+        section = text.split(f"### `{name}`\n", 1)[1].split("\n#", 1)[0]
+        assert set(re.findall(r"^\| `(\w+)`", section, re.MULTILINE)) == fields, name
+
+
+def test_the_docs_name_every_variable_that_reaches_the_limit():
+    text = (DOCS / "cli.md").read_text(encoding="utf-8")
+    paragraph = text.split("**Who can change the limit.**", 1)[1].split("\n\n", 1)[0]
+    for name in ("HOME", "USERPROFILE", collector.NPM_REGISTRY_ENV, collector.PYPI_INDEX_ENV):
+        assert f"`{name}`" in paragraph
