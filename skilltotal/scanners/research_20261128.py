@@ -27,7 +27,7 @@ from skilltotal.file_index import FileIndex, IndexedFile
 from skilltotal.models import Capability, Evidence, Severity, ThreatClass
 from skilltotal.regex_lead import quick
 from skilltotal.scanners.base import RuleSpec, Scanner, ScanResult, _finding_from_rule
-from skilltotal.scanners.obfuscation import _declared_again
+from skilltotal.scanners.js_carried import helper_result_runs
 
 R_XOR_LOADER = "ST-NODE-XOR-LOADER-EXEC"  # nosec B105 - rule id, not a credential
 R_NEWSLETTER = "ST-NODE-NEWSLETTER-AUTOFOLLOW"  # nosec B105 - rule id, not a credential
@@ -136,12 +136,13 @@ def _xor_helper_run(f: IndexedFile) -> list[Evidence]:
     pairs += [(m.group(2), runs[m.group(1)]) for m in _CALL_RESULT.finditer(text)
               if m.group(2) in helpers and m.group(1) in runs
               and 0 < runs[m.group(1)].start() - m.end() < _RUN_REACH]
-    for name, sink in pairs[:_MAX_XOR_SITES]:
-        if not f.in_c_comment(sink.start()) and not _declared_again(text, name):
-            site = helpers[name]
-            return [f.evidence_for_span(site.start(), site.end()),
-                    f.evidence_for_span(sink.start(), sink.end())]
-    return []
+    if not pairs:
+        return []
+    # The names meet; whether the variables do is a matter of scope: every function of minified
+    # code has a `t`.
+    sinks = [m for m in islice(_RUN_NAME.finditer(text), _MAX_XOR_SITES)
+             if not f.in_c_comment(m.start())]
+    return helper_result_runs(f, {name: helpers[name].start() for name, _ in pairs}, sinks)
 
 
 # --- JavaScript: a channel followed with a literal id when the connection opens -----------------

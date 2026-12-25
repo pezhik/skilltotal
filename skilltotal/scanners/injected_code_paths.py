@@ -20,6 +20,7 @@ from itertools import islice
 from skilltotal.file_index import FileIndex, IndexedFile, is_test_path
 from skilltotal.models import Capability, Evidence, Severity, ThreatClass
 from skilltotal.scanners.base import RuleSpec, Scanner, ScanResult, _finding_from_rule
+from skilltotal.scanners.js_carried import decoded_script_source
 from skilltotal.scanners.py_command_flow import middleware_shell_commands
 
 R_SCRIPT_SOURCE = "ST-JS-DECODED-SCRIPT-SOURCE"  # nosec B105 - rule id, not a credential
@@ -34,18 +35,6 @@ _CODE = r"(?:0x[0-9a-fA-F]{1,2}|\d{1,3})"
 _CODE_LIST = re.compile(rf"(?<![\w.,]){_CODE}(?:\s{{0,3}},\s{{0,3}}{_CODE}){{9,300}}")
 _WEB_ADDRESS = re.compile(r"(?i)(?:https?:)?//(?:[a-z0-9-]{1,63}\.){1,6}[a-z]{2,24}(?::\d{1,5})?(?:[/?#]\S*)?")  # noqa: E501
 _NEW_ELEMENT = re.compile(r"""["'`](?:script|iframe)["'`]""", re.IGNORECASE)
-_DECODER = re.compile(r"\batob\s{0,3}\(|\bfromCharCode\b")
-# In the text in front of a decode: the name it is assigned to, the function it stands in.
-_GIVEN = re.compile(r"(?<![\w$.])([A-Za-z_$][\w$]{0,40})\s{0,3}=(?!=)")
-_FUNCTION = re.compile(
-    r"\bfunction\s{1,3}([A-Za-z_$][\w$]{0,40})\s{0,3}\([^)\n]{0,100}\)\s{0,3}\{[^}]{0,300}$"
-)
-# `el.src = <value>`, `el["src"] = <value>`, `el.setAttribute("src", <value>)`.
-_SET_SOURCE = re.compile(
-    r"""(?:\.\s{0,3}src|\[\s{0,3}["'`]src["'`]\s{0,3}\])\s{0,3}=(?!=)\s{0,3}([^;\n]{1,300})"""
-    r"""|\bsetAttribute\s{0,3}\(\s{0,3}["'`]src["'`]\s{0,3},\s{0,3}([^;\n]{1,300})"""
-)
-_NAME = re.compile(r"(?<![\w$.])[A-Za-z_$][\w$]{0,40}")
 
 
 def _b64_text(raw: str) -> str:
@@ -61,30 +50,18 @@ def _codes_text(raw: str) -> str:
     return "".join(map(chr, codes)) if all(32 <= c < 127 for c in codes) else ""
 
 
-def _hidden_address(text: str) -> re.Match[str] | None:
-    """The first literal of ``text`` that decodes to a web address and nothing else."""
+def _hidden_addresses(f: IndexedFile) -> list[tuple[int, int]]:
+    """Where the file holds a literal that decodes to a web address and nothing else."""
+    text = f.text
     readers = (
         (_B64_LITERAL, _b64_text, 1, "atob" in text),
         (_CODE_LIST, _codes_text, 0, "fromCharCode" in text),
     )
-    for pattern, decode, group, used in readers:
-        for m in islice(pattern.finditer(text), _MAX_LITERALS) if used else ():
-            if _WEB_ADDRESS.fullmatch(decode(m.group(group)).strip()):
-                return m
-    return None
-
-
-def _decoded_names(text: str) -> set[str]:
-    """The names given the result of a decode, and the functions that return one."""
-    names: set[str] = set()
-    for m in islice(_DECODER.finditer(text), _MAX_LITERALS):
-        before = text[max(0, m.start() - 400):m.start()]
-        statement = re.split(r"[;\n]", before)[-1]
-        names.update(_GIVEN.findall(statement))
-        head = _FUNCTION.search(before)
-        if head is not None:
-            names.add(head.group(1))
-    return names
+    return [
+        m.span() for pattern, decode, group, used in readers if used
+        for m in islice(pattern.finditer(text), _MAX_LITERALS)
+        if _WEB_ADDRESS.fullmatch(decode(m.group(group)).strip()) and not f.in_c_comment(m.start())
+    ]
 
 
 def _decoded_script_source(f: IndexedFile) -> list[Evidence]:
@@ -93,17 +70,7 @@ def _decoded_script_source(f: IndexedFile) -> list[Evidence]:
         return []
     if "createElement" not in text or _NEW_ELEMENT.search(text) is None:
         return []
-    address = _hidden_address(text)
-    if address is None or f.in_c_comment(address.start()):
-        return []
-    decoded = _decoded_names(text)
-    for m in islice(_SET_SOURCE.finditer(text), _MAX_LITERALS):
-        value = m.group(1) or m.group(2)
-        found = _DECODER.search(value) or not decoded.isdisjoint(_NAME.findall(value))
-        if found and not f.in_c_comment(m.start()):
-            return [f.evidence_for_span(address.start(), address.end()),
-                    f.evidence_for_span(m.start(), m.end())]
-    return []
+    return decoded_script_source(f, _hidden_addresses(f))
 
 
 class InjectedCodePathsScanner(Scanner):

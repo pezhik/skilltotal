@@ -7,9 +7,9 @@
   character codes (``String.fromCharCode(104, 116, ...)``) and the same file opens a connection.
 * ``ST-INSTALL-HOST-RECON-BEACON``: ``setup.py``, or a script an npm install hook runs, reads at
   least three of user name, host name, working directory and ``/etc/passwd`` and sends data out.
-  Two are enough when the way out tells: a chat webhook or bot token written in the file (there
-  also a Python module that does it on import), a host name read from a text file on a code host, a
-  request that accepts any certificate.
+  Two are enough when one request carries them and its way out tells: a chat webhook or bot token
+  written in the file, a host name read from a text file on a code host, any certificate accepted.
+  A Python package that does the first when it is imported counts too, an application does not.
 * ``ST-NODE-CI-GATED-NATIVE-DROPPER``: a JavaScript file skips itself under CI, then under a
   tracer or debugger, and otherwise starts a detached child process.
 * ``ST-NPM-GIT-BRANCH-STUB``: a package whose own code is a stub depends on a git repository at a
@@ -23,12 +23,16 @@ from __future__ import annotations
 import ast
 import posixpath
 import re
+from itertools import islice
 
 from skilltotal import bounded_json
 from skilltotal.file_index import FileIndex, IndexedFile, is_test_path
 from skilltotal.models import Capability, Evidence, Severity, ThreatClass
 from skilltotal.scanners.alias_views import read_again
 from skilltotal.scanners.base import RuleSpec, Scanner, ScanResult, _finding_from_rule
+from skilltotal.scanners.js_carried import BOT_API, CHAT_HOOK, install_report
+from skilltotal.scanners.py_command_flow import sent_from
+from skilltotal.scanners.py_values import Names, TooMuchWork, parse
 from skilltotal.scanners.research_20261128 import _call_name, _import_time_nodes
 
 R_RMM = "ST-PY-RMM-AGENT-INSTALL"  # nosec B105 - rule id, not a credential
@@ -81,33 +85,6 @@ _JS_ID = (
     re.compile(r"\bprocess\.cwd\s{0,3}\("),
     re.compile(r"/etc/passwd"),
     re.compile(r"['\"]id['\"]|\bls\s{1,3}-la\b"),
-)
-# Fewer facts are enough when the way they leave tells: a chat webhook or a bot whose token is
-# written in the file, an address read from a text file on a code host, or a request that accepts
-# any certificate. An install that reports to its publisher's own server does none of these.
-_JS_SURE_ID = (
-    re.compile(r"(?<![\w$])userInfo\s{0,3}\(|['\"`]whoami['\"`]|\benv\.(?:USER|USERNAME|LOGNAME)\b"),
-    re.compile(r"(?<![\w$])hostname\s{0,3}\(\s{0,3}\)|\(\s{0,3}['\"`]hostname['\"`]"
-               r"|\benv\.(?:HOSTNAME|COMPUTERNAME)\b"),
-    re.compile(r"\bprocess\.cwd\s{0,3}\(|\benv\.(?:PWD|INIT_CWD)\b"),
-)
-_CHAT_HOOK = re.compile(
-    r"\bdiscord(?:app)?\.com(?:\.invalid)?/api/(?:v\d{1,2}/)?webhooks/\d{5,25}/"
-    r"|\bhooks\.slack\.com(?:\.invalid)?/services/T\w"
-)
-_BOT_API = re.compile(r"\bapi\.telegram\.org\b")
-_BOT_TOKEN = re.compile(r"(?:[\"'`]|\bbot)\d{6,12}:(?:[A-Za-z0-9_-]|[\"'`])")
-_ANY_CERTIFICATE = re.compile(
-    r"\brejectUnauthorized\s{0,3}:\s{0,3}(?:false|!1|0)\b"
-    r"|\bNODE_TLS_REJECT_UNAUTHORIZED\b['\"\]\s]{0,4}=\s{0,3}['\"]?0"
-)
-_HOST_FROM_TEXT_FILE = re.compile(
-    r"\b(?:(?:raw|gist)\.githubusercontent\.com(?:\.invalid)?|pastebin\.com(?:\.invalid)?/raw)"
-    r"/[^\s\"'`]{1,200}"
-)
-_VARIABLE_HOST = re.compile(
-    r"[{,]\s{0,3}host(?:name)?\s{0,3}(?:[,}]|:\s{0,3}[A-Za-z_$][\w$.]{0,40}\s{0,3}[,}])"
-    r"|\bhttps?://(?:\$\{|['\"]\s{0,3}\+)"
 )
 # A bundled main file holds every library it uses, so the words of a probe turn up in it far apart:
 # a validator's "hostname" format, "id" in a schema, a tool called whoami. Above this size the reads
@@ -166,49 +143,81 @@ def _distinct(patterns: tuple[re.Pattern[str], ...], text: str) -> list[re.Match
     return hits
 
 
-def _hard_coded_chat(text: str) -> re.Match[str] | None:
-    """The chat channel the file reports to with a webhook or a bot token written in it."""
-    hook = _CHAT_HOOK.search(text)
-    if hook is not None:
-        return hook
-    return _BOT_API.search(text) if _BOT_TOKEN.search(text) else None
-
-
-def _telling_way_out(text: str) -> re.Match[str] | None:
-    """What gives away a request that carries only the user and host name."""
-    chat = _hard_coded_chat(text) or _ANY_CERTIFICATE.search(text)
-    if chat is not None:
-        return chat
-    return _HOST_FROM_TEXT_FILE.search(text) if _VARIABLE_HOST.search(text) else None
-
-
 _PY_CHAT_ID_CALLS = {
     "getuser": "user", "getlogin": "user", "gethostname": "host", "node": "host",
     "getfqdn": "host", "getcwd": "folder", "cwd": "folder",
 }
 _PY_SENDS = frozenset({"post", "get", "request", "urlopen"})
 _PY_PACKAGE_FILES = frozenset({"setup.py", "pyproject.toml", "setup.cfg"})
+_PY_BOT_TOKEN = re.compile(r"(?:^|\bbot)\d{6,12}:[A-Za-z0-9_-]*")
+# A program someone starts tells its owner that it started; a library someone imports has no
+# reason to. These make the file a program.
+_PY_PROGRAM = frozenset({
+    "Flask", "Quart", "FastAPI", "Starlette", "Sanic", "Bottle", "Dash", "Celery", "Application",
+    "ApplicationBuilder", "Bot", "Typer", "ArgumentParser", "get_wsgi_application",
+    "get_asgi_application",
+})
+
+
+def _runs_on_import(index: FileIndex) -> set[str]:
+    """The files that run when a package is installed or imported by its name: ``setup.py``, each
+    ``__init__.py``, and the modules beside it that it imports."""
+    found: set[str] = set()
+    beside = {f.relpath for f in index.files if f.suffix == ".py"}
+    for f in index.files:
+        folder, _, name = f.relpath.rpartition("/")
+        if name == "setup.py":
+            found.add(f.relpath)
+        if name != "__init__.py":
+            continue
+        found.add(f.relpath)
+        for line in islice(_PY_IMPORT_LINE.finditer(f.text), 200):
+            words = _PY_WORD.findall(line.group())
+            found |= {p for w in words if (p := f"{folder}/{w}.py") in beside}
+    return found
+
+
+_PY_IMPORT_LINE = re.compile(r"^(?:from|import)[ \t][^\n]{1,300}", re.MULTILINE)
+_PY_WORD = re.compile(r"[A-Za-z_]\w*")
 
 
 def _py_import_chat_beacon(f: IndexedFile) -> list[Evidence]:
-    """Code that runs when the module is imported (or ``setup.py`` run) and reports the user, host
-    or folder to a chat channel written in the file."""
-    chat = _hard_coded_chat(f.text)
-    if chat is None or f.in_comment(chat.start()):
+    """Code that runs when the module is imported (or ``setup.py`` run) and sends the user, host
+    or folder to a chat channel written in the file: one request carries all of it."""
+    if CHAT_HOOK.search(f.text) is None and BOT_API.search(f.text) is None:
+        return []
+    tree = parse(f.text)
+    if tree is None:
         return []
     try:
-        tree = ast.parse(f.text)
-    except (SyntaxError, ValueError, RecursionError, MemoryError):
-        return []
-    called = [n for n in _import_time_nodes(tree) if isinstance(n, ast.Call)]
-    leaves = [(_call_name(n)[1], n) for n in called]
-    facts = {_PY_CHAT_ID_CALLS[name] for name, _ in leaves if name in _PY_CHAT_ID_CALLS}
-    send = next((n for name, n in leaves if name in _PY_SENDS and (
-        name != "get" or _call_name(n)[0] in ("requests", "httpx"))), None)
-    if len(facts) < 2 or send is None:
-        return []
-    return [f.evidence_for_span(chat.start(), chat.end()),
-            f.evidence_for_lines(send.lineno, send.end_lineno or send.lineno)]
+        names = Names(tree)
+        if any(_call_name(c)[1] in _PY_PROGRAM for c in names.calls):
+            return []
+        for call in _import_time_nodes(tree):
+            if not isinstance(call, ast.Call):
+                continue
+            on, name = _call_name(call)
+            if name not in _PY_SENDS or name == "get" and on not in ("requests", "httpx"):
+                continue
+            carried = sent_from(names, call)
+            facts = {_PY_CHAT_ID_CALLS.get(_call_name(n)[1]) for n in carried
+                     if isinstance(n, ast.Call)} - {None}
+            chat = _chat_written(carried) if len(facts) >= 2 else None
+            if chat is not None:
+                return [f.evidence_for_lines(n.lineno, n.end_lineno or n.lineno)
+                        for n in (chat, call)]
+    except (TooMuchWork, RecursionError):
+        pass
+    return []
+
+
+def _chat_written(carried: list[ast.AST]) -> ast.Constant | None:
+    """The webhook, or the bot's address when its token is written out too, among ``carried``."""
+    texts = [n for n in carried if isinstance(n, ast.Constant) and isinstance(n.value, str)]
+    hook = next((n for n in texts if CHAT_HOOK.search(n.value)), None)
+    if hook is not None or not any(_PY_BOT_TOKEN.search(n.value) for n in texts):
+        return hook
+    return next((n for n in texts if BOT_API.search(n.value)), None)
 
 
 def _reads_together(text: str, needed: int) -> bool:
@@ -406,6 +415,7 @@ class Research20261214Scanner(Scanner):
         mains = _main_files(index)
         js_code: list[IndexedFile] = []
         packaged = any(f.name in _PY_PACKAGE_FILES for f in index.files)
+        on_import = _runs_on_import(index) if packaged else set()
         for f in index.files:
             if is_test_path(f.relpath):
                 continue
@@ -418,7 +428,7 @@ class Research20261214Scanner(Scanner):
                     net = _PY_NET.search(text)
                     if len(hits) >= 3 and net:
                         ev[R_BEACON].append(f.evidence_for_span(net.start(), net.end()))
-                if packaged and not ev[R_BEACON]:
+                if packaged and not ev[R_BEACON] and f.relpath in on_import:
                     ev[R_BEACON] += read_again(f, _py_import_chat_beacon)
             elif f.suffix in _JS:
                 js_code.append(f)
@@ -431,10 +441,8 @@ class Research20261214Scanner(Scanner):
                         f.relpath in hooks or (len(hits) >= 4 and _reads_together(text, 4))
                     ):
                         ev[R_BEACON].append(f.evidence_for_span(net.start(), net.end()))
-                    elif f.relpath in hooks and net and len(_distinct(_JS_SURE_ID, text)) >= 2:
-                        way = _telling_way_out(text)
-                        if way is not None and not f.in_c_comment(way.start()):
-                            ev[R_BEACON].append(f.evidence_for_span(way.start(), way.end()))
+                    elif f.relpath in hooks:
+                        ev[R_BEACON] += install_report(f)
         self._git_stub(index, js_code, ev)
         return ScanResult(
             findings=[_finding_from_rule(r, ev[r.id]) for r in self.rules if ev[r.id]]

@@ -120,6 +120,9 @@ class _Signal:
     # Lower-case words one of which every anchor match contains: a file holding none of them is
     # not searched with the anchor's regex at all (most files hold none).
     keywords: tuple[str, ...] = ()
+    # A command the code runs on the spot is in no autostart entry, unless it names the place
+    # itself: a setup script saves its program, runs it once, and adds a folder to a shell profile.
+    not_run_here: bool = False
     # What, within ``_UNLESS_WINDOW`` characters of the anchor, shows the step happens on another
     # machine than the one running the code.
     unless_near: re.Pattern[str] | None = None
@@ -295,6 +298,29 @@ def _node_socket_shell_evidence(f: IndexedFile) -> list[Evidence]:
         if _first_in_code(f, _NODE_PIPE_IN, lo, hi) and _first_in_code(f, _NODE_PIPE_OUT, lo, hi):
             return [f.evidence_for_span(m.start(), m.end())]
     return []
+
+
+_RUN_CALL = (r"(?<![\w$])(?:exec(?:Sync|File|FileSync)?|spawn(?:Sync)?|run|call|check_call"
+             r"|check_output|Popen|system|popen|getoutput|getstatusoutput)\s{0,3}\(\s{0,20}")
+# `execSync("...`, `run(["sh", "-c", "...`, or the start of a string given a name.
+_STRING_START = r"[a-z]?[\"'`]{1,3}[^\"'`\n]{0,80}$"
+_RUN_STRING = re.compile(
+    _RUN_CALL + r"\[?(?:[\"'][^\"'\n]{0,20}[\"']\s{0,3},\s{0,20}\[?){0,3}" + _STRING_START)
+_NAMED_STRING = re.compile(
+    r"(?<![\w$.])([A-Za-z_$][\w$]{0,60})\s{0,3}=\s{0,20}\(?\s{0,20}" + _STRING_START)
+
+
+def _run_here(text: str, start: int) -> bool:
+    """Whether the string around ``start`` is what a call runs, also by the only use of its name."""
+    lo = max(0, start - 240)
+    if _RUN_STRING.search(text, lo, start):
+        return True
+    named = _NAMED_STRING.search(text, lo, start)
+    if named is None:
+        return False
+    word = rf"(?<![\w$.]){re.escape(named.group(1))}(?![\w$])"
+    uses = len(re.findall(word, text)) - 1
+    return uses > 0 and uses == len(re.findall(_RUN_CALL + word, text))
 
 
 _SIGNALS: tuple[_Signal, ...] = (
@@ -494,7 +520,7 @@ _SIGNALS: tuple[_Signal, ...] = (
             keywords=("curl", "wget", "iwr", "irm", "invoke-webrequest", "invoke-restmethod",
                       "downloadstring")),
     _Signal(R_STAGER, _FETCH_SAVE_RUN, near=(_PERSIST_PLACE,), window=400, quoted=True,
-            keywords=("curl", "wget")),
+            keywords=("curl", "wget"), not_run_here=True),
 )
 
 
@@ -1032,6 +1058,8 @@ def _signal_evidence(scan: _FileScan, signal: _Signal) -> list[Evidence]:
             continue
         lo = max(0, start - signal.window)
         hi = min(len(f.text), end + signal.window)
+        if signal.not_run_here and _run_here(f.text, start):
+            lo, hi = f.string_span_at(start) or (start, end)
         if not all(scan.near(near, lo, hi) for near in signal.near):
             continue
         if signal.quoted and not all(
@@ -1080,6 +1108,8 @@ def _folded_evidence(scan: _FileScan, signal: _Signal) -> list[Evidence]:
         if start >= end or _in_comment(f, start) or scan.in_pattern_list(start):
             continue
         lo, hi = max(0, m.start() - signal.window), min(len(text), m.end() + signal.window)
+        if signal.not_run_here and _run_here(text, m.start()):
+            continue
         if signal.quoted:
             # The command is read as in the source text; only a place spliced from string pieces
             # (`"~/Library/" + "Launch" + "Agents/x.plist"`), which that reading cannot see, counts.
