@@ -324,6 +324,25 @@ def test_project_scope_writes_into_the_project(home, capsys):
         {"command": "skilltotal hook cursor", "timeout": 900}]
 
 
+def test_uninstall_takes_off_only_what_its_options_name(home, capsys):
+    (home / ".cursor").mkdir()
+    (home / ".gemini").mkdir()
+    assert cli.main(["hook", "install"]) == 0
+    assert cli.main(["hook", "install", "--agent", "cursor", "--scope", "project"]) == 0
+    mine, gemini = home / ".cursor" / "hooks.json", home / ".gemini" / "settings.json"
+    project = Path.cwd() / ".cursor" / "hooks.json"
+
+    capsys.readouterr()
+    assert cli.main(["hook", "uninstall", "--dry-run"]) == 0
+    assert "would be removed" in capsys.readouterr().out
+    assert mine.exists() and gemini.exists() and project.exists()
+
+    assert cli.main(["hook", "uninstall", "--agent", "cursor", "--scope", "project"]) == 0
+    assert mine.exists() and gemini.exists() and not project.exists()
+    assert cli.main(["hook", "uninstall", "--agent", "cursor"]) == 0
+    assert not mine.exists() and gemini.exists()
+
+
 def test_claude_code_is_only_told_about_the_plugin(home, capsys):
     (home / ".claude").mkdir()
     assert cli.main(["hook", "install", "--agent", "claude-code"]) == 0

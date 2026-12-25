@@ -220,7 +220,8 @@ def test_the_sarif_run_of_a_registry_package_is_pinned_to_the_scanned_version():
 
 def test_new_inputs_reach_the_cli_through_env():
     text = ACTION.read_text(encoding="utf-8")
-    for name in ("fail-on-score", "exclude", "config", "sarif-category"):
+    for name in ("source", "version", "fail-on", "fail-on-score", "fail-on-unanalyzed", "exclude",
+                 "config", "baseline", "sarif-file", "sarif-category"):
         env = "INPUT_" + name.upper().replace("-", "_")
         assert f"{env}: ${{{{ inputs.{name} }}}}" in text, name
     fail_on = text.split("  fail-on:\n", 1)[1].split("\n  fail-on-score:", 1)[0]

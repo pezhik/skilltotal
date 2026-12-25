@@ -251,3 +251,20 @@ def test_pre_commit_blocks_a_staged_threat_and_ignores_an_untracked_file(tmp_pat
     second = hook()
     assert second.returncode != 0
     assert "ST-COMBO-EXFIL" in second.stdout
+
+
+@pytest.mark.parametrize("command", ["scan", "guard"])
+def test_a_package_that_cannot_be_fetched_is_an_error_in_plain_words(skilltotal, offline, command):
+    """Behind a dead proxy: not a pass, not a verdict (exit 2), and no traceback."""
+    run = skilltotal(command, "npm:left-pad", **offline)
+    assert run.code == 1, run.out + run.err
+    said = [line for line in (run.out + run.err).splitlines() if line.strip()]
+    assert len(said) == 1 and said[0].startswith("error: ") and "left-pad" in said[0], said
+
+
+def test_a_repository_without_git_on_the_machine_says_git_is_required(skilltotal, tmp_path):
+    empty = tmp_path / "bin"
+    empty.mkdir()
+    run = skilltotal("scan", "https://git.example.invalid/o/r.git", PATH=str(empty))
+    assert run.code == 1
+    assert "git is required" in run.err and "Traceback" not in run.err

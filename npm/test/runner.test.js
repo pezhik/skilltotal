@@ -266,3 +266,33 @@ test("on POSIX a program in the current directory is never run, whatever PATH sa
     fs.rmSync(onPath, { recursive: true, force: true });
   }
 });
+
+// Stand-ins for uvx and pipx: on Windows the runner takes only a real .exe, so POSIX only.
+for (const [tool, expected] of [
+  ["uvx", ["--from", `skilltotal==${pkg.version}`, "skilltotal"]],
+  ["pipx", ["run", "--spec", `skilltotal==${pkg.version}`, "skilltotal"]],
+]) {
+  test(`with only ${tool} on the machine, it runs the release of this npm package`, {
+    skip: process.platform === "win32",
+  }, () => {
+    const fs = require("node:fs");
+    const os = require("node:os");
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "only-"));
+    const lines = [
+      "#!/bin/sh",
+      `[ "$1" = --version ] && exit 0`, // the runner's probe
+      `for a in "$@"; do echo "$a"; done`,
+      "exit 2",
+    ];
+    fs.writeFileSync(path.join(dir, tool), lines.join("\n") + "\n", { mode: 0o755 });
+    try {
+      const r = spawnSync(process.execPath, [bin, "scan", "a folder", "--fail-on-high"], {
+        encoding: "utf8", env: { ...process.env, PATH: dir },
+      });
+      assert.deepEqual(r.stdout.trim().split("\n"), [...expected, "scan", "a folder", "--fail-on-high"]);
+      assert.equal(r.status, 2, r.stderr); // the gate's exit code
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+}

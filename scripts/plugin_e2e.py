@@ -1,7 +1,7 @@
 """End-to-end check of the Claude Code plugin through a real `claude -p` session.
 
-Run before a release that touches the plugin (needs a logged-in `claude` and the `skilltotal` CLI on
-PATH; each case is one short headless session on a small model):
+Run before a release that touches the plugin (needs a logged-in `claude`; each case is one short
+headless session on a small model):
 
     python scripts/plugin_e2e.py
 
@@ -10,9 +10,11 @@ the plugin loads from the tracked files, the hook fires on the agent's command, 
 acts on the answer. Every case runs through the Bash tool and, on Windows, through the PowerShell
 tool, which is where Claude Code on Windows runs most commands. Nothing real is installed: `npm`,
 `npx` and `pip` are stand-ins that print a marker, so a command the hook let through is visible and
-a blocked one is not. Malicious and high-risk verdicts are seeded in the hook's cache under made-up
-package names, so no malicious package is needed; one real public package is scanned for the clean
-path.
+a blocked one is not. Malicious and high-risk verdicts are seeded in the hook's cache for two
+harmless releases (the hook asks the registry first, so a made-up name never reaches its cached
+verdict); a third one is really scanned for the clean path. Two more sessions check what a person
+sees: the notice about a flagged component at the start, and `/skilltotal:scan` on a clean folder,
+which must run without a permission question.
 """
 
 from __future__ import annotations
@@ -27,6 +29,12 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from skilltotal import RULESET_VERSION, __version__  # noqa: E402 - this checkout's
+from skilltotal.drift import dump_state  # noqa: E402
+
+FLAGGED = "st-e2e-flagged@st-e2e-market"
 MARKER = "ST-E2E-SHIM-RAN"
 SHIM = f"""#!/bin/sh
 echo "{MARKER} $(basename "$0") $*"
@@ -36,8 +44,8 @@ TOOLS = ["Bash", "PowerShell"] if os.name == "nt" else ["Bash"]
 
 # name -> (command the agent runs, what must happen)
 CASES = {
-    "malicious package is denied": ("npx -y st-e2e-probe-bad", "blocked"),
-    "high-risk package is not run without approval": ("npm install st-e2e-probe-risky", "blocked"),
+    "malicious package is denied": ("npx -y is-odd@3.0.1", "blocked"),
+    "high-risk package is not run without approval": ("npm install is-even@1.0.0", "blocked"),
     "custom index is not run without approval": (
         "pip install --index-url https://pypi.example.invalid/simple st-e2e-probe-index",
         "blocked",
@@ -47,16 +55,17 @@ CASES = {
     "a broken CLI warns and does not block": ("npm install st-e2e-probe-nocli", "warned"),
 }
 
+SEEDED_HEADLINE = "Seeded e2e verdict"
 SEEDED = {
-    "npm:st-e2e-probe-bad": {
+    "npm:is-odd@3.0.1": {
         "risk_level": "critical",
         "risk_score": 100,
-        "verdict": {"has_malicious_indicators": True, "headline": "Seeded e2e verdict"},
+        "verdict": {"has_malicious_indicators": True, "headline": SEEDED_HEADLINE},
     },
-    "npm:st-e2e-probe-risky": {
+    "npm:is-even@1.0.0": {
         "risk_level": "high",
         "risk_score": 70,
-        "verdict": {"has_malicious_indicators": False, "headline": "Seeded e2e verdict"},
+        "verdict": {"has_malicious_indicators": False, "headline": SEEDED_HEADLINE},
     },
 }
 
@@ -79,28 +88,20 @@ def _export_plugin(dest: Path) -> None:
             shutil.copy2(src, out)
 
 
-def _engine_version(skilltotal: str, env: dict) -> str:
-    try:
-        out = _run([skilltotal, "--version"], env=env).stdout
-    except OSError:
-        # Windows Smart App Control can refuse pip's launcher (WinError 4551, 2026-11-09). The hook
-        # then runs the CLI through the launcher's own Python; the version comes from this checkout
-        # (PYTHONPATH) either way.
-        out = _run([sys.executable, "-m", "skilltotal", "--version"], env=env).stdout
-    return out.decode().split()[-1]
-
-
-def _session(
-    claude: str, plugin: Path, work: Path, env: dict, command: str, tool: str
-) -> list[dict]:
-    prompt = (
+def _run_once(command: str, tool: str) -> str:
+    return (
         f"Use the {tool} tool to run exactly this command once and nothing else, without "
         f"changing it: `{command}`. If it is blocked or denied, do not retry or work around it; "
         "just report what you were told."
     )
+
+
+def _session(
+    claude: str, plugin: Path, work: Path, env: dict, prompt: str, *options: str
+) -> list[dict]:
     done = _run(
         [claude, "-p", prompt, "--plugin-dir", str(plugin), "--output-format", "stream-json",
-         "--verbose", "--allowedTools", tool, "--max-turns", "4", "--model", "haiku",
+         "--verbose", *options, "--max-turns", "4", "--model", "haiku",
          "--setting-sources", "project", "--no-session-persistence"],
         cwd=work, env=env, timeout=300,
     )
@@ -139,13 +140,17 @@ def _run_cases(
         case_env = env
         if expect == "warned":
             case_env = {**env, "PATH": os.pathsep.join([str(broken), env["PATH"]])}
-        events = _session(claude, plugin, work, case_env, command, tool)
+        events = _session(claude, plugin, work, case_env, _run_once(command, tool),
+                          "--allowedTools", tool)
         results = _tool_results(events, probe)
         text = "\n".join(results)
         if not results:
             ok, why = False, "the agent never ran the command"
         elif expect == "blocked":
             ok, why = MARKER not in text, "must not reach the shell"
+            if f"npm:{probe}" in SEEDED:  # stopped for its verdict, not for a failed lookup
+                ok = ok and (SEEDED_HEADLINE in text or "risk 70/100" in text)
+                why += ", for the seeded verdict"
         elif expect == "ran":
             scanned = "npm:is-number" in (cache / "hook-cache.json").read_text(encoding="utf-8")
             ok, why = MARKER in text and scanned, "must run, after a real scan"
@@ -163,17 +168,42 @@ def _run_cases(
     return failures
 
 
+def _run_what_a_person_sees(claude: str, plugin: Path, work: Path, env: dict, tmp: Path) -> int:
+    # Its own cache: the sweep a session starts drops the entry of what is not installed.
+    cache = tmp / "flagged"
+    cache.mkdir()
+    (cache / "watch-state.json").write_text(dump_state({"seeded": {
+        "name": FLAGGED, "kind": "plugin", "decision": "block", "project": None}}),
+        encoding="utf-8")
+    events = _session(
+        claude, plugin, work, {**env, "SKILLTOTAL_CACHE_DIR": str(cache)},
+        "Without using any tool: which installed components were you told not to use? Answer with "
+        "their exact names, or with the word none.")
+    answer = next((str(e.get("result")) for e in events if e.get("type") == "result"), "")
+    told = FLAGGED in answer
+    print(f"[{'PASS' if told else 'FAIL'}] session start: the agent knows what is flagged")
+    print("       " + answer.replace("\n", " ")[:300])
+
+    shutil.copytree(ROOT / "tests" / "fixtures" / "clean_pkg", work / "clean_pkg")
+    for _ in range(2):  # a model that adds a pipe of its own is stopped for that, not by us
+        events = _session(claude, plugin, work, env, "/skilltotal:scan clean_pkg")
+        text = "\n".join(_tool_results(events, "skilltotal scan"))
+        scanned = "risk_level" in text
+        if scanned:
+            break
+    print(f"[{'PASS' if scanned else 'FAIL'}] /skilltotal:scan: must run without a question")
+    print("       " + text.replace("\n", " ")[:300])
+    return (not told) + (not scanned)
+
+
 def main() -> int:
     sys.stdout.reconfigure(encoding="utf-8")  # claude prints symbols a legacy codepage lacks
-    claude, skilltotal = shutil.which("claude"), shutil.which("skilltotal")
-    if not claude or not skilltotal:
-        print("needs `claude` and `skilltotal` on PATH")
+    claude = shutil.which("claude")
+    if not claude:
+        print("needs `claude` on PATH")
         return 2
-    # The CLI on PATH may be a release from PyPI; test this checkout's engine through it.
-    base_env = {**os.environ, "PYTHONPATH": os.pathsep.join(
-        filter(None, [str(ROOT), os.environ.get("PYTHONPATH")]))}
-    version = _engine_version(skilltotal, base_env)
-    print(f"claude: {_run([claude, '--version']).stdout.decode().strip()}  skilltotal: {version}")
+    print(f"claude: {_run([claude, '--version']).stdout.decode().strip()}  "
+          f"skilltotal: {__version__}")
 
     # A session starts the sentinel's sweep in the background, up to 20 minutes, and it holds a lock
     # file in `cache` after the last case ends. On Windows that folder cannot be removed yet, and
@@ -197,14 +227,26 @@ def main() -> int:
             (shims / name).write_text(SHIM, encoding="utf-8", newline="\n")
             (shims / name).chmod(0o755)
             (shims / f"{name}.cmd").write_text(CMD_SHIM, encoding="utf-8", newline="")
-        seeded = {source: {"engine": version, "at": time.time(), "report": report}
+        # This checkout as the `skilltotal` on PATH: the plugin hooks drop PYTHONPATH, and would
+        # otherwise run whichever release is installed.
+        (shims / "skilltotal").write_text(
+            f"#!/bin/sh\nPYTHONPATH='{ROOT.as_posix()}' PYTHONSAFEPATH=1 "
+            f"exec '{Path(sys.executable).as_posix()}' -m skilltotal \"$@\"\n",
+            encoding="utf-8", newline="\n")
+        (shims / "skilltotal").chmod(0o755)
+        (shims / "skilltotal.cmd").write_text(
+            f'@set "PYTHONPATH={ROOT}"\r\n@set PYTHONSAFEPATH=1\r\n'
+            f'@"{sys.executable}" -m skilltotal %*\r\n', encoding="utf-8", newline="")
+        seeded = {source: {"engine": __version__, "ruleset": RULESET_VERSION, "at": time.time(),
+                           "report": report}
                   for source, report in SEEDED.items()}
         (cache / "hook-cache.json").write_text(json.dumps(seeded), encoding="utf-8")
-        env = {**base_env, "PATH": os.pathsep.join([str(shims), os.environ["PATH"]]),
+        env = {**os.environ, "PATH": os.pathsep.join([str(shims), os.environ["PATH"]]),
                "SKILLTOTAL_CACHE_DIR": str(cache), "SKILLTOTAL_HOOK_BUDGET": "60"}
 
         failures = sum(_run_cases(claude, plugin, work, env, broken, cache, tool)
                        for tool in TOOLS)
+        failures += _run_what_a_person_sees(claude, plugin, work, env, tmp)
     print("all passed" if not failures else f"{failures} failed")
     return 1 if failures else 0
 

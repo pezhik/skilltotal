@@ -12,6 +12,7 @@ import json
 import os
 import shutil
 import subprocess  # nosec B404 - runs the action's own step script with bash
+import sys
 from pathlib import Path
 
 import pytest
@@ -151,6 +152,23 @@ def test_exclude_and_fail_on_score_inputs(tmp_path):
     assert _run(ws, tmp_path, exclude="fx-high/*, other/*")[0]["gate-exit"] == "0"
     assert _run(ws, tmp_path, exclude="other/*\n  fx-high/*  \n")[0]["gate-exit"] == "0"
     assert _run(ws, tmp_path, fail_on="none", fail_on_score="1")[0]["gate-exit"] == "2"
+
+
+def test_the_baseline_category_and_unanalyzed_inputs_reach_the_scan(tmp_path):
+    ws = _workspace(tmp_path)
+    subprocess.run(  # nosec B603 - this checkout's CLI on the made-up workspace
+        [sys.executable, "-m", "skilltotal", "scan", ".", "--write-baseline", "known.json"],
+        cwd=ws, env={**os.environ, "PYTHONPATH": str(ROOT)}, capture_output=True, timeout=600,
+        check=True)
+    outputs, _ = _run(ws, tmp_path, baseline="known.json", sarif_category="nightly")
+    assert outputs["gate-exit"] == "0"  # the finding is known
+    run = json.loads((ws / "skilltotal.sarif").read_text(encoding="utf-8"))["runs"][0]
+    assert run["automationDetails"] == {"id": "nightly/"}
+
+    (ws / "fx-high" / "app.py").write_text("x = 1\n", encoding="utf-8")
+    (ws / "helper.pyc").write_bytes(importlib.util.MAGIC_NUMBER + b"\x00" * 60)
+    assert _run(ws, tmp_path)[0]["gate-exit"] == "0"
+    assert _run(ws, tmp_path, fail_on_unanalyzed="true")[0]["gate-exit"] == "2"
 
 
 def test_a_sarif_file_in_a_folder_that_does_not_exist_is_written(tmp_path):

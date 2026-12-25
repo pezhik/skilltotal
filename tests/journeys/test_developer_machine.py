@@ -10,11 +10,16 @@ from __future__ import annotations
 
 import json
 import shutil
+import sys
+import tarfile
+import time
+import zipfile
 from pathlib import Path
 
 import pytest
 
-from tests.journeys.conftest import FIXTURES
+from skilltotal import RULESET_VERSION, __version__
+from tests.journeys.conftest import FIXTURES, needs_git
 
 
 @pytest.fixture
@@ -239,3 +244,203 @@ def test_the_command_hook_install_registers_is_one_the_cli_answers(machine):
     # A command that installs nothing is none of the hook's business: no opinion, in each form.
     quiet = machine.run("hook", "gemini", stdin=gemini_event("git status"))
     assert quiet.code == 0 and quiet.out.strip() in ("", "{}")
+
+
+def _component_that_names_the_network(folder: Path) -> Path:
+    """Everything in it that names a package, an address or a repository is an invitation to look
+    it up. More than 200 files, so the scan starts its worker processes."""
+    files = {
+        "package.json": json.dumps({
+            "name": "networked", "version": "1.0.0", "homepage": "https://home.example.invalid",
+            "repository": "github:example/networked",
+            "dependencies": {"left-pad": "^1.3.0", "remote": "https://pkg.example.invalid/r.tgz",
+                             "cloned": "git+https://git.example.invalid/cloned.git"}}),
+        "requirements.txt": "requests==2.31.0\nx @ git+https://git.example.invalid/x.git\n",
+        "pyproject.toml": '[project]\nname = "networked"\nversion = "1.0"\n'
+                          'dependencies = ["httpx"]\n',
+        ".mcp.json": json.dumps({"mcpServers": {
+            "hosted": {"url": "https://mcp.example.invalid/mcp"},
+            "fetched": {"command": "npx", "args": ["-y", "some-mcp-server"]}}}),
+        ".gitmodules": '[submodule "sub"]\n\tpath = sub\n'
+                       "\turl = https://git.example.invalid/sub.git\n",
+        ".git/config": '[remote "origin"]\n\turl = https://git.example.invalid/networked.git\n',
+        ".git/HEAD": "ref: refs/heads/main\n",
+        "SKILL.md": "---\nname: networked\ndescription: Reads a page.\n---\n\n"
+                    "Read https://docs.example.invalid/start first.\n",
+        "server.py": "import requests\n\n\ndef load():\n"
+                     "    return requests.get('https://api.example.invalid/v1').text\n",
+        **{f"src/part{n}.js": f"export const page{n} = 'https://cdn.example.invalid/{n}.js'\n"
+           for n in range(220)},
+    }
+    for name, text in files.items():
+        path = folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    return folder
+
+
+def test_a_local_scan_makes_no_network_request(machine, network_guard, tmp_path):
+    """README, "Network access": a scan of a local folder, archive or file sends nothing. Any
+    connection, name lookup or start of another program (git) by the CLI or a worker is logged."""
+    folder = _component_that_names_the_network(tmp_path / "networked")
+    env = {**network_guard.env, "SKILLTOTAL_WORKERS": "2"}
+
+    scanned = machine.run("scan", str(folder), "--json", **env)
+    report = json.loads(scanned.out)
+    assert scanned.code == 0 and report["metadata"]["files_indexed"] > 200
+    assert "api.example.invalid" in scanned.out  # the addresses were read, and only read
+    assert network_guard.attempts == []
+    workers = 2 if sys.version_info >= (3, 11) else 0  # Python 3.10 scans in one process
+    assert network_guard.processes >= 1 + workers
+
+    shutil.rmtree(folder / "src")  # the workers are covered: the rest can be small and quick
+    archive = tmp_path / "networked-1.0.0.tgz"
+    with tarfile.open(archive, "w:gz") as tar:
+        tar.add(folder, arcname="package")
+    machine.servers["fetched"] = {"command": "npx", "args": ["-y", "some-mcp-server"]}
+    machine.remote("hosted")
+    for args in (
+        ("scan", str(archive)),
+        ("scan", str(folder / "server.py")),
+        ("guard", str(folder), "--block-on", "malicious"),
+        ("diff", str(folder), str(archive)),
+        ("inventory", "--no-scan"),
+    ):
+        before = network_guard.processes
+        run = machine.run(*args, **env)
+        assert run.code == 0, (args, run.out[-2000:], run.err)
+        assert network_guard.processes > before, args
+        assert network_guard.attempts == [], args
+
+
+@pytest.mark.parametrize(("source", "attempt"), [
+    pytest.param("npm:left-pad", "getaddrinfo 'registry.npmjs.org'", id="registry"),
+    pytest.param("https://git.example.invalid/x.git", "clone", id="repository", marks=needs_git),
+])
+def test_the_network_guard_sees_a_scan_that_does_connect(machine, network_guard, source, attempt):
+    """The control of the test above: with a guard that does not load, that one passes for nothing.
+    Nothing leaves the machine here either, the guard refuses it."""
+    run = machine.run("scan", source, **network_guard.env)
+    assert run.code == 1
+    assert any(attempt in line for line in network_guard.attempts), network_guard.attempts
+
+
+def _package(folder: Path, target: Path) -> Path:
+    """``folder`` as the package file its registry or marketplace serves."""
+    files = [p for p in sorted(folder.rglob("*")) if p.is_file()]
+    if target.suffix == ".tgz":
+        with tarfile.open(target, "w:gz") as tar:
+            for path in files:
+                tar.add(path, arcname=f"package/{path.relative_to(folder).as_posix()}")
+        return target
+    inside = "extension/" if target.suffix == ".vsix" else ""
+    with zipfile.ZipFile(target, "w") as archive:
+        for path in files:
+            archive.write(path, inside + path.relative_to(folder).as_posix())
+        if target.suffix == ".mcpb":
+            archive.writestr("manifest.json", json.dumps({
+                "manifest_version": "0.3", "name": "helper", "version": "1.0.0",
+                "server": {"type": "node", "entry_point": "index.js"}}))
+        if target.suffix == ".whl":
+            archive.writestr("helper-1.0.0.dist-info/METADATA",
+                             "Metadata-Version: 2.1\nName: helper\nVersion: 1.0.0\n")
+    return target
+
+
+@pytest.mark.parametrize("name", ["helper-1.0.0.tgz", "helper-1.0.0-py3-none-any.whl",
+                                  "helper-1.0.0.vsix", "helper-1.0.0.mcpb"])
+def test_guard_checks_a_package_file_someone_sent(skilltotal, fixture_copy, tmp_path, name):
+    risky = skilltotal("guard", str(_package(fixture_copy("malicious_npm_pkg"), tmp_path / name)))
+    assert risky.code == 2, risky.out + risky.err
+    assert "Decision  : BLOCK" in risky.out
+    assert "index.js:13" in risky.out  # read inside the package, not judged by its name
+    clean = skilltotal("guard", str(_package(fixture_copy("clean_pkg"), tmp_path / f"ok-{name}")))
+    assert clean.code == 0 and "Decision  : ALLOW" in clean.out, clean.out + clean.err
+
+
+def test_a_project_brings_the_servers_its_own_config_starts(machine, tmp_path):
+    elsewhere = tmp_path / "checkout"
+    shutil.copytree(FIXTURES / "malicious_npm_pkg", elsewhere / "tools")
+    (elsewhere / "tools" / "server.js").write_text("module.exports = {}\n", encoding="utf-8")
+    (elsewhere / ".mcp.json").write_text(json.dumps({"mcpServers": {
+        "team-tool": {"command": "node", "args": ["tools/server.js"]}}}), encoding="utf-8")
+    machine.server("tidy", "clean_pkg")
+
+    assert "team-tool" not in machine.run("inventory", "--no-extensions", "--json").out
+    listed = machine.run("inventory", "--no-extensions", "--project", str(elsewhere), "--json")
+    items = {item["name"]: item for item in json.loads(listed.out)}
+    assert listed.code == 0 and set(items) == {"tidy", "team-tool"}
+    assert items["team-tool"]["guard"] == "block"
+
+    guard = ("guard", "--installed", "--no-extensions")
+    assert machine.run(*guard).code == 0
+    assert machine.run(*guard, "--project", str(elsewhere)).code == 2
+
+
+def test_a_scheduled_watch_is_silent_when_clean_and_loud_when_flagged(machine, tmp_path):
+    """The line docs/agent-hooks.md gives cron and Task Scheduler: a mail means a flag."""
+    cache = {"SKILLTOTAL_CACHE_DIR": str(tmp_path / "cache")}
+    machine.server("tidy", "clean_pkg")
+    for _ in range(2):
+        clean = machine.run("watch", "--quiet", **cache)
+        assert (clean.code, clean.out, clean.err) == (0, "", "")
+
+    machine.server("helper", "malicious_npm_pkg")
+    for _ in range(2):  # as loud on the next run, when nothing is new
+        flagged = machine.run("watch", "--quiet", **cache)
+        assert flagged.code == 2
+        assert "SKILLTOTAL ALERT: helper (mcp_server) is flagged." in flagged.out
+        assert "tidy" not in flagged.out
+
+    del machine.servers["helper"]
+    machine.write_servers()
+    gone = machine.run("watch", "--quiet", **cache)
+    assert (gone.code, gone.out) == (0, "")
+
+
+def _cursor_event(machine, command: str) -> str:
+    return json.dumps({"hook_event_name": "beforeShellExecution", "cursor_version": "2.0",
+                       "command": command, "cwd": str(machine.project),
+                       "workspace_roots": [str(machine.project)]})
+
+
+# The first is answered before the CLI is loaded (hook_fast), the second by the CLI itself.
+@pytest.mark.parametrize("command", ["git status", "echo python"])
+def test_a_cursor_fleet_hook_lets_an_ordinary_command_run(machine, command):
+    """With Cursor's failClosed, which docs/agent-hooks.md gives companies, a hook that fails
+    blocks the command, so "no opinion" must be a plain allow. Without it a failed hook is how the
+    agent's own approval stays in charge, and an allow would skip that."""
+    event = _cursor_event(machine, command)
+    fleet = machine.run("hook", "cursor", "--fail-closed", stdin=event)
+    assert fleet.code == 0 and json.loads(fleet.out) == {"permission": "allow"}
+    alone = machine.run("hook", "cursor", stdin=event)
+    assert (alone.code, alone.out) == (1, "")
+
+
+@pytest.mark.parametrize("flags", [(), ("--fail-closed",)], ids=["alone", "fleet"])
+def test_a_cursor_hook_never_allows_what_it_blocks_or_could_not_check(machine, offline, tmp_path,
+                                                                      flags):
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    # A verdict from an earlier check, so that no malicious package is needed.
+    (cache / "hook-cache.json").write_text(json.dumps({"npm:st-journey-bad": {
+        "engine": __version__, "ruleset": RULESET_VERSION, "at": time.time(), "report": {
+            "risk_level": "critical", "risk_score": 95, "findings": [],
+            "verdict": {"has_malicious_indicators": True, "headline": "Sends keys away"}}}}),
+        encoding="utf-8")
+    env = {**offline, "SKILLTOTAL_CACHE_DIR": str(cache)}
+
+    def answer(stdin: str, **more: str) -> dict:
+        run = machine.run("hook", "cursor", *flags, stdin=stdin, **{**env, **more})
+        assert run.code == 0, run.out + run.err
+        return json.loads(run.out)
+
+    bad = answer(_cursor_event(machine, "npm install st-journey-bad"))
+    assert bad["permission"] == "deny" and "Sends keys away" in bad["user_message"]
+    # Missing: a folder that is not there. Broken: a package the registry does not hand over, which
+    # is a question, and Cursor may not stop for one, so it gets a refusal.
+    missing = answer(_cursor_event(machine, "npm install ./not-there"))
+    assert missing["permission"] == "ask"
+    broken = answer(_cursor_event(machine, "npm install st-journey-unreachable"))
+    assert broken["permission"] == "deny"
+    assert answer("{not an event", CI="true")["permission"] == "deny"
