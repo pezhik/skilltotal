@@ -42,14 +42,6 @@
 </p>
 <p align="center"><sub>Excerpt of real output. The skill is an <a href="https://github.com/pezhik/skilltotal/tree/main/tests/eval_corpus/positive/AST01/credential-exfil/node-exec-string-upload">inert sample</a> from the test corpus.</sub></p>
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/pezhik/skilltotal/main/docs/assets/demo-hook-block-dark.svg">
-    <img alt="A coding agent adds a SkillStrike test skill with npx skills add; the SkillTotal plugin denies it and names the file and line, then allows the harmless twin" src="https://raw.githubusercontent.com/pezhik/skilltotal/main/docs/assets/demo-hook-block-light.svg" width="600">
-  </picture>
-</p>
-<p align="center"><sub>The plugin's real answers (engine 1.45.0) for a neutered attack from <a href="https://github.com/pezhik/skillstrike">SkillStrike</a> and its harmless twin.</sub></p>
-
 ## Quick start
 
 With Python 3.10+ and nothing else, on macOS or Linux:
@@ -85,7 +77,7 @@ With pipx or uv the command is plain `skilltotal`; see [Install](#install).
 ([full example with permissions](https://github.com/pezhik/skilltotal/blob/main/docs/ci.md)):
 
 ```yaml
-      - uses: pezhik/skilltotal@v1.74.1
+      - uses: pezhik/skilltotal@v1.75.0
         with: { source: ., fail-on: high }
 ```
 
@@ -218,6 +210,14 @@ wrapped in `sudo`, `bash -c`, `$(...)` or PowerShell. Install the CLI first
 (`skilltotal --version` must work where you start Claude Code), then run the three commands from
 [Quick start](https://github.com/pezhik/skilltotal#quick-start).
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/pezhik/skilltotal/main/docs/assets/demo-hook-block-dark.svg">
+    <img alt="A coding agent adds a SkillStrike test skill with npx skills add; the SkillTotal plugin denies it and names the file and line, then allows the harmless twin" src="https://raw.githubusercontent.com/pezhik/skilltotal/main/docs/assets/demo-hook-block-light.svg" width="600">
+  </picture>
+</p>
+<p align="center"><sub>The plugin's real answers (engine 1.45.0) for a neutered attack from <a href="https://github.com/pezhik/skillstrike">SkillStrike</a> and its harmless twin.</sub></p>
+
 | The scan finds | What happens to the install |
 |---|---|
 | Malicious indicators | Denied. The agent is told the finding and its file:line |
@@ -277,7 +277,7 @@ Jenkins and rolling out on an existing repository. Anywhere else Python 3.10+ ru
 on the exit code (0 passed, 2 a gate tripped, 1 the scan could not run):
 
 ```bash
-pip install skilltotal==1.74.1      # in a virtual environment outside the checkout
+pip install skilltotal==1.75.0      # in a virtual environment outside the checkout
 skilltotal scan . --fail-on high
 ```
 
@@ -358,7 +358,7 @@ a folder you trust, not from inside the project you want to check: npm reads set
 from the current folder before the scanner starts.
 
 ```bash
-npx -y --package=skilltotal@1.74.1 -- skilltotal scan https://github.com/owner/repo
+npx -y --package=skilltotal@1.75.0 -- skilltotal scan https://github.com/owner/repo
 ```
 
 ## Measured, not asserted

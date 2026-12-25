@@ -24,8 +24,8 @@ A desktop app started from the Dock, Start menu or Finder does not see the `PATH
 up in your shell. If it cannot start `skilltotal`, give the full path that `which skilltotal`
 (`where skilltotal` on Windows) prints as `command`.
 
-If you have not installed it locally, use `"command": "uvx", "args": ["skilltotal@1.74.1", "mcp"]`
-(pinned) or `"command": "npx", "args": ["-y", "--package=skilltotal@1.74.1", "--", "skilltotal",
+If you have not installed it locally, use `"command": "uvx", "args": ["skilltotal@1.75.0", "mcp"]`
+(pinned) or `"command": "npx", "args": ["-y", "--package=skilltotal@1.75.0", "--", "skilltotal",
 "mcp"]`. Without `--package`, npx first runs any `skilltotal` program in the `node_modules/.bin` of
 the client's folder. Even with it, npm reads settings and programs from that folder before the
 server starts, so use the npx form only where the client starts servers in a folder you trust;

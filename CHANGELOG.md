@@ -19,8 +19,8 @@ All notable changes to the SkillTotal engine. Format loosely follows
   most important finding.
 - When a high or critical finding sits under a LOW level, the text report says so next to the level.
   Scores and levels are unchanged.
-- When no gate is set and one would stop the result, the text report names it (`--fail-on high`,
-  exit code 2).
+- When no gate is set but one would have failed this scan, the text report names it
+  (`--fail-on high`, exit code 2).
 - `skilltotal` without arguments shows three commands to start with. It still exits 1.
 
 ### Changed
@@ -31,14 +31,14 @@ All notable changes to the SkillTotal engine. Format loosely follows
   answer in time, and the source that was not scanned.
 - The README and the CLI reference start with an installation that needs nothing but Python.
 - On Python 3.10, `.skilltotal.toml` is read as on later versions: all of TOML except arrays of tables
-  (`[[x]]`), up to 256 KB instead of 16 KB. What was passed over in silence there is now an error, as it
-  is on later versions: a table other than `[policy]` with a comment after its header (`[other]  # x`),
-  an unknown key in quotes, a value without its quotes (`fail_on = high`). A backslash in double
-  quotes is an escape, so a Windows path there (`baseline = "C:\ci\base.json"`) is an error too. Put
-  it in single quotes or write it with forward slashes.
+  (`[[x]]`), up to 256 KB instead of 16 KB. What Python 3.10 used to ignore silently is now an error,
+  as it is on later versions: a table other than `[policy]` with a comment after its header (`[other]
+  # x`), an unknown key in quotes, a value without its quotes (`fail_on = high`). A backslash in
+  double quotes is an escape, so a Windows path there (`baseline = "C:\ci\base.json"`) is an error
+  too. Put it in single quotes or write it with forward slashes.
 
 ### Deprecated
-These go on working as before and are removed in 2.0.0. The options print a warning on stderr and are
+These still work as before and will be removed in 2.0.0. The options print a warning on stderr and are
 no longer in the help.
 - `scan --fail-on-high`. Use `scan --fail-on high`. Used alone, it does the same; when
   `--fail-on` is given twice, the last one wins.
