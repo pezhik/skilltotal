@@ -339,15 +339,17 @@ is never known. It is reported as `age not known` and counted as not checked: ex
 **What it does not cover.** Only the component you name is held to the limit, not its dependencies or
 what a lockfile installs.
 
-**Who can change the limit.** Only you: `--min-age` and the file in your home folder. `min_age` in any
-other `.skilltotal.toml` never changes the limit; a command that reads such a file as its config stops
-with an error. `guard` stops too (exit 1), instead of taking the limit as off, if your own file cannot
-be opened, has a key that looks like a misspelled `min_age`, or is not valid TOML and may hold a limit:
-a key that reads like an age, or a line under `[policy]` that is not a rule and its action. Any other
-file that is not valid TOML, and any other unknown key, such as `cooldown` outside `[policy]`, gets a
-note on stderr that no limit was read from it. The environment counts as yours: `HOME` (`USERPROFILE` on Windows)
-decides which folder your file is read from, and
-`SKILLTOTAL_NPM_REGISTRY` and `SKILLTOTAL_PYPI_INDEX` decide which server supplies the date.
+**Who can change the limit.** Only you: with `--min-age` and the file in your home folder. The
+environment counts as yours: `HOME` (`USERPROFILE` on Windows) decides which folder your file is read
+from, and `SKILLTOTAL_NPM_REGISTRY` and `SKILLTOTAL_PYPI_INDEX` decide which server supplies the date.
+`min_age` in any other `.skilltotal.toml` never changes the limit; a command that reads such a file as
+its config stops with an error.
+
+`guard` also stops (exit 1), instead of taking the limit as off, when your own file cannot be opened,
+has a key that looks like a misspelled `min_age`, or is not valid TOML and may hold a limit: a key that
+reads like an age, or a line under `[policy]` that is not a rule and its action. Any other file that is
+not valid TOML, and any other unknown key, such as `cooldown` outside `[policy]`, gets a note on stderr
+that no limit was read from it.
 
 To let one exact version through early, for example an urgent security fix, use an accept file
 ([Letting a new release through](accepting-findings.md#letting-a-new-release-through)).
@@ -471,12 +473,12 @@ tripped it and why it counts, for example
 
 ### Gates
 
-`--fail-on` trips on the **severity of a single finding**, not on the risk
-score. It counts risk findings: a malicious indicator at any severity, and a risky construct or
-a shipped secret at or above the level you set. A *capability*, such as shell or network access,
-is what a component can do; it is reported but never trips the gate on its own. To forbid one, give
-its rule a `block` policy. The gate also fails closed on what the scan could not read: an install
-script it could not analyze, or a component with nothing it could read.
+`--fail-on` trips on the **severity of a single finding**, not on the risk score. It counts risk
+findings: a malicious indicator at any severity, and a risky construct or a shipped secret at or above
+the level you set. A *capability*, such as shell or network access, is what a component can do; it is
+reported but never trips the gate on its own. To forbid one, give its rule a `block` policy. The gate
+also fails closed on what the scan could not read: an install script it could not analyze, or a
+component with nothing it could read.
 
 A component can therefore report `risk_level: low` and still fail the gate on one high-severity
 risky construct. To gate on the score instead, use `--fail-on-score`. To accept known findings, see

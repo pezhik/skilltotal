@@ -4,7 +4,7 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
-## [Unreleased]
+## [1.75.0]
 
 ### Added
 - A minimum release age for `guard`, `guard --installed` and the install hooks. It is off by default.
@@ -15,16 +15,21 @@ All notable changes to the SkillTotal engine. Format loosely follows
   or a component cannot change the limit. The age is not a finding and does not change the score or
   the verdict. The guard JSON has it in `release_age`.
 - Accept file: `"release_age": true` lets one exact version through before it is old enough.
-
-### Fixed
-- On Python 3.10, a `[policy]` header with a comment after it or spaces inside the brackets
-  (`[policy]  # gates`, `[ policy ]`) was skipped without a word, and its rules did not apply. The
-  same went for `policy = { ... }` and `policy."ST-X" = "block"`.
-- On Python 3.10, a crafted `.skilltotal.toml` in the current folder could keep `scan` busy for over an hour.
-  The time to read one now grows in step with its size.
-- A very large number in `.skilltotal.toml`, written in hex, is a short error and no longer a traceback.
+- The text report of `scan` starts with the verdict, what to do, and the exact file and line of the
+  most important finding.
+- When a high or critical finding sits under a LOW level, the text report says so next to the level.
+  Scores and levels are unchanged.
+- When no gate is set and one would stop the result, the text report names it (`--fail-on high`,
+  exit code 2).
+- `skilltotal` without arguments shows three commands to start with. It still exits 1.
 
 ### Changed
+- The text report shortens long rule descriptions at the end of a sentence. It always prints what the
+  scan found in this component, and `--json` has the full text. JSON and SARIF are unchanged.
+- When the network is the reason a source could not be scanned, `scan`, `guard`, `diff`, `inventory`
+  and the MCP server say so in a sentence. It names the host that could not be reached or did not
+  answer in time, and the source that was not scanned.
+- The README and the CLI reference start with an installation that needs nothing but Python.
 - On Python 3.10, `.skilltotal.toml` is read as on later versions: all of TOML except arrays of tables
   (`[[x]]`), up to 256 KB instead of 16 KB. What was passed over in silence there is now an error, as it
   is on later versions: a table other than `[policy]` with a comment after its header (`[other]  # x`),
@@ -45,6 +50,17 @@ no longer in the help.
 - `hook windsurf`. Windsurf's hooks page now describes the hooks of Devin Desktop, which
   `hook install --agent devin` sets up. That hook checks shell commands but not MCP servers. The
   notice is in `hook install` and `hook status`; the hook's own answers are unchanged.
+
+### Fixed
+- The text report no longer suggests a `skilltotal:ignore` marker for a malicious indicator, where the
+  marker has no effect. When every risk finding is malicious, it no longer suggests a baseline or a
+  policy to accept it.
+- On Python 3.10, a `[policy]` header with a comment after it or spaces inside the brackets
+  (`[policy]  # gates`, `[ policy ]`) was skipped without a word, and its rules did not apply. The
+  same went for `policy = { ... }` and `policy."ST-X" = "block"`.
+- On Python 3.10, a crafted `.skilltotal.toml` in the current folder could keep `scan` busy for over an
+  hour. The time to read one now grows in step with its size.
+- A very large number in `.skilltotal.toml`, written in hex, is a short error and no longer a traceback.
 
 ## [1.74.1]
 
