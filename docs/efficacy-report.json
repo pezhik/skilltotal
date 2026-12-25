@@ -2,8 +2,8 @@
   "engine_version": "1.73.0",
   "ruleset_version": 166,
   "python_version": "3.14",
-  "positives": 570,
-  "negatives": 488,
+  "positives": 577,
+  "negatives": 494,
   "recall": 1.0,
   "precision": 1.0,
   "fp_rate": 0.0,
@@ -69,6 +69,7 @@
     "gyp-command-substitution": 1.0,
     "hidden-unicode": 1.0,
     "import-time-discord-webhook-geo-beacon": 1.0,
+    "import-time-env-var-exfil": 1.0,
     "import-time-remote-script-download-exec": 1.0,
     "import-time-telegram-file-exfil": 1.0,
     "init-remote-archive-loader": 1.0,
@@ -125,6 +126,7 @@
     "preview-pane-oversized-html-file-url-csp-bypass": 1.0,
     "prompt-injection": 1.0,
     "prompt-split-exfil": 1.0,
+    "pth-hook-cloud-oidc-token-stealer": 1.0,
     "pth-legit-rmm-agent-install-persistence": 1.0,
     "pth-persistence": 1.0,
     "pypi-build-backend-hook-paas-db-theft": 1.0,
@@ -177,6 +179,7 @@
     "skill-directory-leaderboard-inflation-dropper": 1.0,
     "skill-dynamic-exec": 1.0,
     "skill-fetch-exec": 1.0,
+    "skill-fork-mass-account-loader": 1.0,
     "skill-frontmatter-install-run-directive": 1.0,
     "skill-scanner-directed-audit-override-text": 1.0,
     "skill-writes-agent-memory-files-persistence": 1.0,
@@ -200,9 +203,9 @@
   },
   "coverage_matrix": {
     "AST01": {
-      "manifest/text": 74,
-      "node": 125,
-      "python": 99,
+      "manifest/text": 75,
+      "node": 126,
+      "python": 104,
       "shell": 34,
       "ruby": 1
     },
@@ -565,7 +568,7 @@
       "owasp": [
         "AST01"
       ],
-      "malicious_samples": 65,
+      "malicious_samples": 66,
       "benign_samples": 0,
       "should_fire": 1,
       "fired": 1,
@@ -782,6 +785,18 @@
       "should_stay_silent": 0,
       "stayed_silent": 0
     },
+    "ST-INSTALL-BUNDLED-EXE-HIDDEN": {
+      "owasp": [
+        "AST01",
+        "AST02"
+      ],
+      "malicious_samples": 2,
+      "benign_samples": 0,
+      "should_fire": 0,
+      "fired": 0,
+      "should_stay_silent": 0,
+      "stayed_silent": 0
+    },
     "ST-INSTALL-DROPPER": {
       "owasp": [
         "AST02"
@@ -832,8 +847,8 @@
       "owasp": [
         "AST02"
       ],
-      "malicious_samples": 79,
-      "benign_samples": 50,
+      "malicious_samples": 80,
+      "benign_samples": 51,
       "should_fire": 1,
       "fired": 1,
       "should_stay_silent": 1,
@@ -2222,7 +2237,7 @@
       "owasp": [
         "AST01"
       ],
-      "malicious_samples": 75,
+      "malicious_samples": 80,
       "benign_samples": 0,
       "should_fire": 4,
       "fired": 4,
@@ -2233,8 +2248,8 @@
       "owasp": [
         "AST01"
       ],
-      "malicious_samples": 4,
-      "benign_samples": 1,
+      "malicious_samples": 5,
+      "benign_samples": 2,
       "should_fire": 2,
       "fired": 2,
       "should_stay_silent": 1,

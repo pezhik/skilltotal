@@ -325,7 +325,7 @@ class BundledProgramScanner(Scanner):
             return ScanResult()
         evidence: list[Evidence] = []
         for f, command, start, end in hooks:
-            inline = replace(f, text=command, _line_starts=[0])
+            inline = IndexedFile(path=f.path, relpath=f.relpath, text=command, _line_starts=[0])
             for _s, _e, program in [*_powershell(inline, shipped), *_cmd(command, shipped)]:
                 evidence.append(_noted(f.evidence_for_span(start, end), program))
         for f in index.files:
