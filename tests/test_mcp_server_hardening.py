@@ -328,6 +328,23 @@ def test_registry_and_git_sources_are_not_path_checked(monkeypatch):
     assert seen == ["npm:mcp-remote", "pypi:mcp==1.0", "https://github.com/o/r"]
 
 
+@pytest.mark.parametrize(("tool", "arguments", "source"), [
+    ("scan_component", {"source": "npm:x"}, "npm:x"),
+    ("diff_components", {"old": "npm:x@1", "new": "npm:x@2"}, "npm:x@1 or npm:x@2")])
+@pytest.mark.parametrize(("reason", "said"), [
+    ("timed out", "registry.npmjs.org did not answer in time"),
+    ("[WinError 10061] actively refused", "could not reach registry.npmjs.org")])
+def test_a_network_failure_is_said_in_plain_words(tool, arguments, source, reason, said,
+                                                  monkeypatch):
+    def analyze(_source: str):
+        raise CollectionError(
+            f"failed to fetch https://registry.npmjs.org/x: <urlopen error {reason}>")
+
+    monkeypatch.setattr(mcp, "analyze", analyze)
+    text = _error_text(tool, arguments)
+    assert f"{said}, so {source} was not scanned." in text and "urlopen" not in text
+
+
 def test_the_cli_does_not_suggest_pypi_for_a_scoped_name():
     with pytest.raises(CollectionError) as caught:
         collect("@no-such-scope-xyz/tool")

@@ -43,6 +43,7 @@ from skilltotal.collector import (
     SizeLimitError,
     SourceTooLargeError,
     classify_source,
+    network_failure,
     registry_suggestion,
 )
 from skilltotal.diff import diff_reports
@@ -667,7 +668,8 @@ def _tools_call(msg_id: Any, params: dict[str, Any]) -> dict[str, Any]:
     except SizeLimitError as exc:
         return _result(msg_id, _tool_error(_size_limit_message(exc, args)))
     except CollectionError as exc:
-        return _result(msg_id, _tool_error(str(exc)))
+        asked = args.get("source") or f"{args.get('old')} or {args.get('new')}"
+        return _result(msg_id, _tool_error(network_failure(exc, asked) or str(exc)))
     except Exception as exc:  # noqa: BLE001 - one bad scan must not kill the session
         return _result(msg_id, _tool_error(f"scan failed: {exc}"))
     return _result(

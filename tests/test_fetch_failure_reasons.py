@@ -36,6 +36,10 @@ from skilltotal.collector import FAILURE_CATEGORIES, CollectionError, failure_ca
      "registry-error"),
     ("failed to fetch https://registry.npmjs.org/x: HTTP Error 429: Too Many Requests",
      "registry-error"),
+    # An HTTP answer is not a silent network, whatever its reason says.
+    ("failed to fetch https://registry.npmjs.org/x: HTTP Error 522: Connection timed out",
+     "registry-error"),
+    ("failed to fetch https://registry.npmjs.org/x: HTTP Error 408: Request timed out", None),
     ("archive could not be read: it is damaged", None),
 ])
 def test_a_fetch_failure_has_a_fixed_category(message, category):

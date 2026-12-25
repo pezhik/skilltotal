@@ -1799,6 +1799,7 @@ _OFFLINE_MARKERS = (
     "Could not resolve proxy", "Failed to connect to",
 )
 _REGISTRY_ERROR = re.compile(r"HTTP Error (?:5\d\d|429)")
+_FETCHED_HOST = re.compile(r"https?://(?:[^/\s@]*@)?([^/\s:?#]+)")
 
 
 def failure_category(exc: BaseException) -> str | None:
@@ -1816,13 +1817,29 @@ def failure_category(exc: BaseException) -> str | None:
         return "repo-not-found"
     if not message.startswith(("failed to fetch", "git clone failed")):
         return None
+    if "HTTP Error" in message:  # an answer, whatever its reason says ("522: Connection timed out")
+        return "registry-error" if _REGISTRY_ERROR.search(message) else None
     if any(m in message for m in _OFFLINE_MARKERS):
         return "offline"
     if "timed out" in message:
         return "timeout"
-    if _REGISTRY_ERROR.search(message):
-        return "registry-error"
     return None
+
+
+def network_failure(exc: BaseException, source: str) -> str | None:
+    """One sentence for a person when the network is why ``source`` could not be fetched, in place
+    of the system's own words (`<urlopen error [WinError 10061] ...>`); None for any other
+    reason. A refused connection and one that is dropped in silence are both the network."""
+    category = failure_category(exc)
+    if category not in ("offline", "timeout"):
+        return None
+    found = _FETCHED_HOST.search(str(exc))
+    host, source = found[1] if found else "the server", without_credentials(source)
+    if category == "offline":
+        return (f"could not reach {host}, so {source} was not scanned. Check the network "
+                "connection, and whether a proxy or firewall blocks it.")
+    return (f"{host} did not answer in time, so {source} was not scanned. Try again, and check "
+            "the network connection and whether a proxy or firewall blocks it.")
 
 
 def _registry_json(url: str, not_found: str = "") -> dict:

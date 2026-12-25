@@ -61,5 +61,7 @@ def test_the_bare_command_says_what_to_type(skilltotal):
 def test_without_a_network_the_reason_is_a_sentence(skilltotal, offline):
     done = skilltotal("scan", "npm:express", **offline)
     assert done.code == 1
-    assert "error: could not reach registry.npmjs.org, so npm:express was not scanned." in done.err
+    # The closed port refuses the connection on most systems; macOS drops it without a word.
+    assert re.search(r"error: (could not reach registry\.npmjs\.org|registry\.npmjs\.org did not "
+                     r"answer in time), so npm:express was not scanned\.", done.err), done.err
     assert "urlopen" not in done.err and "Errno" not in done.err and "WinError" not in done.err

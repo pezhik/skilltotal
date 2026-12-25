@@ -460,13 +460,70 @@ def test_offline_is_said_in_plain_words(command, message, host, capsys, monkeypa
     assert "WinError" not in err and "fatal:" not in err and "hidden" not in err
 
 
-def test_other_fetch_errors_keep_their_words(capsys, monkeypatch):
+@pytest.mark.parametrize("command", [
+    ["scan", "https://user:hidden@git.example.com/o/r"], ["guard", "npm:express"],
+    ["diff", "npm:express@1", "npm:express@2"]])
+@pytest.mark.parametrize(("message", "host"), [
+    ("failed to fetch https://registry.npmjs.org/express: <urlopen error timed out>",
+     "registry.npmjs.org"),
+    ("failed to fetch https://pypi.org/pypi/x/json: The read operation timed out", "pypi.org"),
+    ("failed to fetch https://open-vsx.org/api/a/b: timed out", "open-vsx.org"),
+    ("failed to fetch https://user:hidden@npm.example.com/x: <urlopen error [Errno 60] Operation "
+     "timed out>", "npm.example.com"),
+])
+def test_no_answer_in_time_is_said_in_plain_words(command, message, host, capsys, monkeypatch):
+    # A firewall that drops packets gives no refusal: the connection only runs out of time.
+    from skilltotal.collector import CollectionError
+
+    def drop(*args, **kwargs):
+        raise CollectionError(message)
+
+    monkeypatch.setattr("skilltotal.collector.collect", drop)
+    monkeypatch.setattr("skilltotal.engine.collect", drop, raising=False)
+    assert main(command) == EXIT_ERROR
+    err = capsys.readouterr().err
+    source = command[1].replace("user:hidden@", "")
+    assert f"error: {host} did not answer in time, so {source}" in err
+    assert "was not scanned. Try again" in err and "without a network" in err
+    assert not any(raw in err for raw in ("urlopen", "Errno", "timed out", "hidden"))
+
+
+@pytest.mark.parametrize("command", [["inventory", "--json"], ["guard", "--installed", "--json"]])
+@pytest.mark.parametrize(("reason", "said"), [
+    ("<urlopen error timed out>", "registry.npmjs.org did not answer in time, so npm:x was not"),
+    ("<urlopen error [Errno 111] Connection refused>", "could not reach registry.npmjs.org, so "),
+])
+def test_an_installed_component_that_cannot_be_fetched_says_why_in_plain_words(
+        command, reason, said, capsys, monkeypatch):
+    from skilltotal.collector import CollectionError
+    from skilltotal.inventory import DiscoveredComponent
+
+    def drop(*args, **kwargs):
+        raise CollectionError(f"failed to fetch https://registry.npmjs.org/x/latest: {reason}")
+
+    monkeypatch.setattr("skilltotal.engine.collect", drop)
+    monkeypatch.setattr("skilltotal.inventory.discover", lambda **_: [DiscoveredComponent(
+        host="claude-code", name="x", kind="mcp_server", source="npm:x", scannable=True)])
+    main(command)
+    out = capsys.readouterr().out
+    assert said in out and "urlopen" not in out
+
+
+@pytest.mark.parametrize("message", [
+    "npm package 'express' has no version '9'",
+    "failed to fetch https://registry.npmjs.org/express: HTTP Error 404: Not Found",
+    "failed to fetch https://registry.npmjs.org/express: HTTP Error 503: Service Unavailable",
+    # An answer whose reason speaks of time is still an answer.
+    "failed to fetch https://registry.npmjs.org/express: HTTP Error 522: Connection timed out",
+    "failed to fetch https://registry.npmjs.org/express: HTTP Error 408: Request timed out",
+])
+def test_other_fetch_errors_keep_their_words(message, capsys, monkeypatch):
     from skilltotal.collector import CollectionError
 
     def refuse(*args, **kwargs):
-        raise CollectionError("npm package 'express' has no version '9'")
+        raise CollectionError(message)
 
     monkeypatch.setattr("skilltotal.collector.collect", refuse)
     monkeypatch.setattr("skilltotal.engine.collect", refuse, raising=False)
     assert main(["scan", "npm:express@9"]) == EXIT_ERROR
-    assert "npm package 'express' has no version '9'" in capsys.readouterr().err
+    assert message in capsys.readouterr().err

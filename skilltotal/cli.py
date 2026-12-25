@@ -1494,7 +1494,7 @@ def _guard_installed(args: argparse.Namespace, limit: timedelta | None = None) -
     gives itself, so its age is never known: it is not checked, which fails the sweep, and not
     blocked, which would say the same of every one of them for good."""
     from skilltotal import engine
-    from skilltotal.collector import classify_source
+    from skilltotal.collector import classify_source, network_failure
     from skilltotal.drift import component_key
     from skilltotal.inventory import discover
     from skilltotal.report import (
@@ -1539,7 +1539,7 @@ def _guard_installed(args: argparse.Namespace, limit: timedelta | None = None) -
                                                         key, c.version)
         except Exception as exc:  # noqa: BLE001 - one bad item must not abort the sweep
             item["decision"] = "error"
-            item["note"] = str(exc)
+            item["note"] = network_failure(exc, c.source) or str(exc)
             items.append(item)
             continue
         item["version"] = version
@@ -1657,7 +1657,7 @@ def _guard_installed(args: argparse.Namespace, limit: timedelta | None = None) -
 
 
 def _cmd_inventory(args: argparse.Namespace) -> int:
-    from skilltotal.collector import CollectionError
+    from skilltotal.collector import CollectionError, network_failure
     from skilltotal.drift import component_key
     from skilltotal.engine import analyze
     from skilltotal.inventory import discover
@@ -1728,7 +1728,7 @@ def _cmd_inventory(args: argparse.Namespace) -> int:
                     if not found:
                         nothing_to_accept.append(c.name)
             except CollectionError as exc:
-                item["error"] = str(exc)
+                item["error"] = network_failure(exc, c.source) or str(exc)
             except Exception as exc:  # noqa: BLE001 - one bad item must not abort the sweep
                 item["error"] = f"scan failed: {exc}"
         items.append(item)
@@ -3212,21 +3212,14 @@ def _diagnostic(text: str) -> str:
     return _terminal_safe(text)
 
 
-_FETCHED_HOST = re.compile(r"https?://(?:[^/\s@]*@)?([^/\s:?#]+)")
-
-
 def _fetch_error(exc: Exception, source: str) -> str:
-    """A CollectionError as the CLI prints it. When the network is the reason, a sentence that
-    says so in place of the system's own words (`<urlopen error [WinError 10061] ...>`)."""
-    from skilltotal.collector import failure_category, without_credentials
+    """A CollectionError as the CLI prints it."""
+    from skilltotal.collector import network_failure
 
-    if failure_category(exc) != "offline":
+    plain = network_failure(exc, source)
+    if plain is None:
         return _diagnostic(str(exc))
-    host = _FETCHED_HOST.search(str(exc))
-    return (f"could not reach {_one_line(host[1]) if host else 'the server'}, so "
-            f"{_one_line(without_credentials(source))} was not scanned. Check the network "
-            "connection, and whether a proxy or firewall blocks it. A local folder, archive or "
-            "file is scanned without a network.")
+    return f"{_one_line(plain)} A local folder, archive or file is scanned without a network."
 
 
 # A quote inside one argument, then the end of it or what reads as a flag: on Windows, `\"` in a
