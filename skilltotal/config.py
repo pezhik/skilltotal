@@ -18,6 +18,11 @@ Per-rule policy (reviewable, lives in the repo — no dashboard or account neede
     "ST-DESERIALIZE-PY"  = "warn"     # reported, but exempt from the fail_on severity gate
     "ST-SENS-WORD"       = "ignore"   # suppressed entirely (same effect as `ignore`)
 
+The shortest age of a release that `guard` and the Claude Code install hook let through. Read from
+``~/.skilltotal.toml`` only (see ``user_min_age``), an error in any other config:
+    [policy]
+    min_age = "7d"                    # days (d), hours (h) or weeks (w); off when absent
+
 `block` overrides severity thresholds (it trips even with no `fail_on` configured, also for a
 capability rule, which the severity gate never counts on its own); `warn`
 is an explicit accept-but-show (the finding stays in the report and still counts toward the
@@ -37,6 +42,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from datetime import timedelta
 from pathlib import Path
 
 try:  # Python 3.11+
@@ -44,6 +50,7 @@ try:  # Python 3.11+
 except ModuleNotFoundError:  # pragma: no cover
     tomllib = None  # type: ignore[assignment]
 
+from skilltotal.release_age import parse_age
 from skilltotal.untrusted_path import is_network_or_device
 
 CONFIG_NAME = ".skilltotal.toml"
@@ -58,6 +65,7 @@ _KEYS = ("fail_on", "fail_on_score", "fail_on_unanalyzed", "exclude", "ignore", 
 # fallback is a set of regexes, slow on long blank runs too, so it reads less.
 _MAX_CONFIG_BYTES = 256 * 1024 if tomllib is not None else 16 * 1024
 _MAX_LINE_DOTS = 16
+_SETS_MIN_AGE = re.compile(r"""^[^#\n]*min[_-]?age["']?\s*=""", re.IGNORECASE | re.MULTILINE)
 _TOML_TEXT = re.compile(r'''"(?:[^"\\\n]|\\.)*"?|'[^'\n]*'?|#[^\n]*''')
 
 
@@ -78,6 +86,8 @@ class Config:
     baseline: str | None = None
     # Per-rule gate actions: rule id -> "block" | "warn" | "ignore".
     policy: dict[str, str] = field(default_factory=dict)
+    # ``[policy] min_age``: read by guard and the install hook, from the user's own file only.
+    min_age: timedelta | None = None
     # The file this config was read from; None for the empty default config.
     path: Path | None = None
 
@@ -157,11 +167,62 @@ def load_config(path: Path) -> Config:
         exclude=_str_list_value(data, "exclude", path),
         ignore=_str_list_value(data, "ignore", path),
         baseline=_str_value(data, "baseline", path),
+        min_age=_min_age_value(data, path),
         policy=_policy_value(data, path),
         path=Path(path),
     )
     _check_rule_ids(config, path)
     return config
+
+
+def _user_config() -> Path | None:
+    """``~/.skilltotal.toml``, or None without a home folder."""
+    try:
+        return Path.home() / CONFIG_NAME
+    except RuntimeError:
+        return None
+
+
+def user_min_age() -> timedelta | None:
+    """The shortest release age set in the user's own ``~/.skilltotal.toml``, None when none is.
+
+    No other config is read for it. The file in the current folder belongs to the project, and one
+    inside a component to its author: either could turn the limit off for the person it protects.
+    A file that names the setting and cannot be honored is a ``ConfigError``, never "no limit".
+    """
+    path = _user_config()
+    if path is None or not path.is_file():
+        return None
+    try:
+        with path.open("rb") as handle:
+            text = handle.read(_MAX_CONFIG_BYTES + 1).decode("utf-8-sig", errors="replace")
+    except OSError as exc:
+        raise ConfigError(f"cannot read config {path}: {exc.strerror or exc}") from exc
+    # A file that has nothing to do with the limit stays unread by guard and the hook, as before.
+    if not _SETS_MIN_AGE.search(text) and len(text) <= _MAX_CONFIG_BYTES:
+        return None
+    limit = load_config(path).min_age
+    if limit is None:
+        # A spelling the Python 3.10 parser passes over, such as `policy.min_age = "7d"`.
+        raise ConfigError(f"{path}: write the limit as a line min_age = \"7d\" under [policy]")
+    return limit or None
+
+
+def _min_age_value(data: dict[str, object], path: Path) -> timedelta | None:
+    """Takes ``min_age`` out of ``[policy]``, whose other keys are rule ids."""
+    policy = data.get("policy")
+    if not isinstance(policy, dict) or "min_age" not in policy:
+        return None
+    data["policy"] = {k: v for k, v in policy.items() if k != "min_age"}
+    user = _user_config()
+    if user is None or not user.exists() or not Path(path).samefile(user):
+        raise ConfigError(f"{path}: min_age works only in your own ~/{CONFIG_NAME}, where a "
+                          "project or a component cannot change it")
+    value = policy["min_age"]
+    try:
+        return parse_age(value if isinstance(value, str) else "")
+    except ValueError as exc:
+        raise ConfigError(f"{path}: [policy] min_age = {value!r}: {exc}") from exc
 
 
 def _check_rule_ids(config: Config, path: Path) -> None:

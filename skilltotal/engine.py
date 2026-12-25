@@ -179,11 +179,15 @@ def analyze(
     suppressed_out: dict[str, str] | None = None,
     scan_cache: ScanCache | FirstScan | None = None,
     then: Callable[[Path, Report], None] | None = None,
+    on_source: Callable[[SourceContext], None] | None = None,
 ) -> Report:
     """Resolve ``source`` (path or URL), analyze it, and return a Report. ``then`` is called with
     the folder that was analyzed and the report while that folder still exists (a download, a
-    clone and an unpacked archive are removed at the end)."""
+    clone and an unpacked archive are removed at the end). ``on_source`` is called with what
+    ``source`` resolved to, before the analysis."""
     with collect(source) as ctx:
+        if on_source is not None:
+            on_source(ctx)
         report = analyze_directory(
             ctx.root,
             ctx.component,

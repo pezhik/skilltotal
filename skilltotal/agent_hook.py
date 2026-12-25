@@ -5451,6 +5451,9 @@ def hook_response(
     is denied, in and out of CI. A lookup that covered less than it should have
     is said, and denied only with ``deny_osv_gap`` (SKILLTOTAL_STRICT_OSV) in strict mode.
     Without ``osv`` nothing is looked up.
+
+    A report with ``release_age`` (a sentence) is of a release younger than the person's minimum, or
+    of one whose age is not known. It is asked about like a package that could not be checked.
     """
     shell = _TOOL_SHELLS.get(str(event.get("tool_name")))
     if shell is None:
@@ -5555,6 +5558,8 @@ def hook_response(
         shown = f"{label} (from the registry mirror)" if item.mirror else label
         shown += _part_checked(item, report)
         modules = report.get("submodules") if item.submodules else None
+        # Set by the scan when the person's minimum release age holds this release back.
+        held_by_age = report.get("release_age")
         # The hint names the release that was checked, so `skilltotal scan` reads the same one.
         if verdict.get("has_malicious_indicators"):
             flagged = _flagged_plugins(report) if item.marketplace else []
@@ -5583,7 +5588,13 @@ def hook_response(
                 partial.append(f"{label} was only partly analyzed ({'; '.join(gaps)})")
             elif folders_skipped(report.get("verdict")):  # said, and no reason to stop an install
                 entry += f", partly analyzed ({SKIPPED_FOLDERS})"
-            clean.append(entry)
+            if held_by_age:
+                asked.append(_sentence(f"{entry}; {held_by_age}"))
+            else:
+                clean.append(entry)
+            continue
+        if held_by_age and not verdict.get("has_malicious_indicators"):
+            asked.append(_sentence(f"{label}: {held_by_age}"))
 
     osv_listed: list[str] = []
     osv_line = ""

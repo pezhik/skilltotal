@@ -251,6 +251,7 @@ the repository root, for Code Scanning), and `--sarif-category NAME` sets
 | `verdict` | object | The scan report's [`verdict`](#verdict) |
 | `capabilities` | array of string | Capability names |
 | `accepted` | object | Present only when an accept file removed findings ([below](#accepted)) |
+| `release_age` | object | Present only with a minimum release age ([below](#release_age)) |
 
 ## `inventory` and `guard --installed` JSON
 
@@ -267,12 +268,13 @@ Both print an array with one object per installed component. Every object has:
 
 | Field | Type | Notes |
 |-------|------|-------|
-| `decision` | string | `allow`, `block`, or why it was not checked: `remote`, `risky`, `not scanned`, `error`, `this scanner` (SkillTotal's own MCP server) |
+| `decision` | string | `allow`, `block`, or why it was not checked: `remote`, `risky`, `not scanned`, `error`, `this scanner` (SkillTotal's own MCP server), `age not known` (scanned, nothing blocks it, but a minimum release age is set and a component on disk has no known age) |
 | `risk_level` | string | For a scanned component |
 | `reasons` | array of string | For a scanned component: why it blocks; empty when allowed |
 | `note` | string | For a component that was not checked: why |
 | `secrets` | array of string | Present when its config entry holds inline secrets, redacted |
 | `drift`, `accepted` | object | Present when they apply ([below](#drift)) |
+| `release_age` | object | For a scanned component, with a minimum release age ([below](#release_age)) |
 
 `inventory` adds:
 
@@ -310,6 +312,21 @@ Present when an accept file removed findings from the component's scan
 | `rules` | array of string | Rule ids of the removed findings |
 | `count` | integer | Evidence occurrences removed |
 | `reason` | string | The entry's reason (the reasons of several entries are joined with `; `) |
+
+### `release_age`
+
+Printed by `guard` when a [minimum release age](cli.md#minimum-release-age) is set. It is not part of
+the scan report and does not change its score or verdict:
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `status` | string | `old enough`, `too new`, `unknown`, or `accepted` (let through by an accept file) |
+| `version` | string \| null | The registry's version of the release; `null` when no registry names one |
+| `published` | string \| null | When the registry published it (ISO 8601, UTC); `null` when not known |
+| `age_days` | integer \| null | Whole days since then |
+| `min_age_days` | number | The limit |
+| `why` | string | Present when the age is not known: why |
+| `accepted_reason` | string | Present when `status` is `accepted`: the reason in the accept file |
 | `expires` | string | Optional; the earliest `expires` date of the entries used |
 | `accepted_by` | string | Optional |
 

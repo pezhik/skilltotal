@@ -251,6 +251,7 @@ skilltotal guard npm:some-mcp-server
 skilltotal guard npm:some-mcp-server && claude mcp add some-mcp-server -- npx some-mcp-server
 skilltotal guard npm:x --block-on malicious
 skilltotal guard pypi:some-tool --json
+skilltotal guard npm:some-mcp-server --min-age 7d
 skilltotal guard --installed
 skilltotal guard --installed --allow-unchecked
 skilltotal guard --installed --state ~/.skilltotal-state.json
@@ -265,7 +266,9 @@ A component blocks (exit 2) when any of these holds, at every `--block-on` level
 - a script it runs at install time could not be read;
 - nothing in it could be read;
 - its name is a letter or two away from a popular npm or PyPI package (possible typosquatting;
-  not checked for editor extensions, installed or named by `vscode:` or `openvsx:`).
+  not checked for editor extensions, installed or named by `vscode:` or `openvsx:`);
+- you set a [minimum release age](#minimum-release-age) and the release is younger, or its age is
+  not known.
 
 With `--installed --state`, an update that added a malicious indicator or a high or critical
 risky construct also blocks. Each reason is printed under `Decision  : BLOCK` and listed in the
@@ -281,6 +284,7 @@ the publisher at risk, not the person installing it.
 | `<source>` | The component to check, any [source](#sources). Give either a source or `--installed` |
 | `--installed` | Check every installed MCP server, plugin, skill and editor extension |
 | `--block-on LEVEL` | `malicious`: only the reasons that always block. `high` (the default): also high or critical risk. `medium`: also medium risk. Editor extensions, with `--installed` or as a `vscode:` or `openvsx:` source, default to `malicious` |
+| `--min-age AGE` | Also block a release published less than `AGE` ago: `48h`, `7d` or `2w` ([minimum release age](#minimum-release-age)). Overrides `min_age` in your own `~/.skilltotal.toml`; `0d` turns that off for one run |
 | `--json` | Print JSON ([format](report-schema.md#guard-json)) |
 | `--accept FILE` | Accept the reviewed findings this accept file lists ([accept file](accepting-findings.md#accept-file)) |
 | `--write-accept FILE` | Add an entry to `FILE` for each component that blocks, with an empty `reason` to fill in, and exit 0 |
@@ -290,8 +294,58 @@ the publisher at risk, not the person installing it.
 | `--known-malware` | With `--installed`: also look up the exact version of each npm and PyPI component in OSV's list of known malicious releases ([what is sent](installed-components.md#known-malicious-releases)) |
 | `--state FILE` | With `--installed`: record versions and risk fingerprints in `FILE` and report [drift](installed-components.md#catching-a-malicious-update) |
 
-`guard` reads no `.skilltotal.toml`, baseline or inline marker: it judges the component as
-published.
+`guard` reads no baseline, inline marker or `.skilltotal.toml` of a project or a component: it
+judges the component as published. From your own `~/.skilltotal.toml` it reads `min_age` and nothing
+else.
+
+### Minimum release age
+
+`--min-age 7d` holds a release back until it has been public for seven days. A compromised release
+is often reported and removed within days, and waiting gives others time to find it. Waiting does not
+show that a release is safe, so the scan still decides as usual. The check is off by default.
+
+To apply the limit to every `guard` run and to the [install hook](plugin.md#minimum-release-age),
+put it in `~/.skilltotal.toml`, in your home folder:
+
+```toml
+[policy]
+min_age = "7d"
+```
+
+`guard` prints the date, the age and the limit, and the JSON has them in
+[`release_age`](report-schema.md#release_age):
+
+```text
+Age       : published 18 hours ago, on 2026-12-24 (at least 7 days required)
+Decision  : BLOCK
+  - published 18 hours ago, on 2026-12-24 (at least 7 days required)
+```
+
+The age never changes the findings, the risk score or the verdict.
+
+**Where the date comes from.** The registry's own record of the exact version that was scanned: npm,
+PyPI, the Visual Studio Marketplace or Open VSX. A PyPI release can gain files later, so its newest
+file counts.
+
+**When the age is not known.** The release blocks, with that as the reason, when the registry gives no
+date, or one that cannot be read or is in the future. So does a git repository, a local folder and an
+archive: the author of a git commit chooses its date.
+
+**With `--installed`.** A package that a launcher fetches (`npx`, `uvx`) is judged like a `<source>`.
+A plugin, skill or editor extension already on disk has only the version it gives itself, so its age
+is never known. It is reported as `age not known` and counted as not checked: exit 1 unless you pass
+`--allow-unchecked`. The rest of the check still applies to it.
+
+**What it does not cover.** Only the component you name is held to the limit, not its dependencies or
+what a lockfile installs.
+
+**Who can change the limit.** Only you: `--min-age` and the file in your home folder. `min_age` in any
+other `.skilltotal.toml` never changes the limit; a command that reads such a file as its config stops
+with an error. A `min_age` that cannot be read also stops `guard` (exit 1) instead of turning the
+limit off.
+
+To let one exact version through early, for example an urgent security fix, use an accept file
+([Letting a new release through](accepting-findings.md#letting-a-new-release-through)).
 
 ## inventory
 

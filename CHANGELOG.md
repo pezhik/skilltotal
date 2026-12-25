@@ -6,6 +6,16 @@ All notable changes to the SkillTotal engine. Format loosely follows
 
 ## [Unreleased]
 
+### Added
+- A minimum release age for `guard`, `guard --installed` and the install hooks. It is off by default.
+  `guard npm:x --min-age 7d` blocks a release published less than seven days ago, by the registry's
+  date (npm, PyPI, the Visual Studio Marketplace, Open VSX), and one whose age is not known, such as
+  a git repository. `min_age = "7d"` under `[policy]` in your own `~/.skilltotal.toml` sets it for
+  every run and for the hooks, which ask about such a release, or deny it in CI. A file in a project
+  or a component cannot change the limit. The age is not a finding and does not change the score or
+  the verdict. The guard JSON has it in `release_age`.
+- Accept file: `"release_age": true` lets one exact version through before it is old enough.
+
 ### Deprecated
 These go on working as before and are removed in 2.0.0. The options print a warning on stderr and are
 no longer in the help.

@@ -5,7 +5,9 @@ harmless, and the only way out used to be turning the check off. An accept file 
 review: one entry per component *at one exact version*, naming the fingerprints of the findings it
 accepts (the baseline's: rule id, file and snippet, hashed) and why. Matching is narrow on purpose:
 an update, or a new finding in the same version, is judged afresh, so a trojanized update of an
-accepted component still blocks.
+accepted component still blocks. An entry with ``"release_age": true`` lets its exact version
+through a minimum release age (``guard --min-age``), an urgent fix for example; it accepts the age
+only, never a finding it does not name.
 
 A component is named by :func:`skilltotal.drift.component_key` (``host|kind|name``) when it is
 installed, and by :func:`source_key` for ``guard <source>``.
@@ -27,7 +29,8 @@ ACCEPT_FORMAT = "skilltotal-accept"
 ACCEPT_VERSION = 1
 _FINGERPRINT = re.compile(r"[0-9a-f]{16}")
 _DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
-_KEYS = {"component", "version", "findings", "rules", "reason", "accepted_by", "expires"}
+_KEYS = {"component", "version", "findings", "rules", "reason", "accepted_by", "expires",
+         "release_age"}
 _RISK_CLASSES = ("malicious_indicator", "risky_construct")
 
 
@@ -47,6 +50,7 @@ class Acceptance:
     rules: tuple[str, ...] = ()
     accepted_by: str = ""
     expires: date | None = None
+    release_age: bool = False  # lets this version through a minimum release age
 
     def label(self) -> str:
         return f"{self.component}@{self.version}" if self.version else self.component
@@ -87,8 +91,13 @@ def _entry(number: int, raw: object) -> Acceptance:
     if not isinstance(version, str):
         raise AcceptError(f"{where}: \"version\" must be a string (\"\" for a component that "
                           "has no version)")
-    findings = raw.get("findings")
-    if not isinstance(findings, list) or not findings:
+    release_age = raw.get("release_age", False)
+    if not isinstance(release_age, bool):
+        raise AcceptError(f"{where}: \"release_age\" must be true or false")
+    if release_age and not version.strip():
+        raise AcceptError(f"{where}: \"release_age\" needs the exact version it lets through")
+    findings = raw.get("findings", [] if release_age else None)
+    if not isinstance(findings, list) or not (findings or release_age):
         raise AcceptError(f"{where}: \"findings\" must be a non-empty list of fingerprints")
     for fp in findings:
         if not isinstance(fp, str) or not _FINGERPRINT.fullmatch(fp):
@@ -100,7 +109,7 @@ def _entry(number: int, raw: object) -> Acceptance:
     reason = raw.get("reason")
     if not isinstance(reason, str) or not reason.strip():
         raise AcceptError(f"{where} ({component}): \"reason\" is empty; write why its findings "
-                          "are safe")
+                          "are safe, or why the release cannot wait")
     accepted_by = raw.get("accepted_by", "")
     if not isinstance(accepted_by, str):
         raise AcceptError(f"{where}: \"accepted_by\" must be a string")
@@ -114,7 +123,8 @@ def _entry(number: int, raw: object) -> Acceptance:
         except ValueError:
             raise AcceptError(f"{where}: \"expires\" {expires} is not a date") from None
     return Acceptance(number, component.strip(), version.strip(), frozenset(findings),
-                      reason.strip(), tuple(rules), accepted_by.strip(), day)
+                      reason.strip(), tuple(rules), accepted_by.strip(), day,
+                      release_age)
 
 
 def _document(text: str) -> list[Any]:
@@ -157,10 +167,20 @@ class AcceptList:
         return out
 
     def matching(self, key: str, version: str) -> list[Acceptance]:
-        """The entries for ``key`` at exactly ``version``; they count as used."""
+        """The entries for ``key`` at exactly ``version`` that accept findings. Every entry at that
+        version counts as used, one for the release age too: it is not stale while no limit is
+        set."""
         found = [e for e in self.active if e.component == key and e.version == version]
         self._used.update(e.number for e in found)
-        return found
+        return [e for e in found if e.findings]
+
+    def release_age(self, key: str, version: str) -> str | None:
+        """Why ``key`` at exactly ``version`` may be younger than the limit, None when no entry
+        says so. ``version`` is the registry's, not the one the package gives itself."""
+        found = [e for e in self.active
+                 if e.release_age and version and e.component == key and e.version == version]
+        self._used.update(e.number for e in found)
+        return "; ".join(dict.fromkeys(e.reason for e in found)) or None
 
     def stale(self, key: str | None = None) -> list[Acceptance]:
         """Entries that matched no scanned component at their version (only those for ``key``
@@ -234,6 +254,11 @@ def draft_entry(component: str, version: str, findings: list[str],
             "reason": ""}
 
 
+def draft_age_entry(component: str, version: str) -> dict[str, Any]:
+    """The same for a release blocked for its age alone."""
+    return {"component": component, "version": version, "release_age": True, "reason": ""}
+
+
 def dump_with(existing: str | None, drafts: list[dict[str, Any]]) -> tuple[str, int]:
     """The text of an accept file holding the entries of ``existing`` (an accept file's text, or
     None) and the ``drafts`` it does not already cover, and how many drafts were added. Raises
@@ -243,8 +268,10 @@ def dump_with(existing: str | None, drafts: list[dict[str, Any]]) -> tuple[str, 
     for draft in drafts:
         covered = any(
             isinstance(e, dict) and e.get("component") == draft["component"]
-            and e.get("version") == draft["version"] and isinstance(e.get("findings"), list)
-            and set(draft["findings"]) <= set(e["findings"])
+            and e.get("version") == draft["version"]
+            and (e.get("release_age") is True if draft.get("release_age")
+                 else isinstance(e.get("findings"), list)
+                 and set(draft["findings"]) <= set(e["findings"]))
             for e in entries)
         if not covered:
             entries.append(draft)

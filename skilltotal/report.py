@@ -24,6 +24,7 @@ from skilltotal.models import (
     ThreatClass,
     finding_counts,
 )
+from skilltotal.release_age import ACCEPTED, ReleaseAge
 from skilltotal.rules import get_rules
 from skilltotal.scanners.base import RuleSpec
 from skilltotal.scoring import CONVERGENCE_FINDING_ID
@@ -458,7 +459,7 @@ def _diff_side(side: dict) -> str:
 
 
 def render_guard_json(source: str, report: dict, decision: GuardDecision,
-                      accepted: dict | None = None) -> str:
+                      accepted: dict | None = None, age: ReleaseAge | None = None) -> str:
     return json.dumps(
         {
             "source": source,
@@ -468,10 +469,16 @@ def render_guard_json(source: str, report: dict, decision: GuardDecision,
             "verdict": report.get("verdict", {}),
             "capabilities": sorted(report.get("capabilities", {})),
             **({"accepted": accepted} if accepted else {}),
+            **({"release_age": age.to_dict()} if age else {}),
         },
         indent=2,
         ensure_ascii=False,
     )
+
+
+def release_age_text(age: ReleaseAge) -> str:
+    """The age of a release as a line of a report, with why it was let through when it was."""
+    return age.describe() + (f"; ACCEPTED: {age.accepted}" if age.status == ACCEPTED else "")
 
 
 def accepted_text(accepted: dict) -> str:
@@ -483,7 +490,7 @@ def accepted_text(accepted: dict) -> str:
 
 
 def render_guard_text(source: str, report: dict, decision: GuardDecision,
-                      accepted: dict | None = None) -> str:
+                      accepted: dict | None = None, age: ReleaseAge | None = None) -> str:
     # The name, version and type come from the package's own manifest: a newline in one would
     # print a line of its choosing ("Decision  : ALLOW") above the real decision. Every field is
     # kept on its own line; only the decision line says ALLOW or BLOCK.
@@ -508,6 +515,8 @@ def render_guard_text(source: str, report: dict, decision: GuardDecision,
         lines.append(f"Capabilities: {', '.join(one_line(str(cap)) for cap in caps)}")
     if accepted:
         lines.append(f"Accepted  : {one_line(accepted_text(accepted))}")
+    if age:
+        lines.append(f"Age       : {one_line(release_age_text(age))}")
     lines.append("")
     lines.append(f"Decision  : {'ALLOW' if decision.allow else 'BLOCK'}")
     for reason in decision.reasons:

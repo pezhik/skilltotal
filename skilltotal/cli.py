@@ -69,23 +69,31 @@ import re
 import sys
 import threading
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
 from skilltotal import RULESET_DATE, RULESET_VERSION, __version__, parallel
 from skilltotal.deprecations import DEPRECATED, notice
-from skilltotal.guard import BLOCK_LEVELS, DEFAULT_BLOCK_LEVEL, evaluate, evaluate_installed
+from skilltotal.guard import (
+    BLOCK_LEVELS,
+    DEFAULT_BLOCK_LEVEL,
+    evaluate,
+    evaluate_installed,
+    with_release_age,
+)
 from skilltotal.untrusted_path import is_network_or_device
 
 # The engine, the collector and the scanners are imported inside the commands that use them:
 # the Claude Code hook starts this CLI before every install-like Bash command the agent runs, and
 # loading the whole engine for a command that turns out to install nothing costs most of a second.
 if TYPE_CHECKING:
-    from datetime import date
+    from datetime import date, timedelta
 
     from skilltotal.accept import AcceptList, Applied
     from skilltotal.config import Config
     from skilltotal.hook_scan import Marker, Pending, ScanContinues
+    from skilltotal.release_age import ReleaseAge
 
 EXIT_OK = 0
 EXIT_ERROR = 1
@@ -346,6 +354,17 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _installed_arguments(guard, "With --installed: ")
     _known_malware_argument(guard, "With --installed: ")
+    guard.add_argument(
+        "--min-age",
+        metavar="AGE",
+        type=_age_arg,
+        default=None,
+        help=(
+            "Also block a release published less than AGE ago (7d, 48h, 2w), by the registry's "
+            "date, and one whose age is not known. Overrides [policy] min_age in your own "
+            "~/.skilltotal.toml; 0d turns that off for this run. Off by default."
+        ),
+    )
     _accept_arguments(guard, "blocks")
     guard.add_argument("--json", action="store_true", help="Emit JSON to stdout.")
 
@@ -1320,8 +1339,47 @@ def _resolve_diff_side(source: str, config: Config, args: argparse.Namespace) ->
     return report.to_dict(), False
 
 
+# What `guard --installed --min-age` says of a component on disk that nothing else blocks.
+AGE_NOT_KNOWN = "age not known"
+
+
+def _with_sources(analyze, limit: timedelta | None) -> tuple:
+    """``analyze`` and the list it adds each source it resolves to, for a minimum release age;
+    without a limit ``analyze`` as it is."""
+    sources: list = []
+    return (functools.partial(analyze, on_source=sources.append) if limit else analyze), sources
+
+
+def _release_age(limit: timedelta, sources: list, acc: _Accept, key: str) -> ReleaseAge:
+    """The age of the release scanned last. Its version is the registry's: the package's own
+    manifest can name another, an accepted one for example."""
+    from skilltotal.collector import release_dates
+    from skilltotal.release_age import NO_REGISTRY, ReleaseAge, judge
+
+    release = sources[-1].release if sources else None
+    if release is None:
+        return ReleaseAge(limit, why=NO_REGISTRY)
+    age = judge(limit, release.version, release_dates(release))
+    reason = acc.entries.release_age(key, release.version) if acc.entries is not None else None
+    return replace(age, accepted=reason) if reason else age
+
+
+def _age_drafts(key: str, age: ReleaseAge | None) -> list[dict]:
+    """The --write-accept entry for a release blocked for its age."""
+    from skilltotal.accept import draft_age_entry
+
+    if age is None or age.allow:
+        return []
+    if age.version:
+        return [draft_age_entry(key, age.version)]
+    print(f"note: the age of {_one_line(key)} cannot be accepted: no registry names its version",
+          file=sys.stderr)
+    return []
+
+
 def _cmd_guard(args: argparse.Namespace) -> int:
     from skilltotal.collector import CollectionError, classify_source
+    from skilltotal.config import ConfigError, user_min_age
     from skilltotal.engine import analyze
     from skilltotal.inventory import EDITOR_EXTENSION
     from skilltotal.report import render_guard_json, render_guard_text
@@ -1329,8 +1387,13 @@ def _cmd_guard(args: argparse.Namespace) -> int:
     if args.installed == bool(args.source):
         print("error: pass a source to check, or --installed (not both)", file=sys.stderr)
         return EXIT_ERROR
+    try:
+        limit = (user_min_age() if args.min_age is None else args.min_age) or None
+    except ConfigError as exc:
+        print(f"error: {_diagnostic(str(exc))}", file=sys.stderr)
+        return EXIT_ERROR
     if args.installed:
-        return _guard_installed(args)
+        return _guard_installed(args, limit)
     if args.state or args.no_extensions or args.known_malware:
         print("error: --state, --no-extensions and --known-malware go with --installed",
               file=sys.stderr)
@@ -1342,6 +1405,7 @@ def _cmd_guard(args: argparse.Namespace) -> int:
     from skilltotal.accept import source_key
 
     key = source_key(args.source)
+    analyze, sources = _with_sources(analyze, limit)
     try:
         report, version, accepted = _scan_accepting(analyze, args.source, acc.entries, key)
     except CollectionError as exc:
@@ -1352,26 +1416,37 @@ def _cmd_guard(args: argparse.Namespace) -> int:
         decision = evaluate_installed(report, EDITOR_EXTENSION, args.block_on)
     else:
         decision = evaluate(report, args.block_on or DEFAULT_BLOCK_LEVEL)
+    found_clean = decision.allow
+    age = _release_age(limit, sources, acc, key) if limit else None
+    if age is not None:
+        decision = with_release_age(decision, age)
     shown = accepted.to_dict() if accepted else None
     if args.json:
-        print(render_guard_json(args.source, report, decision, shown))
+        print(render_guard_json(args.source, report, decision, shown, age))
     else:
-        print(render_guard_text(args.source, report, decision, shown))
+        print(render_guard_text(args.source, report, decision, shown, age))
     _warn_accepted(acc, key if not version else f"{key}@{version}", accepted)
     if acc.entries is not None:
         _warn_stale(acc, acc.entries.stale(key))
     if args.write_accept:
-        drafts = [] if decision.allow else _drafts(key, version, report)
-        return EXIT_OK if _write_accept(acc, drafts, [] if decision.allow or drafts
-                                        else [args.source]) else EXIT_ERROR
+        drafts = [] if found_clean else _drafts(key, version, report)
+        nothing = [] if found_clean or drafts else [args.source]
+        return EXIT_OK if _write_accept(acc, drafts + _age_drafts(key, age),
+                                        nothing) else EXIT_ERROR
     return EXIT_OK if decision.allow else EXIT_FAIL_ON_HIGH
 
 
-def _guard_installed(args: argparse.Namespace) -> int:
+def _guard_installed(args: argparse.Namespace, limit: timedelta | None = None) -> int:
     """Guard every installed AI component: exit 2 if any of them blocks, else 1 if any could not
     be checked or none was found (unless --allow-unchecked), else 0. What was not checked is never
-    reported as passed: a sweep where every scan failed used to say "ALLOW"."""
+    reported as passed: a sweep where every scan failed used to say "ALLOW".
+
+    ``limit`` is the minimum release age. A package a launcher fetches is held to it like a
+    ``guard <source>``. A plugin, a skill or an extension already on disk has only the version it
+    gives itself, so its age is never known: it is not checked, which fails the sweep, and not
+    blocked, which would say the same of every one of them for good."""
     from skilltotal import engine
+    from skilltotal.collector import classify_source
     from skilltotal.drift import component_key
     from skilltotal.inventory import discover
     from skilltotal.report import (
@@ -1410,8 +1485,9 @@ def _guard_installed(args: argparse.Namespace) -> int:
             items.append(item)
             continue
         key = component_key(c.host, c.kind, c.name, c.version)
+        analyze, sources = _with_sources(engine.analyze, limit)
         try:
-            report, version, accepted = _scan_accepting(engine.analyze, c.source, acc.entries,
+            report, version, accepted = _scan_accepting(analyze, c.source, acc.entries,
                                                         key, c.version)
         except Exception as exc:  # noqa: BLE001 - one bad item must not abort the sweep
             item["decision"] = "error"
@@ -1421,7 +1497,17 @@ def _guard_installed(args: argparse.Namespace) -> int:
         item["version"] = version
         drift = _track_drift(state, c, report, item, accepted) if args.state else None
         decision = evaluate_installed(report, c.kind, args.block_on, drift)
+        found_clean = decision.allow
+        age = _release_age(limit, sources, acc, key) if limit else None
+        on_disk = age is not None and classify_source(c.source) == "local"
+        if age is not None:
+            item["release_age"] = age.to_dict()
+            if not on_disk:
+                decision = with_release_age(decision, age)
         item["decision"] = "allow" if decision.allow else "block"
+        if age is not None and on_disk and decision.allow:
+            item["decision"] = AGE_NOT_KNOWN
+            item["note"] = age.describe()
         item["risk_level"] = report.get("risk_level", "")
         item["reasons"] = decision.reasons
         if accepted:
@@ -1429,10 +1515,12 @@ def _guard_installed(args: argparse.Namespace) -> int:
             _warn_accepted(acc, c.name, accepted)
         if not decision.allow:
             blocked.append(c.name)
-            found = _drafts(key, version, report)
+            found = [] if found_clean else _drafts(key, version, report)
             drafts.extend(found)
-            if not found:
+            if not (found or found_clean):
                 nothing_to_accept.append(c.name)
+            if args.write_accept and not on_disk:
+                drafts.extend(_age_drafts(key, age))
         items.append(item)
     malware = _known_malware(items, args)
     # Names withheld count as not checked too: a repository's own .npmrc can name a custom registry,
@@ -1449,7 +1537,7 @@ def _guard_installed(args: argparse.Namespace) -> int:
         _warn_stale(acc, acc.entries.stale())
 
     unchecked = {kind: sum(it["decision"] == kind for it in items)
-                 for kind in ("error", "not scanned", "remote", "risky")}
+                 for kind in ("error", "not scanned", "remote", "risky", AGE_NOT_KNOWN)}
     missing = sum(unchecked.values())
     if args.json:
         print(render_inventory_json(items))
@@ -1469,6 +1557,9 @@ def _guard_installed(args: argparse.Namespace) -> int:
             lines.extend(f"      - {one_line(str(reason))}" for reason in it.get("reasons", []))
             if it.get("accepted"):
                 lines.append(f"      - {one_line(accepted_text(it['accepted']))}")
+            if it.get("release_age", {}).get("accepted_reason"):
+                lines.append("      - release age ACCEPTED: "
+                             f"{one_line(str(it['release_age']['accepted_reason']))}")
             if it.get("drift") and not it["drift"]["blocks"]:
                 lines.append(f"      - {one_line(drift_text(it['drift']))}")
             if it.get("note") and (it["decision"] in unchecked
@@ -1477,7 +1568,7 @@ def _guard_installed(args: argparse.Namespace) -> int:
             lines.extend(f"      - inline secret in its config: {one_line(str(secret))}"
                          for secret in it.get("secrets", []))
         lines.append("")
-        labels = {"remote": "remote (not scannable)"}
+        labels = {"remote": "remote (not scannable)", AGE_NOT_KNOWN: "of unknown release age"}
         counts = ", ".join(f"{n} {labels.get(kind, kind)}"
                            + ("s" if kind == "error" and n > 1 else "")
                            for kind, n in unchecked.items() if n)
@@ -2497,7 +2588,7 @@ def _hook_decide(event, strict_by: str = "") -> dict | None:
     # Claude Code lets a command through when its hook outlives the hook's timeout (900 s in the
     # plugin's hooks.json), so a budget past it would turn every slow check into a silent pass.
     budget = max(1.0, min(budget, ceiling))
-    answer = hook_response(event, scan=_hook_scan_cached, budget_s=budget,
+    answer = hook_response(event, scan=_hook_scan_aged, budget_s=budget,
                            strict=bool(strict_by), strict_by=strict_by,
                            allow_unchecked=_hook_allowed_unchecked(os.environ),
                            deny_partial=_hook_strict_partial(os.environ),
@@ -2593,8 +2684,55 @@ def _hook_cache_path() -> Path:
     return cache_file()
 
 
+def _hook_scan_aged(source: str, timeout: float, mirror: bool = False, **part) -> dict:
+    """``_hook_scan_cached``, held to the minimum release age in the person's own config. Read
+    here, so a command that installs nothing costs no look at the file. A limit that cannot be
+    read holds every release back: it was set, so passing them would turn it off."""
+    from skilltotal.config import ConfigError, user_min_age
+
+    try:
+        limit = user_min_age()
+    except ConfigError:
+        return {**_hook_scan_cached(source, timeout, mirror, **part),
+                "release_age": "your minimum release age was not applied, because "
+                               "~/.skilltotal.toml has an error (`skilltotal guard` names it)"}
+    if limit:
+        part["min_age"] = limit
+    return _hook_scan_cached(source, timeout, mirror, **part)
+
+
+def _hook_age_gate(limit: timedelta, source: str, release, mirror: bool, deadline: float):
+    """A function that adds ``release_age`` to the report of a release the limit holds back.
+
+    The age is judged for this answer and never kept with the verdict: a release grows older while
+    its verdict is cached. The date is asked for right away, beside the scan, in a thread for the
+    same reason as ``_hook_lookup``."""
+    from skilltotal.collector import classify_source, release_dates
+    from skilltotal.release_age import NO_DATE, NO_REGISTRY, judge
+
+    if release is None:
+        why = NO_REGISTRY if classify_source(source) in ("git", "local") else NO_DATE
+        return lambda report: _held(report, judge(limit, "", None, why=why))
+    options = {"use_mirror": False} if not mirror and _hook_mirror_set() else {}
+    found: list = []
+    lookup = threading.Thread(target=lambda: found.append(release_dates(
+        release, timeout=max(1.0, deadline - time.monotonic()), **options)), daemon=True)
+    lookup.start()
+
+    def gate(report: dict) -> dict:
+        lookup.join(max(0.0, deadline - time.monotonic()))
+        return _held(report, judge(limit, release.version, found[0] if found else None))
+
+    return gate
+
+
+def _held(report: dict, age: ReleaseAge) -> dict:
+    return report if age.allow else {**report, "release_age": age.describe()}
+
+
 def _hook_scan_cached(source: str, timeout: float, mirror: bool = False, *,
-                      skills: tuple[str, ...] = (), marketplace: bool = False) -> dict:
+                      skills: tuple[str, ...] = (), marketplace: bool = False,
+                      min_age: timedelta | None = None) -> dict:
     """``_hook_scan``, reusing a verdict. Agents run the same ``npx tsc`` again and again, and each
     must not cost a scan.
 
@@ -2613,6 +2751,8 @@ def _hook_scan_cached(source: str, timeout: float, mirror: bool = False, *,
     that part of a repository (``hook_scan.selected_paths``, ``hook_scan.marketplace_paths``);
     the verdict is kept apart from the whole repository's.
 
+    ``min_age`` adds ``release_age`` to the report of a release it holds back (``_hook_age_gate``).
+
     One artifact is checked once at a time: while a check of it runs, the answer says so instead
     of starting another. A check that outlasts the wait goes on in the background and keeps its
     verdict itself (``_hook_hand_over``), and the same command run again is answered from it.
@@ -2625,6 +2765,7 @@ def _hook_scan_cached(source: str, timeout: float, mirror: bool = False, *,
     # waits past the budget and a short grace.
     hard = started + timeout + GRACE_S
     release = _hook_lookup(source, max(1.0, min(5.0, timeout / 2)), mirror)
+    gate = _hook_age_gate(min_age, source, release, mirror, hard) if min_age else None
     key = release.key if release else source
     if mirror:
         key = f"{key} via {_hook_mirror_base(source)}"
@@ -2641,7 +2782,7 @@ def _hook_scan_cached(source: str, timeout: float, mirror: bool = False, *,
     now = time.time()
     hit = _hook_cache_read(path).get(key)
     if _usable(hit) and _fresh(hit, now, ttl):
-        return hit["report"]
+        return gate(hit["report"]) if gate else hit["report"]
     # What the verdict is kept under, and for which file: everything that keeps it needs to know.
     job = {"key": key, "ttl": ttl, "artifact": release.artifact if release else "", "at": now,
            "engine": __version__, "ruleset": RULESET_VERSION}
@@ -2674,7 +2815,8 @@ def _hook_scan_cached(source: str, timeout: float, mirror: bool = False, *,
         pending.release(marker)
         raise  # a failed or late scan: nothing is cached
     pending.release(marker)
-    return _hook_remember(job, report, deadline=hard)
+    kept = _hook_remember(job, report, deadline=hard)
+    return gate(kept) if gate else kept
 
 
 def _hook_mirror_base(source: str) -> str:
@@ -2941,6 +3083,15 @@ def _cmd_rules(args: argparse.Namespace) -> int:
             print(render_rules_text(rules))
         return EXIT_OK
     return EXIT_ERROR
+
+
+def _age_arg(text: str) -> timedelta:
+    from skilltotal.release_age import parse_age
+
+    try:
+        return parse_age(text)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from None
 
 
 def _score_arg(text: str) -> int:

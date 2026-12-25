@@ -83,8 +83,8 @@ alone does not count).
 ## What happens to the install
 
 - **Malicious indicators:** the command is denied, and the agent is told the finding and its
-  file:line. The hook has no accept file and reads no baseline, `.skilltotal.toml` or inline
-  marker, so there is no override: after you have reviewed the package, run the install yourself
+  file:line. The hook has no accept file and reads no baseline, inline marker or project
+  `.skilltotal.toml`, so there is no override: after you have reviewed the package, run the install yourself
   outside the agent ([Accepting findings](accepting-findings.md#the-claude-code-plugin)).
 - **High or critical risk:** Claude Code asks you to approve the install and shows the top
   finding.
@@ -106,6 +106,8 @@ alone does not count).
   - the sixth and later packages in one command
   - a package name a letter or two away from a popular one
   - a package with an install script SkillTotal could not read, or with nothing it could read
+  - a release younger than your [minimum release age](#minimum-release-age), or one whose age is not
+    known, when you set one
   - an error inside the hook: outside CI, SkillTotal never denies an install because of its own
     failure
 - **Clean:** the package installs as usual, and the agent gets a one-line note with the version
@@ -225,6 +227,30 @@ the decision and why, or what was not checked (for example "SkillTotal did not c
 it installs from package-lock.json, and SkillTotal checks only the packages a command names.").
 A `git clone` gets a line too: the repository it fetches is not checked (it is not denied for
 that, in CI either).
+
+## Minimum release age
+
+Off by default. To be asked before an agent installs a release that is only days old, put a limit in
+`~/.skilltotal.toml`, in your home folder:
+
+```toml
+[policy]
+min_age = "7d"
+```
+
+The hook then asks about a package whose exact release the registry published less than that long
+ago, and names the date and the age. It also asks when the age is not known, as it does for anything
+it could not check: the registry gives no usable date, or the package comes from a git repository,
+whose dates its author chooses. In CI both are denied, and `SKILLTOTAL_ALLOW_UNCHECKED` has no kind
+for them. Malicious indicators are denied at any age.
+
+Only the file in your home folder counts. A `.skilltotal.toml` in the project or in the package cannot
+set, lower or turn off the limit. If your own file has an error, the hook asks about every package
+until it is fixed; `skilltotal guard` names the error.
+
+The limit covers the packages a command names, not their dependencies or an install from a lockfile.
+Waiting does not show that a release is safe. The rules are the same as in
+[`guard --min-age`](cli.md#minimum-release-age).
 
 ## CI (strict mode)
 

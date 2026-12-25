@@ -115,6 +115,10 @@ been tested on Antigravity CLI.
 an installed hook goes on working until 2.0.0 removes it. The Devin hook checks shell commands. It
 does not check MCP servers, which the Windsurf hook does.
 
+If you set a [minimum release age](plugin.md#minimum-release-age) in your own `~/.skilltotal.toml`,
+every agent's hook applies it: a release that is too new, or whose age is not known, is treated like a
+package that could not be checked.
+
 ## MCP servers
 
 Cursor and Windsurf call a hook before each MCP tool call. SkillTotal checks a server on its first
@@ -223,7 +227,9 @@ everything `engine.analyze` does on a folder make no network request. The hook d
 do:
 
 1. **It fetches the packages a command names**, from the npm registry, PyPI, GitHub or a
-   marketplace, to scan them on your machine. Those hosts see an ordinary download.
+   marketplace, to scan them on your machine. Those hosts see an ordinary download. With a
+   [minimum release age](plugin.md#minimum-release-age) set, it may also ask the same registry for the
+   release's publication date.
 2. **For an install that also installs a project's packages, it looks the lockfile up in OSV.**
    That is one that names no package, or names one in a project that lists others. It sends the names and
    exact versions of public-registry packages to [OSV](https://osv.dev) (`api.osv.dev`, operated by

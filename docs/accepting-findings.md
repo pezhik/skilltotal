@@ -124,8 +124,9 @@ entry accepts the findings it lists for one component at one exact version:
 |---|---|---|
 | `component` | yes | For an installed component, `host|kind|name` as the inventory prints them, without an editor extension's `@version`. For `guard <source>`, the source: `npm:<name>` or `pypi:<name>` without its version and in lower case (for PyPI, runs of `-`, `_` and `.` read as one `-`), anything else as written |
 | `version` | yes | The exact version scanned; `""` for a component that has none, such as a skill folder |
-| `findings` | yes | Fingerprints (16 lowercase hex characters) of the accepted evidence, the same fingerprints a baseline uses |
-| `reason` | yes | Why the findings are safe. An empty reason makes the whole file invalid |
+| `findings` | yes, unless `release_age` is `true` | Fingerprints (16 lowercase hex characters) of the accepted evidence, the same fingerprints a baseline uses |
+| `reason` | yes | Why the findings are safe, or why the release cannot wait. An empty reason makes the whole file invalid |
+| `release_age` | no | `true` lets this version through a [minimum release age](#letting-a-new-release-through) |
 | `rules` | no | Rule ids, for the reader. Matching uses `findings` only |
 | `accepted_by` | no | Who accepted it |
 | `expires` | no | `YYYY-MM-DD`; the entry applies through that day |
@@ -145,8 +146,8 @@ How it applies:
 - Combination findings follow their inputs, as with a baseline. A finding lists at most 25
   locations, so more of them can appear once the listed ones are accepted; accept those the same
   way.
-- A block that is not a finding cannot be accepted: an install script that could not be read, or
-  a component with nothing readable.
+- Except for the release age, a block that is not a finding cannot be accepted: an install script
+  that could not be read, or a component with nothing readable.
 - A file that is not valid (not JSON, a wrong `format` or `version`, an unknown key, an empty
   `reason`, a malformed fingerprint or date) stops the command with exit 1 before anything is
   scanned. An unknown key is refused so that a misspelt `expires` cannot make an entry permanent.
@@ -173,9 +174,30 @@ skilltotal guard --installed --accept accept.json
 To share one accept file across a team or a fleet, see
 [Installed components](installed-components.md#sharing-an-accept-file).
 
+### Letting a new release through
+
+With a [minimum release age](cli.md#minimum-release-age), `guard` blocks a release that is too new. If
+one cannot wait, such as an urgent security fix, name its exact version:
+
+```json
+{
+  "component": "npm:some-mcp-server",
+  "version": "2.3.1",
+  "release_age": true,
+  "reason": "Fixes a published vulnerability; reviewed the diff against 2.3.0",
+  "expires": "2027-01-15"
+}
+```
+
+The version is the registry's, and the next release waits as usual. The entry accepts the age only: a
+finding still blocks unless the entry also lists it in `findings`. `guard --write-accept` drafts such
+an entry for a release that blocks for its age. A source whose version no registry names, such as a
+git repository, cannot be let through this way: run `guard` with `--min-age 0d` for it.
+
 ## The Claude Code plugin
 
-The plugin's hook has no accept file and reads no baseline, config or inline marker: the package
+The plugin's hook has no accept file and reads no baseline, inline marker or config, except a
+[minimum release age](plugin.md#minimum-release-age) in your own `~/.skilltotal.toml`: the package
 it checks is someone else's code. An install denied for a malicious indicator stays denied. After
 you have reviewed the package, run the install yourself in a terminal outside the agent. An
 install the plugin asks about (high risk, a look-alike name, anything it could not check) needs

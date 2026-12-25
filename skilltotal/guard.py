@@ -24,6 +24,7 @@ from typing import Any
 from skilltotal.drift import Drift
 from skilltotal.inventory import EDITOR_EXTENSION
 from skilltotal.models import NOTHING_READ, UNANALYZED_INSTALL_SCRIPT
+from skilltotal.release_age import ReleaseAge
 from skilltotal.typosquatting import TYPOSQUAT_FINDING_ID
 
 # A path a reason may quote. It comes from the scanned package, so its author picks it, and agents
@@ -62,6 +63,14 @@ class GuardDecision:
             "block_on": self.block_on,
             "reasons": self.reasons,
         }
+
+
+def with_release_age(decision: GuardDecision, age: ReleaseAge) -> GuardDecision:
+    """``decision`` with the minimum release age (``--min-age``) applied: a block of its own, next
+    to the report, which knows nothing of it."""
+    if age.allow:
+        return decision
+    return GuardDecision(False, decision.block_on, [*decision.reasons, age.describe()])
 
 
 def evaluate(report: dict[str, Any], block_on: str = DEFAULT_BLOCK_LEVEL, *,

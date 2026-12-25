@@ -45,9 +45,13 @@ Which commands read it:
 |---|---|
 | `scan` | Every key |
 | `diff` | `exclude`, `ignore` and `[policy]` `ignore` entries. Not the gates (`fail_on`, `fail_on_score`, `fail_on_unanalyzed`, `block`), `warn` or `baseline`: `diff` gates with `--fail-on-new` |
-| `guard`, `inventory`, `mcp`, `hook` | Nothing. They judge a component as it is published, and the plugin and the MCP server run outside any one project |
+| `guard`, `hook` | `[policy]` `min_age`, and only from your own `~/.skilltotal.toml` ([Minimum release age](cli.md#minimum-release-age)). Nothing from a project's or a component's file |
+| `inventory`, `mcp` | Nothing. They judge a component as it is published, and the MCP server runs outside any one project |
 
 The GitHub Action and the pre-commit hook run `scan`, so they read every key.
+
+`min_age` is an error in any config that is not `~/.skilltotal.toml`: a project's file must not look
+as if it set the limit, or be able to lower it.
 
 > **Protect the config in CI.** The GitHub Action and the pre-commit hook run from the root of the
 > repository they scan, so that repository's own `.skilltotal.toml` is applied, and a pull request

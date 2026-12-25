@@ -223,6 +223,9 @@ class SourceContext:
     # The archive goes on after a damaged entry, or after one block of its end mark: what follows
     # was not unpacked.
     cut_short: bool = False
+    # The exact release the registry named, when the source is a registry package. Its version is
+    # the registry's; ``component.version`` can be what the package's own manifest says.
+    release: Release | None = None
 
     def __enter__(self) -> SourceContext:
         return self
@@ -1635,16 +1638,24 @@ class Release(NamedTuple):
     as an sdist), so its version alone does not say what gets installed: ``artifact`` is the file
     the scan reads and ``files`` a digest of every file in the release, so a verdict stays tied to
     the set pip could choose from. An npm version is one immutable tarball: neither is needed.
+
+    ``published``: when each of its files was uploaded, as the registry writes it ("" for a file
+    without a date); None when the metadata read so far does not say (see ``release_dates``).
     """
 
     source: str
     artifact: str = ""
     files: str = ""
+    published: tuple[str, ...] | None = None
 
     @property
     def key(self) -> str:
         """What a verdict about this release may be remembered under."""
         return " ".join(part for part in (self.source, self.artifact, self.files) if part)
+
+    @property
+    def version(self) -> str:
+        return self.source.rpartition("==" if self.source.startswith("pypi:") else "@")[2]
 
 
 def resolve_release(source: str, *, timeout: float = _HTTP_TIMEOUT,
@@ -1696,15 +1707,59 @@ def resolve_release(source: str, *, timeout: float = _HTTP_TIMEOUT,
                 return None
             names = sorted(str(u.get("filename") or "") for u in urls)
             files = hashlib.sha256("\n".join(names).encode("utf-8")).hexdigest()[:16]
-            return Release(f"pypi:{name}=={version}", artifact, files)
+            return Release(f"pypi:{name}=={version}", artifact, files,
+                           _dates(u.get("upload_time_iso_8601") for u in urls))
         if kind in ("vscode", "openvsx"):
             ext_id, pin = extension_spec(source)
             if not ext_id:
                 return None
             if pin:
                 return Release(f"{kind}:{ext_id}@{pin}")
-            resolve = _vscode_release if kind == "vscode" else _openvsx_release
-            return Release(f"{kind}:{ext_id}@{resolve(ext_id, None, timeout)[0]}")
+            if kind == "vscode":
+                version, builds, _ = _vscode_release(ext_id, None, timeout)
+                published = _dates(b.published for b in builds)
+            else:
+                version, doc, _ = _openvsx_release(ext_id, None, timeout)
+                published = _openvsx_dates(doc)
+            return Release(f"{kind}:{ext_id}@{version}", published=published)
+    except (OSError, ValueError, CollectionError):
+        return None
+    return None
+
+
+def _dates(values: Iterable[object]) -> tuple[str, ...] | None:
+    """Upload dates as the registry gave them, "" for a file without one; None when it gave none."""
+    dates = tuple(v if isinstance(v, str) else "" for v in values)
+    return dates if any(dates) else None
+
+
+def _npm_dates(packument: dict, version: str) -> tuple[str, ...] | None:
+    times = packument.get("time")
+    return _dates([times.get(version)]) if isinstance(times, dict) else None
+
+
+def release_dates(release: Release, *, timeout: float = _HTTP_TIMEOUT,
+                  use_mirror: bool = True) -> tuple[str, ...] | None:
+    """When the files of an exact release were uploaded. No request when ``release`` already says;
+    else one (npm's packument, a marketplace's list of versions). None when the registry does not
+    say or does not answer."""
+    if release.published is not None:
+        return release.published
+    kind = classify_source(release.source)
+    try:
+        if kind == "npm":
+            name, version = npm_package_spec(release.source)
+            url = f"{_registry_base('npm', use_mirror)[0]}/{quote(str(name), safe='@')}"
+            with _open(url, timeout=timeout) as resp:
+                doc = bounded_json.loads(resp.read(_MAX_ARCHIVE_BYTES))
+            return _npm_dates(doc, str(version)) if isinstance(doc, dict) else None
+        if kind in ("vscode", "openvsx"):
+            ext_id, version = extension_spec(release.source)
+            market, gallery = ((_VS_MARKETPLACE, _VSM_GALLERY) if kind == "vscode"
+                               else (_OPEN_VSX, _OPENVSX_GALLERY))
+            builds = _gallery_builds(market, gallery, str(ext_id), latest_only=False,
+                                     timeout=timeout)
+            return _dates(b.published for b in builds if b.version == version)
     except (OSError, ValueError, CollectionError):
         return None
     return None
@@ -1854,8 +1909,10 @@ def _collect_npm(source: str) -> SourceContext:
     release = _npm_release(name, pin, base)
     if release is not None:
         chosen, tarball = release
-        return _npm_archive(source, chosen, tarball, base if mirrored else None,
-                            f"{base}/{quote(name, safe='@')}/{quote(pin or 'latest', safe='')}")
+        ctx = _npm_archive(source, chosen, tarball, base if mirrored else None,
+                           f"{base}/{quote(name, safe='@')}/{quote(pin or 'latest', safe='')}")
+        ctx.release = Release(f"npm:{name}@{chosen}")
+        return ctx
     where = "the npm registry mirror" if mirrored else "npm"
     packument = f"{base}/{quote(name, safe='@')}"
     meta = _registry_json(packument, not_found=f"package '{name}' was not found on {where}")
@@ -1874,7 +1931,9 @@ def _collect_npm(source: str) -> SourceContext:
     tarball = (dist or {}).get("tarball")
     if not (chosen and tarball):
         raise CollectionError(f"npm package '{name}' has no resolvable release")
-    return _npm_archive(source, str(chosen), tarball, base if mirrored else None, packument)
+    ctx = _npm_archive(source, str(chosen), tarball, base if mirrored else None, packument)
+    ctx.release = Release(f"npm:{name}@{chosen}", published=_npm_dates(meta, str(chosen)))
+    return ctx
 
 
 def _npm_archive(source: str, version: str, tarball: str, mirror: str | None,
@@ -1976,6 +2035,8 @@ def _collect_pypi(source: str) -> SourceContext:
         name=project,
     )
     ctx.distribution_note = _distribution_note(urls, chosen)
+    ctx.release = Release(f"pypi:{name}=={version}", published=_dates(
+        u.get("upload_time_iso_8601") for u in urls))
     if mirrored:
         ctx.mirror_note = _mirror_note("pypi", base)
     return ctx
@@ -2040,6 +2101,7 @@ class _Build(NamedTuple):
     platform: str
     prerelease: bool
     asset_url: str = ""
+    published: str = ""
 
 
 class _NoRedirects(urllib.request.HTTPRedirectHandler):
@@ -2396,9 +2458,10 @@ def _gallery_builds(market: _Marketplace, gallery: str, ext_id: str, *,
             isinstance(p, dict) and p.get("key") == _PRERELEASE_PROPERTY
             and str(p.get("value")).lower() == "true"
             for p in (properties if isinstance(properties, list) else []))
-        asset = entry.get("assetUri")
+        asset, published = entry.get("assetUri"), entry.get("lastUpdated")
         builds.append(_Build(version, platform, prerelease,
-                             f"{asset}/{_VSIX_ASSET}" if isinstance(asset, str) else ""))
+                             f"{asset}/{_VSIX_ASSET}" if isinstance(asset, str) else "",
+                             published if isinstance(published, str) else ""))
     return builds
 
 
@@ -2534,7 +2597,10 @@ def _collect_vscode(source: str) -> SourceContext:
         url += f"?targetPlatform={quote(platform, safe='')}"
     asset = next(b.asset_url for b in builds if b.platform == platform)
     note = _build_note(ext_id, version, platform, platforms, prerelease_only)
-    return _vsix_context(source, ext_id, version, asset or url, url, _VS_MARKETPLACE, note)
+    ctx = _vsix_context(source, ext_id, version, asset or url, url, _VS_MARKETPLACE, note)
+    ctx.release = Release(f"vscode:{ext_id}@{version}",
+                          published=_dates(b.published for b in builds))
+    return ctx
 
 
 def _openvsx_release(ext_id: str, pin: str | None,
@@ -2560,6 +2626,15 @@ def _openvsx_release(ext_id: str, pin: str | None,
     return version, doc, prerelease_only
 
 
+def _openvsx_dates(doc: dict) -> tuple[str, ...] | None:
+    """The document dates one build. With builds for several platforms the others may be newer, and
+    ``release_dates`` has to ask for them all."""
+    downloads = doc.get("downloads")
+    if isinstance(downloads, dict) and len(downloads) > 1:
+        return None
+    return _dates([doc.get("timestamp")])
+
+
 def _collect_openvsx(source: str) -> SourceContext:
     """An extension from Open VSX (what Cursor, VSCodium and Windsurf install from): its API names
     the version, a download URL per platform build and each build's size."""
@@ -2580,7 +2655,9 @@ def _collect_openvsx(source: str) -> SourceContext:
     platform = _pick_platform(list(usable))
     url = usable[platform]
     note = _build_note(ext_id, version, platform, list(usable), prerelease_only)
-    return _vsix_context(source, ext_id, version, url, url, _OPEN_VSX, note)
+    ctx = _vsix_context(source, ext_id, version, url, url, _OPEN_VSX, note)
+    ctx.release = Release(f"openvsx:{ext_id}@{version}", published=_openvsx_dates(doc))
+    return ctx
 
 
 def detect_component(root: Path, source: str, default_name: str | None = None) -> Component:
