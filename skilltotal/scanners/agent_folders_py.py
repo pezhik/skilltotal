@@ -25,7 +25,6 @@ from skilltotal.scanners import agent_folders
 from skilltotal.scanners.python_ast import walk_deep
 
 HOME, NAME, FOLDER, FILES, STORED, DATA = 1, 2, 4, 8, 16, 32
-_PATHS = HOME | NAME | FOLDER | FILES | STORED
 
 # A quick test before the file is parsed: something that takes files, something that sends.
 _TAKES = re.compile(

@@ -46,11 +46,11 @@ the tag pins the scanner too. Pin it to a released tag (see
 (`pezhik/skilltotal@<commit> # vX.Y.Z`), which, unlike a tag, cannot be moved. Without the action,
 the same scan is `skilltotal scan . --sarif --output skilltotal.sarif --fail-on-default high`:
 `--fail-on-default` applies `high` only when the repository's `.skilltotal.toml` sets no gate of
-its own, as the action does with `fail-on` empty (`--fail-on-high` would override the config).
+its own, as the action does with `fail-on` empty (`--fail-on high` would override the config).
 
 The action sets up Python 3.12 with `actions/setup-python`, so later steps of the same job find
-that Python first on `PATH`. It runs `skilltotal scan`; for `diff`, `guard`, `--staged` or
-`--provenance`, install the CLI and run it in a step of its own ([below](#other-ci-systems)).
+that Python first on `PATH`. It runs `skilltotal scan`; for `diff`, `guard` or `--staged`,
+install the CLI and run it in a step of its own ([below](#other-ci-systems)).
 
 | Input | Default | What it does |
 |---|---|---|
@@ -185,7 +185,7 @@ repos:
     rev: v1.74.1
     hooks:
       - id: skilltotal
-        args: [".", "--fail-on-high"]   # scan the repo; block the commit on a high/critical finding
+        args: [".", "--fail-on", "high"]   # scan the repo; block the commit on a high/critical finding
 ```
 
 Then `pre-commit install`. The hook installs the CLI in its own environment and scans the repo

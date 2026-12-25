@@ -30,7 +30,7 @@ if (!runner) {
 process.stderr.write(versionWarning(version, runner));
 
 // stdio is inherited untouched, so `npx -y skilltotal mcp` speaks MCP over this process's
-// stdin/stdout and the exit code (e.g. --fail-on-high in CI) passes through.
+// stdin/stdout and the exit code (e.g. --fail-on high in CI) passes through.
 // Never the bare name: the shell would look it up itself, current directory included.
 const program = resolveCommand(runner.cmd);
 if (!program) {

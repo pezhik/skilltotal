@@ -156,12 +156,3 @@ def read_again(
         return found
     view = alias_view(f)
     return evidence_on(f, rule(view)) if view is not None else []
-
-
-def read_once(
-    f: IndexedFile, rule: Callable[[IndexedFile], list[Evidence]]
-) -> list[Evidence]:
-    """What ``rule`` finds in the alias view of ``f`` when the file renames its imports, else in
-    ``f`` itself: one pass, for a rule that is costly to run twice."""
-    view = alias_view(f)
-    return evidence_on(f, rule(view)) if view is not None else rule(f)

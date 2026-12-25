@@ -46,13 +46,13 @@ def test_scan_output_file(tmp_path: Path, capsys):
 
 
 def test_fail_on_high_triggers_for_malicious(capsys):
-    code = main(["scan", str(FIXTURES / "malicious_npm_pkg"), "--fail-on-high"])
+    code = main(["scan", str(FIXTURES / "malicious_npm_pkg"), "--fail-on", "high"])
     capsys.readouterr()
     assert code == EXIT_FAIL_ON_HIGH
 
 
 def test_fail_on_high_ok_for_clean(capsys):
-    code = main(["scan", str(FIXTURES / "clean_pkg"), "--fail-on-high"])
+    code = main(["scan", str(FIXTURES / "clean_pkg"), "--fail-on", "high"])
     capsys.readouterr()
     assert code == EXIT_OK
 
@@ -108,7 +108,7 @@ def test_baseline_with_fail_on_high_passes_after_suppression(tmp_path: Path, cap
     baseline = tmp_path / "bl.json"
     main(["scan", target, "--write-baseline", str(baseline)])
     capsys.readouterr()
-    code = main(["scan", target, "--baseline", str(baseline), "--fail-on-high"])
+    code = main(["scan", target, "--baseline", str(baseline), "--fail-on", "high"])
     capsys.readouterr()
     assert code == EXIT_OK
 
@@ -304,7 +304,7 @@ def test_a_joined_argument_gets_a_trailing_backslash_hint(capsys):
 def test_with_output_the_console_gets_a_short_summary(tmp_path: Path, capsys):
     target = tmp_path / "r.json"
     code = main(["scan", str(FIXTURES / "malicious_npm_pkg"), "--json", "--output", str(target),
-                 "--fail-on-high"])
+                 "--fail-on", "high"])
     captured = capsys.readouterr()
     assert code == EXIT_FAIL_ON_HIGH
     assert json.loads(target.read_text(encoding="utf-8"))["findings"]
@@ -313,7 +313,7 @@ def test_with_output_the_console_gets_a_short_summary(tmp_path: Path, capsys):
     assert "risk finding(s)" in out  # the counts
     assert f"Full report: {target}" in out
     assert "Evidence:" not in out and "Recommendation:" not in out  # not the full report
-    assert "gate: --fail-on-high tripped by" in captured.err
+    assert "gate: --fail-on high tripped by" in captured.err
     # Without --output the full text report is printed, as before.
     main(["scan", str(FIXTURES / "malicious_npm_pkg")])
     assert "Evidence:" in capsys.readouterr().out

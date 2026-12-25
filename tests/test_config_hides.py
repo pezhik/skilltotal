@@ -71,7 +71,7 @@ HIDING = {
 def test_each_way_of_hiding_a_malicious_indicator_is_said(repo, capsys, way):
     _write(repo, "index.js", DROPPER)
     _config(repo, _baseline(repo, capsys) if way == "baseline" else HIDING[way])
-    code, out, _err = _scan(capsys, "--fail-on-high")
+    code, out, _err = _scan(capsys, "--fail-on", "high")
     assert code == 0  # the gate is the applied config's, as before
     verdict = _line(out, "Verdict")
     assert CLEAN not in out and "No malicious indicators" not in verdict
@@ -182,9 +182,9 @@ def test_a_risk_that_stays_visible_keeps_its_verdict_and_gets_the_hidden_one(rep
 def test_no_config_and_an_explicit_config_behave_as_before(repo, capsys):
     _write(repo, "index.js", DROPPER)
     _config(repo, HIDING["exclude"])
-    code, out, _err = _scan(capsys, "--no-config", "--fail-on-high")
+    code, out, _err = _scan(capsys, "--no-config", "--fail-on", "high")
     assert code == 2 and "MALICIOUS" in _line(out, "Verdict") and "Hidden" not in out
-    code, out, err = _scan(capsys, "--config", ".skilltotal.toml", "--fail-on-high")
+    code, out, err = _scan(capsys, "--config", ".skilltotal.toml", "--fail-on", "high")
     assert code == 0 and CLEAN in _line(out, "Verdict")
     assert "Hidden" not in out and "hides" not in err
 
@@ -208,7 +208,7 @@ def test_what_the_config_hides_is_said_whatever_is_scanned(repo, capsys, source)
             zf.writestr("index.js", DROPPER)
     _config(repo, f'ignore = ["{MALICIOUS}"]\n')
     capsys.readouterr()
-    code = main(["scan", source, "--json", "--fail-on-high"])
+    code = main(["scan", source, "--json", "--fail-on", "high"])
     report = json.loads(capsys.readouterr().out)
     # The gate stays that of the applied config: it can be the person's own.
     assert code == 0 and report["risk_score"] == 0
@@ -369,7 +369,7 @@ def test_a_check_that_breaks_is_said_and_does_not_fail_the_scan(
         return real(*args, **kwargs)
 
     monkeypatch.setattr(engine, "analyze_directory", breaks)
-    code, out, _err = _scan(capsys, "--fail-on-high")
+    code, out, _err = _scan(capsys, "--fail-on", "high")
     assert code == 0 and CLEAN not in out
     assert said in _line(out, "Verdict")
 

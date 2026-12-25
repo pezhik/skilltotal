@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from skilltotal import bounded_json
+from skilltotal.deprecations import notice
 from skilltotal.hook_scan import write_atomic
 
 # The longest a hook may take: the budget in CI strict mode (agent_hook.STRICT_MAX_BUDGET_S) and a
@@ -97,7 +98,8 @@ AGENTS = (
           (("beforeShellExecution", ""), ("beforeMCPExecution", ""), ("sessionStart", "")),
           version=True),
     Agent("windsurf", "Windsurf", (".codeium/windsurf",), ".codeium/windsurf/hooks.json",
-          ".windsurf/hooks.json", (("pre_run_command", ""), ("pre_mcp_tool_use", ""))),
+          ".windsurf/hooks.json", (("pre_run_command", ""), ("pre_mcp_tool_use", "")),
+          note=notice("hook windsurf")),
     Agent("devin", "Devin", (".config/devin", "AppData/Roaming/devin"), ".config/devin/config.json",
           ".devin/hooks.v1.json", (("PreToolUse", "exec"),), whole_file=True),
     Agent("codex", "Codex", (".codex",), ".codex/hooks.json", ".codex/hooks.json",

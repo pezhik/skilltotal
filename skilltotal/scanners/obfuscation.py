@@ -2736,7 +2736,6 @@ _JS_WITH_END = re.compile(r"(?<![\w$.])with\s*$")
 _JS_OBJECT_ASSIGN_END = re.compile(r"(?<![\w$])Object\s*\.\s*assign\s*$")
 _JS_GLOBAL_OBJECT_WORD = re.compile(r"(?<![\w$.])(?:globalThis|global|window|self)(?![\w$])")
 _JS_CALLEE_END = re.compile(r"(?<![\w$.])([A-Za-z_$][\w$]*)\s*$")
-_JS_ASSIGNED_TO_END = re.compile(r"(?<![\w$.])([A-Za-z_$][\w$]*)\s*=\s*$")
 # Words that stand before a `(` without calling anything.
 _JS_NOT_CALLEES = frozenset({
     "if", "while", "for", "switch", "catch", "with", "return", "typeof", "function", "await",
@@ -2790,7 +2789,6 @@ _JS_GLOBAL_VALUE = re.compile(r"(?:globalThis|global|window|self)(?![\w$.\[(])")
 # `var g = this` at the start of a line: the top-level `this` of a script is the global object.
 _JS_TOP_THIS = re.compile(r"(?m)^var[ \t]+([A-Za-z_$][\w$]*)[ \t]*=[ \t]*this[ \t]*(?=[;,\n]|$)")
 _JS_NAME_GIVEN_START = re.compile(r"(?:(?:var|let|const)\s+)?([A-Za-z_$][\w$]*)\s*=(?![=>])")
-_JS_FUNCTION_WORD_END = re.compile(r"(?<![\w$.])function\s*\*?\s*$")
 
 
 class _ObjectKeys:

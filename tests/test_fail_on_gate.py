@@ -45,7 +45,6 @@ def test_a_capability_alone_never_trips_the_severity_gate(tmp_path: Path, capsys
     root = _component(tmp_path, CAPABILITY_ONLY)
     assert _scan(root, "--fail-on", "high") == EXIT_OK
     assert _scan(root, "--fail-on", "low") == EXIT_OK
-    assert _scan(root, "--fail-on-high") == EXIT_OK
 
 
 def test_a_block_policy_still_forbids_a_capability(tmp_path: Path, capsys):

@@ -4,6 +4,21 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [Unreleased]
+
+### Deprecated
+These go on working as before and are removed in 2.0.0. The options print a warning on stderr and are
+no longer in the help.
+- `scan --fail-on-high`. Use `scan --fail-on high`, which does the same.
+- `scan --provenance`. It has no replacement. Its notes never changed the score or the verdict. To
+  check the registry signatures and provenance attestations of npm packages, which it never did, run
+  npm's own `npm audit signatures`.
+- `inventory --write-accept`. Use `guard --installed --block-on high --write-accept`, which drafts the
+  same entries.
+- `hook windsurf`. Windsurf's hooks page now describes the hooks of Devin Desktop, which
+  `hook install --agent devin` sets up. That hook checks shell commands but not MCP servers. The
+  notice is in `hook install` and `hook status`; the hook's own answers are unchanged.
+
 ## [1.74.1]
 
 ### Security

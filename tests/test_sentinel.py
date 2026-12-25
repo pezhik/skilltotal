@@ -564,7 +564,8 @@ def test_watch_says_the_lookup_it_does_not_do_is_deprecated(
     with_code, with_out, with_err = watch("with", "--known-malware")
     assert (with_code, with_out) == (code, out)
     first, *rest = with_err.splitlines()
-    assert "--known-malware has no effect on `watch` and is deprecated" in first
+    assert "`skilltotal watch --known-malware` is deprecated" in first
+    assert "it has no effect on `watch`" in first
     assert "`skilltotal guard --installed --known-malware`" in first
     assert rest == err.splitlines()
 

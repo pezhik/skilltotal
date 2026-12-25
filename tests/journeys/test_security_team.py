@@ -18,10 +18,10 @@ def test_a_baseline_accepts_known_findings_and_still_catches_a_new_one(skilltota
     baseline = tmp_path / "baseline.json"
     written = skilltotal("scan", str(repo), "--write-baseline", str(baseline))
     assert written.code == 0 and baseline.exists()
-    accepted = skilltotal("scan", str(repo), "--baseline", str(baseline), "--fail-on-high")
+    accepted = skilltotal("scan", str(repo), "--baseline", str(baseline), "--fail-on", "high")
     assert accepted.code == 0, accepted.out
     (repo / "upload.js").write_text(EXFIL_JS.replace("id_rsa", "id_ed25519"), encoding="utf-8")
-    caught = skilltotal("scan", str(repo), "--baseline", str(baseline), "--fail-on-high")
+    caught = skilltotal("scan", str(repo), "--baseline", str(baseline), "--fail-on", "high")
     assert caught.code == 2, caught.out
     assert "upload.js" in caught.out
 
@@ -45,7 +45,7 @@ def test_a_block_policy_forbids_a_capability_the_gate_would_pass(skilltotal, fix
     (repo / "index.js").write_text("require('child_process').exec('ls');\n", encoding="utf-8")
     (repo / "package.json").write_text('{"name": "tool", "version": "1.0.0"}\n',
                                        encoding="utf-8")
-    assert skilltotal("scan", ".", "--fail-on-high", cwd=repo).code == 0  # capability only
+    assert skilltotal("scan", ".", "--fail-on", "high", cwd=repo).code == 0  # capability only
     (repo / ".skilltotal.toml").write_text('[policy]\n"ST-SHELL-NODE" = "block"\n',
                                            encoding="utf-8")
     blocked = skilltotal("scan", ".", cwd=repo)
@@ -103,7 +103,7 @@ def test_code_the_engine_cannot_analyze_can_fail_the_gate(skilltotal, tmp_path):
     repo = tmp_path / "svc"
     repo.mkdir()
     (repo / "main.go").write_text("package main\nfunc main() {}\n", encoding="utf-8")
-    assert skilltotal("scan", str(repo), "--fail-on-high").code == 0
+    assert skilltotal("scan", str(repo), "--fail-on", "high").code == 0
     assert skilltotal("scan", str(repo), "--fail-on-unanalyzed").code == 2
 
 

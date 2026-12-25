@@ -44,11 +44,11 @@ def _scan(repo: Path, tmp_path: Path, *extra: str) -> tuple[int, dict]:
 def test_an_untracked_file_does_not_fail_the_commit(tmp_path):
     repo = _repo(tmp_path)
     (repo / "scratch.py").write_text(EXFIL, encoding="utf-8")  # never added
-    code, report = _scan(repo, tmp_path, "--fail-on-high")
+    code, report = _scan(repo, tmp_path, "--fail-on", "high")
     assert code == 0
     assert "scratch.py" not in json.dumps(report)
     # Without --staged the working tree is scanned, the untracked file with it.
-    assert main(["scan", str(repo), "--fail-on-high"]) == 2
+    assert main(["scan", str(repo), "--fail-on", "high"]) == 2
 
 
 def test_a_staged_file_is_scanned_as_staged(tmp_path):
@@ -57,7 +57,7 @@ def test_a_staged_file_is_scanned_as_staged(tmp_path):
     _git(repo, "add", "upload.py")
     # Edited after staging: the commit still carries the staged version.
     (repo / "upload.py").write_text("print('clean now')\n", encoding="utf-8")
-    code, report = _scan(repo, tmp_path, "--fail-on-high")
+    code, report = _scan(repo, tmp_path, "--fail-on", "high")
     assert code == 2
     assert "ST-COMBO-EXFIL" in {f["id"] for f in report["findings"]}
     assert report["component"]["source"] == str(repo)  # not the temporary copy
@@ -70,7 +70,7 @@ def test_an_ignored_file_is_left_out(tmp_path):
     _git(repo, "add", ".gitignore")
     (repo / "local").mkdir()
     (repo / "local" / "tool.py").write_text(EXFIL, encoding="utf-8")
-    code, _ = _scan(repo, tmp_path, "--fail-on-high")
+    code, _ = _scan(repo, tmp_path, "--fail-on", "high")
     assert code == 0
 
 
@@ -79,7 +79,7 @@ def test_a_subfolder_is_scanned_from_the_index(tmp_path):
     (repo / "pkg").mkdir()
     (repo / "pkg" / "send.py").write_text(EXFIL, encoding="utf-8")
     _git(repo, "add", "pkg/send.py")
-    code, report = _scan(repo / "pkg", tmp_path, "--fail-on-high")
+    code, report = _scan(repo / "pkg", tmp_path, "--fail-on", "high")
     assert code == 2
     assert all(e["file"] == "send.py" for f in report["findings"] for e in f["evidence"])
 
@@ -120,7 +120,7 @@ def test_the_repository_config_runs_no_filter_fsmonitor_or_hook(tmp_path):
                        ("core.fsmonitor", script.as_posix()),
                        ("core.hooksPath", hooks.as_posix())):
         _git(repo, "config", key, value)
-    code, report = _scan(repo, tmp_path, "--fail-on-high")
+    code, report = _scan(repo, tmp_path, "--fail-on", "high")
     assert not marker.exists()
     assert code == 2  # the staged content itself was read
     assert "ST-COMBO-EXFIL" in {f["id"] for f in report["findings"]}

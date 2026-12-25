@@ -139,10 +139,9 @@ skilltotal scan ./component --sarif --output report.sarif
 skilltotal scan ./component --fail-on high
 skilltotal scan ./component --fail-on-score 50 --fail-on-unanalyzed
 skilltotal scan ./component --exclude "vendor/*" --exclude "*.min.js"
-skilltotal scan . --staged --fail-on-high
+skilltotal scan . --staged --fail-on high
 skilltotal scan ./component --write-baseline .skilltotal-baseline.json
-skilltotal scan ./component --baseline .skilltotal-baseline.json --fail-on-high
-skilltotal scan npm:some-lib --provenance
+skilltotal scan ./component --baseline .skilltotal-baseline.json --fail-on high
 skilltotal scan ./services/agent --sarif --output agent.sarif --sarif-uri-prefix services/agent --sarif-category skilltotal/agent
 ```
 
@@ -154,7 +153,7 @@ skilltotal scan ./services/agent --sarif --output agent.sarif --sarif-uri-prefix
 | `--sarif-uri-prefix PATH` | Put `PATH` in front of every SARIF location, such as the scanned folder relative to the repository root, so Code Scanning alerts point at real files |
 | `--sarif-category NAME` | Set the SARIF Code Scanning category, so two scans uploaded from one job keep their alerts apart |
 | `--fail-on LEVEL` | Exit 2 on a risk finding at or above `low`, `medium`, `high` or `critical` ([gate semantics](#gates)). `none` turns off every gate the config sets |
-| `--fail-on-high` | Same as `--fail-on high` |
+| `--fail-on-high` | Deprecated: use `--fail-on high`, which does the same |
 | `--fail-on-score N` | Exit 2 when the risk score is `N` (0-100) or more |
 | `--fail-on-unanalyzed` | Exit 2 when part of the component could not be analyzed: a file too large, minified, unreadable or unparseable, code in a language whose behavior is not analyzed, a file missing from the scanned copy, a submodule or Git LFS file that was not fetched. Binaries and skipped folders (dependencies, vendored code, build output) do not count |
 | `--fail-on-default LEVEL` | The `--fail-on` level to use only when no gate flag is given and the config sets no `fail_on` or `fail_on_score`; for wrappers such as the GitHub Action |
@@ -164,7 +163,7 @@ skilltotal scan ./services/agent --sarif --output agent.sarif --sarif-uri-prefix
 | `--no-config` | Ignore any `.skilltotal.toml`. Use it to scan somebody else's repository from its own folder |
 | `--baseline FILE` | Drop the findings this baseline lists before scoring ([baseline](accepting-findings.md#baseline)) |
 | `--write-baseline FILE` | Write a baseline of the current findings and exit 0, with no gate applied |
-| `--provenance` | For `npm:` and `pypi:` sources, also read registry metadata and add *recently published*, *deprecated / yanked*, *no recent releases* and *no repository link* to `needs_review`. These never change the score or the verdict |
+| `--provenance` | Deprecated, with no replacement. For `npm:` and `pypi:` sources, also read registry metadata and add *recently published*, *deprecated / yanked*, *no recent releases* and *no repository link* to `needs_review`. These never change the score or the verdict. To check the registry signatures and provenance attestations of npm packages, which this option never did, run npm's own `npm audit signatures` |
 
 `--json` and `--sarif` exclude each other, and so do `--config` and `--no-config`. A
 `.skilltotal.toml` in the current directory is applied unless you pass `--no-config`, and the
@@ -307,7 +306,7 @@ skilltotal inventory --json --state ~/.skilltotal-state.json --accept accept.jso
 | `--known-malware` | Also look up the exact version of each npm and PyPI component in OSV's list of known malicious releases ([what is sent](installed-components.md#known-malicious-releases)) |
 | `--state FILE` | Record versions and risk fingerprints in `FILE` and report drift |
 | `--accept FILE` | Accept the reviewed findings this accept file lists |
-| `--write-accept FILE` | Add an entry for each component flagged as high risk, malicious or blocked, and exit 0 |
+| `--write-accept FILE` | Deprecated: use `guard --installed --block-on high --write-accept FILE`, which drafts the same entries |
 
 ## watch
 
@@ -375,7 +374,7 @@ change as a diff and writes nothing. `uninstall` removes only that entry. `statu
 agents are protected, a plugin and CLI whose versions differ, and a hook whose CLI is gone. For Claude Code, `install` says how to get the plugin and writes
 nothing. It exits 1 when a config could not be changed.
 
-The hooks themselves are `skilltotal hook cursor`, `windsurf`, `devin`, `codex`, `gemini` and
+The hooks themselves are `skilltotal hook cursor`, `windsurf` (deprecated), `devin`, `codex`, `gemini` and
 `copilot`. Each reads one hook event on stdin and answers in that agent's format, and Windsurf and
 Devin also exit 2 to block. `skilltotal hook cursor` exits 1 for a command it has no opinion on
 (`--fail-closed`, for a `hooks.json` that sets `failClosed`, answers `allow` instead). Details are
@@ -387,7 +386,7 @@ in [docs/agent-hooks.md](agent-hooks.md).
 |------|---------|
 | 0 | No gate tripped and nothing blocked. Also after `--write-baseline` or `--write-accept` has written its file (no gate applies), and for `inventory` whatever it finds |
 | 1 | The command could not do its job: an unknown or abbreviated flag, an invalid `.skilltotal.toml` or an unknown rule id in it, an invalid `--accept` or `--state` file, a state file that cannot be written, a missing path, an `--output` folder that does not exist, a failed clone or download, a source over a size limit. `guard --installed` also exits 1 when a component could not be checked or none was found, unless `--allow-unchecked` is given |
-| 2 | A gate tripped (`--fail-on`/`--fail-on-high`, `--fail-on-score`, `--fail-on-unanalyzed`, a `fail_on`, `fail_on_score`, `fail_on_unanalyzed` or `block` policy in `.skilltotal.toml`, `diff --fail-on-new`/`--fail-on-unanalyzed`), or `guard` blocked a component |
+| 2 | A gate tripped (`--fail-on`, `--fail-on-score`, `--fail-on-unanalyzed`, a `fail_on`, `fail_on_score`, `fail_on_unanalyzed` or `block` policy in `.skilltotal.toml`, `diff --fail-on-new`/`--fail-on-unanalyzed`), or `guard` blocked a component |
 
 When a gate trips, stderr gets one `gate:` line per gate, naming the gate, the finding that
 tripped it and why it counts, for example
@@ -397,8 +396,8 @@ tripped it and why it counts, for example
 
 ### Gates
 
-`--fail-on` and `--fail-on-high` trip on the **severity of a single finding**, not on the risk
-score. They count risk findings: a malicious indicator at any severity, and a risky construct or
+`--fail-on` trips on the **severity of a single finding**, not on the risk
+score. It counts risk findings: a malicious indicator at any severity, and a risky construct or
 a shipped secret at or above the level you set. A *capability*, such as shell or network access,
 is what a component can do; it is reported but never trips the gate on its own. To forbid one, give
 its rule a `block` policy. The gate also fails closed on what the scan could not read: an install

@@ -53,7 +53,7 @@ number, so it survives edits that move the code.
 
 ```bash
 skilltotal scan . --write-baseline .skilltotal-baseline.json
-skilltotal scan . --baseline .skilltotal-baseline.json --fail-on-high
+skilltotal scan . --baseline .skilltotal-baseline.json --fail-on high
 ```
 
 - `--write-baseline` writes the file and exits 0 whatever it found: writing a baseline is how you
@@ -155,11 +155,15 @@ How it applies:
 
 ### Writing the entries
 
-`--write-accept FILE` adds one entry for each component the run blocks (`guard`) or flags as high
-risk, malicious or blocked (`inventory`). Each entry holds the fingerprints of the component's risk
-findings and an empty `reason`. The command exits 0. The file is refused until a reviewer fills in
-every reason. `--write-accept` adds to an existing accept file, skips entries it already covers,
-and never overwrites a file that is not an accept file.
+`guard --write-accept FILE` adds one entry for each component the run blocks. Each entry holds the
+fingerprints of the component's risk findings and an empty `reason`. The command exits 0. At its
+default level `guard --installed` does not block an editor extension for high risk alone; add
+`--block-on high` to draft an entry for one. `inventory --write-accept` is deprecated: it drafts
+what `guard --installed --block-on high --write-accept` does.
+
+The file is refused until a reviewer fills in every reason. `--write-accept` adds to an existing
+accept file, skips entries it already covers, and never overwrites a file that is not an accept
+file.
 
 ```bash
 skilltotal guard --installed --write-accept accept.json

@@ -53,7 +53,7 @@ brings the sentinel and updates with its marketplace.
 |---|---|---|---|---|
 | Claude Code | [the plugin](plugin.md) | `PreToolUse` on Bash and PowerShell | Yes | `permissionDecision` |
 | Cursor | `~/.cursor/hooks.json` / `.cursor/hooks.json` | `beforeShellExecution`, `beforeMCPExecution`, `sessionStart` | Not reliably | `permission` |
-| Windsurf | `~/.codeium/windsurf/hooks.json` / `.windsurf/hooks.json` | `pre_run_command`, `pre_mcp_tool_use` | No | Exit code 2 |
+| Windsurf (deprecated) | `~/.codeium/windsurf/hooks.json` / `.windsurf/hooks.json` | `pre_run_command`, `pre_mcp_tool_use` | No | Exit code 2 |
 | Devin | `~/.config/devin/config.json` (`%APPDATA%\devin\config.json`) / `.devin/hooks.v1.json` | `PreToolUse` on `exec` | No | `decision: block` and exit code 2 |
 | Codex | `~/.codex/hooks.json` / `.codex/hooks.json` | `PreToolUse` on `Bash` | No | `permissionDecision` |
 | Gemini CLI | `~/.gemini/settings.json` / `.gemini/settings.json` | `BeforeTool` on `run_shell_command` | No | `decision: deny` |
@@ -111,7 +111,9 @@ been tested on Antigravity CLI.
 
 **Windsurf and Devin.** Windsurf's hooks page now redirects to Devin Desktop, which uses
 `.devin/hooks.v1.json`. `--agent windsurf` writes the format Windsurf documented
-(`pre_run_command`), and `--agent devin` writes the new one.
+(`pre_run_command`), and `--agent devin` writes the new one. `skilltotal hook windsurf` is deprecated:
+an installed hook goes on working until 2.0.0 removes it. The Devin hook checks shell commands. It
+does not check MCP servers, which the Windsurf hook does.
 
 ## MCP servers
 
@@ -380,6 +382,8 @@ so roll out the CLI first. Note `--fail-closed`, and what it means for
 ```
 
 ### Windsurf
+
+Deprecated: for Devin Desktop, use the Devin hook ([above](#what-each-agents-hook-sees)).
 
 `hooks.json` goes in `/Library/Application Support/Windsurf/` (macOS), `/etc/windsurf/` (Linux and
 WSL) or `C:\ProgramData\Windsurf\` (Windows). It runs before the user's and the workspace's hooks.

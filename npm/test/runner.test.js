@@ -173,7 +173,7 @@ test("arguments reach the engine unchanged, spaces and all, with its exit code",
     assert.equal(json.status, 0, json.stderr);
     // high or critical depending on the engine version that ran; either proves the path arrived.
     assert.match(JSON.parse(json.stdout).risk_level, /^(high|critical)$/);
-    const gate = spawnSync(process.execPath, [bin, "scan", dir, "--fail-on-high"], { encoding: "utf8", timeout: 120000 });
+    const gate = spawnSync(process.execPath, [bin, "scan", dir, "--fail-on", "high"], { encoding: "utf8", timeout: 120000 });
     assert.notEqual(gate.status, 0);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
@@ -288,10 +288,10 @@ for (const [tool, expected] of [
     ];
     fs.writeFileSync(path.join(dir, tool), lines.join("\n") + "\n", { mode: 0o755 });
     try {
-      const r = spawnSync(process.execPath, [bin, "scan", "a folder", "--fail-on-high"], {
+      const r = spawnSync(process.execPath, [bin, "scan", "a folder", "--fail-on", "high"], {
         encoding: "utf8", env: { ...process.env, PATH: dir },
       });
-      assert.deepEqual(r.stdout.trim().split("\n"), [...expected, "scan", "a folder", "--fail-on-high"]);
+      assert.deepEqual(r.stdout.trim().split("\n"), [...expected, "scan", "a folder", "--fail-on", "high"]);
       assert.equal(r.status, 2, r.stderr); // the gate's exit code
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });

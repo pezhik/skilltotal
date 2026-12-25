@@ -4,7 +4,7 @@ Run the SkillTotal scanner with npx. It checks MCP servers, agent skills and npm
 
 ```bash
 npx -y --package=skilltotal@1.74.1 -- skilltotal scan https://github.com/owner/repo
-npx -y --package=skilltotal@1.74.1 -- skilltotal scan npm:some-package --fail-on-high
+npx -y --package=skilltotal@1.74.1 -- skilltotal scan npm:some-package --fail-on high
 ```
 
 Name the release with `--package`: a plain `npx skilltotal` run inside a repository first runs any `skilltotal` program in that repository's `node_modules/.bin`, and a repository you are about to scan can ship one.

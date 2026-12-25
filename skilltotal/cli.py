@@ -2,7 +2,7 @@
 
 Commands:
     skilltotal scan <source> [--json|--sarif] [--output FILE]
-                             [--fail-on LEVEL|none | --fail-on-high] [--fail-on-score N]
+                             [--fail-on LEVEL|none] [--fail-on-score N]
                              [--fail-on-unanalyzed] [--fail-on-default LEVEL]
                              [--exclude GLOB ...] [--config FILE | --no-config] [--staged]
                              [--baseline FILE | --write-baseline FILE]
@@ -73,6 +73,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, NamedTuple
 
 from skilltotal import RULESET_DATE, RULESET_VERSION, __version__, parallel
+from skilltotal.deprecations import DEPRECATED, notice
 from skilltotal.guard import BLOCK_LEVELS, DEFAULT_BLOCK_LEVEL, evaluate, evaluate_installed
 from skilltotal.untrusted_path import is_network_or_device
 
@@ -178,12 +179,9 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     scan.add_argument(
-        "--fail-on-high",
+        "--fail-on-high",  # deprecated
         action="store_true",
-        help=(
-            "Exit with code 2 on a high or critical finding (alias for --fail-on high). "
-            "Malicious indicators trip it at any severity; capabilities never do."
-        ),
+        help=argparse.SUPPRESS,
     )
     scan.add_argument(
         "--fail-on",
@@ -235,13 +233,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _config_arguments(scan)
     scan.add_argument(
-        "--provenance",
+        "--provenance",  # deprecated
         action="store_true",
-        help=(
-            "Also fetch registry metadata for npm:/pypi: sources and report provenance "
-            "signals (recently published, deprecated/yanked, no recent releases, no "
-            "repository link) as needs_review entries. Opt-in; never affects the score."
-        ),
+        help=argparse.SUPPRESS,
     )
 
     diff = sub.add_parser(
@@ -371,7 +365,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     _installed_arguments(inv, "")
     _known_malware_argument(inv, "")
-    _accept_arguments(inv, "flags (high risk, malicious, or blocked by the guard)")
+    _accept_arguments(inv)
 
     watch = sub.add_parser(
         "watch",
@@ -398,8 +392,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     watch.add_argument("--quiet", action="store_true",
                        help="Print only what is flagged and, on stderr, why a scan failed.")
-    # Deprecated: never had an effect here, and is accepted until the next major release.
-    watch.add_argument("--known-malware", action="store_true", help=argparse.SUPPRESS)
+    watch.add_argument("--known-malware", action="store_true",  # deprecated, has no effect
+                       help=argparse.SUPPRESS)
     watch.add_argument("--session", action="store_true", help=argparse.SUPPRESS)
     # The directory's plugin passes its folder, which a CLI too old for that plugin refuses.
     watch.add_argument("--plugin", metavar="DIR", help=argparse.SUPPRESS)
@@ -444,7 +438,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     for name, title in HOOK_AGENTS.items():
         answers = agents.add_parser(
-            name, help=f"{title} hook: the same check, in {title}'s hook format.",
+            name, help=f"{title} hook: the same check, in {title}'s hook format."
+                       + (" Deprecated." if f"hook {name}" in DEPRECATED else ""),
             description=f"{title} hook: reads one hook event (JSON) on stdin and answers in "
                         f"{title}'s format. `skilltotal hook install` registers it. The settings "
                         f"are those of `skilltotal hook claude-code --help`.",
@@ -501,8 +496,9 @@ def _known_malware_argument(sub: argparse.ArgumentParser, prefix: str) -> None:
     )
 
 
-def _accept_arguments(sub: argparse.ArgumentParser, flagged: str) -> None:
-    """--accept and --write-accept, which `guard` and `inventory` share."""
+def _accept_arguments(sub: argparse.ArgumentParser, flagged: str = "") -> None:
+    """--accept and --write-accept, which `guard` and `inventory` share. The second is deprecated
+    in `inventory`: without ``flagged`` the help leaves it out."""
     sub.add_argument(
         "--accept",
         metavar="FILE",
@@ -514,8 +510,14 @@ def _accept_arguments(sub: argparse.ArgumentParser, flagged: str) -> None:
         "--write-accept",
         metavar="FILE",
         help=f"Add an entry to FILE for each component this run {flagged}, with an empty "
-        "reason to fill in (FILE is refused until every reason is), and exit 0.",
+        "reason to fill in (FILE is refused until every reason is), and exit 0."
+        if flagged else argparse.SUPPRESS,
     )
+
+
+def _warn_deprecated(item: str) -> None:
+    """One stderr line. Never for a hook, whose output an agent reads."""
+    print(f"warning: {notice(item)}", file=sys.stderr)
 
 
 def _config_arguments(sub: argparse.ArgumentParser) -> None:
@@ -872,6 +874,10 @@ def _cmd_scan(args: argparse.Namespace) -> int:
     from skilltotal.report import render_json, render_summary_text, render_text
     from skilltotal.sarif import render_sarif
 
+    if args.fail_on_high:
+        _warn_deprecated("scan --fail-on-high")
+    if args.provenance:
+        _warn_deprecated("scan --provenance")
     _sweep_stale_temp_dirs_daily()
 
     try:
@@ -1490,6 +1496,8 @@ def _cmd_inventory(args: argparse.Namespace) -> int:
     from skilltotal.inventory import discover
     from skilltotal.report import render_inventory_json, render_inventory_text
 
+    if args.write_accept:
+        _warn_deprecated("inventory --write-accept")
     if _project_missing(args.project) or _lookup_turned_off(args):
         return EXIT_ERROR
     if (args.state or args.accept or args.write_accept) and args.no_scan:
@@ -2165,6 +2173,8 @@ def _cmd_hook_setup(args: argparse.Namespace) -> int:
                 print(f"  {_one_line(where)}")
             if row["problem"]:
                 print(f"  problem: {_one_line(row['problem'])}")
+            if row["where"] and (item := f"hook {row['agent']}") in DEPRECATED:
+                print(f"  {notice(item)}")
         return EXIT_OK
     failed = False
     if args.target in ("all", "claude-code") and args.agent == "install":
@@ -2288,8 +2298,7 @@ def _cmd_watch(args: argparse.Namespace) -> int:
     )
 
     if args.known_malware:
-        print("warning: --known-malware has no effect on `watch` and is deprecated; "
-              "`skilltotal guard --installed --known-malware` does this check", file=sys.stderr)
+        _warn_deprecated("watch --known-malware")
     if args.session:
         return _watch_session_hook()
     if _project_missing(args.project):

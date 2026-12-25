@@ -180,7 +180,7 @@ def _scan_with_baseline(tmp_path: Path, code: str, *extra: str) -> tuple[int, st
 
 
 def test_a_baseline_hiding_a_malicious_indicator_is_named_on_the_baseline_line(tmp_path: Path):
-    code, out, err = _scan_with_baseline(tmp_path, _DROPPER, "--fail-on-high")
+    code, out, err = _scan_with_baseline(tmp_path, _DROPPER, "--fail-on", "high")
     assert code == 0  # the gate no longer sees it: that is exactly why the report must say so
     baseline_line = next(line for line in out.splitlines() if line.startswith("Baseline  :"))
     assert "among them malicious indicator(s) ST-OBF-DECODE-EXEC" in baseline_line

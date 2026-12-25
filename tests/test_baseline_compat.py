@@ -1,7 +1,7 @@
 """A baseline written by an older release keeps working after an upgrade.
 
 Customers commit the file `--write-baseline` writes and gate CI on it (`--baseline FILE
---fail-on-high`). If a release changed how a fingerprint is computed (the hash, the fields, how a
+--fail-on high`). If a release changed how a fingerprint is computed (the hash, the fields, how a
 snippet or a path is normalized), every committed baseline would silently stop matching and every
 accepted finding would fail the build again on upgrade. The files in ``tests/fixtures/baselines``
 were written once, by the release named in their file name, and are never regenerated.
@@ -49,7 +49,7 @@ def test_a_v0_78_baseline_still_suppresses_every_finding(fixture, tmp_path, caps
 
     later = _LATER.get(fixture, set())
     if later:
-        code, gated = _scan(capsys, target, "--baseline", str(baseline), "--fail-on-high")
+        code, gated = _scan(capsys, target, "--baseline", str(baseline), "--fail-on", "high")
         assert code == EXIT_FAIL_ON_HIGH
         assert {finding["id"] for finding in gated["findings"]} == later
         # Accepting just the new findings beside the old, unchanged entries closes the gate again.
@@ -59,7 +59,7 @@ def test_a_v0_78_baseline_still_suppresses_every_finding(fixture, tmp_path, caps
         baseline.write_text(json.dumps({"version": 1, "suppressed": sorted(entries | new)}),
                             encoding="utf-8")
 
-    code, gated = _scan(capsys, target, "--baseline", str(baseline), "--fail-on-high")
+    code, gated = _scan(capsys, target, "--baseline", str(baseline), "--fail-on", "high")
     assert code == EXIT_OK
     assert gated["findings"] == [] and gated["risk_score"] == 0
     # The count is of evidence occurrences, not of file entries: two occurrences with the same
@@ -110,7 +110,7 @@ def test_a_baseline_written_from_crlf_files_matches_the_same_files_with_lf(tmp_p
 
     code, plain = _scan(capsys, str(lf))
     assert plain["findings"], "the LF copy must have findings for the baseline to suppress"
-    code, gated = _scan(capsys, str(lf), "--baseline", str(baseline), "--fail-on-high")
+    code, gated = _scan(capsys, str(lf), "--baseline", str(baseline), "--fail-on", "high")
     assert code == EXIT_OK
     assert gated["findings"] == []
     assert gated["metadata"]["baseline_suppressed_count"] > 0

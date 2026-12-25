@@ -1,4 +1,4 @@
-"""The accept file (--accept / --write-accept) of `guard` and `inventory`.
+"""The accept file of `guard` (--accept / --write-accept) and `inventory` (--accept).
 
 A reviewed false positive on an installed component used to block a scheduled sweep every day,
 and the only way out was turning the check off. An accept entry names one component at one exact
@@ -248,7 +248,7 @@ def test_no_scan_takes_no_accept_file(tmp_path, capsys):
 def test_inventory_shows_the_acceptance_in_text_json_and_sbom(fake_home, tmp_path, capsys):
     _install(fake_home)
     path = tmp_path / "accept.json"
-    assert main(["inventory", "--write-accept", str(path)]) == EXIT_OK
+    assert main(["guard", "--installed", "--write-accept", str(path)]) == EXIT_OK
     capsys.readouterr()
     _fill(path, expires="2999-01-01")
 

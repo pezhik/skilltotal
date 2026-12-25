@@ -32,8 +32,8 @@ def test_the_installed_cli_is_this_release(skilltotal):
 
 
 def test_a_pipeline_gate_passes_clean_code_and_fails_risky_code(skilltotal, fixture_copy):
-    assert skilltotal("scan", str(fixture_copy("clean_pkg")), "--fail-on-high").code == 0
-    risky = skilltotal("scan", str(fixture_copy("malicious_npm_pkg")), "--fail-on-high")
+    assert skilltotal("scan", str(fixture_copy("clean_pkg")), "--fail-on", "high").code == 0
+    risky = skilltotal("scan", str(fixture_copy("malicious_npm_pkg")), "--fail-on", "high")
     assert risky.code == 2
     assert "ST-COMBO-EXFIL" in risky.out  # the log says why the build failed
 
@@ -42,7 +42,7 @@ def test_a_sarif_report_goes_to_the_file_and_the_log_stays_readable(skilltotal, 
                                                                      tmp_path):
     sarif = tmp_path / "skilltotal.sarif"
     run = skilltotal("scan", str(fixture_copy("malicious_npm_pkg")), "--sarif", "--output",
-                     str(sarif), "--fail-on-high")
+                     str(sarif), "--fail-on", "high")
     assert run.code == 2
     assert json.loads(sarif.read_text(encoding="utf-8"))["version"] == "2.1.0"
     assert '"$schema"' not in run.out  # the summary, not thousands of lines of SARIF
@@ -53,8 +53,8 @@ def test_scanning_twice_into_the_same_folder_stays_clean(skilltotal, fixture_cop
     """The report a pipeline writes into the repository must not fail the next scan."""
     repo = fixture_copy("clean_pkg")
     for _ in range(2):
-        run = skilltotal("scan", ".", "--sarif", "--output", "skilltotal.sarif", "--fail-on-high",
-                         cwd=repo)
+        run = skilltotal("scan", ".", "--sarif", "--output", "skilltotal.sarif", "--fail-on",
+                         "high", cwd=repo)
         assert run.code == 0, run.out
 
 
@@ -100,7 +100,7 @@ def test_a_config_typo_stops_the_scan_instead_of_switching_the_gate_off(skilltot
 def test_a_rule_id_typo_in_the_config_stops_the_scan(skilltotal, fixture_copy, config):
     repo = fixture_copy("malicious_npm_pkg")
     (repo / ".skilltotal.toml").write_text(config, encoding="utf-8")
-    run = skilltotal("scan", ".", "--fail-on-high", cwd=repo)
+    run = skilltotal("scan", ".", "--fail-on", "high", cwd=repo)
     assert run.code == 1, run.out
     assert "unknown rule id" in run.err
 
@@ -124,9 +124,9 @@ def test_a_failed_gate_says_why_and_the_repository_config_is_named(skilltotal, f
 
 def test_writing_a_baseline_is_an_adoption_step_that_exits_zero(skilltotal, fixture_copy):
     repo = fixture_copy("malicious_npm_pkg")
-    run = skilltotal("scan", ".", "--fail-on-high", "--write-baseline", "bl.json", cwd=repo)
+    run = skilltotal("scan", ".", "--fail-on", "high", "--write-baseline", "bl.json", cwd=repo)
     assert run.code == 0, run.err
-    assert skilltotal("scan", ".", "--fail-on-high", "--baseline", "bl.json", cwd=repo).code == 0
+    assert skilltotal("scan", ".", "--fail-on", "high", "--baseline", "bl.json", cwd=repo).code == 0
 
 
 def test_every_scan_flag_in_the_docs_exists(skilltotal):
@@ -235,7 +235,7 @@ def test_pre_commit_blocks_a_staged_threat_and_ignores_an_untracked_file(tmp_pat
     # The config docs/ci.md shows, with this checkout as the hook's repository.
     (repo / ".pre-commit-config.yaml").write_text(
         f"repos:\n  - repo: {ROOT.as_posix()}\n    rev: {head}\n    hooks:\n"
-        "      - id: skilltotal\n        args: [\".\", \"--fail-on-high\"]\n",
+        "      - id: skilltotal\n        args: [\".\", \"--fail-on\", \"high\"]\n",
         encoding="utf-8")
     git(repo, "add", "app.py", ".pre-commit-config.yaml")
 

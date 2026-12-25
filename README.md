@@ -263,7 +263,7 @@ skilltotal scan ./component --json            # JSON to stdout
 skilltotal scan ./component --sarif --output report.sarif
 skilltotal scan ./component --fail-on high    # exit 2 on a high/critical risk finding
 skilltotal scan ./component --write-baseline .skilltotal-baseline.json
-skilltotal scan ./component --baseline .skilltotal-baseline.json --fail-on-high
+skilltotal scan ./component --baseline .skilltotal-baseline.json --fail-on high
 skilltotal diff npm:some-lib@1.2.3 npm:some-lib@1.2.4 --fail-on-new high
 skilltotal guard npm:some-mcp-server          # exit 2 if it should not be installed
 skilltotal guard --installed                  # the MCP servers, plugins, skills and editor extensions installed here
@@ -398,7 +398,7 @@ A scan of a local folder, archive or file makes no network request. SkillTotal g
   (`pypi.org` and its file host), or from your mirror (`SKILLTOTAL_NPM_REGISTRY`, `SKILLTOTAL_PYPI_INDEX`)
 - **`vscode:` / `openvsx:` sources:** extension metadata and the `.vsix` from
   `marketplace.visualstudio.com` or `open-vsx.org`, and their download hosts
-- **`--provenance`:** the package's registry metadata
+- **`--provenance`** (deprecated)**:** the package's registry metadata
 - **`inventory`, `guard --installed`, `watch`, the agent hooks and the MCP server:** the same registries and git hosts, for the packages they check
 - **The agent hook's lockfile lookup:** for an install that names no package (`npm ci`, `uv sync`), or names one in a project that lists others (`npm install x`), the hook sends the names and exact versions of public-registry packages to [OSV](https://osv.dev) (`api.osv.dev`, operated by Google) and nothing else. A package is sent only when the install would fetch it from the public registry: with a custom registry configured, an entry with no public URL in the lockfile is not sent. A clean result means OSV lists no known-malicious version, not that the package is safe. Set `SKILLTOTAL_OSV=0` to turn it off. [What is sent, and its limits](https://github.com/pezhik/skilltotal/blob/main/docs/agent-hooks.md#what-goes-over-the-network)
 - **`--known-malware`:** with this option, `guard --installed` and `inventory` send OSV the names and exact versions of installed npm and PyPI components, and nothing else. Names that may be private, because a custom registry is configured, are not sent. [What is sent, and its limits](https://github.com/pezhik/skilltotal/blob/main/docs/installed-components.md#known-malicious-releases)
