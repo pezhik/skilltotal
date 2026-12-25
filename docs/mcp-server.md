@@ -24,10 +24,12 @@ A desktop app started from the Dock, Start menu or Finder does not see the `PATH
 up in your shell. If it cannot start `skilltotal`, give the full path that `which skilltotal`
 (`where skilltotal` on Windows) prints as `command`.
 
-If you have not installed it locally, use `"command": "uvx", "args": ["skilltotal@1.74.0", "mcp"]`
-(pinned) or `"command": "npx", "args": ["-y", "--package=skilltotal@1.74.0", "--", "skilltotal",
-"mcp"]` (with `--package`, npx does not run whatever `skilltotal` program the `node_modules/.bin`
-of the client's folder holds). The npx form needs uv, pipx, or Python 3.11+ with
+If you have not installed it locally, use `"command": "uvx", "args": ["skilltotal@1.74.1", "mcp"]`
+(pinned) or `"command": "npx", "args": ["-y", "--package=skilltotal@1.74.1", "--", "skilltotal",
+"mcp"]`. Without `--package`, npx first runs any `skilltotal` program in the `node_modules/.bin` of
+the client's folder. Even with it, npm reads settings and programs from that folder before the
+server starts, so use the npx form only where the client starts servers in a folder you trust;
+elsewhere use the installed CLI. The npx form needs uv, pipx, or Python 3.11+ with
 `skilltotal`; if it falls back to an installed Python `skilltotal` of another release, it warns on
 stderr (stdout stays the MCP session).
 

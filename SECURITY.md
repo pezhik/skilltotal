@@ -84,8 +84,9 @@ SkillTotal is built to be pointed at code you do not trust. What it does and doe
   A `PYTHONPATH` that holds `.` or an empty element (`PYTHONPATH=$PYTHONPATH:/lib` when it was
   unset) does the same to every Python program, whatever the flags. The plugin's hooks and
   MCP server, the npm runner and the GitHub Action start the CLI without it; when you or an MCP client start
-  `skilltotal` directly, keep it out of the environment. Likewise, `NODE_OPTIONS` and a project's
-  `.npmrc` act on `npx` before the npm runner starts.
+  `skilltotal` directly, keep it out of the environment. Likewise, `NODE_OPTIONS`, a project's
+  `.npmrc` and the programs in its `node_modules/.bin` act on `npx` before the npm runner starts, so
+  start `npx` from a folder you trust, not from inside the project you scan.
 - **Config discovery.** `.skilltotal.toml` is read from the directory the CLI runs in. In CI that
   is usually the repository being scanned, so a pull request can loosen the gate through it, its
   baseline file or inline `skilltotal:ignore` markers. Protect those files with CODEOWNERS and

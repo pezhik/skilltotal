@@ -46,11 +46,15 @@ Python 3.11+ with `skilltotal` installed. With uv or pipx it runs the PyPI relea
 the npm version; when it falls back to an installed Python `skilltotal` of another release, it
 says so on stderr. Name the release with `--package`: a plain `npx skilltotal` run inside a
 repository first runs any `skilltotal` program in that repository's `node_modules/.bin`, and a
-repository you are about to scan can ship one (with `--package`, npx runs only that exact release;
-`uvx` does not look in the folder at all).
+repository you are about to scan can ship one.
+
+Start npx from a folder you trust, also with `--package`, and give the scanner the path or address
+of the project. npm reads settings and programs from the folder it is started in and from the
+folders above it, and it does so before the scanner starts. To scan from inside a project you
+don't trust, use the installed CLI.
 
 ```bash
-npx -y --package=skilltotal@1.74.0 -- skilltotal scan https://github.com/owner/repo
+npx -y --package=skilltotal@1.74.1 -- skilltotal scan https://github.com/owner/repo
 ```
 
 From source (development):
@@ -66,7 +70,7 @@ would run instead of the standard library or the engine.
 
 **Offline.** A local folder, archive or file is scanned without any network request, so the CLI
 works air-gapped: download a pinned wheel on a connected machine
-(`pip download skilltotal==1.74.0 --no-deps`), copy it over and `pip install` the file. `npm:`,
+(`pip download skilltotal==1.74.1 --no-deps`), copy it over and `pip install` the file. `npm:`,
 `pypi:` and git sources need the network, or a [registry mirror](configuration.md#scanning-through-a-registry-mirror).
 `vscode:` and `openvsx:` sources need the network too.
 

@@ -4,6 +4,22 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.74.1]
+
+### Security
+- The npm package no longer uses programs from the `node_modules/.bin` folders that npm puts on
+  `PATH`. It looks there neither for uv, pipx and Python nor, through the scanner, for git. Before, a
+  project could supply its own copy of one of them when `npx` was started inside it. All earlier
+  versions of the npm package are affected. The scanner and its rules are the same as in 1.74.0.
+- `npx` still reads settings and programs from the folder it is started in, before this package runs,
+  and no version of the package can change that. Start it from a folder you trust and give it the path
+  of the project, or use the installed CLI. The documentation promised more than this for `--package`
+  and is corrected.
+
+### Fixed
+- With pipx, `npx skilltotal` no longer prints that skilltotal is already on your `PATH` because of
+  the npm package's own command.
+
 ## [1.74.0]
 
 ### Fixed
