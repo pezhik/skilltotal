@@ -17,7 +17,7 @@ updates:
       github-actions:
         patterns: ["*"]
   # The hash-pinned tools the release build, the CI jobs and the release smoke job install
-  # (.github/requirements/build.txt, ci.txt, journeys.txt).
+  # (.github/requirements/build.txt, ci.txt, journeys.txt, uv.txt).
   - package-ecosystem: "pip"
     directory: "/.github/requirements"
     schedule:

@@ -63,9 +63,10 @@ jobs:
   journeys:
     # Customer journeys (tests/journeys) against the wheel a customer installs: built here,
     # installed with pipx as the README says, and driven as a pipeline, a developer machine and a
-    # security team drive it. Linux is where pipelines run, so it runs everything; Windows and macOS
-    # run the same journeys except the pre-commit one. The weekly run adds the live journeys, which
-    # scan pinned npm, PyPI and GitHub sources over the network.
+    # security team drive it. The README's other installs (venv and pip, uv, npx) get a first scan
+    # and a failing gate each (test_install_routes.py). Linux is where pipelines run, so it runs
+    # everything; Windows and macOS run the same journeys except the pre-commit one. The weekly run
+    # adds the live journeys, which scan pinned npm, PyPI and GitHub sources over the network.
     strategy:
       fail-fast: false
       matrix:
@@ -85,6 +86,11 @@ jobs:
           python-version: "3.12"
       - name: Install the hash-pinned tools
         run: python -m pip install --require-hashes -r .github/requirements/ci.txt
+      # For the npx journey. A Node of its own folder: the runner's can share one with pipx, which the
+      # npm package would prefer over the wheel built here.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "22"
       - name: Newest pip and pipx on the weekly run
         # The one unpinned install, on purpose: a customer installs with whatever pip and pipx are
         # current, so the weekly run meets a release of either that breaks the README's install.
@@ -99,6 +105,10 @@ jobs:
           python -m build --wheel --no-isolation --outdir dist .
           python -m pipx install "$(ls dist/*.whl)"
           echo "SKILLTOTAL_JOURNEY_CLI=$(python -m pipx environment --value PIPX_BIN_DIR)/skilltotal" >> "$GITHUB_ENV"
+          echo "SKILLTOTAL_JOURNEY_WHEEL=$(ls dist/*.whl)" >> "$GITHUB_ENV"
+      - name: Install uv
+        # After the pipx install above: pipx could use uv in place of pip when it finds one.
+        run: python -m pip install --require-hashes -r .github/requirements/uv.txt
       - name: Pre-commit journey on Linux
         if: runner.os == 'Linux'
         run: echo "SKILLTOTAL_JOURNEY_PRE_COMMIT=1" >> "$GITHUB_ENV"

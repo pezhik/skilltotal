@@ -12,6 +12,7 @@ import re
 import shutil
 import socket
 import subprocess  # nosec B404 - runs the plugin wrapper and git with fixed arguments
+import sys
 from pathlib import Path
 
 import pytest
@@ -217,6 +218,28 @@ def test_on_a_fresh_machine_without_the_cli_on_path_the_plugin_says_how_to_fix_i
     assert "permissionDecision" not in answer["hookSpecificOutput"]
     denied = _wrapper(_event("npm install left-pad"), path, CI="true")
     assert denied["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+@needs_sh
+def test_the_plugin_finds_the_cli_on_path_and_passes_its_answer_on(tmp_path):
+    installed = os.environ.get("SKILLTOTAL_JOURNEY_CLI")
+    if installed:
+        folder = Path(installed).parent
+    else:  # this checkout under the command's name; the wrapper drops PYTHONPATH
+        folder = tmp_path
+        shim = folder / "skilltotal"
+        shim.write_text(f"#!/bin/sh\nPYTHONPATH='{ROOT.as_posix()}' exec "
+                        f"'{Path(sys.executable).as_posix()}' -m skilltotal \"$@\"\n",
+                        encoding="utf-8", newline="\n")
+        shim.chmod(0o755)
+    path = os.pathsep.join([str(folder), _path_without_skilltotal()])
+    denied = _wrapper(_event("npm ci"), path, CI="true")
+    assert denied["hookSpecificOutput"]["permissionDecision"] == "deny"
+    # Only the CLI names this setting: the wrapper's own refusal does not.
+    assert "SKILLTOTAL_ALLOW_UNCHECKED=lockfile" in denied["systemMessage"]
+    said = _wrapper(_event("npm ci"), path)
+    assert "permissionDecision" not in said["hookSpecificOutput"]
+    assert "package-lock.json" in said["systemMessage"]
 
 
 # --- pre-commit on a developer machine --------------------------------------------------------
