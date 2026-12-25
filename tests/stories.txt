@@ -56,7 +56,6 @@ watch --json = tests/test_sentinel.py::test_each_option_of_watch_does_what_the_d
 watch --project = tests/test_sentinel.py::test_each_option_of_watch_does_what_the_docs_say
 watch --no-extensions = tests/test_sentinel.py::test_each_option_of_watch_does_what_the_docs_say
 watch --state = tests/test_sentinel.py::test_each_option_of_watch_does_what_the_docs_say
-watch --known-malware = none: accepted and ignored
 watch --accept = tests/test_sentinel.py::test_each_option_of_watch_does_what_the_docs_say
 watch --block-on = tests/test_sentinel.py::test_each_option_of_watch_does_what_the_docs_say
 watch --disable = tests/test_sentinel.py::test_disable_turns_the_plugin_off
