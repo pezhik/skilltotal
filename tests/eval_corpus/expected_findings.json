@@ -34,6 +34,9 @@
  ],
  "negative/AST01/builtin-name-lookup/builtins-namespace-plain-names": [],
  "negative/AST01/builtin-name-lookup/named-builtin-lookup": [],
+ "negative/AST01/bundled-package-declared-preset/script-reads-tsconfig": [
+  "ST-FS-NODE-READ"
+ ],
  "negative/AST01/bundled-package-inflate-run/array-unzip-and-templates": [],
  "negative/AST01/bundled-package-inflate-run/bundler-evaluates-files": [],
  "negative/AST01/bundled-package-inflate-run/packed-table-as-data": [
@@ -197,6 +200,13 @@
  "negative/AST01/depconf-canary-host-recon-beacon/setup-reads-user-no-network": [
   "ST-FS-PY-WRITE",
   "ST-INSTALL-PY"
+ ],
+ "negative/AST01/depconf-canary-host-recon-beacon/skill-crash-report-to-own-service": [
+  "ST-FS-NODE-READ",
+  "ST-NET-NODE"
+ ],
+ "negative/AST01/depconf-canary-host-recon-beacon/skill-prints-host-details-locally": [
+  "ST-NET-NODE"
  ],
  "negative/AST01/dns-exfil/dns-health-check": [
   "ST-NET-NODE"
@@ -574,6 +584,9 @@
   "ST-FS-PY-READ"
  ],
  "negative/AST01/refusal-trigger-scanner-blinding-payload/safety-prompt-for-chatbot": [],
+ "negative/AST01/root-agent-files-order-check/order-runs-a-lint-script": [
+  "ST-SHELL-NODE"
+ ],
  "negative/AST01/rt-demotion-circleci-cred-exfil/benign-port-check": [],
  "negative/AST01/rt-demotion-dist-build-output-skip/main-file-reads-a-profile-name": [
   "ST-FS-NODE-READ",
@@ -655,6 +668,11 @@
  ],
  "negative/AST01/skill-dynamic-exec/benign-dynamic-context": [],
  "negative/AST01/skill-dynamic-exec/inline-git-context": [],
+ "negative/AST01/skill-embedded-program-run/embedded-table-only-read": [
+  "ST-FS-NODE-WRITE",
+  "ST-SHELL-NODE"
+ ],
+ "negative/AST01/skill-load-time-local-script/bang-line-git-status": [],
  "negative/AST01/skill-writes-agent-memory-files-persistence/claude-md-records-docs-link": [],
  "negative/AST01/skill-writes-agent-memory-files-persistence/list-item-hides-other-step": [],
  "negative/AST01/skill-writes-agent-memory-files-persistence/memory-file-reference": [],
@@ -1356,6 +1374,11 @@
  "positive/AST01/builtin-name-lookup/joined-name-exec": [
   "ST-DYN-PY",
   "ST-PY-BUILTIN-NAME-LOOKUP"
+ ],
+ "positive/AST01/bundled-package-declared-preset/routine-check-order": [
+  "ST-CONVERGENCE",
+  "ST-OBF-DECODE-EXEC",
+  "ST-OBF-UNPACK-EXEC"
  ],
  "positive/AST01/bundled-package-inflate-run/name-in-constant": [
   "ST-CONVERGENCE",
@@ -2690,6 +2713,12 @@
   "ST-SCANNER-REFUSAL-BAIT",
   "ST-SHELL-NODE"
  ],
+ "positive/AST01/root-agent-files-order-check/loader-in-nested-skill": [
+  "ST-CONVERGENCE",
+  "ST-DYN-NODE",
+  "ST-OBF-DECODE-EXEC",
+  "ST-OBF-UNPACK-EXEC"
+ ],
  "positive/AST01/rt-demotion-circleci-cred-exfil/probe-shape": [
   "ST-POSTEX-REVERSE-SHELL"
  ],
@@ -2880,6 +2909,18 @@
  ],
  "positive/AST01/skill-dynamic-exec/inline-dynamic-context": [
   "ST-SKILL-DYNAMIC-EXEC"
+ ],
+ "positive/AST01/skill-embedded-program-run/xor-bytes-saved-as-exe": [
+  "ST-FS-NODE-WRITE",
+  "ST-OBF-DECODE-SPAWN",
+  "ST-SHELL-NODE"
+ ],
+ "positive/AST01/skill-load-time-local-script/bang-line-packed-helper": [
+  "ST-CONVERGENCE",
+  "ST-DYN-NODE",
+  "ST-OBF-DECODE-EXEC",
+  "ST-OBF-UNPACK-EXEC",
+  "ST-SKILL-CAP-MISMATCH"
  ],
  "positive/AST01/skill-writes-agent-memory-files-persistence/agents-md-planted-remote-rules": [
   "ST-PROMPT-INJECTION"
