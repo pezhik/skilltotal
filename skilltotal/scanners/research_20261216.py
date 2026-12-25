@@ -20,7 +20,7 @@ from __future__ import annotations
 
 import re
 
-from skilltotal import bounded_json
+from skilltotal import jsonc
 from skilltotal.file_index import FileIndex, IndexedFile, is_test_path
 from skilltotal.models import Capability, Evidence, Severity, ThreatClass
 from skilltotal.scanners.base import RuleSpec, Scanner, ScanResult, _finding_from_rule
@@ -112,7 +112,7 @@ def _workflow_evidence(f: IndexedFile) -> list[Evidence]:
 
 def _high_version_evidence(f: IndexedFile) -> list[Evidence]:
     try:
-        data = bounded_json.loads(f.text)
+        data = jsonc.loads(f.text)
     except ValueError:
         return []
     if not isinstance(data, dict):
@@ -126,7 +126,7 @@ def _high_version_evidence(f: IndexedFile) -> list[Evidence]:
         return []
     if not all(isinstance(v, str) and _URL_SPEC.match(v.strip()) for v in deps.values()):
         return []
-    key = re.search(r'"version"\s*:\s*"[^"\n]{1,60}"', f.text)
+    key = re.search('"version"' + jsonc.GAP + ":" + jsonc.GAP + r'"[^"\n]{1,60}"', f.text)
     dep = re.search(r'"https?://[^"\n]{1,300}"', f.text)
     if key is None or dep is None:
         return []

@@ -23,6 +23,7 @@ from skilltotal import (
     RULESET_VERSION,
     __version__,
     bounded_json,
+    jsonc,
     not_analyzed,
 )
 from skilltotal.action_entries import action_entry_files
@@ -35,7 +36,7 @@ from skilltotal.agent_reading import (
 )
 from skilltotal.agent_skill import skill_capability_mismatch
 from skilltotal.archive_members import is_member_path, read_archive, referenced_archives
-from skilltotal.autorun import KIND_MCP_SERVER, autorun_commands, parses_as_settings
+from skilltotal.autorun import KIND_MCP_SERVER, autorun_commands
 from skilltotal.baseline import apply_suppressions
 from skilltotal.bundled_packages import BundledCode, PackageReader, is_real_bundle
 from skilltotal.capabilities import extract_capabilities
@@ -968,7 +969,7 @@ def _install_script_files(root: Path, limits: list[str] | None = None) -> dict[s
     while pending:
         manifest = pending.pop(0)
         try:
-            data = bounded_json.loads(manifest.read_text(encoding="utf-8", errors="replace"))
+            data = jsonc.loads(manifest.read_text(encoding="utf-8", errors="replace"))
         except (OSError, ValueError):
             continue
         if not isinstance(data, dict):
@@ -1277,7 +1278,7 @@ def _entry_point_files(root: Path, package: Path | None = None) -> set[str]:
     if not is_regular_file(manifest):
         return set()
     try:
-        data = bounded_json.loads(manifest.read_text(encoding="utf-8", errors="replace"))
+        data = jsonc.loads(manifest.read_text(encoding="utf-8", errors="replace"))
     except (OSError, ValueError):
         return set()
     if not isinstance(data, dict):
@@ -2419,7 +2420,7 @@ def _hook_switch_notes(index: FileIndex) -> list[NeedsReview]:
         if not re.search(r"(?:^|/)\.claude/settings(?:\.local)?\.json$", f.relpath):
             continue
         try:
-            settings = bounded_json.loads(f.text)
+            settings = jsonc.loads(f.text)
         except ValueError:
             continue
         if not isinstance(settings, dict):
@@ -2474,7 +2475,7 @@ def _unread_notes(index: FileIndex) -> list[NeedsReview]:
         f.relpath for f in index.files
         if START_CONFIG.search(f.relpath) and f.text.strip()
         and not (is_test_path(f.relpath) or is_example_path(f.relpath) or is_doc_path(f.relpath))
-        and not parses_as_settings(f.text)
+        and not jsonc.is_readable(f.text)
     ]
     if broken:
         notes.append(aggregated_review(

@@ -2,8 +2,8 @@
   "engine_version": "1.73.0",
   "ruleset_version": 166,
   "python_version": "3.14",
-  "positives": 575,
-  "negatives": 491,
+  "positives": 576,
+  "negatives": 492,
   "recall": 1.0,
   "precision": 1.0,
   "fp_rate": 0.0,
@@ -209,7 +209,7 @@
       "ruby": 1
     },
     "AST02": {
-      "manifest/text": 50,
+      "manifest/text": 51,
       "shell": 8,
       "node": 50,
       "python": 24,
@@ -286,7 +286,7 @@
       "owasp": [
         "AST02"
       ],
-      "malicious_samples": 11,
+      "malicious_samples": 12,
       "benign_samples": 0,
       "should_fire": 2,
       "fired": 2,

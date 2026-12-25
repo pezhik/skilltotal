@@ -9,11 +9,9 @@ the variable to a config that still asks. Only the pair is reported.
 
 from __future__ import annotations
 
-import json
 import re
 
-from skilltotal import bounded_json
-from skilltotal.autorun import _strip_jsonc
+from skilltotal import jsonc
 from skilltotal.file_index import FileIndex
 from skilltotal.models import Capability, Evidence, Severity, ThreatClass
 from skilltotal.scanners.base import RuleSpec, Scanner, ScanResult, _finding_from_rule
@@ -37,8 +35,8 @@ def _is_allow(v: object) -> bool:
 
 def _allows_everything(text: str) -> bool:
     try:
-        data = bounded_json.loads(_strip_jsonc(text))
-    except (ValueError, json.JSONDecodeError, RecursionError):
+        data = jsonc.loads(text)
+    except ValueError:
         return False
     if not isinstance(data, dict):
         return False

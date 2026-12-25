@@ -17,7 +17,6 @@ redacted.
 
 from __future__ import annotations
 
-import json
 import os
 import re
 from collections.abc import Mapping
@@ -25,7 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 
-from skilltotal import bounded_json
+from skilltotal import jsonc
 from skilltotal.untrusted_path import (
     inside_by_name,
     is_network_or_device,
@@ -358,41 +357,15 @@ def _inline_secrets(server: object, config: Path) -> list[str]:
 # --- Reading configs -----------------------------------------------------------------------------
 
 
-def _strip_jsonc(text: str) -> str:
-    """VS Code's JSON with comments and trailing commas, as plain JSON (strings left intact)."""
-    out: list[str] = []
-    i, n = 0, len(text)
-    while i < n:
-        c = text[i]
-        if c == '"':
-            j = i + 1
-            while j < n and text[j] != '"':
-                j += 2 if text[j] == "\\" else 1
-            out.append(text[i:j + 1])
-            i = j + 1
-        elif text.startswith("//", i):
-            end = text.find("\n", i)
-            i = n if end < 0 else end
-        elif text.startswith("/*", i):
-            end = text.find("*/", i + 2)
-            i = n if end < 0 else end + 2
-        else:
-            out.append(c)
-            i += 1
-    return re.sub(r",(\s*[}\]])", r"\1", "".join(out))
-
-
 def _load(path: Path) -> object:
     try:
         text = path.read_text(encoding="utf-8-sig")
     except (OSError, UnicodeDecodeError):
         return None
-    for candidate in (text, None):
-        try:
-            return bounded_json.loads(candidate if candidate is not None else _strip_jsonc(text))
-        except (json.JSONDecodeError, ValueError, RecursionError):
-            continue
-    return None
+    try:
+        return jsonc.loads(text)
+    except ValueError:
+        return None
 
 
 def _servers_at(data: object, key: str) -> dict | None:

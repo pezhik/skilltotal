@@ -28,7 +28,7 @@ from dataclasses import dataclass, field
 from itertools import islice
 from pathlib import Path
 
-from skilltotal import bounded_json
+from skilltotal import jsonc
 from skilltotal.file_index import (
     MAX_FILE_BYTES,
     FileIndex,
@@ -365,7 +365,7 @@ def _json(path: Path) -> object:
     try:
         if not is_regular_file(path) or path.stat().st_size > MAX_FILE_BYTES:
             return None
-        return bounded_json.loads(path.read_text(encoding="utf-8", errors="replace"))
+        return jsonc.loads(path.read_text(encoding="utf-8", errors="replace"))
     except (OSError, ValueError):
         return None
 

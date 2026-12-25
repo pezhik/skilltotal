@@ -17,9 +17,9 @@ Detection is regex over file text; nothing is run.
 
 from __future__ import annotations
 
-import json
 import re
 
+from skilltotal import jsonc
 from skilltotal.file_index import FileIndex, IndexedFile
 from skilltotal.models import Capability, Evidence, Severity, ThreatClass
 from skilltotal.scanners.base import RuleSpec, Scanner, ScanResult, _finding_from_rule
@@ -272,7 +272,7 @@ class Research20261205Scanner(Scanner):
             if f.name != "package.json":
                 continue
             try:
-                data = json.loads(f.text)
+                data = jsonc.loads(f.text)
             except (ValueError, RecursionError):
                 continue
             scripts = data.get("scripts") if isinstance(data, dict) else None

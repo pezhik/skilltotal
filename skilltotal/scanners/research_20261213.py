@@ -13,9 +13,9 @@ Detection is regex over file text; nothing is run.
 
 from __future__ import annotations
 
-import json
 import re
 
+from skilltotal import jsonc
 from skilltotal.file_index import FileIndex, is_test_path
 from skilltotal.models import Capability, Evidence, Severity, ThreatClass
 from skilltotal.scanners.base import RuleSpec, Scanner, ScanResult, _finding_from_rule
@@ -58,7 +58,7 @@ def _manifest_text(index: FileIndex, relpath: str) -> str:
         key = "/".join([*parts, "package.json"])
         if key in manifests:
             try:
-                data = json.loads(manifests[key].text)
+                data = jsonc.loads(manifests[key].text)
             except ValueError:
                 return ""
             if not isinstance(data, dict):

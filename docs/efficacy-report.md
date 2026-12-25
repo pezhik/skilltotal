@@ -2,8 +2,8 @@
 
 Engine 1.73.0 · ruleset 166 · Python 3.14 · offline corpus.
 
-- **recall: 100.0%** (575/575 malicious samples flagged)
-- **precision: 100.0%** · false-positive rate 0.0% (0/491 benign samples wrongly flagged)
+- **recall: 100.0%** (576/576 malicious samples flagged)
+- **precision: 100.0%** · false-positive rate 0.0% (0/492 benign samples wrongly flagged)
 
 ## Recall by OWASP class
 
@@ -209,7 +209,7 @@ Engine 1.73.0 · ruleset 166 · Python 3.14 · offline corpus.
 | class | manifest/text | node | python | ruby | shell |
 |---|---|---|---|---|---|
 | AST01 | 74 | 125 | 104 | 1 | 34 |
-| AST02 | 50 | 50 | 24 | 2 | 8 |
+| AST02 | 51 | 50 | 24 | 2 | 8 |
 | AST03 | 1 | 2 | 0 | 0 | 0 |
 | AST04 | 70 | 8 | 22 | 0 | 0 |
 
@@ -355,7 +355,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-STEALER-STORE-WEBHOOK-SINK` | AST01, AST04 | 3 | 0 | - | - |
 | `ST-YAML-PYTHON-EXEC` | AST01, AST04 | 2 | 0 | - | - |
 | `ST-AGENT-AUTORUN` | AST02 | 7 | 7 | 5/5 | 3/3 |
-| `ST-AGENT-AUTORUN-REMOTE` | AST02 | 11 | 0 | 2/2 | 3/3 |
+| `ST-AGENT-AUTORUN-REMOTE` | AST02 | 12 | 0 | 2/2 | 3/3 |
 | `ST-AGENT-ENV-INJECT` | AST02 | 3 | 0 | 3/3 | 3/3 |
 | `ST-AGENT-GITCONFIG-EXEC-REMOTE` | AST02 | 0 | 0 | - | - |
 | `ST-AGENT-HOOK-DATA-OUT` | AST02 | 0 | 0 | 1/1 | 1/1 |

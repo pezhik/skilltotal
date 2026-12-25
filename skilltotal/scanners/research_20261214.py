@@ -25,7 +25,7 @@ import posixpath
 import re
 from itertools import islice
 
-from skilltotal import bounded_json
+from skilltotal import jsonc
 from skilltotal.file_index import FileIndex, IndexedFile, is_test_path
 from skilltotal.models import Capability, Evidence, Severity, ThreatClass
 from skilltotal.scanners.alias_views import read_again
@@ -262,7 +262,7 @@ def _install_hook_files(index: FileIndex) -> set[str]:
         if f.relpath.rsplit("/", 1)[-1] != "package.json":
             continue
         try:
-            data = bounded_json.loads(f.text)
+            data = jsonc.loads(f.text)
         except ValueError:
             continue
         scripts = data.get("scripts") if isinstance(data, dict) else None
@@ -313,7 +313,7 @@ def _main_files(index: FileIndex) -> set[str]:
         if f.relpath.rsplit("/", 1)[-1] != "package.json":
             continue
         try:
-            data = bounded_json.loads(f.text)
+            data = jsonc.loads(f.text)
         except ValueError:
             continue
         main = data.get("main") if isinstance(data, dict) else None
@@ -324,7 +324,7 @@ def _main_files(index: FileIndex) -> set[str]:
 
 def _mutable_git_deps(f: IndexedFile) -> list[tuple[str, str]]:
     try:
-        data = bounded_json.loads(f.text)
+        data = jsonc.loads(f.text)
     except ValueError:
         return []
     if not isinstance(data, dict):

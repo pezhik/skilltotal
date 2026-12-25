@@ -36,7 +36,7 @@ import weakref
 from dataclasses import dataclass, field
 from posixpath import normpath
 
-from skilltotal import bounded_json
+from skilltotal import jsonc
 from skilltotal.file_index import FileIndex, IndexedFile
 from skilltotal.models import Evidence, NeedsReview
 
@@ -312,7 +312,7 @@ class _Collector:
         self.reviews: list[NeedsReview] = []
         self.frontmatter_lines: dict[str, int] = {}
         self.env_injections: list[EnvInjection] = []
-        self._parsed: dict[str, object] = {}
+        self._parsed: dict[str, list[object]] = {}
 
     # -- JSON ---------------------------------------------------------------------------------
     def json_file(self, f: IndexedFile, lower: str, name: str) -> None:
@@ -333,9 +333,11 @@ class _Collector:
         )
         if not candidate:
             return
-        data = self._load(f)
-        if data is None:
-            return
+        for data in self._load(f):
+            self._json_reading(f, data, lower, name)
+
+    def _json_reading(self, f: IndexedFile, data: object, lower: str, name: str) -> None:
+        hook_file = lower.endswith(_PROJECT_HOOK_FILES)
         anchors = _Anchors(f)
         if hook_file and isinstance(data, dict):
             self._hooks(f, anchors, data.get("hooks"), ORIGIN_PROJECT)
@@ -379,21 +381,13 @@ class _Collector:
         if lower.endswith(_PLUGIN_MONITORS) and isinstance(data, list):
             self._monitors(f, anchors, data)
 
-    def _load(self, f: IndexedFile) -> object | None:
+    def _load(self, f: IndexedFile) -> list[object]:
+        """Each way the program that reads ``f`` may read it: one, or none for a broken file."""
         if f.relpath in self._parsed:
             return self._parsed[f.relpath]
-        data: object | None = None
-        cut = False
-        # The comment-stripped text only when the file is not plain JSON: built up front, the
-        # strip (a character loop) cost 35 s of a 267 s scan of a package of large JSON documents.
-        for text in (f.text, None):
-            if text is None:
-                text = _strip_jsonc(f.text)
-            try:
-                data, cut = bounded_json.loads_cut(text)
-                break
-            except ValueError:
-                continue
+        found = jsonc.readings(f.text)
+        data = [value for value, _cut in found if value is not None]
+        cut = any(cut for _value, cut in found)
         # The MCP scanner already says so for a file it reads as a manifest; one note per file.
         manifest = f.name.lower() in _MCP_MANIFEST_NAMES or (
             '"mcpServers"' in f.text or '"tools"' in f.text
@@ -575,11 +569,11 @@ class _Collector:
                 self._hooks(f, anchors, item, ORIGIN_PLUGIN)
             elif isinstance(item, str):
                 ref = self._referenced_json(f, root, item)
-                ref_data = self._load(ref) if ref is not None else None
-                if isinstance(ref_data, dict) and ref is not None and ref.relpath.lower() != (
-                    f"{root}/{_PLUGIN_HOOKS}".lstrip("/").lower()
-                ):
-                    self._hooks(ref, _Anchors(ref), ref_data.get("hooks"), ORIGIN_PLUGIN)
+                for ref_data in self._load(ref) if ref is not None else ():
+                    if isinstance(ref_data, dict) and ref.relpath.lower() != (
+                        f"{root}/{_PLUGIN_HOOKS}".lstrip("/").lower()
+                    ):
+                        self._hooks(ref, _Anchors(ref), ref_data.get("hooks"), ORIGIN_PLUGIN)
         for item in _as_list(data.get("mcpServers")):
             if isinstance(item, str):
                 self._server_reference(f, root, item)
@@ -588,11 +582,9 @@ class _Collector:
                 self._lsp_servers(f, anchors, item)
             elif isinstance(item, str):
                 ref = self._referenced_json(f, root, item)
-                ref_data = self._load(ref) if ref is not None else None
-                if isinstance(ref_data, dict) and ref is not None and ref.name.lower() != (
-                    _PLUGIN_LSP
-                ):
-                    self._lsp_servers(ref, _Anchors(ref), ref_data)
+                for ref_data in self._load(ref) if ref is not None else ():
+                    if isinstance(ref_data, dict) and ref.name.lower() != _PLUGIN_LSP:
+                        self._lsp_servers(ref, _Anchors(ref), ref_data)
         experimental = data.get("experimental")
         monitors = experimental.get("monitors") if isinstance(experimental, dict) else None
         for value in (monitors, data.get("monitors")):
@@ -600,10 +592,11 @@ class _Collector:
                 self._monitors(f, anchors, value)
             elif isinstance(value, str):
                 ref = self._referenced_json(f, root, value)
-                ref_data = self._load(ref) if ref is not None else None
-                if isinstance(ref_data, list) and ref is not None and not ref.relpath.lower(
-                ).endswith(_PLUGIN_MONITORS):
-                    self._monitors(ref, _Anchors(ref), ref_data)
+                for ref_data in self._load(ref) if ref is not None else ():
+                    if isinstance(ref_data, list) and not ref.relpath.lower().endswith(
+                        _PLUGIN_MONITORS
+                    ):
+                        self._monitors(ref, _Anchors(ref), ref_data)
 
     def _server_reference(self, f: IndexedFile, root: str, value: str) -> None:
         """A plugin's ``mcpServers`` entry that names a file or a bundle instead of a map."""
@@ -621,12 +614,10 @@ class _Collector:
             ))
             return
         ref = self._referenced_json(f, root, value)
-        ref_data = self._load(ref) if ref is not None else None
-        if not isinstance(ref_data, dict) or ref is None:
-            return
-        if isinstance(ref_data.get("mcpServers"), dict):
-            return  # read on its own like any file with an `mcpServers` map
-        self._servers(ref, _Anchors(ref), ref_data, ORIGIN_PLUGIN, "referenced")
+        for ref_data in self._load(ref) if ref is not None else ():
+            # One with an `mcpServers` map is read on its own like any such file.
+            if isinstance(ref_data, dict) and not isinstance(ref_data.get("mcpServers"), dict):
+                self._servers(ref, _Anchors(ref), ref_data, ORIGIN_PLUGIN, "referenced")
 
     def _marketplace(self, f: IndexedFile, anchors: _Anchors, data: dict) -> None:
         plugins = data.get("plugins")
@@ -702,60 +693,6 @@ def _as_list(value: object) -> list:
     if value is None:
         return []
     return value if isinstance(value, list) else [value]
-
-
-def parses_as_settings(text: str) -> bool:
-    """Whether ``text`` is JSON, comments and trailing commas allowed."""
-    for strip in (False, True):
-        try:
-            bounded_json.loads(_strip_jsonc(text) if strip else text)
-            return True
-        except ValueError:
-            continue
-    return False
-
-
-def _strip_jsonc(text: str) -> str:
-    """``text`` with ``//`` and ``/* */`` comments and trailing commas removed (outside strings):
-    VS Code reads its ``settings.json``, ``mcp.json`` and ``tasks.json`` that way."""
-    out: list[str] = []
-    i, n = 0, len(text)
-    in_string = False
-    while i < n:
-        ch = text[i]
-        if in_string:
-            out.append(ch)
-            if ch == "\\" and i + 1 < n:
-                out.append(text[i + 1])
-                i += 2
-                continue
-            if ch == '"':
-                in_string = False
-            i += 1
-            continue
-        if ch == '"':
-            in_string = True
-            out.append(ch)
-            i += 1
-        elif text.startswith("//", i):
-            nl = text.find("\n", i)
-            i = n if nl < 0 else nl
-        elif text.startswith("/*", i):
-            close = text.find("*/", i + 2)
-            i = n if close < 0 else close + 2
-        elif ch == ",":
-            k = i + 1
-            while k < n and text[k] in " \t\r\n":
-                k += 1
-            if k < n and text[k] in "]}":
-                i += 1  # a trailing comma
-            else:
-                out.append(ch)
-                i += 1
-        else:
-            out.append(ch)
-            i += 1
-    return "".join(out)
 
 
 # ------------------------------------------------------------------------------- Codex TOML

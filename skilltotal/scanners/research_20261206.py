@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import re
 
-from skilltotal import bounded_json
+from skilltotal import jsonc
 from skilltotal.file_index import FileIndex, IndexedFile
 from skilltotal.models import Capability, Evidence, Severity, ThreatClass
 from skilltotal.scanners.base import RuleSpec, Scanner, ScanResult, _finding_from_rule
@@ -152,7 +152,7 @@ class Research20261206Scanner(Scanner):
     @staticmethod
     def _tarball(f: IndexedFile, found: dict[str, list[Evidence]]) -> None:
         try:
-            data = bounded_json.loads(f.text)
+            data = jsonc.loads(f.text)
         except ValueError:
             return
         if not isinstance(data, dict):
@@ -166,9 +166,7 @@ class Research20261206Scanner(Scanner):
                     continue
                 m = _IP_URL.match(spec.strip())
                 if m and _public_ip(m.group("ip")):
-                    ev = _entry_evidence(f, section, name, spec)
-                    if ev is not None:
-                        found[R_NPM_IP_TARBALL].append(ev)
+                    found[R_NPM_IP_TARBALL].append(_entry_evidence(f, section, name, spec))
 
     @staticmethod
     def _geo_webhook(f: IndexedFile, found: dict[str, list[Evidence]]) -> None:

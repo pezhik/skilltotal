@@ -44,6 +44,7 @@ from collections.abc import Iterator
 from itertools import islice
 from urllib.parse import urlsplit
 
+from skilltotal import jsonc
 from skilltotal.autorun import (
     KIND_HOOK,
     ORIGIN_CONTAINER,
@@ -469,7 +470,8 @@ _JS_PLUS_VAR = re.compile(
 _JS_SUFFIXES = (".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx")
 # A package.json install hook, whose command runs at every install of the package.
 _NPM_INSTALL_HOOK_LINE = re.compile(
-    r"\"(?:preinstall|install|postinstall)\"\s*:\s*\"((?:[^\"\\\n]|\\.){1,2000})\""
+    r"\"(?:preinstall|install|postinstall)\"" + jsonc.GAP + ":" + jsonc.GAP
+    + r"\"((?:[^\"\\\n]|\\.){1,2000})\""
 )
 _MAX_TARGETS_PER_FILE = 2000
 # Python files an import runs at the top level: a package's `__init__`, and the start-up hooks.
