@@ -512,6 +512,35 @@ def test_each_option_of_watch_does_what_the_docs_say(machine, tmp_path, capsys):
     assert watch("--block-on", "medium", "--accept", str(accept))[0] == 0
 
 
+def test_a_quiet_watch_says_why_a_scan_failed(machine, monkeypatch, capsys):
+    """On stderr, so that a scheduled run that exits 1 leaves its reason in the mail or the log."""
+    flagged_too: list[str] = []
+
+    def scan(analyze, source, accept, key, version=""):
+        if any(name in key for name in flagged_too):
+            return {**MALICIOUS, "needs_review": []}, "1.0.0", None
+        raise RuntimeError("no answer")
+
+    monkeypatch.setattr(cli, "_scan_accepting", scan)
+    assert cli.main(["watch", "--quiet"]) == 1
+    out, err = capsys.readouterr()
+    assert out == "" and err.splitlines() == ["Could not scan p@m: no answer",
+                                              "Could not scan s: no answer"]
+    flagged_too.append("p@m")
+    assert cli.main(["watch", "--quiet"]) == 2
+    out, err = capsys.readouterr()
+    assert "SKILLTOTAL ALERT: p@m" in out and "Could not scan" not in out
+    assert err.splitlines() == ["Could not scan s: no answer"]
+
+
+def test_watch_refuses_the_lookup_it_does_not_do(machine, capsys):
+    """It took --known-malware and asked nobody, which read as a clean answer."""
+    with pytest.raises(SystemExit) as stopped:
+        cli.main(["watch", "--known-malware"])
+    assert stopped.value.code == 1
+    assert "unrecognized arguments: --known-malware" in capsys.readouterr().err
+
+
 def test_a_state_file_that_is_not_one_is_never_overwritten(machine, monkeypatch, tmp_path, capsys):
     Engine(monkeypatch)
     state = tmp_path / "notes.json"

@@ -316,8 +316,9 @@ The sentinel: lists what is installed, compares a fingerprint of each component 
 and scans only what is new or changed. It catches what no hook sees, such as an automatic update or
 a plugin installed by hand. Exit code 2 while a component is flagged, 1 when a scan failed, else 0.
 It changes nothing unless `--disable` is given, which turns off a Claude Code plugin with malicious
-indicators. `--quiet` prints only what is flagged. `--project DIR`, `--state FILE`,
-`--no-extensions`, `--accept FILE`, `--block-on` and `--json` work as in [`guard`](#guard). See
+indicators. `--quiet` prints only what is flagged and, on stderr, why a scan failed.
+`--project DIR`, `--state FILE`, `--no-extensions`, `--accept FILE`, `--block-on` and `--json` work
+as in [`guard`](#guard). See
 [docs/agent-hooks.md](agent-hooks.md#the-sentinel).
 
 ## rules list

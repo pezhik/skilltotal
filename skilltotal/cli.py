@@ -339,6 +339,7 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     _installed_arguments(guard, "With --installed: ")
+    _known_malware_argument(guard, "With --installed: ")
     _accept_arguments(guard, "blocks")
     guard.add_argument("--json", action="store_true", help="Emit JSON to stdout.")
 
@@ -369,6 +370,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--project", metavar="DIR", help="Also look for project-local agent configs in DIR."
     )
     _installed_arguments(inv, "")
+    _known_malware_argument(inv, "")
     _accept_arguments(inv, "flags (high risk, malicious, or blocked by the guard)")
 
     watch = sub.add_parser(
@@ -394,7 +396,8 @@ def build_parser() -> argparse.ArgumentParser:
         help="Turn off a Claude Code plugin with malicious indicators (in enabledPlugins). "
              "Nothing else is ever changed.",
     )
-    watch.add_argument("--quiet", action="store_true", help="Print only what is flagged.")
+    watch.add_argument("--quiet", action="store_true",
+                       help="Print only what is flagged and, on stderr, why a scan failed.")
     watch.add_argument("--session", action="store_true", help=argparse.SUPPRESS)
     # The directory's plugin passes its folder, which a CLI too old for that plugin refuses.
     watch.add_argument("--plugin", metavar="DIR", help=argparse.SUPPRESS)
@@ -467,7 +470,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def _installed_arguments(sub: argparse.ArgumentParser, prefix: str) -> None:
-    """The options `inventory` and `guard --installed` share."""
+    """The options `inventory`, `guard --installed` and `watch` share."""
     sub.add_argument(
         "--no-extensions",
         action="store_true",
@@ -481,6 +484,11 @@ def _installed_arguments(sub: argparse.ArgumentParser, prefix: str) -> None:
         "report a component that gained risk findings when its version changed (drift). "
         "The first run only records.",
     )
+
+
+def _known_malware_argument(sub: argparse.ArgumentParser, prefix: str) -> None:
+    """--known-malware, which `inventory` and `guard --installed` share. `watch` has none: it runs
+    on its own, looks only at what changed and answers from its state file, not from OSV."""
     sub.add_argument(
         "--known-malware",
         action="store_true",
@@ -2333,7 +2341,7 @@ def _cmd_watch(args: argparse.Namespace) -> int:
             "components": outcome.total, "scanned": outcome.scanned, "drifted": outcome.drifted,
             "flagged": bad, "disabled": turned_off,
             "errors": [{"name": name, "why": why} for name, why in outcome.errors]}, indent=2))
-    elif not args.quiet or bad:
+    else:
         for entry in bad:
             print(f"SKILLTOTAL ALERT: {one_line(str(entry.get('name')))} "
                   f"({one_line(str(entry.get('kind')))}) is flagged.")
@@ -2342,9 +2350,12 @@ def _cmd_watch(args: argparse.Namespace) -> int:
         for plugin in turned_off:
             print(f"Turned {one_line(plugin)} off in Claude Code's settings.")
         for name, why in outcome.errors:
-            print(f"Could not scan {one_line(name)}: {one_line(why)}")
-        print(f"{outcome.total} component(s), {len(outcome.scanned)} scanned, {len(bad)} flagged"
-              + (", the rest next run." if outcome.stopped else "."))
+            print(f"Could not scan {one_line(name)}: {one_line(why)}",
+                  file=sys.stderr if args.quiet else None)
+        if bad or not args.quiet:
+            print(f"{outcome.total} component(s), {len(outcome.scanned)} scanned, "
+                  f"{len(bad)} flagged"
+                  + (", the rest next run." if outcome.stopped else "."))
     if bad:
         return EXIT_FAIL_ON_HIGH
     return EXIT_ERROR if outcome.errors else EXIT_OK
