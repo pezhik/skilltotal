@@ -256,9 +256,9 @@ def _walk_pruned(node: ast.AST) -> Iterator[ast.AST]:
                 stack.append(child)
 
 
-def _import_time_nodes(tree: ast.Module) -> list[ast.AST]:
+def _import_time_nodes(tree: ast.Module, threads: bool = False) -> list[ast.AST]:
     """Nodes that run when the module is imported, plus the body of a function of this module
-    that a module-level statement calls by name."""
+    that a module-level statement calls by name or, with ``threads``, starts in a thread."""
     functions = {
         n.name: n for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
     }
@@ -270,7 +270,7 @@ def _import_time_nodes(tree: ast.Module) -> list[ast.AST]:
         for node in _walk_pruned(stmt):
             out.append(node)
             if isinstance(node, ast.Call):
-                target = started(node)[0]  # also `Thread(target=beacon).start()`
+                target = started(node)[0] if threads else node.func
                 if isinstance(target, ast.Name) and target.id in functions:
                     called.add(target.id)
     for name in sorted(called):

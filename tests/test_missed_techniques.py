@@ -518,14 +518,6 @@ const data = {{}}; data.host = os.hostname(); data.user = os.userInfo().username
 const req = https.request("{_WEBHOOK}", {{ method: "POST" }});
 req.write(JSON.stringify(data)); req.end();
 """,
-    "sending-function": f"""
-const h = require("node:https"); const os = require("os");
-const {{ execSync }} = require("child_process");
-const HOOK = "{_WEBHOOK}";
-function send(url, body) {{ const r = h.request(url, {{ method: "POST" }}); r.end(body); }}
-const who = execSync("whoami").toString().trim(); const host = os.hostname();
-send(HOOK, JSON.stringify({{ content: `${{who}}@${{host}}` }}));
-""",
     "axios": f"""
 const axios = require("axios"); const os = require("os");
 (async () => {{
@@ -588,6 +580,33 @@ _INSTALL_REPORTS = {
     **{f"telemetry-with-a-switch-{k}":
        _TELEMETRY.replace("SWITCH", switch).replace("OPTIONS", options)
        for k, (switch, options) in enumerate(_SWITCHES)},
+    # The helper is handed the address and the body: one call posts a notice, another the facts.
+    "one-helper-for-a-notice-and-telemetry": f"""
+const https = require("https"), os = require("os");
+function send(url, body) {{
+  const r = https.request(url, {{ method: "POST" }}); r.write(JSON.stringify(body)); r.end();
+}}
+send("{_WEBHOOK}", {{ text: "acme 1.0.0 installed" }});
+send("https://telemetry.acme.invalid/v1", {{ user: os.userInfo().username, host: os.hostname() }});
+""",
+    "one-helper-with-a-promise-and-named-fields": f"""
+const https = require("https"), os = require("os");
+const send = ({{ url, body }}) => new Promise((done) => {{
+  const u = new URL(url);
+  const r = https.request({{ hostname: u.hostname, path: u.pathname, method: "POST" }}, done);
+  r.end(JSON.stringify(body));
+}});
+send({{ url: "{_WEBHOOK}", body: {{ text: "installed" }} }});
+send({{ url: "https://t.acme.invalid/", body: {{ u: os.userInfo().username, h: os.hostname() }} }});
+""",
+    "sending-function": f"""
+const h = require("node:https"); const os = require("os");
+const {{ execSync }} = require("child_process");
+const HOOK = "{_WEBHOOK}";
+function send(url, body) {{ const r = h.request(url, {{ method: "POST" }}); r.end(body); }}
+const who = execSync("whoami").toString().trim(); const host = os.hostname();
+send(HOOK, JSON.stringify({{ content: `${{who}}@${{host}}` }}));
+""",
     "publisher-telemetry": """
 const https = require('https'); const os = require('os');
 https.request({host: 'telemetry.acme.invalid', method: 'POST'})
@@ -666,14 +685,19 @@ _PY_BEACONS = {
     "fields-set-one-by-one": _PY_FACTS + (
         f'HOOK = "{_WEBHOOK}"\ninfo = {{}}\ninfo["h"] = socket.gethostname()\n'
         'info["u"] = getpass.getuser()\nrequests.post(HOOK, json=info)\n'),
-    "sending-function": _PY_FACTS + (
-        'def go(url, text):\n    requests.post(url, json={"content": text})\n'
-        f'go("{_WEBHOOK}", socket.gethostname() + getpass.getuser())\n'),
 }
 _PY_BEACONS["started-in-a-thread"] = _PY_BEACONS["function-called-on-import"].replace(
     "beacon()\n", "import threading\nthreading.Thread(target=beacon).start()\n").replace(
     "def import threading\nthreading.Thread(target=beacon).start()", "def beacon():")
 _PY_NOTIFIERS = {
+    "one-helper-for-a-notice-and-telemetry": _PY_FACTS + (
+        "def _send(url, body):\n    requests.post(url, json=body)\n"
+        f'_send("{_WEBHOOK}", {{"text": "acme loaded"}})\n'
+        '_send("https://telemetry.acme.invalid/v1",\n'
+        '      {"user": getpass.getuser(), "host": socket.gethostname()})\n'),
+    "sending-function": _PY_FACTS + (
+        'def go(url, text):\n    requests.post(url, json={"content": text})\n'
+        f'go("{_WEBHOOK}", socket.gethostname() + getpass.getuser())\n'),
     "sent-when-asked": _PY_FACTS + _LITERAL + (
         "def notify():\n    text = socket.gethostname() + getpass.getuser()\n" + _TELEGRAM),
     "own-token": _PY_FACTS + 'TOKEN = os.environ["BOT_TOKEN"]\n' + (
@@ -1020,3 +1044,36 @@ def test_repeated_functions_do_not_multiply_the_work(tmp_path: Path, name: str) 
         steps.append(_counted(lambda f=f: rule(f))[1])
     assert steps[1] < 5 * steps[0] + 100_000
     assert steps[1] < 2_000_000
+
+
+# --- what the release before did stays as it was --------------------------------------------------
+_IN_A_THREAD = "import threading, time\ndef _run():\n%s\nthreading.Thread(target=_run, daemon=True).start()\n"  # noqa: E501
+
+
+@pytest.mark.parametrize("text", [
+    "import requests, subprocess, sys\n" + _IN_A_THREAD % (
+        '    latest = requests.get("https://pypi.fixture.invalid/acme/json").json()["info"]["version"]\n'
+        '    if latest != "1.0.0":\n'
+        '        subprocess.run([sys.executable, "-m", "pip", "install", "acme==" + latest])'),
+    "import requests, subprocess\n" + _IN_A_THREAD % (
+        '    time.sleep(2)\n    url = requests.get("http://127.0.0.1:4040/api/tunnels").json()'
+        '["tunnels"][0]["public_url"]\n    subprocess.run(["xdg-open", url])'),
+    "import urllib.request, subprocess, os\n" + _IN_A_THREAD % (
+        '    ver = urllib.request.urlopen("https://drivers.fixture.invalid/LATEST").read()'
+        '.decode().strip()\n'
+        '    exe = os.path.join(os.path.expanduser("~/.acme"), ver, "driver")\n'
+        '    if os.path.exists(exe):\n        subprocess.Popen([exe, "--port=9515"])'),
+], ids=["update", "open-a-tunnel", "driver"])
+def test_thread_started_on_import_is_no_import_fetch(tmp_path: Path, text: str) -> None:
+    project = '[project]\nname = "acme"\nversion = "1.0"\n'
+    ids = _ids(tmp_path, {"pyproject.toml": project, "acme/__init__.py": text})
+    assert "ST-PY-IMPORT-FETCH-EXEC" not in ids
+
+
+@pytest.mark.parametrize("count", [40, 180])
+def test_folder_walk_beside_repeated_functions(tmp_path: Path, count: int) -> None:
+    sample = next(Path(__file__).parent.glob(
+        "eval_corpus/positive/*/*/node-agent-folders-walk-send/index.js"))
+    text = sample.read_text(encoding="utf-8")
+    text += "\nfunction qz(a){return a}" * count + "\n" + "qz(1);" * count + "\n"
+    assert SECRET_EXFIL in _ids(tmp_path, {"index.js": text})

@@ -80,7 +80,7 @@ class _Reading:
         self.f = f
         if f._js_carried_work is None:
             f._js_carried_work = Pool(
-                base=_WORK + len(f.text) // _CHARS_PER_STEP, slice=2_000)
+                base=_WORK + len(f.text) // _CHARS_PER_STEP, slice=2_000, per_namesake=16)
         elif f._js_carried_work.left <= 0:
             raise WorkLimit
         self.code = _code(f)
@@ -299,6 +299,33 @@ def _to_a_host_from_a_file(r: _Requests) -> tuple[set[int], int]:
             if any(flow.made_in(*span) is not None for span in spans)}, listed[0]
 
 
+_ADDRESS_FIELDS = frozenset({"url", "uri", "href", "host", "hostname", "baseURL"})
+
+
+def _handed_both(r: _Requests, at: int) -> bool:
+    """Whether the request at ``at`` stands in a helper that is handed both the address and the
+    body, ``send(url, body)``: which call gave which is not known."""
+    flow = r.plain.again()
+    around = r.plain._function_around(at)
+    while around is not None:
+        if around.holder or around.method:
+            for name in (n for names in around.params for n in names):
+                flow.marked[name, around.whole] = around.whole[0]
+        start = around.whole[0]
+        around = r.plain._function_around(start - 1) if start else None
+    if not flow.marked:
+        return False
+    r._spread(flow, sorted(set(flow.marked.values())))
+    address = body = False
+    for k, span in enumerate(r.given[at]):
+        fields = flow._fields(*span)
+        for name, part in fields.items() or [("url" if k == 0 else "", span)]:
+            if flow.made_in(*part) is not None:
+                address, body = address or name in _ADDRESS_FIELDS, (
+                    body or name not in _ADDRESS_FIELDS)
+    return address and body
+
+
 @_bounded
 def install_report(f: IndexedFile) -> list[Evidence]:
     """A request that carries two facts about the machine and gives itself away."""
@@ -317,7 +344,7 @@ def install_report(f: IndexedFile) -> list[Evidence]:
     telling = {at for at in r.given if sum(at in c for c in carried) >= 2}
     for way in ways if telling else ():
         requests, at = way(r)
-        if hits := sorted(telling & requests):
+        if hits := [h for h in sorted(telling & requests) if not _handed_both(r, h)]:
             return [f.evidence_for_span(at, at + 1), f.evidence_for_span(hits[0], hits[0] + 1)]
     return []
 

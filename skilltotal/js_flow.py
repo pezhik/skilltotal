@@ -104,16 +104,18 @@ _WORK_MOST = 16_000_000
 _POOL_BASE = 20_000_000
 _POOL_PER_CHAR = 15
 _SLICE = 200_000
-_STEPS_PER_CALL = 16
 
 
 class Pool:
     """The work one scan may spend on following values, whatever the number of files. A flow takes
-    ``slice`` of it at a time."""
+    ``slice`` of it at a time, and pays ``per_namesake`` for each function a call reaches when its
+    name is declared more than once."""
 
-    def __init__(self, chars: int = 0, base: int = _POOL_BASE, slice: int = _SLICE) -> None:
+    def __init__(self, chars: int = 0, base: int = _POOL_BASE, slice: int = _SLICE,
+                 per_namesake: int = 0) -> None:
         self.left = base + _POOL_PER_CHAR * chars
         self.slice = slice
+        self.per_namesake = per_namesake
 
 
 class WorkLimit(Exception):
@@ -738,8 +740,8 @@ class Flow:
                 self._mark(self._returning_methods, f.method, origin)
         for at, name, opened in calls:
             meant = self._by_holder.get(self.variable(name, at), ())
-            if len(meant) > 1:  # one name declared over and over: each call reaches them all
-                self.spend(_STEPS_PER_CALL * len(meant))
+            if self.pool.per_namesake and len(meant) > 1:
+                self.spend(self.pool.per_namesake * len(meant))
             for f in meant:
                 self._pass_arguments(f, opened)
         for _, name, opened in members:

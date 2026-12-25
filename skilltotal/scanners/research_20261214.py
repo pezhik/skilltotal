@@ -196,11 +196,13 @@ def _py_import_chat_beacon(f: IndexedFile) -> list[Evidence]:
         names = Names(tree)
         if any(_call_name(c)[1] in _PY_PROGRAM for c in names.calls):
             return []
-        for call in _import_time_nodes(tree):
+        for call in _import_time_nodes(tree, threads=True):
             if not isinstance(call, ast.Call):
                 continue
             on, name = _call_name(call)
             if name not in _PY_SENDS or name == "get" and on not in ("requests", "httpx"):
+                continue
+            if _py_handed_both(names, call):
                 continue
             carried = sent_from(names, call)
             facts = {_PY_CHAT_ID_CALLS.get(_call_name(n)[1]) for n in carried
@@ -212,6 +214,23 @@ def _py_import_chat_beacon(f: IndexedFile) -> list[Evidence]:
     except (TooMuchWork, RecursionError):
         pass
     return []
+
+
+def _py_handed_both(names: Names, call: ast.Call) -> bool:
+    """Whether ``call`` stands in a helper that is handed both the address and the body,
+    ``send(url, body)``: which call gave which is not known."""
+    def handed(expr: ast.expr) -> bool:
+        return any(isinstance(b.value, ast.arg) and b.value.arg not in ("self", "cls")
+                   for n in names.feeding(expr) if isinstance(n, ast.Name)
+                   for b in names.values(n))
+
+    first = call.args[0] if call.args else None
+    if isinstance(first, ast.Call) and _call_name(first)[1] == "Request":
+        call = first
+    given = call.args[1:] if _call_name(call)[1] == "request" else call.args
+    address = [*given[:1], *(k.value for k in call.keywords if k.arg == "url")]
+    body = [*given[1:], *(k.value for k in call.keywords if k.arg != "url")]
+    return any(map(handed, address)) and any(map(handed, body))
 
 
 def _chat_written(carried: list[ast.AST]) -> ast.Constant | None:
