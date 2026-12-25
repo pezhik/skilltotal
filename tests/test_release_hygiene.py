@@ -39,6 +39,21 @@ def test_readme_documents_pypi_install():
     assert "pip install skilltotal" in text
 
 
+def test_the_quick_start_works_with_python_alone():
+    # pipx is absent on many machines, and its folder is often not on PATH: the first commands a
+    # newcomer copies must need nothing but Python, on each system, and name the program's path.
+    text = (ROOT / "README.md").read_text(encoding="utf-8")
+    quick = text.split("## Quick start", 1)[1].split("**Check what", 1)[0]
+    blocks = re.findall(r"```(?:bash|powershell)\n(.*?)```", quick, re.DOTALL)
+    assert len(blocks) == 2
+    for block, folder in zip(blocks, ("/bin/", "\\Scripts\\"), strict=True):
+        assert " -m venv " in block.splitlines()[0]
+        assert f"{folder}pip install skilltotal" in block
+        assert f"{folder}skilltotal scan " in block
+    install = text.split("## Install", 1)[1].split("\n## ", 1)[0]
+    assert "pipx ensurepath" in install and "uv tool install skilltotal" in install
+
+
 def test_documented_action_pins_match_the_current_version():
     """Every copy-pasteable `uses: .../skilltotal@vX` pin must point at the version being released.
 

@@ -32,14 +32,27 @@ and also works on Debian/Ubuntu and Homebrew Python, where PEP 668 blocks a bare
 pipx install skilltotal
 ```
 
-If `skilltotal` is not found afterwards, run `pipx ensurepath` and open a new terminal. On a fresh
-Linux machine, pipx's folder is not on `PATH` yet.
+If `skilltotal` is not found afterwards, run `pipx ensurepath` and open a new terminal: on a fresh
+machine, pipx's folder is not on `PATH` yet. With uv, `uv tool install skilltotal` does the same.
 
-To install into a virtual environment, or to use it as a library:
+Without pipx or uv, Python's own virtual environment is enough. On macOS or Linux:
 
 ```bash
-pip install skilltotal
+python3 -m venv ~/skilltotal-env
+~/skilltotal-env/bin/pip install skilltotal
+~/skilltotal-env/bin/skilltotal scan npm:express
 ```
+
+If Debian or Ubuntu says `ensurepip is not available`, run `sudo apt install python3-venv` first.
+In Windows PowerShell:
+
+```powershell
+py -m venv $HOME\skilltotal-env
+& $HOME\skilltotal-env\Scripts\pip install skilltotal
+& $HOME\skilltotal-env\Scripts\skilltotal scan npm:express
+```
+
+To use it as a library, `pip install skilltotal` into your project's environment.
 
 You can also run it with npx. The npm package only starts this engine, so it needs uv, pipx, or
 Python 3.11+ with `skilltotal` installed. With uv or pipx it runs the PyPI release that matches
@@ -128,6 +141,9 @@ fetch, and `SKILLTOTAL_MAX_EXTRACT_MB` bounds what is unpacked.
 Scans one component and prints a report. With no gate flag and no gate in a `.skilltotal.toml`,
 `scan` exits 0 whatever it finds, even for a malicious verdict. In a script, use a gate
 (`--fail-on`) or [`guard`](#guard) and check the exit code.
+
+The text report starts with the verdict, what to do and the exact file and line of the most
+important finding. It shortens long rule descriptions; `--json` has them in full.
 
 ```bash
 skilltotal scan ./path/to/component
