@@ -2598,21 +2598,29 @@ _JS_SPAWN_EVAL = re.compile(
 )
 # Space between tokens: whitespace and block comments (`stage /* next */ = ...` assigns `stage`).
 # Whitespace is read in one run, a comment only where a `/` follows, so the regex cannot
-# backtrack between them and stays as fast as a plain `\s*` where there is no comment.
-_JS_GAP = r"\s*(?:/\*(?:[^*]|\*(?!/)){0,400}\*/\s*)*"
+# backtrack between them and stays as fast as a plain `\s*` where there is no comment. A few
+# comments at most: a comment can hold a name too, and with no limit every name in a run of
+# comments was followed to the end of the run (quadratic). Longer runs: ``_with_comment_runs``.
+_JS_BLOCK_COMMENT = r"/\*(?:[^*]|\*(?!/)){0,400}\*/"
+_JS_GAP = rf"\s*(?:{_JS_BLOCK_COMMENT}\s*){{0,4}}"
+_JS_COMMENT_RUN = re.compile(rf"(?:{_JS_BLOCK_COMMENT}[\s)]*){{5}}")
 # How a decoded value travels to a launch: an assignment or `+=`, also to a member (`this.stage`),
 # to a name in parentheses (`(stage) = ...`) and with a TypeScript annotation.
-_JS_ASSIGNMENT = re.compile(
+_JS_ASSIGNMENT_IN = (
     r"(?<![\w$.])([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)"
     # Only what can come between a target and its `=`; most names fail here, which keeps the
     # regex fast over a bundle.
     r"(?=[\s)/:+=])"
-    rf"(?:{_JS_GAP}\))*"
-    rf"(?:\s*:\s*[\w$.<>\[\]| ]{{1,40}}?)?{_JS_GAP}\+?=(?![=>])"
+    r"(?:\s*\))*(?:GAP\)){0,20}"
+    r"(?:\s*:\s*[\w$.<>\[\]| ]{1,40}?)?GAP\+?=(?![=>])"
 )
+_JS_ASSIGNMENT = re.compile(_JS_ASSIGNMENT_IN.replace("GAP", _JS_GAP))
+_JS_ASSIGNMENT_NO_COMMENTS = re.compile(_JS_ASSIGNMENT_IN.replace("GAP", r"\s*"))
 # An assignment whose target ends in a bracket: a destructuring pattern (`[stage] = ...`,
 # `({ stage } = ...)`) or a member (`list[0] = ...`). See ``_target_names``.
-_JS_PATTERN_END = re.compile(rf"[\]}}](?:{_JS_GAP}\))*{_JS_GAP}=(?![=>])")
+_JS_PATTERN_END_IN = r"[\]}](?:\s*\))*(?:GAP\)){0,20}GAP=(?![=>])"
+_JS_PATTERN_END = re.compile(_JS_PATTERN_END_IN.replace("GAP", _JS_GAP))
+_JS_PATTERN_END_NO_COMMENTS = re.compile(_JS_PATTERN_END_IN.replace("GAP", r"\s*"))
 # A value given as a property of an object literal: `{ stage: value }`, `{ "stage": value }`.
 _JS_PROPERTY_KEY = re.compile(
     r"[{,]\s*(?:([A-Za-z_$][\w$]{0,60})|(['\"])([A-Za-z_$][\w$]{0,60})\2)\s*:\s*$"
@@ -3769,6 +3777,9 @@ class _DecodeFlow:
     # True for an offset inside a comment. `// const x = atob(...)` above a helper is no
     # assignment, yet with no `;` it reached over the helper and took its decode.
     comment_at: Callable[[int], bool] | None = None
+    # The view of ``code_view`` for a caller that gives neither it nor ``parse_view``, used only
+    # to read assignments with a long run of comments in them (``_with_comment_runs``).
+    blank_view: Callable[[], str] | None = None
 
     def parsed(self) -> tuple[str, list[tuple[int, int]]]:
         """``parse_view()``, read once."""
@@ -3782,7 +3793,7 @@ class _DecodeFlow:
         self.declared: dict[str, tuple[str, int]] = {}
         self.again: dict[str, list[tuple[int, tuple[int, int], tuple[str, int]]]] = {}
         self._code: str | None = None
-        self.assignments = list(_JS_ASSIGNMENT.finditer(self.text))
+        self.assignments = self._with_comment_runs(_JS_ASSIGNMENT, _JS_ASSIGNMENT_NO_COMMENTS)
         self.functions = list(_JS_FUNCTION.finditer(self.text))
         self.decode_starts = [start for start, _ in self.decodes]
         self.assignment_starts = [m.start() for m in self.assignments]
@@ -3795,6 +3806,21 @@ class _DecodeFlow:
         self._scope_close: dict[tuple[str, int], int | None] = {}
         self._regexes: tuple[Sequence[tuple[int, int]], list[int]] | None = None
         self._steps = _MAX_STRICT_FLOW_STEPS
+
+    def _with_comment_runs(
+        self, pattern: re.Pattern[str], no_comments: re.Pattern[str]
+    ) -> list[re.Match[str]]:
+        """The matches of ``pattern``, which reads over a few comments, and where the file has a
+        longer run of them, also those of ``no_comments`` in the source with comments blanked."""
+        found = list(pattern.finditer(self.text))
+        if not _JS_COMMENT_RUN.search(self.text):
+            return found
+        view = self.code_view or self.blank_view
+        blank = view() if view is not None else self.parsed()[0]
+        known = {m.start() for m in found}
+        found += [m for m in no_comments.finditer(blank) if m.start() not in known]
+        found.sort(key=re.Match.start)
+        return found
 
     def _assignment_before(self, offset: int) -> re.Match[str] | None:
         """The last assignment in code that starts at or before ``offset``."""
@@ -3895,7 +3921,8 @@ class _DecodeFlow:
     def _pattern_targets(self, offset: int) -> list[tuple[str, int]]:
         """The names an assignment to a pattern or a member gives the value at ``offset`` to."""
         if self._patterns is None:
-            self._patterns = list(_JS_PATTERN_END.finditer(self.text))
+            self._patterns = self._with_comment_runs(
+                _JS_PATTERN_END, _JS_PATTERN_END_NO_COMMENTS)
             self._pattern_ends = [m.end() for m in self._patterns]
         k = bisect.bisect_right(self._pattern_ends, offset) - 1
         if k < 0:
@@ -4761,7 +4788,8 @@ def _decoded_reaches_spawn(f: IndexedFile) -> tuple[tuple[int, int], tuple[int, 
     # `t` a file writer far on takes. Markup (no bracket view) reads names file-wide as before.
     brackets = _bracket_view(f)
     if brackets is None:
-        flow = _DecodeFlow(f.text, decodes, comment_at=f.in_c_comment)
+        flow = _DecodeFlow(
+            f.text, decodes, comment_at=f.in_c_comment, blank_view=lambda: _code_view(f))
     else:
         flow = _DecodeFlow(
             f.text, decodes, code_view=lambda: brackets[0], regex_spans=lambda: brackets[1],
@@ -4830,7 +4858,8 @@ def _decrypted_reaches_sink(f: IndexedFile) -> tuple[tuple[int, int], tuple[int,
         for decrypt in decrypts:
             if abs(sink.start() - decrypt[0]) < _FLOW_REACH:
                 return decrypt, sink.span()
-    flow = _DecodeFlow(f.text, decrypts + rsa, comment_at=f.in_c_comment)
+    flow = _DecodeFlow(
+        f.text, decrypts + rsa, comment_at=f.in_c_comment, blank_view=lambda: _code_view(f))
     flow.follow()
     for sink in sinks:
         origin = flow.reaches_launch(sink.start(), sink.end())
