@@ -276,6 +276,19 @@ def test_text_added_to_any_rule_during_the_scan_is_printed():
             assert added in shown, rule.id
 
 
+def test_a_rule_description_up_to_the_limit_is_printed_whole():
+    from skilltotal.report import _TEXT_DESCRIPTION_SHOWN, _short_description
+    from skilltotal.rules import get_rules
+
+    assert _TEXT_DESCRIPTION_SHOWN == 400
+    short = [r.description for r in get_rules() if len(r.description) <= 400]
+    assert len(short) > 20
+    assert [text for text in short if _short_description(text) != text] == []
+    at_the_limit = "One sentence. " + "X" * 385 + "."
+    assert len(at_the_limit) == 400 and _short_description(at_the_limit) == at_the_limit
+    assert _short_description("One sentence. " + "X" * 386 + ".") == "One sentence."
+
+
 def test_every_rule_description_is_cut_at_the_end_of_a_sentence():
     from skilltotal.report import _short_description
     from skilltotal.rules import get_rules
