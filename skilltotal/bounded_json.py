@@ -39,6 +39,7 @@ def loads_cut(text: str | bytes) -> tuple[Any, bool]:
     """
     if isinstance(text, (bytes, bytearray)):
         text = bytes(text).decode(json.detect_encoding(text), "surrogatepass")  # as json.loads
+    text = text.removeprefix("\ufeff")  # npm and the agents skip a byte-order mark too
     if text.count("[") + text.count("{") <= MAX_DEPTH:
         return json.loads(text), False  # cannot nest that deep: the common case, read as it is
     shallow, cut = _cut_deep(text)

@@ -35,7 +35,7 @@ from skilltotal.agent_reading import (
 )
 from skilltotal.agent_skill import skill_capability_mismatch
 from skilltotal.archive_members import is_member_path, read_archive, referenced_archives
-from skilltotal.autorun import KIND_MCP_SERVER, autorun_commands
+from skilltotal.autorun import KIND_MCP_SERVER, autorun_commands, parses_as_settings
 from skilltotal.baseline import apply_suppressions
 from skilltotal.bundled_packages import BundledCode, PackageReader, is_real_bundle
 from skilltotal.capabilities import extract_capabilities
@@ -112,6 +112,7 @@ from skilltotal.models import (
     UNANALYZED_INSTALL_SCRIPT,
     UNANALYZED_LOADED_CODE,
     UNFOLLOWED_CODE,
+    UNPARSEABLE_MANIFEST,
     UNREAD_PACKAGES,
     Component,
     Evidence,
@@ -2446,6 +2447,13 @@ def _hook_switch_notes(index: FileIndex) -> list[NeedsReview]:
     return notes
 
 
+# The JSON files that name what npm, an agent or an editor starts. The MCP scanner has its own note.
+_START_CONFIG = re.compile(
+    r"(?i)^package\.json\Z|(?:^|/)(?:\.claude/settings(?:\.local)?\.json|hooks/hooks\.json"
+    r"|\.claude-plugin/plugin\.json|\.vscode/tasks\.json|\.?devcontainer\.json)\Z"
+)
+
+
 def _unread_notes(index: FileIndex) -> list[NeedsReview]:
     """What the walk found but did not read: files it could not open, links it did not follow,
     and the whole component when nothing in it could be analyzed. A file passed over in silence
@@ -2467,6 +2475,20 @@ def _unread_notes(index: FileIndex) -> list[NeedsReview]:
             places=[(p, None) for p in index.links],
             what="link(s) not followed (symbolic links or junctions)",
             advice="A link can point outside the component, so nothing it points to was read.",
+        ))
+    broken = [
+        f.relpath for f in index.files
+        if _START_CONFIG.search(f.relpath) and f.text.strip()
+        and not (is_test_path(f.relpath) or is_example_path(f.relpath) or is_doc_path(f.relpath))
+        and not parses_as_settings(f.text)
+    ]
+    if broken:
+        notes.append(aggregated_review(
+            category="coverage",
+            title=UNPARSEABLE_MANIFEST,
+            places=[(p, None) for p in broken],
+            what="file(s) that say what a program starts are not valid JSON",
+            advice="The commands they may hold were not checked.",
         ))
     if not index.files:
         stats = index.stats

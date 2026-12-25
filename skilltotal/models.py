@@ -255,6 +255,7 @@ LFS_NOT_FETCHED = "Git LFS files not analyzed"
 ENTRY_POINT_TOO_LARGE = "Entry point too large to analyze"
 COMMAND_FILES_NOT_ALL_READ = "Files named by commands not all read"
 ACTION_CODE_NOT_READ = "A GitHub Action's own code was not read"
+UNPARSEABLE_MANIFEST = "Unparseable manifest or agent settings"
 
 # The needs_review titles that say a file, or a part of one, was not analyzed: what
 # `scan --fail-on-unanalyzed` fails on. Every other note is a signal to read, not a gap in the scan.
@@ -270,6 +271,7 @@ UNANALYZED_TITLES = frozenset({
     ENTRY_POINT_TOO_LARGE,
     COMMAND_FILES_NOT_ALL_READ,
     ACTION_CODE_NOT_READ,
+    UNPARSEABLE_MANIFEST,
     "Files could not be read",
     "Files too large to analyze",
     "Links not followed",

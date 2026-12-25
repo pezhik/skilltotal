@@ -704,6 +704,17 @@ def _as_list(value: object) -> list:
     return value if isinstance(value, list) else [value]
 
 
+def parses_as_settings(text: str) -> bool:
+    """Whether ``text`` is JSON, comments and trailing commas allowed."""
+    for strip in (False, True):
+        try:
+            bounded_json.loads(_strip_jsonc(text) if strip else text)
+            return True
+        except ValueError:
+            continue
+    return False
+
+
 def _strip_jsonc(text: str) -> str:
     """``text`` with ``//`` and ``/* */`` comments and trailing commas removed (outside strings):
     VS Code reads its ``settings.json``, ``mcp.json`` and ``tasks.json`` that way."""
