@@ -8,13 +8,23 @@ from __future__ import annotations
 
 import json
 import re
+from functools import lru_cache
 
 from skilltotal import not_analyzed
 from skilltotal.config_hides import is_notable
 from skilltotal.diff import DiffReport
 from skilltotal.file_index import neutralize_hidden
 from skilltotal.guard import GuardDecision
-from skilltotal.models import Evidence, Report, RiskLevel, Severity, ThreatClass, finding_counts
+from skilltotal.models import (
+    Evidence,
+    Finding,
+    Report,
+    RiskLevel,
+    Severity,
+    ThreatClass,
+    finding_counts,
+)
+from skilltotal.rules import get_rules
 from skilltotal.scanners.base import RuleSpec
 
 _INDENT = "  "
@@ -66,8 +76,27 @@ def render_json(report: Report) -> str:
     return json.dumps(report.to_dict(), indent=2, ensure_ascii=False)
 
 
+@lru_cache(maxsize=1)
+def _rule_descriptions() -> dict[str, str]:
+    return {rule.id: rule.description for rule in get_rules()}
+
+
+def _description(finding: Finding) -> str:
+    """The finding's description with the rule's own text shortened. What the scan added to it (a
+    package name, the tool categories, a count) is about this component, so all of it is printed;
+    a description that does not start with the rule's text was written for this scan as a whole."""
+    general = _rule_descriptions().get(finding.id)
+    if not general or not finding.description.startswith(general):
+        return finding.description
+    shown = _short_description(general)
+    found = finding.description[len(general):]
+    if shown == general:
+        return finding.description
+    return f"{shown}{found} (full description in --json)"
+
+
 def _short_description(text: str) -> str:
-    """``text``, or its first sentences when it is long, saying where the rest is."""
+    """``text``, or its first sentences when it is long."""
     if len(text) <= _TEXT_DESCRIPTION_SHOWN:
         return text
     sentences = _SENTENCE_END.split(text)
@@ -78,7 +107,7 @@ def _short_description(text: str) -> str:
         shown += f" {sentence}"
     if len(shown) > _TEXT_DESCRIPTION_SHOWN:
         shown = shown[:_TEXT_DESCRIPTION_SHOWN].rsplit(" ", 1)[0] + " ..."
-    return f"{shown} (full description in --json)"
+    return shown
 
 
 def _place(evidence: Evidence) -> str:
@@ -152,7 +181,7 @@ def render_text(report: Report, *, markers_apply: bool = True, gate_hint: str = 
     for f in sorted(report.findings, key=lambda f: _CLASS_ORDER.get(f.threat_class.value, 4)):
         label = _CLASS_LABEL.get(f.threat_class.value, "")
         lines.append(f"{_INDENT}[{f.severity.value.upper()}{label}] {f.id}  {f.title}")
-        lines.append(f"{_INDENT*2}{_short_description(f.description)}")
+        lines.append(f"{_INDENT*2}{_description(f)}")
         lines.append(f"{_INDENT*2}Recommendation: {f.recommendation}")
         lines.append(f"{_INDENT*2}Evidence:")
         for e in f.evidence[:_TEXT_EVIDENCE_SHOWN]:

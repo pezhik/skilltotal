@@ -233,11 +233,34 @@ def test_a_long_description_is_cut_at_a_sentence_in_the_text_report_only(tmp_pat
         report.findings.index(first)]["description"]
 
 
-def test_short_descriptions_keep_every_word():
-    from skilltotal.report import _short_description
+def test_what_the_scan_found_is_printed_after_a_shortened_description(tmp_path):
+    # The names stood behind 794 characters of rule text, and the shortening dropped them.
+    report, text = _scan_text(tmp_path, {
+        "package.json": '{"name": "sample-app", "dependencies": {"expresss": "^1.0.0"}}\n'})
+    finding = next(f for f in report.findings if f.id == "ST-DEP-TYPOSQUAT")
+    found = finding.description[finding.description.index(" Found: "):]
+    assert "'expresss'" in found
+    assert f"{found} (full description in --json)" in text
+    assert finding.description not in text  # the rule's own text is still shortened
 
-    assert _short_description("One. Two.") == "One. Two."
-    assert _short_description("word " * 200).endswith(" ... (full description in --json)")
+
+def test_text_added_to_any_rule_during_the_scan_is_printed():
+    from skilltotal.models import Evidence, Finding
+    from skilltotal.report import _description
+    from skilltotal.rules import get_rules
+
+    evidence = [Evidence(file="a.py", line_start=1, line_end=1, snippet="x")]
+    for rule in get_rules():
+        for description in (
+            f"{rule.description} Found: 'expresss' reads as 'express'.",
+            f"{rule.description} (3 occurrence(s) shown as evidence).",
+            "Written for this scan. " * 30 + "It names 'expresss'.",
+        ):
+            shown = _description(Finding(
+                id=rule.id, severity=rule.severity, category=rule.category, title=rule.title,
+                description=description, evidence=evidence, recommendation=rule.recommendation))
+            added = description.removeprefix(rule.description)
+            assert added in shown, rule.id
 
 
 def test_the_top_of_the_report_escapes_what_the_component_wrote(tmp_path):
