@@ -4,6 +4,15 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.74.1]
+
+### Fixed
+- `watch --quiet` now says on stderr why a scan failed. Before, it gave the reason on stdout, and
+  only when a component was flagged. Otherwise it printed nothing.
+- `watch` no longer accepts `--known-malware`. The option did nothing, and passing it is now a usage
+  error. To check what is installed against the list of known malware, run
+  `guard --installed --known-malware`.
+
 ## [1.74.0]
 
 ### Fixed
