@@ -4,6 +4,25 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.72.0]
+
+### Added
+- Two rules: an encoded web address loaded as a `script` or `iframe` source, and a Python web
+  middleware that runs part of a request as a shell command.
+- Seven rules cover more forms, among them Python command loops and home-folder harvesting,
+  install-time host beacons, encoded WhatsApp channel ids, XOR decoding kept in a helper, autostart
+  downloads that run, and JavaScript that sends key files.
+
+### Changed
+- JavaScript that reads `~/.aws/credentials` or an SSH private key whole and sends it is now
+  malicious. A `warn` for `ST-COMBO-EXFIL`, an older baseline, an inline `skilltotal:ignore` or
+  `--block-on malicious` no longer lets it through. To accept it, set `"ST-SECRET-EXFIL" = "warn"`
+  or write a new baseline.
+
+### Fixed
+- A comment above a decode helper no longer hides it.
+- A sample under `tests/` that a workflow only scans no longer counts as started by that workflow.
+
 ## [1.71.1]
 
 ### Changed

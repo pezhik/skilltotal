@@ -4,6 +4,44 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
+## ruleset 165 (engine 1.72.0)
+
+Released 2026-12-25.
+
+- New `ST-JS-DECODED-SCRIPT-SOURCE` (malicious indicator): a JavaScript file keeps a web address as
+  base64 text or character codes, decodes it and sets it as the source of a `script` or `iframe`
+  element. An address written in the open, or a decoded address used for a link, stays silent.
+- New `ST-PY-MIDDLEWARE-SHELL` (malicious indicator): a WSGI, ASGI, Starlette, Flask or Django
+  middleware runs a header, query field or cookie of the request as a shell command. A fixed
+  command, a value checked against a list and a command built around a value stay silent.
+- `ST-PY-FETCH-EXEC` also covers a loop that asks an address for text and runs the answer as a shell
+  command, including through helper functions or a timer. A runner that authenticates to its server
+  for a JSON job, an agent that runs what its model answers to a POST, and a command taken from a
+  dictionary or a Redis queue stay silent.
+- `ST-PY-MAIN-FILE-HARVEST` follows the home directory through a variable, a function argument, a
+  thread or a pool, when the program also sends what is in a file. A default of a command-line
+  option, a folder below the home directory and a path the user may replace are not followed.
+- `ST-INSTALL-HOST-RECON-BEACON` needs only two of user, host and folder when one request carries
+  them in one of these ways: to a Discord, Slack or Telegram address with its token written in the
+  file (also from a Python package when it is imported), to a host name read from a text file on a
+  code host, or with certificate checks always off. A switch the user has for a proxy, a helper
+  that is handed both the address and the body, telemetry to the publisher's own server, an
+  installer that uses the names in a path, and the start notice of an application stay silent.
+- `ST-NODE-NEWSLETTER-AUTOFOLLOW` also reports a WhatsApp channel id written as base64, hex or
+  character codes, plain or XOR-ed with one byte.
+- `ST-NODE-XOR-LOADER-EXEC` follows an XOR decode kept in a helper function.
+- `ST-POSTEX-STAGER` also covers an autostart command that saves a download to a file and runs that
+  file (`curl -o F URL && chmod +x F && F`). A download that is not run, and a program installed
+  on the spot beside a line added to a shell profile, stay silent.
+- `ST-SECRET-EXFIL` (JavaScript) also covers `~/.aws/credentials` or an SSH private key read whole
+  and sent. Such a package was high risk before and is malicious now: a `warn` for `ST-COMBO-EXFIL`,
+  an older baseline, an inline `skilltotal:ignore` or `--block-on malicious` no longer lets it
+  through. Accept it by name (`"ST-SECRET-EXFIL" = "warn"`) or with a new baseline.
+- A sample package under `tests/` that a workflow only scans with the SkillTotal action (`source:`)
+  no longer counts as started by that workflow.
+- `ST-OBF-DECODE-EXEC` and the rules that share its flow: an assignment or a function head inside a
+  comment no longer hides the decode helper below it.
+
 ## ruleset 164 (engine 1.71.0)
 
 Released 2026-12-24.
