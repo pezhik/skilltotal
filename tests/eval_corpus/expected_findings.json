@@ -893,6 +893,11 @@
   "ST-NET-PY",
   "ST-SHELL-PY"
  ],
+ "negative/AST02/install-dropper/skill-pinned-digest-stops-on-mismatch": [
+  "ST-FS-NODE-WRITE",
+  "ST-NET-NODE",
+  "ST-SHELL-NODE"
+ ],
  "negative/AST02/js-shell-polyglot-preinstall/shell-script-build": [
   "ST-INSTALL-NPM"
  ],

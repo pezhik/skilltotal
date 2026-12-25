@@ -115,6 +115,12 @@ These follow from how the engine works:
   text is matched by its wording, after look-alike and invisible characters are folded. The engine
   uses no language model, so it does not judge what a paraphrased instruction means, in English or
   in any other language.
+- **Known misses in scripts of a skill.** We built these variants to test the engine; they are not
+  taken from observed attacks. No malicious verdict is given for a readable JavaScript file that
+  downloads a Windows program (`.exe`) and starts it, in one file or split over two, or for a
+  readable JavaScript or Python script that posts the host name and the user name to an ordinary web
+  address. Honest installers and crash reports do the same. The report still lists the network, file
+  and shell access that the rules find.
 - **Depth differs by language.** Python is parsed. JavaScript, TypeScript and shell scripts are
   read with patterns. Go, Rust, Java, Ruby, PHP and C/C++ get little beyond the checks that apply
   to any text: see [language-scope.md](language-scope.md).
