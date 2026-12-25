@@ -37,6 +37,7 @@ guard --state = tests/test_inventory_extensions.py::test_cli_drift_after_an_upda
 guard --known-malware = tests/test_known_malware_installed.py::test_a_release_the_registry_removed_still_blocks
 guard --accept = tests/test_guard_accept.py::test_accepted_malicious_false_positive_is_allowed_shown_and_warned
 guard --write-accept = tests/test_guard_accept.py::test_accepted_malicious_false_positive_is_allowed_shown_and_warned
+guard --min-age = tests/test_release_age.py::test_a_new_release_is_still_scanned_and_both_reasons_are_given
 guard --json = tests/journeys/test_developer_machine.py::test_guard_json_carries_the_decision_a_script_reads
 inventory = tests/journeys/test_developer_machine.py::test_inventory_lists_what_the_agents_run_and_names_the_one_to_look_at
 inventory --json = tests/journeys/test_developer_machine.py::test_inventory_lists_what_the_agents_run_and_names_the_one_to_look_at
