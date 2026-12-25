@@ -70,7 +70,8 @@ jobs:
           exit 1
 
   # Tests run with the dev dependencies in their own job; the build job below installs nothing but
-  # hash-pinned build tools, so a compromised dev or test dependency cannot touch dist/.
+  # hash-pinned build tools, so a compromised dev or test dependency cannot touch dist/. The two run
+  # side by side; publish needs both, and tests/test_release_workflow.py holds it to that.
   test:
     runs-on: ubuntu-latest
     steps:
@@ -90,11 +91,10 @@ jobs:
           python -m pip install --require-hashes -r .github/requirements/ci.txt
           python -m pip install --no-deps --no-build-isolation -e .
           ruff check .
-          pytest
+          pytest -n auto
           bandit -r skilltotal
 
   build:
-    needs: test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -194,7 +194,7 @@ jobs:
           python -m pytest tests/journeys -rs
 
   publish:
-    needs: [ci-passed, build, check, smoke]
+    needs: [ci-passed, test, build, check, smoke]
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
