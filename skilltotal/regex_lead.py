@@ -25,7 +25,10 @@ with warnings.catch_warnings():
     try:
         from re import _parser as _sre  # type: ignore[attr-defined]
     except ImportError:  # Python 3.10
-        import sre_parse as _sre  # type: ignore[no-redef]
+        try:
+            import sre_parse as _sre  # type: ignore[no-redef]
+        except ImportError:  # neither is public: without them every pattern is read as written
+            _sre = None
 
 # Characters of a lead, and how many different leads a pattern may have.
 LEAD_CHARS = 4
@@ -149,12 +152,14 @@ def _tree_regex(leads: set[tuple[Chars, ...]]) -> str:
 
 def lead_of(pattern: re.Pattern[str]) -> str | None:
     """The regex (to be read without IGNORECASE) for what ``pattern`` can begin with, or None when
-    a match may begin with anything."""
+    a match may begin with anything or the parser is not one this module knows."""
+    if _sre is None:
+        return None
     flags = pattern.flags & ~re.UNICODE
     try:
         parsed = _sre.parse(pattern.pattern, flags)
         leads = {chars for chars, _ in _leads(parsed, bool(pattern.flags & re.IGNORECASE))}
-    except (_Unknown, re.error, RecursionError):
+    except Exception:  # the parser is not public: another signature or tree only costs the speed
         return None
     return None if () in leads else _tree_regex(leads)
 
@@ -178,14 +183,17 @@ def with_lead(pattern: re.Pattern[str]) -> re.Pattern[str]:
 # How much text a pattern reads as written before its lead is worked out: parsing and compiling it
 # again takes milliseconds, which a scan of a few files would not earn back.
 WORTH_CHARS = 200_000
-_MAX_PATTERNS = 5000  # a pattern built from a file's own names is a new one each time
+_MAX_PATTERNS = 5000
 _read: dict[re.Pattern[str], int] = {}
 _ready: dict[re.Pattern[str], re.Pattern[str]] = {}
 
 
 def quick(pattern: re.Pattern[str], text: str) -> re.Pattern[str]:
     """The pattern to read ``text`` with: ``pattern``, or once it has read enough text, the same
-    pattern with its lead in front. What it finds is the same either way."""
+    pattern with its lead in front. What it finds is the same either way.
+
+    Only for the engine's own patterns: they are kept as long as the process lives, so one built
+    from a scanned file's names is read with its own ``finditer``."""
     ready = _ready.get(pattern)
     if ready is not None:
         return ready

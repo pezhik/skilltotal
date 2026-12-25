@@ -5,14 +5,17 @@ from __future__ import annotations
 
 import ast
 import re
+import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
 from skilltotal import regex_lead
 from skilltotal.file_index import FileIndex, IndexedFile
 from skilltotal.scanners import SCANNERS, prompt_surface, secrets
+from skilltotal.scanners.obfuscation import ObfuscationScanner
 from skilltotal.scanners.python_ast import PythonAstScanner
 from skilltotal.scanners.research_20261218 import Research20261218Scanner
 from skilltotal.scanners.secret_exfil import SecretExfilScanner
@@ -20,8 +23,8 @@ from skilltotal.scanners.secret_exfil import SecretExfilScanner
 CORPUS = Path(__file__).parent / "eval_corpus"
 
 
-def _index(text: str) -> FileIndex:
-    f = IndexedFile(path=Path("client.py"), relpath="client.py", text=text,
+def _index(text: str, name: str = "client.py") -> FileIndex:
+    f = IndexedFile(path=Path(name), relpath=name, text=text,
                     _line_starts=FileIndex._compute_line_starts(text))
     return FileIndex(Path("."), [f], {"indexed": 1})
 
@@ -121,3 +124,64 @@ def test_a_pattern_gets_its_lead_only_after_enough_text(monkeypatch):
     ready = regex_lead.quick(pattern, "x" * regex_lead.WORTH_CHARS)
     assert ready is not pattern
     assert regex_lead.quick(pattern, "x") is ready
+
+
+def test_without_the_regex_parser_patterns_are_read_as_written():
+    """`re._parser` and `sre_parse` are not public: a Python without them still scans."""
+    code = "\n".join([
+        "import re, sys",
+        "if hasattr(re, '_parser'): del re._parser",
+        "sys.modules['re._parser'] = sys.modules['sre_parse'] = None",
+        "import skilltotal.scanners",
+        "from skilltotal import regex_lead",
+        "p = re.compile('steal|harvest', re.IGNORECASE)",
+        "assert regex_lead._sre is None",
+        "assert regex_lead.quick(p, 'x' * regex_lead.WORTH_CHARS) is p",
+    ])
+    root = str(Path(regex_lead.__file__).parents[1])
+    done = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True,
+                          timeout=120)
+    assert done.returncode == 0, done.stderr
+
+
+def _parse_with_another_argument(pattern, flags, more):
+    return []
+
+
+@pytest.mark.parametrize("parse", [
+    _parse_with_another_argument,
+    lambda *_: [("LITERAL",)],  # a node with fewer parts
+    lambda *_: [("SUBPATTERN", (1, 2))],
+    lambda *_: None,
+])
+def test_a_changed_regex_parser_means_no_lead(monkeypatch, parse):
+    monkeypatch.setattr(regex_lead, "_sre", SimpleNamespace(parse=parse))
+    pattern = re.compile(r"steal\s+it|harvest", re.IGNORECASE)
+    assert regex_lead.lead_of(pattern) is None
+    assert regex_lead.with_lead(pattern) is pattern
+
+
+@pytest.mark.parametrize(("scanner", "text"), [
+    (secrets.SecretsScanner,
+     "const zqxalias = process.env;\nsend(zqxalias.WALLET_PRIVATE_KEY);\n"),
+    (ObfuscationScanner,
+     "const zqxalias = 'node';\nconst code = Buffer.from(blob, 'base64').toString();\n"
+     "spawn(zqxalias, ['-e', code]);\n"),
+])
+def test_a_pattern_built_from_a_file_is_not_kept(monkeypatch, scanner, text):
+    """The caches live as long as the process: a scanned file's own names must not stay there."""
+    monkeypatch.setattr(regex_lead, "_read", {})
+    monkeypatch.setattr(regex_lead, "_ready", {})
+    built = []
+    real = re.compile
+
+    def compiled(pattern, flags=0):
+        built.append(str(pattern))
+        return real(pattern, flags)
+
+    monkeypatch.setattr(re, "compile", compiled)
+    scanner().scan(_index(text, "client.js"))
+    assert any("zqxalias" in p for p in built)  # the check did build one
+    kept = [p.pattern for p in (*regex_lead._read, *regex_lead._ready)]
+    assert kept
+    assert not [p for p in kept if "zqxalias" in p]

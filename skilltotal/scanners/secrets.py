@@ -526,8 +526,10 @@ class SecretsScanner(Scanner):
                         alias + r"\.(?:" + _ENV_KEYMAT_NAME + r")\b"
                         r"|" + alias + r"\[\s*['\"](?:" + _ENV_KEYMAT_NAME + r")['\"]"
                     )
-                    for _m, ev in f.finditer(alias_pat):
-                        _add_env(ev)
+                    # Not f.finditer: it keeps the patterns it reads with, and this one holds
+                    # the file's own names.
+                    for m in alias_pat.finditer(f.text):
+                        _add_env(f.evidence_for_span(m.start(), m.end()))
         # Folded view: catch a split env-var name, `process.env['WALLET_' + 'PRIVATE_KEY']`.
         for f, start, end in concat_folded_spans(
             index, _ENV_KEYMAT_RE, suffixes=_ENV_JS_SUFFIXES

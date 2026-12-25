@@ -3249,7 +3249,11 @@ _MAX_COPIES = 1000
 
 def _matches_in_code(f: IndexedFile, pattern: re.Pattern[str]) -> Iterator[re.Match[str]]:
     """The matches of ``pattern`` that are code: not in a comment or a string literal."""
-    for k, m in enumerate(quick(pattern, f.text).finditer(f.text)):
+    return _only_code(f, quick(pattern, f.text).finditer(f.text))
+
+
+def _only_code(f: IndexedFile, matches: Iterator[re.Match[str]]) -> Iterator[re.Match[str]]:
+    for k, m in enumerate(matches):
         if k >= _MAX_CODE_TRIES:
             return
         at = m.start()
@@ -4728,7 +4732,8 @@ def _decoded_reaches_spawn(f: IndexedFile) -> tuple[tuple[int, int], tuple[int, 
             r"\b(?:spawn|spawnSync|execFile|execFileSync)\s*\(\s*"
             rf"(?:{_names(interpreters)})(?![\w$.\[])[^;]{{0,200}}?{_JS_INLINE_CODE_FLAG}"
         )
-        sinks += _matches_in_code(f, through_name)
+        # Not _matches_in_code: it keeps its patterns, and this one holds the file's own names.
+        sinks += _only_code(f, through_name.finditer(f.text))
     # Most bundles that decode something launch nothing: they stop here, before any flow is built.
     stdin_sinks = _stdin_program_sinks(f)
     if not sinks and not stdin_sinks and "writeFile" not in f.text:
