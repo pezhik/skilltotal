@@ -398,6 +398,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     watch.add_argument("--quiet", action="store_true",
                        help="Print only what is flagged and, on stderr, why a scan failed.")
+    # Deprecated: never had an effect here, and is accepted until the next major release.
+    watch.add_argument("--known-malware", action="store_true", help=argparse.SUPPRESS)
     watch.add_argument("--session", action="store_true", help=argparse.SUPPRESS)
     # The directory's plugin passes its folder, which a CLI too old for that plugin refuses.
     watch.add_argument("--plugin", metavar="DIR", help=argparse.SUPPRESS)
@@ -487,8 +489,9 @@ def _installed_arguments(sub: argparse.ArgumentParser, prefix: str) -> None:
 
 
 def _known_malware_argument(sub: argparse.ArgumentParser, prefix: str) -> None:
-    """--known-malware, which `inventory` and `guard --installed` share. `watch` has none: it runs
-    on its own, looks only at what changed and answers from its state file, not from OSV."""
+    """--known-malware, which `inventory` and `guard --installed` share. `watch` only accepts it,
+    as deprecated: it runs on its own, looks only at what changed and answers from its state file,
+    not from OSV."""
     sub.add_argument(
         "--known-malware",
         action="store_true",
@@ -2284,6 +2287,9 @@ def _cmd_watch(args: argparse.Namespace) -> int:
         sweep,
     )
 
+    if args.known_malware:
+        print("warning: --known-malware has no effect on `watch` and is deprecated; "
+              "`skilltotal guard --installed --known-malware` does this check", file=sys.stderr)
     if args.session:
         return _watch_session_hook()
     if _project_missing(args.project):

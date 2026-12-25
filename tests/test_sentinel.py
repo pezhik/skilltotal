@@ -533,12 +533,40 @@ def test_a_quiet_watch_says_why_a_scan_failed(machine, monkeypatch, capsys):
     assert err.splitlines() == ["Could not scan s: no answer"]
 
 
-def test_watch_refuses_the_lookup_it_does_not_do(machine, capsys):
-    """It took --known-malware and asked nobody, which read as a clean answer."""
-    with pytest.raises(SystemExit) as stopped:
-        cli.main(["watch", "--known-malware"])
-    assert stopped.value.code == 1
-    assert "unrecognized arguments: --known-malware" in capsys.readouterr().err
+@pytest.mark.parametrize("options", [[], ["--quiet"], ["--json"], ["--json", "--quiet"]])
+@pytest.mark.parametrize("state", ["clean", "flagged", "failed"])
+def test_watch_says_the_lookup_it_does_not_do_is_deprecated(
+        machine, monkeypatch, tmp_path, capsys, state, options):
+    """It took --known-malware and asked nobody, which read as a clean answer. The option stays
+    until a major release, changes nothing and says so."""
+    def scan(analyze, source, accept, key, version=""):
+        if state == "failed":
+            raise RuntimeError("no answer")
+        report = {"verdict": {"has_malicious_indicators": False}, "risk_level": "low",
+                  "findings": [], "needs_review": []}
+        return {**report, **(MALICIOUS if state == "flagged" else {})}, "1.0.0", None
+
+    def lookup(*_):
+        raise AssertionError("watch asked OSV")
+
+    monkeypatch.setattr(cli, "_scan_accepting", scan)
+    monkeypatch.setattr(cli, "_known_malware", lookup)
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now)  # --json names when each scan ran
+
+    def watch(name, *flag):
+        code = cli.main(["watch", "--state", str(tmp_path / name), *options, *flag])
+        return code, *capsys.readouterr()
+
+    code, out, err = watch("without")
+    assert code == {"clean": 0, "flagged": 2, "failed": 1}[state]
+    assert "--known-malware" not in err
+    with_code, with_out, with_err = watch("with", "--known-malware")
+    assert (with_code, with_out) == (code, out)
+    first, *rest = with_err.splitlines()
+    assert "--known-malware has no effect on `watch` and is deprecated" in first
+    assert "`skilltotal guard --installed --known-malware`" in first
+    assert rest == err.splitlines()
 
 
 def test_a_state_file_that_is_not_one_is_never_overwritten(machine, monkeypatch, tmp_path, capsys):

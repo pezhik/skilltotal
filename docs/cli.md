@@ -318,7 +318,8 @@ a plugin installed by hand. Exit code 2 while a component is flagged, 1 when a s
 It changes nothing unless `--disable` is given, which turns off a Claude Code plugin with malicious
 indicators. `--quiet` prints only what is flagged and, on stderr, why a scan failed.
 `--project DIR`, `--state FILE`, `--no-extensions`, `--accept FILE`, `--block-on` and `--json` work
-as in [`guard`](#guard). See
+as in [`guard`](#guard). `--known-malware` is deprecated: it has no effect here and prints a warning.
+Use `guard --installed --known-malware` for that check. See
 [docs/agent-hooks.md](agent-hooks.md#the-sentinel).
 
 ## rules list
