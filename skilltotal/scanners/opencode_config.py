@@ -34,12 +34,10 @@ def _is_allow(v: object) -> bool:
 
 
 def _allows_everything(text: str) -> bool:
-    try:
-        data = jsonc.loads(text)
-    except ValueError:
-        return False
-    if not isinstance(data, dict):
-        return False
+    return any(_permits_everything(data) for data in jsonc.objects(text))
+
+
+def _permits_everything(data: dict) -> bool:
     perm = data.get("permission")
     if isinstance(perm, str):
         return perm.lower() == "allow"

@@ -57,18 +57,12 @@ def _manifest_text(index: FileIndex, relpath: str) -> str:
     while True:
         key = "/".join([*parts, "package.json"])
         if key in manifests:
-            try:
-                data = jsonc.loads(manifests[key].text)
-            except ValueError:
-                return ""
-            if not isinstance(data, dict):
-                return ""
-            kw = data.get("keywords")
-            return " ".join(
-                str(x)
-                for x in (data.get("name", ""), data.get("description", ""),
-                          *(kw if isinstance(kw, list) else []))
-            )
+            words: list[object] = []
+            for data in jsonc.objects(manifests[key].text):
+                kw = data.get("keywords")
+                words += [data.get("name", ""), data.get("description", ""),
+                          *(kw if isinstance(kw, list) else [])]
+            return " ".join(str(x) for x in words)
         if not parts:
             return ""
         parts.pop()

@@ -90,6 +90,7 @@ from skilltotal.scanners.install_scripts import (
     _NPM_LIFECYCLE_SCRIPTS,
     install_run_interpreters,
     npm_install_commands,
+    script_key_span,
 )
 from skilltotal.scanners.js_client_names import client_name_edits
 from skilltotal.scanners.python_ast import (
@@ -3927,9 +3928,6 @@ def _js_token_in_url(f: IndexedFile) -> Evidence | None:
 
 
 _MAX_PACKAGE_SCRIPTS = 400
-_SCRIPTS_KEY = re.compile(r'"scripts"\s*:')
-
-
 def _package_script_evidence(
     index: FileIndex, by_path: dict[str, IndexedFile], seen: set[tuple[str, int]]
 ) -> list[Evidence]:
@@ -3941,24 +3939,21 @@ def _package_script_evidence(
     (``secret_upload(..., strict=True)``) and an environment dump must be a command."""
     found: list[Evidence] = []
     for f in index.select(names=("package.json",)):
-        try:
-            data = jsonc.loads(f.text)
-        except ValueError:
-            continue
-        scripts = data.get("scripts") if isinstance(data, dict) else None
-        if not isinstance(scripts, dict):
+        scripts = dict.fromkeys(
+            (name, command) for data in jsonc.objects(f.text)
+            if isinstance(data.get("scripts"), dict)
+            for name, command in list(data["scripts"].items())[:_MAX_PACKAGE_SCRIPTS]
+            if isinstance(command, str)
+        )
+        if not scripts:
             continue
         install = {name for name, _c, _s, _e in npm_install_commands(f, _NPM_LIFECYCLE_SCRIPTS)}
-        block = _SCRIPTS_KEY.search(f.text)
-        for name, command in list(scripts.items())[:_MAX_PACKAGE_SCRIPTS]:
-            if name in install or not isinstance(command, str):
+        for name, command in scripts:
+            if name in install:
                 continue
             ev: Evidence | None = None
             if any(_statement_upload(c) for _b, _e, c in _command_lines(command)):
-                key = re.compile(rf'"{re.escape(name)}"\s*:').search(
-                    f.text, block.end() if block else 0
-                ) or block
-                ev = f.evidence_for_span(*(key.span() if key else (0, 1)))
+                ev = f.evidence_for_span(*script_key_span(f, name))
             else:
                 ev = _run_script_evidence(command, f.relpath, by_path, strict=True)
             if ev is not None and (ev.file, ev.line_start) not in seen:

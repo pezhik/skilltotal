@@ -102,8 +102,22 @@ _SINK = re.compile(
 _STORE_SUFFIXES = (".py", ".js", ".mjs", ".cjs", ".ts", ".rb")
 
 
+def _dependency_names(data: object) -> set[str]:
+    names: set[str] = set()
+    if isinstance(data, dict):
+        for sec in (
+            "dependencies", "devDependencies", "peerDependencies", "optionalDependencies",
+            "bundledDependencies", "bundleDependencies",
+        ):
+            val = data.get(sec)
+            if isinstance(val, (dict, list)):
+                names.update(str(k) for k in val)
+    return names
+
+
 def _declared_deps(index: FileIndex, relpath: str) -> set[str] | None:
-    """Every dependency name in the nearest ``package.json`` at or above ``relpath``."""
+    """Every dependency name in the nearest ``package.json`` at or above ``relpath``, in each way
+    that file can be read."""
     parts = relpath.split("/")[:-1]
     manifests = {
         f.relpath: f for f in index.files if f.relpath.rsplit("/", 1)[-1] == "package.json"
@@ -111,22 +125,8 @@ def _declared_deps(index: FileIndex, relpath: str) -> set[str] | None:
     while True:
         key = "/".join([*parts, "package.json"])
         if key in manifests:
-            try:
-                data = jsonc.loads(manifests[key].text)
-            except ValueError:
-                return None
-            names: set[str] = set()
-            if isinstance(data, dict):
-                for sec in (
-                    "dependencies", "devDependencies", "peerDependencies", "optionalDependencies",
-                    "bundledDependencies", "bundleDependencies",
-                ):
-                    val = data.get(sec)
-                    if isinstance(val, dict):
-                        names.update(str(k) for k in val)
-                    elif isinstance(val, list):
-                        names.update(str(k) for k in val)
-            return names
+            found = [_dependency_names(r.value) for r in jsonc.readings(manifests[key].text)]
+            return set.intersection(*found) if found else None
         if not parts:
             return None
         parts.pop()

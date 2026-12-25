@@ -198,23 +198,20 @@ def npm_install_commands(
     install: the ``lifecycle`` scripts and the scripts they start with ``npm run``. Values are read
     as npm reads them (JSON-decoded); the span is the script's key, or the ``scripts`` key when
     the key itself is written with escapes."""
-    try:
-        data = jsonc.loads(f.text)
-    except ValueError:
-        return []
-    scripts = data.get("scripts") if isinstance(data, dict) else None
-    if not isinstance(scripts, dict):
-        return []
-    block = re.search(r'"scripts"\s*:', f.text)
-    out: list[tuple[str, str, int, int]] = []
-    for name, command in install_time_scripts(scripts, lifecycle):
-        key = (
-            re.compile(rf'"{re.escape(name)}"\s*:').search(f.text, block.end() if block else 0)
-            or block
-        )
-        start, end = (key.start(), key.end()) if key else (0, 1)
-        out.append((name, command, start, end))
-    return out
+    commands: dict[tuple[str, str], None] = {}
+    for data in jsonc.objects(f.text):
+        scripts = data.get("scripts")
+        if isinstance(scripts, dict):
+            commands.update(dict.fromkeys(install_time_scripts(scripts, lifecycle)))
+    return [(name, command, *script_key_span(f, name)) for name, command in commands]
+
+
+def script_key_span(f: IndexedFile, name: str) -> tuple[int, int]:
+    """Where package.json ``f`` writes the key of its script ``name``, or its ``scripts`` key when
+    the name is written with escapes."""
+    block = r'"scripts"\s*:'
+    key = f.json_search(block, rf'"{re.escape(name)}"\s*:') or f.json_search(block)
+    return key.span() if key else (0, 1)
 
 
 # npm puts the `config` object of package.json into the environment of every script it runs, as
@@ -242,13 +239,10 @@ def npm_package_config(f: IndexedFile) -> dict[str, str]:
     them in a script's environment after ``npm_package_config_``."""
     if '"config"' not in f.text:
         return {}
-    try:
-        data = jsonc.loads(f.text)
-    except ValueError:
-        return {}
-    config = data.get("config") if isinstance(data, dict) else None
     out: dict[str, str] = {}
-    stack: list[tuple[str, object, int]] = [("", config, 0)]
+    stack: list[tuple[str, object, int]] = [
+        ("", data.get("config"), 0) for data in jsonc.objects(f.text)
+    ]
     while stack and len(out) < _MAX_CONFIG_KEYS:
         prefix, node, depth = stack.pop()
         if isinstance(node, str):
@@ -288,8 +282,8 @@ def _with_package_config(command: str, config: dict[str, str]) -> str | None:
 def _config_value_evidence(f: IndexedFile, value: str) -> Evidence | None:
     """Where package.json ``f`` writes the config ``value`` (None when written with escapes that
     ``json.dumps`` does not reproduce)."""
-    at = f.text.find(json.dumps(value, ensure_ascii=False))
-    return f.evidence_for_span(at, at + len(value) + 2) if at >= 0 else None
+    m = f.json_search(re.escape(json.dumps(value, ensure_ascii=False)))
+    return f.evidence_for_span(m.start(), m.start() + len(value) + 2) if m else None
 
 
 def _config_command_evidence(f: IndexedFile, manifest: IndexedFile) -> list[Evidence]:
@@ -433,7 +427,8 @@ class InstallScriptsScanner(PatternScanner):
             ),
             capability=Capability.INSTALL_TIME_EXECUTION,
             names=("package.json",),
-            pattern=re.compile(r'"(?:preinstall|install|postinstall)"' + jsonc.GAP + ":"),
+            json_keys=True,
+            pattern=re.compile(r'"(?:preinstall|install|postinstall)"\s*:'),
         ),
         RuleSpec(
             id="ST-INSTALL-NPM-PREPARE",
@@ -453,8 +448,9 @@ class InstallScriptsScanner(PatternScanner):
             ),
             capability=Capability.INSTALL_TIME_EXECUTION,
             names=("package.json",),
+            json_keys=True,
             pattern=re.compile(
-                r'"(?:prepublish|preprepare|prepare|postprepare|prepack)"' + jsonc.GAP + ":"
+                r'"(?:prepublish|preprepare|prepare|postprepare|prepack)"\s*:'
             ),
         ),
         RuleSpec(

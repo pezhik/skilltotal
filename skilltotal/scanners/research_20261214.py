@@ -261,20 +261,17 @@ def _install_hook_files(index: FileIndex) -> set[str]:
     for f in index.files:
         if f.relpath.rsplit("/", 1)[-1] != "package.json":
             continue
-        try:
-            data = jsonc.loads(f.text)
-        except ValueError:
-            continue
-        scripts = data.get("scripts") if isinstance(data, dict) else None
-        if not isinstance(scripts, dict):
-            continue
-        base = f.relpath.rsplit("/", 1)[0] + "/" if "/" in f.relpath else ""
-        for hook in _INSTALL_HOOKS:
-            cmd = scripts.get(hook)
-            if isinstance(cmd, str):
-                m = _NODE_RUN.search(cmd)
-                if m:
-                    found.add(base + m.group(1).lstrip("./"))
+        for data in jsonc.objects(f.text):
+            scripts = data.get("scripts")
+            if not isinstance(scripts, dict):
+                continue
+            base = f.relpath.rsplit("/", 1)[0] + "/" if "/" in f.relpath else ""
+            for hook in _INSTALL_HOOKS:
+                cmd = scripts.get(hook)
+                if isinstance(cmd, str):
+                    m = _NODE_RUN.search(cmd)
+                    if m:
+                        found.add(base + m.group(1).lstrip("./"))
     return found
 
 
@@ -312,34 +309,26 @@ def _main_files(index: FileIndex) -> set[str]:
     for f in index.files:
         if f.relpath.rsplit("/", 1)[-1] != "package.json":
             continue
-        try:
-            data = jsonc.loads(f.text)
-        except ValueError:
-            continue
-        main = data.get("main") if isinstance(data, dict) else None
-        base = f.relpath.rsplit("/", 1)[0] + "/" if "/" in f.relpath else ""
-        found.add(base + (main.lstrip("./") if isinstance(main, str) else "index.js"))
+        for data in jsonc.objects(f.text):
+            main = data.get("main")
+            base = f.relpath.rsplit("/", 1)[0] + "/" if "/" in f.relpath else ""
+            found.add(base + (main.lstrip("./") if isinstance(main, str) else "index.js"))
     return found
 
 
 def _mutable_git_deps(f: IndexedFile) -> list[tuple[str, str]]:
-    try:
-        data = jsonc.loads(f.text)
-    except ValueError:
-        return []
-    if not isinstance(data, dict):
-        return []
     out = []
-    for key in _DEP_KEYS:
-        deps = data.get(key)
-        if not isinstance(deps, dict):
-            continue
-        for name, spec in deps.items():
-            if not isinstance(spec, str) or not _GIT_SPEC.search(spec):
+    for data in jsonc.objects(f.text):
+        for key in _DEP_KEYS:
+            deps = data.get(key)
+            if not isinstance(deps, dict):
                 continue
-            ref = spec.split("#", 1)[1] if "#" in spec else ""
-            if not _PINNED_REF.match(ref):
-                out.append((str(name), spec))
+            for name, spec in deps.items():
+                if not isinstance(spec, str) or not _GIT_SPEC.search(spec):
+                    continue
+                ref = spec.split("#", 1)[1] if "#" in spec else ""
+                if not _PINNED_REF.match(ref):
+                    out.append((str(name), spec))
     return out
 
 

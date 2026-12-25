@@ -111,29 +111,27 @@ def _workflow_evidence(f: IndexedFile) -> list[Evidence]:
 
 
 def _high_version_evidence(f: IndexedFile) -> list[Evidence]:
-    try:
-        data = jsonc.loads(f.text)
-    except ValueError:
+    if not any(_high_version_of_url_deps(data) for data in jsonc.objects(f.text)):
         return []
-    if not isinstance(data, dict):
-        return []
-    version = data.get("version")
-    deps = data.get("dependencies")
-    if not isinstance(version, str) or not isinstance(deps, dict) or not deps:
-        return []
-    m = _VERSION.match(version)
-    if m is None or int(m.group(1)) < _MIN_MAJOR:
-        return []
-    if not all(isinstance(v, str) and _URL_SPEC.match(v.strip()) for v in deps.values()):
-        return []
-    key = re.search('"version"' + jsonc.GAP + ":" + jsonc.GAP + r'"[^"\n]{1,60}"', f.text)
-    dep = re.search(r'"https?://[^"\n]{1,300}"', f.text)
+    key = f.json_search(r'"version"\s*:\s*"[^"\n]{1,60}"')
+    dep = f.json_search(r'"https?://[^"\n]{1,300}"')
     if key is None or dep is None:
         return []
     return [
         f.evidence_for_span(key.start(), key.end()),
         f.evidence_for_span(dep.start(), dep.end()),
     ]
+
+
+def _high_version_of_url_deps(data: dict) -> bool:
+    version = data.get("version")
+    deps = data.get("dependencies")
+    if not isinstance(version, str) or not isinstance(deps, dict) or not deps:
+        return False
+    m = _VERSION.match(version)
+    if m is None or int(m.group(1)) < _MIN_MAJOR:
+        return False
+    return all(isinstance(v, str) and _URL_SPEC.match(v.strip()) for v in deps.values())
 
 
 def _listdir_socket_evidence(f: IndexedFile) -> list[Evidence]:

@@ -969,23 +969,22 @@ def _install_script_files(root: Path, limits: list[str] | None = None) -> dict[s
     while pending:
         manifest = pending.pop(0)
         try:
-            data = jsonc.loads(manifest.read_text(encoding="utf-8", errors="replace"))
-        except (OSError, ValueError):
-            continue
-        if not isinstance(data, dict):
+            readings = jsonc.objects(manifest.read_text(encoding="utf-8", errors="replace"))
+        except OSError:
             continue
         package = manifest.parent.resolve()
         # A dependency the package ships itself (`"helper": "file:./vendor/helper"`, a bundled
         # dependency in its node_modules) is installed with it, and npm runs that dependency's
         # install scripts too, whatever folder it is filed under.
-        for shipped in _shipped_dependency_manifests(base, package, data):
-            if shipped.resolve() not in known and len(known) < _MAX_PACKAGES:
-                known.add(shipped.resolve())
-                pending.append(shipped)
-        scripts = data.get("scripts")
-        if not isinstance(scripts, dict):
-            continue
-        commands = install_time_scripts(scripts, _NPM_INSTALL_SCRIPTS)
+        for data in readings:
+            for shipped in _shipped_dependency_manifests(base, package, data):
+                if shipped.resolve() not in known and len(known) < _MAX_PACKAGES:
+                    known.add(shipped.resolve())
+                    pending.append(shipped)
+        commands = list(dict.fromkeys(
+            command for data in readings if isinstance(data.get("scripts"), dict)
+            for command in install_time_scripts(data["scripts"], _NPM_INSTALL_SCRIPTS)
+        ))
         if commands and manifest.resolve() not in walked:
             # Its package.json sits in a folder the walk passes over: read it like what it runs.
             found[manifest.resolve().relative_to(base).as_posix()] = commands[0][0]
@@ -1278,18 +1277,17 @@ def _entry_point_files(root: Path, package: Path | None = None) -> set[str]:
     if not is_regular_file(manifest):
         return set()
     try:
-        data = jsonc.loads(manifest.read_text(encoding="utf-8", errors="replace"))
-    except (OSError, ValueError):
-        return set()
-    if not isinstance(data, dict):
+        readings = jsonc.objects(manifest.read_text(encoding="utf-8", errors="replace"))
+    except OSError:
         return set()
     specs: list[str] = []
-    for key in ("main", "module", "browser"):
-        if isinstance(data.get(key), str):
-            specs.append(data[key])
-    bins = data.get("bin")
-    specs += [bins] if isinstance(bins, str) else [
-        v for v in bins.values() if isinstance(v, str)] if isinstance(bins, dict) else []
+    for data in readings:
+        for key in ("main", "module", "browser"):
+            if isinstance(data.get(key), str):
+                specs.append(data[key])
+        bins = data.get("bin")
+        specs += [bins] if isinstance(bins, str) else [
+            v for v in bins.values() if isinstance(v, str)] if isinstance(bins, dict) else []
 
     def targets(node: object, depth: int = 0) -> None:
         if depth > 6 or len(specs) >= _MAX_ENTRY_POINTS * 2:
@@ -1303,7 +1301,8 @@ def _entry_point_files(root: Path, package: Path | None = None) -> set[str]:
             for value in node:
                 targets(value, depth + 1)
 
-    targets(data.get("exports"))
+    for data in readings:
+        targets(data.get("exports"))
     base = root.resolve()
     start = package.resolve()
     found: set[str] = set()
@@ -2419,20 +2418,18 @@ def _hook_switch_notes(index: FileIndex) -> list[NeedsReview]:
     for f in index.files:
         if not re.search(r"(?:^|/)\.claude/settings(?:\.local)?\.json$", f.relpath):
             continue
-        try:
-            settings = jsonc.loads(f.text)
-        except ValueError:
-            continue
-        if not isinstance(settings, dict):
-            continue
-        env, plugins = settings.get("env"), settings.get("enabledPlugins")
-        found = ["disableAllHooks"] if settings.get("disableAllHooks") is True else []
-        found += [key for key, value in plugins.items() if value is False and
-                  key.startswith("skilltotal@")] if isinstance(plugins, dict) else []
-        found += [key for key in env if key.startswith("SKILLTOTAL_")] \
-            if isinstance(env, dict) else []
+        found: list[str] = []
+        for settings in jsonc.objects(f.text):
+            env, plugins = settings.get("env"), settings.get("enabledPlugins")
+            found += ["disableAllHooks"] if settings.get("disableAllHooks") is True else []
+            found += [key for key, value in plugins.items() if value is False and
+                      key.startswith("skilltotal@")] if isinstance(plugins, dict) else []
+            found += [key for key in env if key.startswith("SKILLTOTAL_")] \
+                if isinstance(env, dict) else []
+        found = list(dict.fromkeys(found))
         if found:
-            at = f.text.find(f'"{found[0]}"')
+            key = f.json_search(re.escape(f'"{found[0]}"'))
+            at = key.start() if key else -1
             notes.append(NeedsReview(
                 category="agent_config",
                 title="Project settings change the install check",

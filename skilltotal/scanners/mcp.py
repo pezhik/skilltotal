@@ -2121,34 +2121,34 @@ class McpScanner(Scanner):
                 is_manifest_name or "mcpServers" in f.text or '"tools"' in f.text
             )
             try:
-                data, cut = bounded_json.loads_cut(f.text)
+                found = [bounded_json.loads_cut(f.text)]
             except ValueError as exc:
                 if not looks_like_manifest:
                     continue
                 # Editors built on VS Code (Cursor, Windsurf, VS Code itself) read their MCP
                 # configuration as JSON with comments and trailing commas.
-                try:
-                    data, cut = jsonc.loads_cut(f.text)
-                except ValueError:
+                found = [(r.value, r.cut) for r in jsonc.readings(f.text)]
+                if not found:
                     needs_review.append(_unparseable_manifest(f, exc))
                     continue
-            if cut and looks_like_manifest:
+            if looks_like_manifest and any(cut for _data, cut in found):
                 needs_review.append(deep_json_review(CATEGORY, f.relpath))
             # A registry listing under another name (`registry/<name>.server.json`, one per
             # server in a repository that ships several) is still `server.json`: its `$schema`
             # says so.
-            if not is_manifest_name and _is_registry_server_json(data):
+            if any(_is_registry_server_json(data) for data, _cut in found):
                 is_manifest_name = True
 
             try:
-                self._analyze_json(
-                    f, data, is_manifest_name, detected, dangerous, server_exec, hidden_exec,
-                    poisoning, shadowing, auto_approve, overbroad_scope, dangerous_categories,
-                )
-                if '"default"' in f.text or '"$ref"' in f.text:
-                    _schema_commands_and_refs(f, data, default_commands, *schema_notes)
-                if not f.text.isascii() or "\\u" in f.text:
-                    _json_lookalike_names(f, data, lookalike_names)
+                for data, _cut in found:
+                    self._analyze_json(
+                        f, data, is_manifest_name, detected, dangerous, server_exec, hidden_exec,
+                        poisoning, shadowing, auto_approve, overbroad_scope, dangerous_categories,
+                    )
+                    if '"default"' in f.text or '"$ref"' in f.text:
+                        _schema_commands_and_refs(f, data, default_commands, *schema_notes)
+                    if not f.text.isascii() or "\\u" in f.text:
+                        _json_lookalike_names(f, data, lookalike_names)
             except RecursionError as exc:  # a value nested too deep to turn into text
                 if looks_like_manifest:
                     needs_review.append(_unparseable_manifest(f, exc))
@@ -2582,11 +2582,7 @@ class McpScanner(Scanner):
         for f in index.select(names=("package.json",)):
             if f.relpath.count("/") > 1:
                 continue
-            try:
-                data = jsonc.loads(f.text)
-            except ValueError:
-                continue
-            if isinstance(data, dict) and isinstance(data.get("mcpName"), str):
+            if any(isinstance(data.get("mcpName"), str) for data in jsonc.objects(f.text)):
                 return NeedsReview(
                     category=CATEGORY,
                     title="MCP server code not found in the analyzed files",
@@ -3090,10 +3086,11 @@ def _evidence_for(f: IndexedFile, needle: str, start: int = 0) -> Evidence | Non
     """Anchor evidence to the first occurrence of ``needle`` in the file source."""
     if not needle:
         return None
-    idx = f.text.find(needle, start)
-    if idx < 0:
-        return None
-    return f.evidence_for_span(idx, idx + len(needle))
+    for text in f.json_plain() if f.suffix == ".json" else (f.text,):
+        idx = text.find(needle, start)
+        if idx >= 0:
+            return f.evidence_for_span(idx, idx + len(needle))
+    return None
 
 
 def _phrase_evidence(f: IndexedFile, phrase: str, text: str) -> Evidence | None:

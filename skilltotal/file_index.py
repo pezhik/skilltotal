@@ -22,7 +22,7 @@ from collections.abc import Callable, Collection, Container, Iterable, Iterator,
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
-from skilltotal import bounded_json
+from skilltotal import bounded_json, jsonc
 from skilltotal.concat_normalize import fold_string_concats
 from skilltotal.js_declarations import one_per_name
 from skilltotal.js_flow import Pool
@@ -2178,6 +2178,7 @@ class IndexedFile:
     _loose_cache: tuple[tuple[str, Sequence[int], list[tuple[int, int]]] | None] | None = field(
         default=None, repr=False, compare=False
     )
+    _json_plain_cache: tuple[str, ...] | None = field(default=None, repr=False, compare=False)
     _js_plain_cache: tuple[tuple[str, Sequence[int]] | None] | None = field(
         default=None, repr=False, compare=False
     )
@@ -2272,6 +2273,30 @@ class IndexedFile:
                 view = js_unescaped(self.text)
             self._js_plain_cache = (view,)
         return self._js_plain_cache[0]
+
+    def json_plain(self) -> tuple[str, ...]:
+        """The text of a JSON file with its comments blanked, once for each way it can be read
+        (see ``jsonc.readings``; more than one is rare). Every offset is the file's own, so a match
+        here is evidence there. A file that is not JSON is given as it is."""
+        if self._json_plain_cache is None:
+            found = [self.text]
+            if "//" in self.text or "/*" in self.text:
+                found = [r.plain for r in jsonc.readings(self.text)] or found
+            self._json_plain_cache = tuple(dict.fromkeys(found))
+        return self._json_plain_cache
+
+    def json_search(self, *patterns: str) -> re.Match[str] | None:
+        """Where the last of ``patterns`` stands in a JSON file outside its comments, each looked
+        for after the one before it."""
+        for plain in self.json_plain():
+            m = None
+            for pattern in patterns:
+                m = re.compile(pattern).search(plain, m.end() if m else 0)
+                if m is None:
+                    break
+            if m is not None:
+                return m
+        return None
 
     def interop_sites(self) -> list[tuple[int, int, str]]:
         """The compiled Node.js module calls in this file (see :mod:`skilltotal.node_interop`)."""

@@ -81,11 +81,8 @@ def tool_definitions(index: FileIndex) -> list[dict[str, str]]:
 
 
 def _json_tools(f: IndexedFile) -> list[dict[str, str]]:
-    try:
-        data = jsonc.loads(f.text)
-    except (ValueError, RecursionError):
-        return []
-    if not is_mcp_listing(data):
+    data = next((d for d in jsonc.objects(f.text) if is_mcp_listing(d)), None)
+    if data is None:
         return []
     found = []
     for tool in islice(_dicts(data.get("tools")), MAX_TOOLS):

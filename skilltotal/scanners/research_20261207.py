@@ -305,11 +305,8 @@ class Research20261207Scanner(Scanner):
 
     @staticmethod
     def _has_install_hook(f: IndexedFile) -> bool:
-        try:
-            data = jsonc.loads(f.text)
-        except ValueError:
-            return False
-        scripts = data.get("scripts") if isinstance(data, dict) else None
-        if not isinstance(scripts, dict):
-            return False
-        return any(isinstance(scripts.get(h), str) for h in _INSTALL_HOOKS)
+        return any(
+            isinstance(scripts, dict) and isinstance(scripts.get(h), str)
+            for scripts in (data.get("scripts") for data in jsonc.objects(f.text))
+            for h in _INSTALL_HOOKS
+        )

@@ -177,14 +177,15 @@ def module_file(
     if path_is_dir(path):
         manifest = path / "package.json"
         try:
-            main = (jsonc.loads(manifest.read_text(encoding="utf-8")).get("main")
-                    if is_regular_file(manifest) else None)
-        except (OSError, ValueError, AttributeError):
-            main = None
-        if isinstance(main, str) and main and _inside_by_name(base, path, main):
-            entry = path / main
-            candidates += [entry, *(entry.with_name(entry.name + s) for s in suffixes)]
-            candidates += [entry / f"index{s}" for s in suffixes]
+            mains = [d.get("main") for d in jsonc.objects(manifest.read_text(encoding="utf-8"))
+                     ] if is_regular_file(manifest) else []
+        except (OSError, ValueError):
+            mains = []
+        for main in mains:
+            if isinstance(main, str) and main and _inside_by_name(base, path, main):
+                entry = path / main
+                candidates += [entry, *(entry.with_name(entry.name + s) for s in suffixes)]
+                candidates += [entry / f"index{s}" for s in suffixes]
         candidates += [path / f"index{s}" for s in suffixes]
     for candidate in candidates:
         try:
@@ -629,14 +630,11 @@ def _indexed_module(
         candidates += [stem + s for s in (".ts", ".tsx", ".mts", ".cts")]
     manifest = paths.by_path.get(posixpath.join(joined, "package.json"))
     if manifest is not None:
-        try:
-            main = jsonc.loads(manifest.text).get("main")
-        except (ValueError, AttributeError):
-            main = None
-        if isinstance(main, str) and main:
-            entry = posixpath.normpath(posixpath.join(joined, main))
-            candidates += [entry, *(entry + s for s in suffixes)]
-            candidates += [posixpath.join(entry, f"index{s}") for s in suffixes]
+        for main in (d.get("main") for d in jsonc.objects(manifest.text)):
+            if isinstance(main, str) and main:
+                entry = posixpath.normpath(posixpath.join(joined, main))
+                candidates += [entry, *(entry + s for s in suffixes)]
+                candidates += [posixpath.join(entry, f"index{s}") for s in suffixes]
     candidates += [posixpath.join(joined, f"index{s}") for s in suffixes]
     return next((hit for c in candidates if (hit := paths.file(c))), None)
 
@@ -668,10 +666,10 @@ def _entry_points(base: Path, py_roots: list[str]) -> list[Path | str]:
     manifest = base / "package.json"
     if is_regular_file(manifest):
         try:
-            data = jsonc.loads(manifest.read_text(encoding="utf-8", errors="replace"))
-        except (OSError, ValueError):
-            data = None
-        if isinstance(data, dict):
+            readings = jsonc.objects(manifest.read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            readings = []
+        for data in readings:
             values: list[object] = [data.get(k) for k in ("main", "module", "browser")]
             bins = data.get("bin")
             values += list(bins.values()) if isinstance(bins, dict) else [bins]
@@ -817,14 +815,11 @@ def runner_hook_files(index: FileIndex) -> frozenset[str]:
                     found.add(hit)
         if f.name.lower() != "package.json":
             continue
-        try:
-            data = jsonc.loads(f.text)
-        except ValueError:
-            continue
-        scripts = data.get("scripts") if isinstance(data, dict) else None
-        if not isinstance(scripts, dict):
-            continue
-        for command in list(scripts.values())[:_MAX_PACKAGE_SCRIPTS]:
+        commands = [
+            command for data in jsonc.objects(f.text) if isinstance(data.get("scripts"), dict)
+            for command in list(data["scripts"].values())[:_MAX_PACKAGE_SCRIPTS]
+        ]
+        for command in commands:
             if not isinstance(command, str):
                 continue
             for spec in _SCRIPT_PATH.findall(command):

@@ -16,7 +16,6 @@ Detection is parsing and pattern matching only; nothing here runs.
 from __future__ import annotations
 
 import ast
-import json
 import posixpath
 import re
 from collections.abc import Callable
@@ -568,13 +567,10 @@ def platform_fetch_evidence(index: FileIndex) -> list[Evidence]:
         m = _NPM_NAME.search(pkg.text)
         if m is None or not _PLATFORM_NAME.search(m.group(1)):
             continue
-        try:
-            data = jsonc.loads(pkg.text)
-        except (ValueError, json.JSONDecodeError):
-            continue
-        scripts = data.get("scripts") if isinstance(data, dict) else None
-        if not isinstance(scripts, dict) or not any(
-            isinstance(scripts.get(k), str) for k in ("preinstall", "install", "postinstall")
+        if not any(
+            isinstance(scripts, dict) and isinstance(scripts.get(k), str)
+            for scripts in (data.get("scripts") for data in jsonc.objects(pkg.text))
+            for k in ("preinstall", "install", "postinstall")
         ):
             continue
         folder = pkg.relpath.rsplit("/", 1)[0] + "/" if "/" in pkg.relpath else ""
