@@ -4,6 +4,14 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
+## ruleset 166 (engine 1.73.0)
+
+Released 2026-12-25.
+
+- `ST-SKILL-FETCH-EXEC-HIDDEN` no longer covers a visible command below a comment closed with `--!>`
+  when no `-->` follows it. `ST-SKILL-FETCH-EXEC` reports such a command. HTML parsers end a comment
+  at `--!>`, CommonMark only at `-->`, so a command that either of them hides is still hidden.
+
 ## ruleset 165 (engine 1.72.0)
 
 Released 2026-12-25.

@@ -1,6 +1,6 @@
 {
-  "engine_version": "1.72.0",
-  "ruleset_version": 165,
+  "engine_version": "1.73.0",
+  "ruleset_version": 166,
   "python_version": "3.14",
   "positives": 570,
   "negatives": 488,
@@ -2384,8 +2384,8 @@
       "benign_samples": 0,
       "should_fire": 4,
       "fired": 4,
-      "should_stay_silent": 3,
-      "stayed_silent": 3
+      "should_stay_silent": 4,
+      "stayed_silent": 4
     },
     "ST-SKILL-FRONTMATTER-RUN-DIRECTIVE": {
       "owasp": [

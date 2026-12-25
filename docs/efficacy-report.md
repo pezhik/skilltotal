@@ -1,6 +1,6 @@
 # SkillTotal detection-efficacy report
 
-Engine 1.72.0 · ruleset 165 · Python 3.14 · offline corpus.
+Engine 1.73.0 · ruleset 166 · Python 3.14 · offline corpus.
 
 - **recall: 100.0%** (570/570 malicious samples flagged)
 - **precision: 100.0%** · false-positive rate 0.0% (0/488 benign samples wrongly flagged)
@@ -332,7 +332,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-PY-SETUP-XINFERENCE-REGISTRY` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-PY-STAGE-ONCE-DROPPER` | AST01, AST02 | 1 | 0 | 1/1 | 1/1 |
 | `ST-SHELL-PIPE-EXEC-SPLIT-NODE` | AST01, AST02 | 1 | 0 | - | - |
-| `ST-SKILL-FETCH-EXEC-HIDDEN` | AST01, AST02 | 9 | 0 | 4/4 | 3/3 |
+| `ST-SKILL-FETCH-EXEC-HIDDEN` | AST01, AST02 | 9 | 0 | 4/4 | 4/4 |
 | `ST-STARTUP-HOOK-EXEC` | AST01, AST02 | 1 | 0 | 1/1 | 1/1 |
 | `ST-AGENT-CONFIG-PERSIST` | AST01, AST04 | 8 | 0 | 1/1 | 1/1 |
 | `ST-AGENT-CRED-HELPER-EXEC` | AST01, AST04 | 2 | 0 | - | - |

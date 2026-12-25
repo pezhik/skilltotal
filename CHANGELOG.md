@@ -4,6 +4,13 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.73.0]
+
+### Fixed
+- An HTML comment closed with `--!>` is read as closed, as an HTML parser does. A visible install line
+  below such a comment in an agent instruction file is a risk to review, not a hidden command. A
+  command between `--!>` and a later `-->` still counts as hidden.
+
 ## [1.72.0]
 
 ### Added
