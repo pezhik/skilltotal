@@ -160,11 +160,8 @@ class ConfigExecScanner(Scanner):
         for f in index.select(suffixes=(".json",)):
             if not any(k in f.text.lower() for k in _HELPER_KEYS):
                 continue
-            try:
-                data = jsonc.loads(f.text)
-            except ValueError:
-                continue
-            for key, value in _iter_json_pairs(data):
+            pairs = (p for r in jsonc.readings(f.text) for p in _iter_json_pairs(r.value))
+            for key, value in pairs:
                 if key.lower() not in _HELPER_KEYS or len(helper) >= MAX_EVIDENCE_SCANNED:
                     continue
                 # The command itself, or the shell script of the component it runs
@@ -208,7 +205,5 @@ class ConfigExecScanner(Scanner):
 def _anchor(f: IndexedFile, needle: str) -> Evidence | None:
     if not needle:
         return None
-    idx = f.text.find(needle)
-    if idx < 0:
-        return None
-    return f.evidence_for_span(idx, idx + len(needle))
+    m = f.json_search(re.escape(needle))
+    return f.evidence_for_span(m.start(), m.end()) if m else None

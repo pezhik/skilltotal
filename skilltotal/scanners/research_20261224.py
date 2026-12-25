@@ -56,13 +56,11 @@ def _has_install_script(index: FileIndex) -> bool:
     for f in index.files:
         if f.name != "package.json" or is_test_path(f.relpath):
             continue
-        try:
-            data = jsonc.loads(f.text)
-        except ValueError:
-            continue
-        scripts = data.get("scripts") if isinstance(data, dict) else None
-        if isinstance(scripts, dict) and any(isinstance(scripts.get(h), str) for h in _INSTALL_HOOKS):  # noqa: E501
-            return True
+        for data in jsonc.objects(f.text):
+            scripts = data.get("scripts")
+            if isinstance(scripts, dict) and any(
+                    isinstance(scripts.get(h), str) for h in _INSTALL_HOOKS):
+                return True
     return False
 
 

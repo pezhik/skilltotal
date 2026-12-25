@@ -151,22 +151,17 @@ class Research20261206Scanner(Scanner):
 
     @staticmethod
     def _tarball(f: IndexedFile, found: dict[str, list[Evidence]]) -> None:
-        try:
-            data = jsonc.loads(f.text)
-        except ValueError:
-            return
-        if not isinstance(data, dict):
-            return
-        for section in _INSTALLED_SECTIONS:
-            deps = data.get(section)
-            if not isinstance(deps, dict):
-                continue
-            for name, spec in deps.items():
-                if not isinstance(name, str) or not isinstance(spec, str):
+        for data in jsonc.objects(f.text):
+            for section in _INSTALLED_SECTIONS:
+                deps = data.get(section)
+                if not isinstance(deps, dict):
                     continue
-                m = _IP_URL.match(spec.strip())
-                if m and _public_ip(m.group("ip")):
-                    found[R_NPM_IP_TARBALL].append(_entry_evidence(f, section, name, spec))
+                for name, spec in deps.items():
+                    if not isinstance(name, str) or not isinstance(spec, str):
+                        continue
+                    m = _IP_URL.match(spec.strip())
+                    if m and _public_ip(m.group("ip")):
+                        found[R_NPM_IP_TARBALL].append(_entry_evidence(f, section, name, spec))
 
     @staticmethod
     def _geo_webhook(f: IndexedFile, found: dict[str, list[Evidence]]) -> None:

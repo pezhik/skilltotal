@@ -184,11 +184,11 @@ _COMMENTS = re.compile(r"//[^\n]*|/\*.*?\*/", re.DOTALL)
 
 
 def _url_dep_stub(f: IndexedFile, by_path: dict[str, IndexedFile]) -> list[Evidence]:
-    try:
-        data = jsonc.loads(f.text)
-    except (ValueError, RecursionError):
-        return []
-    if not isinstance(data, dict) or not isinstance(data.get("dependencies"), dict):
+    return next(filter(None, (_url_dep(f, d, by_path) for d in jsonc.objects(f.text))), [])
+
+
+def _url_dep(f: IndexedFile, data: dict, by_path: dict[str, IndexedFile]) -> list[Evidence]:
+    if not isinstance(data.get("dependencies"), dict):
         return []
     urls = {
         name: value
@@ -552,12 +552,10 @@ def _bin_targets(data: dict[str, object]) -> list[tuple[str, str]]:
 
 
 def _bin_squat(f: IndexedFile, by_path: dict[str, IndexedFile]) -> list[Evidence]:
-    try:
-        data = jsonc.loads(f.text)
-    except (ValueError, RecursionError):
-        return []
-    if not isinstance(data, dict):
-        return []
+    return next(filter(None, (_squatted(f, d, by_path) for d in jsonc.objects(f.text))), [])
+
+
+def _squatted(f: IndexedFile, data: dict, by_path: dict[str, IndexedFile]) -> list[Evidence]:
     package = data.get("name") if isinstance(data.get("name"), str) else ""
     out: list[Evidence] = []
     for key, target in _bin_targets(data):
@@ -618,11 +616,7 @@ def _bin_files(files: list[IndexedFile]) -> set[str]:
     for f in files:
         if f.name != "package.json" or '"bin"' not in f.text:
             continue
-        try:
-            data = jsonc.loads(f.text)
-        except (ValueError, RecursionError):
-            continue
-        if isinstance(data, dict):
+        for data in jsonc.objects(f.text):
             folder = posixpath.dirname(f.relpath)
             out |= {posixpath.normpath(posixpath.join(folder, t)) for _, t in _bin_targets(data)}
     return out

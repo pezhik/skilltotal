@@ -128,6 +128,9 @@ class RuleSpec:
     # Match against each file's compiled-call view (IndexedFile.interop_view), so a Node.js rule
     # also reads `fs_1.default.writeFileSync(`. Not serialized.
     node_interop: bool = False
+    # Match against a JSON file with its comments blanked (IndexedFile.json_plain), so a
+    # comment beside a key's colon does not hide it. Not serialized.
+    json_keys: bool = False
 
     def to_dict(self) -> dict[str, str]:
         return {
@@ -269,6 +272,11 @@ def _rule_matches(index: FileIndex, rule: RuleSpec) -> Iterator[Evidence]:
             view = f.interop_view()
             for m in quick(pattern, view).finditer(view):
                 yield f.evidence_for_span(m.start(), m.end())
+    elif rule.json_keys:
+        for f in index.select(suffixes=rule.suffixes, names=rule.names):
+            for plain in f.json_plain():
+                for m in quick(pattern, plain).finditer(plain):
+                    yield f.evidence_for_span(m.start(), m.end())
     else:
         for _f, _m, ev in index.search(pattern, suffixes=rule.suffixes, names=rule.names):
             yield ev

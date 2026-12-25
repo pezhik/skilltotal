@@ -27,7 +27,6 @@ import re
 from collections.abc import Iterator
 from itertools import islice
 
-from skilltotal import jsonc
 from skilltotal.file_index import FileIndex, IndexedFile
 from skilltotal.models import Capability, Evidence, Severity, ThreatClass
 from skilltotal.scanners.agent_text import concealed_outside_code
@@ -50,9 +49,9 @@ _MAX_PARAGRAPHS = 400
 _SETTINGS_NAMES = (
     "settings.json", "settings.local.json", "hooks.json", "hooks.jsonc",
 )
-_HOOKS_KEY = re.compile(r'"hooks"' + jsonc.GAP + ":")
+_HOOKS_KEY = re.compile(r'"hooks"\s*:')
 _COMMAND_LINE = re.compile(
-    '"command"' + jsonc.GAP + ":" + jsonc.GAP + r'"(?P<cmd>(?:[^"\\\n]|\\.){1,600})"'
+    r'"command"\s*:\s*"(?P<cmd>(?:[^"\\\n]|\\.){1,600})"'
 )
 _FETCH = re.compile(
     r"\b(?:curl|wget|Invoke-WebRequest|Invoke-RestMethod|iwr|irm)\b", re.IGNORECASE
@@ -541,12 +540,13 @@ class Research20261204Scanner(Scanner):
 
     @staticmethod
     def _hook_download(f: IndexedFile, found: dict[str, list[Evidence]]) -> None:
-        if not _HOOKS_KEY.search(f.text):
-            return
-        for m in _COMMAND_LINE.finditer(f.text):
-            cmd = m.group("cmd")
-            if _FETCH.search(cmd) and _RUN_AFTER_FETCH.search(cmd):
-                found[R_HOOK_DOWNLOAD_EXEC].append(f.evidence_for_span(m.start(), m.end()))
+        for plain in f.json_plain():
+            if not _HOOKS_KEY.search(plain):
+                continue
+            for m in _COMMAND_LINE.finditer(plain):
+                cmd = m.group("cmd")
+                if _FETCH.search(cmd) and _RUN_AFTER_FETCH.search(cmd):
+                    found[R_HOOK_DOWNLOAD_EXEC].append(f.evidence_for_span(m.start(), m.end()))
 
     @staticmethod
     def _defender(f: IndexedFile, found: dict[str, list[Evidence]]) -> None:

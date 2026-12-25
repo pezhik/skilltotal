@@ -185,12 +185,14 @@ class DependencyTyposquatScanner(Scanner):
 def _package_json(f: IndexedFile, check) -> None:
     if '"' not in f.text:
         return
-    try:
-        data = jsonc.loads(f.text)
-    except ValueError:
-        return
-    if not isinstance(data, dict):
-        return
+    for r in jsonc.readings(f.text):
+        if isinstance(r.value, dict):
+            _manifest_names(f, r.value, r.plain, check)
+
+
+def _manifest_names(f: IndexedFile, data: dict, text: str, check) -> None:
+    """Check the names in ``data``, one reading of a package.json, where ``text`` (the file with
+    its comments blanked) writes them."""
     at = 0
     for section in _NPM_SECTIONS:
         deps = data.get(section)
@@ -201,16 +203,16 @@ def _package_json(f: IndexedFile, check) -> None:
                 continue
             alias = _NPM_ALIAS.match(version)
             if alias:
-                at = _alias(f, name, name, version, alias.group(1), at, check)
+                at = _alias(f, text, name, name, version, alias.group(1), at, check)
                 continue
             if _NOT_REGISTRY_VERSION.search(version):
                 continue
             # The key as written (a non-ASCII name may be escaped: then anchor the section).
-            key = f.text.find('"' + name + '"', at)
+            key = text.find('"' + name + '"', at)
             if key < 0:
-                key = f.text.find('"' + name + '"')
+                key = text.find('"' + name + '"')
             if key < 0:
-                key = f.text.find('"' + section + '"')
+                key = text.find('"' + section + '"')
                 if key >= 0:
                     check(f, name, "npm", key + 1, key + 1 + len(section))
                 continue
@@ -230,10 +232,11 @@ def _package_json(f: IndexedFile, check) -> None:
             alias = _NPM_ALIAS.match(version) if isinstance(version, str) else None
             name = _OVERRIDE_NAME.search(key) if alias and isinstance(key, str) else None
             if alias and name:
-                at = _alias(f, key, name.group(1), version, alias.group(1), at, check)
+                at = _alias(f, text, key, name.group(1), version, alias.group(1), at, check)
 
 
-def _alias(f: IndexedFile, key: str, name: str, version: str, target: str, at: int, check) -> int:
+def _alias(f: IndexedFile, text: str, key: str, name: str, version: str, target: str, at: int,
+           check) -> int:
     """Check the alias ``"key": "npm:target@..."`` (``name`` is the package ``key`` stands for).
     The evidence is the entry as written, or the key alone when the value is written with
     escapes. Returns where the entry was found, or ``at``."""
@@ -241,9 +244,9 @@ def _alias(f: IndexedFile, key: str, name: str, version: str, target: str, at: i
         re.escape(json.dumps(key, ensure_ascii=False)) + r"\s*:\s*"
         + re.escape(json.dumps(version, ensure_ascii=False))
     )
-    m = entry.search(f.text, at) or entry.search(f.text)
+    m = entry.search(text, at) or entry.search(text)
     if m is None:
-        start = f.text.find('"' + key + '"')
+        start = text.find('"' + key + '"')
         if start < 0:
             return at
         end = start + len(key) + 2

@@ -284,25 +284,26 @@ class _Anchors:
 
     def __init__(self, f: IndexedFile) -> None:
         self.f = f
+        self._texts = f.json_plain()
         self._next: dict[str, int] = {}
 
     def piece(self, value: str, key: str | None = None) -> Piece:
-        text = self.f.text
-        for literal in (json.dumps(value, ensure_ascii=False)[1:-1], json.dumps(value)[1:-1]):
-            if not literal:
-                continue
-            start = self._next.get(literal, 0)
-            at = text.find(literal, start)
-            if at < 0 and start:
-                at = text.find(literal)
-            if at >= 0:
-                self._next[literal] = at + len(literal)
-                return Piece(value, at, at + len(literal))
-        if key:
+        for text in self._texts:
+            for literal in (json.dumps(value, ensure_ascii=False)[1:-1], json.dumps(value)[1:-1]):
+                if not literal:
+                    continue
+                start = self._next.get(literal, 0)
+                at = text.find(literal, start)
+                if at < 0 and start:
+                    at = text.find(literal)
+                if at >= 0:
+                    self._next[literal] = at + len(literal)
+                    return Piece(value, at, at + len(literal))
+        for text in self._texts if key else ():
             at = text.find(f'"{key}"')
             if at >= 0:
                 return Piece(value, at, at + len(key) + 2)
-        return Piece(value, 0, min(1, len(text)))
+        return Piece(value, 0, min(1, len(self.f.text)))
 
 
 class _Collector:
@@ -386,8 +387,8 @@ class _Collector:
         if f.relpath in self._parsed:
             return self._parsed[f.relpath]
         found = jsonc.readings(f.text)
-        data = [value for value, _cut in found if value is not None]
-        cut = any(cut for _value, cut in found)
+        data = [r.value for r in found if r.value is not None]
+        cut = any(r.cut for r in found)
         # The MCP scanner already says so for a file it reads as a manifest; one note per file.
         manifest = f.name.lower() in _MCP_MANIFEST_NAMES or (
             '"mcpServers"' in f.text or '"tools"' in f.text

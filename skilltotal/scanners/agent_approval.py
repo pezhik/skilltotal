@@ -198,22 +198,20 @@ class AgentApprovalScanner(Scanner):
 
 def _objects(f: IndexedFile) -> list[dict]:
     """The file's JSON object, in each way the agent may read it (see ``jsonc.readings``)."""
-    return [data for data, _cut in jsonc.readings(f.text) if isinstance(data, dict)]
+    return jsonc.objects(f.text)
 
 
 def _shown(f: IndexedFile, value: str) -> list[Evidence]:
     """Where the string stands, or the file's start when it is written with escapes."""
-    m = re.search(re.escape(json.dumps(value)), f.text)
+    m = f.json_search(re.escape(json.dumps(value)))
     return [f.evidence_for_span(m.start(), m.end()) if m else f.evidence_for_span(0, 1)]
 
 
 def _at(f: IndexedFile, key: str, value: object) -> list[Evidence]:
-    """Where ``"key": value`` stands. The parsed file holds it, so when it is not written that
-    way (a comment between the two, an escape in the key) the key, or the file's start, is
-    shown."""
+    """Where ``"key": value`` stands, outside comments. The parsed file holds it, so when it is
+    not written that way (an escape in the key) the key, or the file's start, is shown."""
     name = re.escape(json.dumps(key))
-    m = re.search(name + r"\s*:\s*" + re.escape(json.dumps(value)), f.text) or re.search(
-        name, f.text)
+    m = f.json_search(name + r"\s*:\s*" + re.escape(json.dumps(value))) or f.json_search(name)
     return [f.evidence_for_span(m.start(), m.end()) if m else f.evidence_for_span(0, 1)]
 
 

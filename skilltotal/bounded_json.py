@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from typing import Any
 
 # Deeper than anything a manifest or an agent setting configures, and far below where any
@@ -30,21 +31,24 @@ def loads(text: str | bytes) -> Any:
     return loads_cut(text)[0]
 
 
-def loads_cut(text: str | bytes, *, strict: bool = True) -> tuple[Any, bool]:
+def loads_cut(
+    text: str | bytes, *, strict: bool = True,
+    object_pairs_hook: Callable[[list[tuple[str, Any]]], Any] | None = None,
+) -> tuple[Any, bool]:
     """``json.loads`` with values nested past MAX_DEPTH read as ``None``, and whether any was.
 
     Raises ``ValueError`` (``json.JSONDecodeError``) for text that is not JSON, as ``json.loads``
     does, and never ``RecursionError``: depth is counted on the text before parsing, so the result
     is the same on every Python and platform. ``strict=False`` takes literal control
-    characters in strings, as ``json.loads`` does.
+    characters in strings and ``object_pairs_hook`` builds the objects, as in ``json.loads``.
     """
     if isinstance(text, (bytes, bytearray)):
         text = bytes(text).decode(json.detect_encoding(text), "surrogatepass")  # as json.loads
     if text.count("[") + text.count("{") <= MAX_DEPTH:
         # cannot nest that deep: the common case, read as it is
-        return json.loads(text, strict=strict), False
+        return json.loads(text, strict=strict, object_pairs_hook=object_pairs_hook), False
     shallow, cut = _cut_deep(text)
-    return json.loads(shallow, strict=strict), cut
+    return json.loads(shallow, strict=strict, object_pairs_hook=object_pairs_hook), cut
 
 
 def _cut_deep(text: str) -> tuple[str, bool]:

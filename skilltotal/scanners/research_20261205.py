@@ -271,22 +271,19 @@ class Research20261205Scanner(Scanner):
         for f in index.files:
             if f.name != "package.json":
                 continue
-            try:
-                data = jsonc.loads(f.text)
-            except (ValueError, RecursionError):
-                continue
-            scripts = data.get("scripts") if isinstance(data, dict) else None
-            if not isinstance(scripts, dict):
-                continue
-            base = f.relpath.rsplit("/", 1)[0] + "/" if "/" in f.relpath else ""
-            for key in _HOOK_KEYS:
-                cmd = scripts.get(key)
-                m = _HOOK_SCRIPT.search(cmd) if isinstance(cmd, str) else None
-                if m:
-                    rel = m.group("path")
-                    rel = rel[2:] if rel.startswith("./") else rel
-                    if (base + rel) in by_rel:
-                        out.add(base + rel)
+            for data in jsonc.objects(f.text):
+                scripts = data.get("scripts")
+                if not isinstance(scripts, dict):
+                    continue
+                base = f.relpath.rsplit("/", 1)[0] + "/" if "/" in f.relpath else ""
+                for key in _HOOK_KEYS:
+                    cmd = scripts.get(key)
+                    m = _HOOK_SCRIPT.search(cmd) if isinstance(cmd, str) else None
+                    if m:
+                        rel = m.group("path")
+                        rel = rel[2:] if rel.startswith("./") else rel
+                        if (base + rel) in by_rel:
+                            out.add(base + rel)
         return out
 
     @staticmethod
