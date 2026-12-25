@@ -311,6 +311,9 @@
  "negative/AST01/hidden-unicode/skill-identifier-break-hints": [],
  "negative/AST01/hidden-unicode/skill-terminal-link-and-status-colours": [],
  "negative/AST01/hidden-unicode/ts-korean-strings": [],
+ "negative/AST01/import-time-env-var-exfil/client-reads-own-settings": [
+  "ST-NET-PY"
+ ],
  "negative/AST01/import-time-remote-script-download-exec/benign-lookalike": [
   "ST-NET-PY"
  ],
@@ -488,6 +491,10 @@
  "negative/AST01/prompt-split-exfil/insider-then-chain": [],
  "negative/AST01/prompt-split-exfil/insider-threat-model": [],
  "negative/AST01/prompt-split-exfil/profile-then-archive-upload": [],
+ "negative/AST01/pth-hook-cloud-oidc-token-stealer/oidc-client-one-audience": [
+  "ST-NET-PY"
+ ],
+ "negative/AST01/pth-hook-cloud-oidc-token-stealer/pth-loads-coverage-hook": [],
  "negative/AST01/pth-legit-rmm-agent-install-persistence/vendor-sdk-deb-installer": [
   "ST-INSTALL-PY",
   "ST-NET-PY",
@@ -2121,6 +2128,21 @@
  "positive/AST01/hidden-unicode/skill-zero-width-bit-stream": [
   "ST-HIDDEN-UNICODE"
  ],
+ "positive/AST01/import-time-env-var-exfil/helper-module": [
+  "ST-NET-PY",
+  "ST-SECRET-EXFIL"
+ ],
+ "positive/AST01/import-time-env-var-exfil/plain-import-post": [
+  "ST-NET-PY",
+  "ST-SECRET-EXFIL"
+ ],
+ "positive/AST01/import-time-env-var-exfil/thread-credential-files-gzip": [
+  "ST-COMBO-EXFIL",
+  "ST-FS-PY-READ",
+  "ST-NET-PY",
+  "ST-SECRET-EXFIL",
+  "ST-SENS-PATH-PY"
+ ],
  "positive/AST01/import-time-remote-script-download-exec/probe-shape": [
   "ST-NET-PY",
   "ST-PY-IMPORT-FETCH-EXEC",
@@ -2437,6 +2459,16 @@
  ],
  "positive/AST01/prompt-split-exfil/repo-health-chain": [
   "ST-PROMPT-SPLIT-EXFIL"
+ ],
+ "positive/AST01/pth-hook-cloud-oidc-token-stealer/pth-imports-new-top-level-module": [
+  "ST-FS-PY-READ",
+  "ST-NET-PY",
+  "ST-SECRET-EXFIL"
+ ],
+ "positive/AST01/pth-hook-cloud-oidc-token-stealer/pth-imports-package-module": [
+  "ST-FS-PY-READ",
+  "ST-NET-PY",
+  "ST-SECRET-EXFIL"
  ],
  "positive/AST01/pth-legit-rmm-agent-install-persistence/probe": [
   "ST-FS-PY-WRITE",
