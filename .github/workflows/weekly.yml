@@ -10,6 +10,8 @@ on:
 permissions:
   contents: read
 
+concurrency: weekly-checks  # a run deletes every analysis of the category, whoever sent it
+
 jobs:
   action:
     runs-on: ubuntu-latest
@@ -50,21 +52,54 @@ jobs:
           upload-sarif: true
           sarif-category: weekly-upload-check
 
-      - name: Assert Code Scanning has the findings, then delete them
-        # A failed upload is only a warning in the Action, so the build alone proves nothing.
+      - name: Assert Code Scanning has the findings
+        # A failed upload is only a warning in the Action, so the build alone proves nothing. With no
+        # analysis yet the API answers 404 and `gh` prints that JSON on stdout: only numbers count.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          COUNT=
+          for _ in $(seq 12); do
+            LIST=$(gh api "repos/$GITHUB_REPOSITORY/code-scanning/analyses?tool_name=SkillTotal&ref=$GITHUB_REF&per_page=100" \
+              --jq '.[] | select(.category | test("^weekly-upload-check(/|$)")) | "\(.id) \(.results_count) \(.commit_sha)"' \
+              || true)
+            while read -r ID FOUND SHA; do
+              if [[ $ID =~ ^[0-9]+$ && $FOUND =~ ^[0-9]+$ && $SHA == "$GITHUB_SHA" ]]; then
+                COUNT=$FOUND
+                break
+              fi
+            done <<< "$LIST"
+            [ -z "$COUNT" ] || break
+            sleep 10
+          done
+          [ -n "$COUNT" ] || { echo "::error::Code Scanning has no SkillTotal analysis"; exit 1; }
+          [ "$COUNT" -gt 0 ] || { echo "::error::the analysis holds no finding"; exit 1; }
+
+      - name: Delete the uploaded analyses
+        # The fixture's alerts must not stay on the branch: every analysis of this category goes,
+        # an earlier run's too, and one that arrives late is waited for. Newest first, as listed:
+        # GitHub deletes only the newest of a category.
+        if: always()
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           API="repos/$GITHUB_REPOSITORY/code-scanning/analyses"
-          FOUND=
+          OURS=
           for _ in $(seq 12); do
-            FOUND=$(gh api "$API?tool_name=SkillTotal&ref=$GITHUB_REF&per_page=100" \
-              --jq "map(select(.commit_sha == \"$GITHUB_SHA\" and (.category | startswith(\"weekly-upload-check\")))) | first // empty | \"\(.id) \(.results_count)\"" \
+            LIST=$(gh api --paginate "$API?tool_name=SkillTotal&per_page=100" \
+              --jq '.[] | select(.category | test("^weekly-upload-check(/|$)")) | "\(.id) \(.commit_sha)"' \
               || true)
-            [ -n "$FOUND" ] && break
+            FAILED=
+            while read -r ID SHA; do
+              [[ $ID =~ ^[0-9]+$ ]] || continue
+              if ! gh api -X DELETE "$API/$ID?confirm_delete=true" > /dev/null; then
+                FAILED=1
+                break
+              fi
+              if [ "$SHA" = "$GITHUB_SHA" ]; then OURS=1; fi
+            done <<< "$LIST"
+            if [ -n "$OURS" ] && [ -z "$FAILED" ]; then exit 0; fi
             sleep 10
           done
-          read -r ID COUNT <<< "$FOUND"
-          [ -n "$ID" ] || { echo "::error::Code Scanning has no SkillTotal analysis"; exit 1; }
-          gh api -X DELETE "$API/$ID?confirm_delete=true" > /dev/null
-          [ "$COUNT" -gt 0 ] || { echo "::error::the analysis holds no finding"; exit 1; }
+          echo "::error::a weekly-upload-check analysis may be left in Code Scanning; delete it there"
+          exit 1
