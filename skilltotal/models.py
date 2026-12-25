@@ -12,9 +12,27 @@ evidence".
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from enum import Enum
 from typing import Any
+
+_HALF_PAIR = re.compile("[\ud800-\udfff]")
+
+
+def writable(value: Any) -> Any:
+    """``value`` with half a surrogate pair in any of its strings shown as ``<U+D800>``.
+
+    JSON and source code can spell one, and a file name that is not valid UTF-8 holds one. It has
+    no UTF-8 form, so a report with it in a tool name or a path could not be written at all.
+    """
+    if isinstance(value, str):
+        return _HALF_PAIR.sub(lambda m: f"<U+{ord(m.group()):04X}>", value)
+    if isinstance(value, dict):
+        return {writable(k): writable(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [writable(v) for v in value]
+    return value
 
 
 class Severity(str, Enum):
@@ -351,7 +369,7 @@ class Report:
     metadata: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        return writable({
             "component": self.component.to_dict(),
             "risk_score": self.risk_score,
             "risk_level": self.risk_level.value,
@@ -365,4 +383,4 @@ class Report:
             "findings": [f.to_dict() for f in self.findings],
             "needs_review": [n.to_dict() for n in self.needs_review],
             "metadata": self.metadata,
-        }
+        })

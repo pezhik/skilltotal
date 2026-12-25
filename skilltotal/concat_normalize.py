@@ -242,7 +242,7 @@ class _Tokens:
         a literal separator (``["a", "b"].join("")``, ``"".join(["a", "b"])``)."""
         text, no_adjacency = self.text, self.lang != "py"
         tok = self.plain_at(pos)
-        if tok is None and text[pos : pos + 1] in "[(" and self.lang != "ps":
+        if tok is None and text[pos : pos + 1] in ("[", "(") and self.lang != "ps":
             return self._array_join(pos)
         if tok is None:
             return None
@@ -269,7 +269,7 @@ class _Tokens:
     def _literal_list(self, pos: int) -> tuple[list[str], int] | None:
         """``["a", "b"]`` / ``("a", "b")`` at ``pos``: the literals, and the offset after it."""
         text = self.text
-        if text[pos : pos + 1] not in "[(":
+        if text[pos : pos + 1] not in ("[", "("):  # nor the end of the text
             return None
         closer = "]" if text[pos] == "[" else ")"
         items: list[str] = []
