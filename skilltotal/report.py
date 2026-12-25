@@ -14,7 +14,7 @@ from skilltotal.config_hides import is_notable
 from skilltotal.diff import DiffReport
 from skilltotal.file_index import neutralize_hidden
 from skilltotal.guard import GuardDecision
-from skilltotal.models import Evidence, Report, ThreatClass, finding_counts
+from skilltotal.models import Evidence, Report, RiskLevel, Severity, ThreatClass, finding_counts
 from skilltotal.scanners.base import RuleSpec
 
 _INDENT = "  "
@@ -293,6 +293,13 @@ def _header_lines(report: Report) -> list[str]:
                if config_hidden and is_notable(config_hidden) else "")
     lines.append(f"Risk      : {report.risk_level.value.upper()}  "
                  f"(score {report.risk_score}/100{partial})")
+    severe = [f for f in report.findings if f.threat_class is not ThreatClass.CAPABILITY
+              and f.severity.rank >= Severity.HIGH.rank]
+    if severe and report.risk_level is RiskLevel.LOW:
+        # The level is a band of the total score, and one high finding stays in the lowest one.
+        lines.append(f"Note      : {len(severe)} finding(s) of HIGH severity or above under a LOW "
+                     "level. The level comes from the total score, not from the most severe "
+                     "finding: read it before you install.")
     lines.append("")
     lines.append(report.summary)
     lines.append("")

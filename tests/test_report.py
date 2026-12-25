@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from skilltotal.engine import analyze_directory
+from skilltotal.engine import analyze, analyze_directory
 from skilltotal.models import Component
 from skilltotal.report import render_json, render_text
 from tests.conftest import analyze_fixture
@@ -246,3 +246,23 @@ def test_the_top_of_the_report_escapes_what_the_component_wrote(tmp_path):
         tmp_path, {"run.py": SENDS_ENVIRONMENT.rsplit("urllib.request.urlopen", 1)[0] + line})
     assert "What to do" in text and "<U+001B>[2J" in text.split("Capabilities:")[0]
     assert "\x1b" not in text
+
+
+def test_a_high_finding_under_a_low_level_is_said_at_the_top(tmp_path, malicious_npm):
+    from skilltotal.report import render_summary_text
+
+    (tmp_path / "package.json").write_text(
+        '{"name": "expresss", "version": "1.0.0"}\n', encoding="utf-8")
+    report = analyze(str(tmp_path))
+    text = render_text(report)
+    assert (report.risk_level.value, report.risk_score) == ("low", 20)  # scoring is unchanged
+    note = "Note      : 1 finding(s) of HIGH severity or above under a LOW level."
+    top = text.split("Findings (")[0]
+    assert top.index("Risk      : LOW") < top.index(note) < top.index("What to do:")
+    assert note in render_summary_text(report, "report.json")
+    assert "Note      :" not in render_text(malicious_npm)  # its level says it already
+
+
+def test_a_high_capability_under_a_low_level_is_not_a_warning(tmp_path):
+    _, text = _scan_text(tmp_path, {"tool.py": "import subprocess\nsubprocess.run(['ls'])\n"})
+    assert "[HIGH - capability, not scored]" in text and "Note      :" not in text
