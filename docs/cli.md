@@ -153,7 +153,7 @@ skilltotal scan ./services/agent --sarif --output agent.sarif --sarif-uri-prefix
 | `--sarif-uri-prefix PATH` | Put `PATH` in front of every SARIF location, such as the scanned folder relative to the repository root, so Code Scanning alerts point at real files |
 | `--sarif-category NAME` | Set the SARIF Code Scanning category, so two scans uploaded from one job keep their alerts apart |
 | `--fail-on LEVEL` | Exit 2 on a risk finding at or above `low`, `medium`, `high` or `critical` ([gate semantics](#gates)). `none` turns off every gate the config sets |
-| `--fail-on-high` | Deprecated: use `--fail-on high`, which does the same |
+| `--fail-on-high` | Deprecated: use `--fail-on high`. Used alone, it does the same; when `--fail-on` is given twice, the last one wins |
 | `--fail-on-score N` | Exit 2 when the risk score is `N` (0-100) or more |
 | `--fail-on-unanalyzed` | Exit 2 when part of the component could not be analyzed: a file too large, minified, unreadable or unparseable, code in a language whose behavior is not analyzed, a file missing from the scanned copy, a submodule or Git LFS file that was not fetched. Binaries and skipped folders (dependencies, vendored code, build output) do not count |
 | `--fail-on-default LEVEL` | The `--fail-on` level to use only when no gate flag is given and the config sets no `fail_on` or `fail_on_score`; for wrappers such as the GitHub Action |

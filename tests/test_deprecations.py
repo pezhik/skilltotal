@@ -101,6 +101,22 @@ def test_fail_on_high(component, expected, output, tmp_path, capsys):
     assert rest == err.replace("gate: --fail-on high ", "gate: --fail-on-high ").splitlines()
 
 
+@pytest.mark.parametrize(("flags", "gates"), [
+    (["--fail-on-high"], ["high", "score"]),
+    (["--fail-on", "high"], ["high", "score"]),
+    (["--fail-on", "none", "--fail-on-high"], ["high"]),
+    (["--fail-on", "none", "--fail-on", "high"], ["high", "score"]),  # the last --fail-on wins
+], ids=" ".join)
+def test_fail_on_high_next_to_a_score_gate_in_the_config(flags, gates, tmp_path, capsys):
+    """The two are the same when used alone, and not after `--fail-on none`."""
+    config = tmp_path / ".skilltotal.toml"
+    config.write_text("fail_on_score = 1\n", encoding="utf-8")
+    code, _, err = _main(capsys, "scan", FIXTURES / "malicious_npm_pkg", "--config", config, *flags)
+    assert code == EXIT_FAIL_ON_HIGH
+    tripped = [line for line in err.splitlines() if line.startswith("gate: ")]
+    assert ["score" if "fail_on_score" in line else "high" for line in tripped] == gates
+
+
 def _steady(out: str) -> str:
     """The output without what differs between two runs of the same scan: the time."""
     return re.sub(r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d[^\s\"]*", "TIME", out)

@@ -12,7 +12,8 @@ REMOVED_IN = "2.0.0"
 
 # As typed after `skilltotal`: what to do instead.
 DEPRECATED = {
-    "scan --fail-on-high": "use `skilltotal scan <source> --fail-on high`, which does the same",
+    "scan --fail-on-high": "use `skilltotal scan <source> --fail-on high`; used alone, it does "
+                           "the same",
     "scan --provenance": "it has no replacement, and never changed the score or the verdict",
     "inventory --write-accept": "use `skilltotal guard --installed --block-on high --write-accept "
                                 "FILE`, which drafts the same entries",
