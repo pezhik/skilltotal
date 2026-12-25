@@ -16,7 +16,7 @@ import json
 from urllib.parse import quote
 
 from skilltotal import __version__
-from skilltotal.models import Report, Severity, ThreatClass
+from skilltotal.models import Report, Severity, ThreatClass, writable
 from skilltotal.owasp import OWASP_TAXONOMY, owasp_for
 from skilltotal.rules import get_rules
 
@@ -55,7 +55,8 @@ def render_sarif(report: Report, *, uri_prefix: str = "", category: str = "") ->
     """``uri_prefix``: the scanned folder relative to the repository root, put in front of every
     location. ``category``: the run's ``automationDetails.id`` category, which keeps the alerts of
     two scans uploaded from one job apart."""
-    return json.dumps(_sarif_doc(report, uri_prefix, category), indent=2, ensure_ascii=False)
+    doc = writable(_sarif_doc(report, uri_prefix, category))
+    return json.dumps(doc, indent=2, ensure_ascii=False)
 
 
 def artifact_uri(path: str, prefix: str = "") -> str:
@@ -67,7 +68,7 @@ def artifact_uri(path: str, prefix: str = "") -> str:
     if prefix == ".":
         prefix = ""
     joined = f"{prefix}/{path}" if prefix else path
-    return quote(joined, safe="/!$&'()*+,;=@")
+    return quote(joined, errors="surrogatepass", safe="/!$&'()*+,;=@")
 
 
 def _sarif_doc(report: Report, uri_prefix: str = "", category: str = "") -> dict:

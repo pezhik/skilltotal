@@ -27,7 +27,7 @@ def evidence_fingerprint(rule_id: str, file: str, snippet: str) -> str:
     """
     payload = f"{rule_id}|{file}|{snippet.strip()}"
     # Not a security hash: just a stable fingerprint for baseline dedup/suppression.
-    digest = hashlib.sha1(payload.encode("utf-8"), usedforsecurity=False)
+    digest = hashlib.sha1(payload.encode("utf-8", "surrogatepass"), usedforsecurity=False)
     return digest.hexdigest()[:16]
 
 
