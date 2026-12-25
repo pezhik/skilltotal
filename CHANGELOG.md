@@ -4,6 +4,12 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.71.1]
+
+### Changed
+- Scans of large packages take about half to two thirds of the processor time they took before. The
+  findings, evidence and scores are the same.
+
 ## [1.71.0]
 
 ### Added

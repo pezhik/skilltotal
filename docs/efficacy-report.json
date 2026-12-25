@@ -1,7 +1,7 @@
 {
-  "engine_version": "1.71.0",
+  "engine_version": "1.71.1",
   "ruleset_version": 164,
-  "python_version": "3.11",
+  "python_version": "3.14",
   "positives": 558,
   "negatives": 476,
   "recall": 1.0,
@@ -192,15 +192,15 @@
   "coverage_matrix": {
     "AST01": {
       "manifest/text": 74,
-      "node": 120,
+      "node": 119,
       "python": 97,
-      "shell": 33,
+      "shell": 34,
       "ruby": 1
     },
     "AST02": {
       "manifest/text": 50,
-      "shell": 7,
-      "node": 49,
+      "shell": 8,
+      "node": 48,
       "python": 22,
       "ruby": 2
     },
