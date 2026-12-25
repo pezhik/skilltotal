@@ -9,6 +9,7 @@ commands are what is tested. Without it the journeys run this checkout as `pytho
 from __future__ import annotations
 
 import os
+import re
 import shlex
 import shutil
 import socket
@@ -40,6 +41,26 @@ def cli_command() -> list[str]:
     return [sys.executable, "-m", "skilltotal"]
 
 
+# The interpreter line of a script, or the one an .exe launcher holds in front of its zip.
+_INTERPRETER = re.compile(rb"\A#!([^\r\n]+)|#!([^\r\n]+)[\r\n]+PK\x03\x04")
+
+
+def reading_the_environment(command: list[str]) -> list[str]:
+    """``command`` started as its launcher starts it, less the interpreter's options. pipx writes
+    ``-E`` into the launcher, and Python then ignores PYTHONPATH and every other PYTHON* variable,
+    so whatever a test hands over that way would silently not be there."""
+    if len(command) > 1:
+        return command  # `python -m skilltotal`
+    launcher = Path(command[0])
+    if os.name == "nt" and launcher.suffix.lower() != ".exe":
+        launcher = launcher.with_name(launcher.name + ".exe")
+    launcher = launcher.resolve()
+    found = _INTERPRETER.search(launcher.read_bytes())
+    assert found, f"{launcher} names no interpreter"
+    line = os.fsdecode(found[1] or found[2]).strip()
+    return [re.sub(r'^"?(.+?)"?(?:\s+-\w+)*$', r"\1", line), str(launcher)]
+
+
 def clean_env(**extra: str) -> dict[str, str]:
     env = {k: v for k, v in os.environ.items()
            if k not in _CONTROLLED and not k.startswith("SKILLTOTAL_")}
@@ -54,8 +75,11 @@ def clean_env(**extra: str) -> dict[str, str]:
 def skilltotal():
     """``skilltotal(*args, cwd=None, stdin=None, **env)`` runs the CLI and returns a Run."""
     def run(*args: str, cwd: Path | None = None, stdin: str | None = None, **env: str) -> Run:
+        command = cli_command()
+        if "PYTHONPATH" in env:
+            command = reading_the_environment(command)
         done = subprocess.run(  # nosec B603 - the CLI under test, fixed arguments
-            [*cli_command(), *args], cwd=cwd, input=stdin, capture_output=True, text=True,
+            [*command, *args], cwd=cwd, input=stdin, capture_output=True, text=True,
             encoding="utf-8", errors="replace", env=clean_env(**env), timeout=600, check=False)
         return Run(done.returncode, done.stdout, done.stderr)
     return run
@@ -87,13 +111,16 @@ def risky_copy(fixture_copy):
 
 # Python runs a sitecustomize it finds on PYTHONPATH before anything else, in a worker process too.
 # The log is the proof, not the exception: code under test may swallow what it cannot reach.
+# Not covered: a C extension or ctypes that looks a name up or connects by itself, past the socket
+# module. Python raises no audit event for that.
 _NETWORK_GUARD = r"""
 import os, sys
 _HERE = os.path.dirname(os.path.abspath(__file__))
 _TO_ADDRESS = {"socket.connect", "socket.sendto", "socket.sendmsg"}
 _LOOKUP = {"socket.getaddrinfo", "socket.gethostbyname", "socket.gethostbyaddr",
            "socket.getnameinfo"}
-_PROGRAM = {"subprocess.Popen", "os.system", "os.exec", "os.posix_spawn", "os.startfile"}
+_PROGRAM = {"subprocess.Popen", "os.system", "os.exec", "os.spawn", "os.posix_spawn",
+            "os.startfile"}
 
 def _note(name, line):
     with open(os.path.join(_HERE, name), "a", encoding="utf-8") as log:

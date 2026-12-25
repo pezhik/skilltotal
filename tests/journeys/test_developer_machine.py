@@ -9,7 +9,9 @@ start from the home folder, and the unit tests reach them only through functions
 from __future__ import annotations
 
 import json
+import os
 import shutil
+import subprocess  # nosec B404 - runs this Python with fixed arguments
 import sys
 import tarfile
 import time
@@ -19,7 +21,7 @@ from pathlib import Path
 import pytest
 
 from skilltotal import RULESET_VERSION, __version__
-from tests.journeys.conftest import FIXTURES, needs_git
+from tests.journeys.conftest import FIXTURES, ROOT, clean_env, needs_git
 
 
 @pytest.fixture
@@ -290,7 +292,9 @@ def test_a_local_scan_makes_no_network_request(machine, network_guard, tmp_path)
     assert scanned.code == 0 and report["metadata"]["files_indexed"] > 200
     assert "api.example.invalid" in scanned.out  # the addresses were read, and only read
     assert network_guard.attempts == []
-    workers = 2 if sys.version_info >= (3, 11) else 0  # Python 3.10 scans in one process
+    # Python 3.10 scans in one process, and so does a launcher with -E (skilltotal.parallel). The
+    # guard drops that -E, so this covers the workers, which run the same scanners.
+    workers = 2 if sys.version_info >= (3, 11) else 0
     assert network_guard.processes >= 1 + workers
 
     shutil.rmtree(folder / "src")  # the workers are covered: the rest can be small and quick
@@ -323,6 +327,32 @@ def test_the_network_guard_sees_a_scan_that_does_connect(machine, network_guard,
     run = machine.run("scan", source, **network_guard.env)
     assert run.code == 1
     assert any(attempt in line for line in network_guard.attempts), network_guard.attempts
+
+
+@pytest.mark.skipif(os.name == "nt", reason="an .exe launcher needs pipx; CI's journeys job has it")
+def test_the_network_guard_loads_behind_a_launcher_that_ignores_the_environment(
+        machine, network_guard, monkeypatch, tmp_path):
+    """pipx starts the CLI with `python -E`, which ignores the PYTHONPATH the guard comes by."""
+    launcher = tmp_path / "skilltotal"
+    launcher.write_text(f"#!{sys.executable} -E\nimport sys\nsys.path.insert(0, {str(ROOT)!r})\n"
+                        "from skilltotal.cli import main\nif __name__ == '__main__':\n"
+                        "    sys.exit(main())\n", encoding="utf-8")
+    launcher.chmod(0o755)
+    (tmp_path / "exposed").symlink_to(launcher)
+    monkeypatch.setenv("SKILLTOTAL_JOURNEY_CLI", str(tmp_path / "exposed"))
+    assert machine.run("scan", "npm:left-pad", **network_guard.env).code == 1
+    assert any("registry.npmjs.org" in line for line in network_guard.attempts)
+
+
+@pytest.mark.parametrize("start", ["spawnv", "spawnve"])
+def test_the_network_guard_sees_a_program_started_past_subprocess(network_guard, start):
+    more = ", {}" if start == "spawnve" else ""
+    code = f"import os, sys; os.{start}(os.P_WAIT, sys.executable, [sys.executable, '-V']{more})"
+    subprocess.run([sys.executable, "-c", code],  # nosec B603
+                   env=clean_env(**network_guard.env), capture_output=True, timeout=60, check=False)
+    # On POSIX these fork, and it is the child's exec that is refused.
+    assert [line.split()[0] for line in network_guard.attempts] == [
+        "os.spawn" if os.name == "nt" else "os.exec"]
 
 
 def _package(folder: Path, target: Path) -> Path:
