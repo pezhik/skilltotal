@@ -3189,7 +3189,9 @@ class FileIndex:
                     compiled.append(path.relative_to(root).as_posix())
                 # A NUL in a file that says what starts: refused as data, never passed over.
                 rel = path.relative_to(root).as_posix()
-                if START_CONFIG.search(rel) or _MCP_CONFIG.search(rel):
+                if (START_CONFIG.search(rel) or _MCP_CONFIG.search(rel)) and not (
+                    is_test_path(rel) or is_example_path(rel) or is_doc_path(rel)
+                ):
                     unreadable.append(rel)
                 continue
             # Strip a leading UTF-8 BOM (common in Windows-authored configs). Left in, it breaks
