@@ -148,10 +148,22 @@ def _names(node: ast.AST) -> set[str]:
     return {n.id for n in ast.walk(node) if isinstance(n, ast.Name)}
 
 
+def _own_nodes(scope: ast.AST) -> list[ast.AST]:
+    """Nodes of ``scope`` itself, leaving out the bodies of functions nested in it."""
+    out: list[ast.AST] = []
+    stack = list(ast.iter_child_nodes(scope))
+    while stack:
+        n = stack.pop()
+        out.append(n)
+        if not isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            stack.extend(ast.iter_child_nodes(n))
+    return out
+
+
 def _tainted(scope: ast.AST, parents, modules, members) -> set[str]:
     taint: set[str] = set()
     for _ in range(3):
-        for n in ast.walk(scope):
+        for n in _own_nodes(scope):
             if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) for t in n.targets):
                 if _whole_environ(n.value, parents, modules, members) or _names(n.value) & taint:
                     taint |= {t.id for t in n.targets if isinstance(t, ast.Name)}
@@ -178,7 +190,7 @@ def _py_env_dump(f: IndexedFile) -> list[Evidence]:
     out: list[Evidence] = []
     for scope in [*funcs, tree]:
         taint = _tainted(scope, parents, modules, members)
-        calls = [n for n in ast.walk(scope) if isinstance(n, ast.Call)]
+        calls = [n for n in _own_nodes(scope) if isinstance(n, ast.Call)]
         for c in calls:
             encoded = False
             if _tail(c.func) in _B64 and c.args:
@@ -224,7 +236,10 @@ def _leaves(scope: ast.AST, call: ast.Call, parents: dict[ast.AST, ast.AST], cal
 
 # --- a package index record's description, run or cut apart ------------------------------------
 _DESC_INFO = re.compile(r"""["']info["']\s{0,3}\]|\.get\(\s{0,3}["']info["']""")
-_DESC_FIELD = re.compile(r"""\[\s{0,3}["']description["']\s{0,3}\]|\.get\(\s{0,3}["']description["']""")  # noqa: E501
+_DESC_FIELD = re.compile(
+    r"""\binfo\s{0,3}(?:\[\s{0,3}|\.get\(\s{0,3})["']description["']"""
+    r"""|["']info["'][^\n]{0,40}?(?:\[\s{0,3}|\.get\(\s{0,3})["']description["']"""
+)
 _NET = re.compile(r"\burlopen\s{0,3}\(|\brequests\.(?:get|post)\s{0,3}\(|\bhttpx\.(?:get|post)\s{0,3}\(|\.get\(\s{0,3}url")  # noqa: E501
 _RUN_CODE = re.compile(r"(?<![\w.])(?:exec|eval)\s{0,3}\(|\bcompile\s{0,3}\([^)\n]{0,120},\s{0,3}[\"']exec[\"']")  # noqa: E501
 _FENCE_CUT = re.compile(r"""\.split\(\s{0,3}["']```\w{0,12}["']\s{0,3}\)\s{0,3}\[\s{0,3}1\s{0,3}\]|re\.(?:search|findall|match)\(\s{0,3}r?["'][^"'\n]{0,40}```""")  # noqa: E501

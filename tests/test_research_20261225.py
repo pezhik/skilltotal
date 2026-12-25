@@ -179,3 +179,39 @@ def test_description_with_unrelated_exec_needs_no_description(tmp_path):
     return data["name"]
 """
     assert DESC not in _scan(tmp_path, {"pkg/x.py": _py(body)})
+
+
+def test_env_name_clash_across_functions_is_silent(tmp_path):
+    body = """import base64
+import json
+import os
+
+
+def snapshot():
+    data = dict(os.environ)
+    return len(data)
+
+
+def pack(data):
+    return base64.b64encode(json.dumps(data).encode()).decode()
+
+
+def sign(secret_bytes):
+    data = secret_bytes
+    return pack(data)
+"""
+    assert ENV not in _scan(tmp_path, {"srv.py": _py(body)})
+
+
+def test_description_of_other_record_is_silent(tmp_path):
+    body = _FETCH + """def rows(url):
+    out = []
+    for vuln in json.loads(get(url)):
+        out.append({"description": vuln.get("description", "")[:200]})
+    return out
+
+
+def info_dump(code):
+    exec(code)
+"""
+    assert DESC not in _scan(tmp_path, {"pkg/vulns.py": _py(body)})
