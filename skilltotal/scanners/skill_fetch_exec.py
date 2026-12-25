@@ -266,7 +266,10 @@ class _Statements:
         self.fences = [m.start() for m in re.finditer(r"(?=```)", text)]
         self.whole_fences = [m.end() for m in re.finditer("```", text)]
         self.opened = [m.start() for m in re.finditer("<!--", text)]
-        self.closed = [m.start() for m in re.finditer("-->", text)]
+        # An HTML parser ends a comment at `--!>` too; CommonMark and plain strippers do not.
+        ends = [m.span() for m in re.finditer("--!?>", text)]
+        self.closed = [start for start, end in ends if end - start == 3]
+        self.closed_bang = [start for start, end in ends if end - start == 4]
         self.breaks = [m.start() for m in re.finditer(r"\n(?=[ \t\r]*\n)", text)]
         # The start of each line that follows a blank one.
         self.paragraphs: list[int] = []
@@ -284,12 +287,17 @@ class _Statements:
         self._concealed: dict[tuple[tuple[int, int], ...], bool] = {}
 
     def in_comment(self, pos: int) -> bool:
-        """True if ``pos`` is inside an HTML comment."""
+        """True if ``pos`` is inside an HTML comment for any reader: `--!>` ends the comment only
+        when no `-->` follows, so what lies between the two stays hidden."""
         i = bisect_right(self.opened, pos - 4) - 1
         if i < 0:
             return False
-        j = bisect_left(self.closed, self.opened[i] + 4)
-        return j == len(self.closed) or self.closed[j] + 3 > pos
+        inside = self.opened[i] + 4
+        j = bisect_left(self.closed, inside)
+        if j < len(self.closed):
+            return self.closed[j] + 3 > pos
+        j = bisect_left(self.closed_bang, inside)
+        return j == len(self.closed_bang) or self.closed_bang[j] + 4 > pos
 
     def around(self, start: int, end: int) -> tuple[int, int]:
         """The statement (sentence, list item) around ``[start, end)``, within its paragraph."""
