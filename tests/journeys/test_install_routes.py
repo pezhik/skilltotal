@@ -84,6 +84,9 @@ def test_npx(venv, tmp_path):
     env = {"PATH": os.pathsep.join([str(venv), str(Path(npx).parent), *system]),
            "npm_config_cache": str(tmp_path / "cache"), "npm_config_offline": "true",
            "npm_config_update_notifier": "false"}
+    for runner in ("uvx", "pipx"):
+        found = shutil.which(runner, path=env["PATH"])
+        assert found is None, f"{found} is on the reduced PATH: npx would test the PyPI release"
     packed = _run(npm, "pack", ROOT / "npm", "--pack-destination", tmp_path, cwd=tmp_path, **env)
     assert packed.returncode == 0, packed.stderr
     (package,) = tmp_path.glob("skilltotal-*.tgz")
