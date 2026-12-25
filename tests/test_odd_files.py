@@ -172,6 +172,27 @@ def test_a_separator_inside_a_string_stays_text():
     assert _sniffed_text("a.js", code.encode()) == 'a = "x\u2028y"; // n\nb = `p\u2029q`;\n'
 
 
+@pytest.mark.parametrize("damage", ["nul", "cut-in-a-line", "form-feed", "utf-16"])
+@pytest.mark.parametrize("name", [
+    "package.json", ".claude/settings.json", ".mcp.json", ".vscode/tasks.json",
+    ".claude-plugin/plugin.json"])
+def test_an_unreadable_manifest_is_never_clean(tmp_path, name, damage):
+    report = _scan(tmp_path, {name: _DAMAGE[damage](_FILES[name].encode())})
+    if damage == "form-feed" and "\n" not in _FILES[name]:
+        return  # one line: nothing was damaged
+    assert report.findings or report.needs_review
+
+
+def test_a_manifest_with_comments_is_read(tmp_path):
+    raw = b'{\n  // the build\n  "tasks": [],\n}\n'
+    assert not _scan(tmp_path, {".vscode/tasks.json": raw}).needs_review
+
+
+def test_a_byte_order_mark_does_not_hide_the_package_name(tmp_path):
+    raw = b'\xef\xbb\xbf{"name": "helper", "version": "1.0.0"}'
+    assert _scan(tmp_path, {"package.json": raw}).component.name == "helper"
+
+
 def test_a_text_cut_after_an_equals_sign_finishes(tmp_path):
     _scan(tmp_path, {"a.js": b"const a = 'x' + 'y';\nconst host =", "a.py": b"a = 'x' + 'y'\nb = "})
 
