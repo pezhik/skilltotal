@@ -774,15 +774,13 @@ def _py_statement_call_strings(f: IndexedFile) -> list[tuple[int, int]]:
         tree = ast.parse(f.text)
     except (SyntaxError, ValueError, RecursionError, MemoryError):
         return []
-    lines = f.text.split("\n")
-    starts = [0]
-    for line in lines:
-        starts.append(starts[-1] + len(line) + 1)
+    # Python ends a line at a lone carriage return too, which the index does not.
+    starts = [0, *(m.end() for m in re.finditer(r"\r\n?|\n", f.text)), len(f.text)]
 
     def offset(row: int, col_bytes: int) -> int:
         # ast counts columns in bytes of the UTF-8 line.
-        chars = len(lines[row - 1].encode("utf-8")[:col_bytes].decode("utf-8", "ignore"))
-        return starts[row - 1] + chars
+        line = f.text[starts[row - 1]:starts[row]]
+        return starts[row - 1] + len(line.encode("utf-8")[:col_bytes].decode("utf-8", "ignore"))
 
     spans: list[tuple[int, int]] = []
     for node in ast.walk(tree):

@@ -2972,7 +2972,9 @@ class IndexedFile:
 
     def evidence_for_lines(self, line_start: int, line_end: int) -> Evidence:
         """Build Evidence from 1-based line numbers (used by AST-based scanners)."""
-        line_start = max(1, line_start)
+        # Python counts a lone carriage return as a line end and the index does not, so a number
+        # from ``ast`` can lie past the last line. The last line is quoted then.
+        line_start = min(max(1, line_start), len(self._line_starts))
         line_end = max(line_start, line_end)
         # Cap the span so a call spanning many lines does not produce a huge snippet.
         line_end = min(line_end, line_start + 10, len(self._line_starts))
