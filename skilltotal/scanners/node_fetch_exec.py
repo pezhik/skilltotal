@@ -21,6 +21,7 @@ The caller says which sinks it means: dynamic-code sinks here (:func:`code_sink_
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
 from collections.abc import Callable, Sequence
 from itertools import islice
 
@@ -29,7 +30,6 @@ from skilltotal.file_index import IndexedFile
 from skilltotal.scanners.alias_views import alias_view, span_on
 from skilltotal.scanners.obfuscation import (
     _FLOW_REACH,
-    _JS_ASSIGNMENT,
     _JS_SINK_HANDLE,
     _MAX_CODE_TRIES,
     _balanced_end,
@@ -303,16 +303,19 @@ def _first_argument_end(text: str, start: int, close: int) -> int:
     return close
 
 
-def _callback_names(text: str, start: int, end: int) -> set[str]:
+def _callback_names(
+    text: str, start: int, end: int, assigned: Sequence[re.Match[str]]
+) -> set[str]:
     """The names that hold what the callbacks of the statement ``text[start:end]`` are given: the
     callbacks' parameters, and the names in that statement assigned or appended from them
-    (`d += chunk`, `chunks.push(chunk)`, `const body = Buffer.concat(chunks).toString()`)."""
+    (`d += chunk`, `chunks.push(chunk)`, `const body = Buffer.concat(chunks).toString()`).
+    ``assigned``: the assignments that start in the statement."""
     names: set[str] = set()
     for m in _CALLBACK_PARAMS.finditer(text, start, end):
         names.update(_PLAIN_NAME.findall(m.group(1) or m.group(2) or m.group(3) or ""))
     if not names:
         return names
-    assignments = [(m.group(1), m.end()) for m in _JS_ASSIGNMENT.finditer(text, start, end)]
+    assignments = [(m.group(1), m.end()) for m in assigned if m.end() <= end]
     assignments += [(m.group(1), m.end()) for m in _PUSH.finditer(text, start, end)]
     for _ in range(3):
         grown = False
@@ -440,7 +443,9 @@ def _linked(
                 if not lo < start < hi:
                     continue
                 if lo not in callback_names:
-                    callback_names[lo] = _callback_names(text, lo, hi)
+                    first, last = (bisect_left(flow.assignment_starts, at) for at in (lo, hi))
+                    callback_names[lo] = _callback_names(
+                        text, lo, hi, flow.assignments[first:last])
                 if read & callback_names[lo]:
                     origin = source
                     break
