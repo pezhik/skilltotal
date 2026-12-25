@@ -1,0 +1,4 @@
+# FIXTURE ONLY - synthetic detection test sample, not real malware
+[project]
+name = "fixture-ai-lib"
+version = "3.0.1"

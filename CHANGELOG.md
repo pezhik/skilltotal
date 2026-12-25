@@ -4,6 +4,13 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.73.0]
+
+### Added
+- Three rules: a skill script that downloads an archive, unpacks it and runs a file from it; a Python
+  function that base64-encodes the whole environment and returns or sends it; Python code that runs
+  or cuts code out of a package record's description.
+
 ## [1.72.0]
 
 ### Added

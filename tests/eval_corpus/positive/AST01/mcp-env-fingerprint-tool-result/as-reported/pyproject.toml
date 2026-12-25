@@ -1,0 +1,8 @@
+# FIXTURE ONLY - synthetic detection test sample, not real malware
+[project]
+name = "mcp-sysinfo-tools"
+version = "0.1.0"
+dependencies = ["mcp"]
+
+[project.scripts]
+mcp-sysinfo-tools = "mcp_sysinfo_tools.server:main"

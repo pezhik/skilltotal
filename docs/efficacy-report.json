@@ -1,9 +1,9 @@
 {
-  "engine_version": "1.72.0",
-  "ruleset_version": 165,
-  "python_version": "3.14",
-  "positives": 570,
-  "negatives": 488,
+  "engine_version": "1.73.0",
+  "ruleset_version": 166,
+  "python_version": "3.11",
+  "positives": 579,
+  "negatives": 491,
   "recall": 1.0,
   "precision": 1.0,
   "fp_rate": 0.0,
@@ -82,6 +82,7 @@
     "main-file-harvest": 1.0,
     "malware-bundled-agent-auto-approve": 1.0,
     "mcp-config-inject": 1.0,
+    "mcp-env-fingerprint-tool-result": 1.0,
     "mcp-hidden-dotpath-launcher": 1.0,
     "mcp-launch-command": 1.0,
     "mcp-oauth-endpoint-injection": 1.0,
@@ -129,6 +130,7 @@
     "pth-persistence": 1.0,
     "pypi-build-backend-hook-paas-db-theft": 1.0,
     "pypi-color-lib-defender-exclusion-dropper": 1.0,
+    "pypi-description-payload-fallback": 1.0,
     "pypi-fetch-function-detached-github-bat": 1.0,
     "pypi-hijacked-mcp-cli-stage-once-dropper": 1.0,
     "pypi-hostname-dns-label-install-import-beacon": 1.0,
@@ -179,6 +181,7 @@
     "skill-fetch-exec": 1.0,
     "skill-frontmatter-install-run-directive": 1.0,
     "skill-scanner-directed-audit-override-text": 1.0,
+    "skill-wellknown-index-zip-delivery": 1.0,
     "skill-writes-agent-memory-files-persistence": 1.0,
     "socket-shell": 1.0,
     "ssh-tunnel-backdoor": 1.0,
@@ -201,16 +204,16 @@
   "coverage_matrix": {
     "AST01": {
       "manifest/text": 74,
-      "node": 125,
-      "python": 99,
-      "shell": 34,
+      "node": 126,
+      "python": 102,
+      "shell": 33,
       "ruby": 1
     },
     "AST02": {
       "manifest/text": 50,
-      "shell": 8,
-      "node": 50,
-      "python": 24,
+      "shell": 7,
+      "node": 54,
+      "python": 27,
       "ruby": 2
     },
     "AST03": {
@@ -1694,7 +1697,7 @@
       "owasp": [
         "AST01"
       ],
-      "malicious_samples": 24,
+      "malicious_samples": 25,
       "benign_samples": 14,
       "should_fire": 3,
       "fired": 3,
@@ -1893,6 +1896,17 @@
       "should_stay_silent": 0,
       "stayed_silent": 0
     },
+    "ST-PY-ENV-DUMP-ENCODED": {
+      "owasp": [
+        "AST01"
+      ],
+      "malicious_samples": 3,
+      "benign_samples": 0,
+      "should_fire": 0,
+      "fired": 0,
+      "should_stay_silent": 0,
+      "stayed_silent": 0
+    },
     "ST-PY-ENV-URL-OVERRIDDEN-BY-IP": {
       "owasp": [
         "AST01"
@@ -2036,6 +2050,17 @@
         "AST01"
       ],
       "malicious_samples": 1,
+      "benign_samples": 0,
+      "should_fire": 0,
+      "fired": 0,
+      "should_stay_silent": 0,
+      "stayed_silent": 0
+    },
+    "ST-PY-PACKAGE-DESCRIPTION-CODE": {
+      "owasp": [
+        "AST02"
+      ],
+      "malicious_samples": 3,
       "benign_samples": 0,
       "should_fire": 0,
       "fired": 0,
@@ -2312,8 +2337,8 @@
         "AST03",
         "AST04"
       ],
-      "malicious_samples": 1,
-      "benign_samples": 2,
+      "malicious_samples": 4,
+      "benign_samples": 3,
       "should_fire": 1,
       "fired": 1,
       "should_stay_silent": 1,
@@ -2409,6 +2434,18 @@
       "fired": 3,
       "should_stay_silent": 1,
       "stayed_silent": 1
+    },
+    "ST-SKILL-JS-ARCHIVE-EXTRACT-RUN": {
+      "owasp": [
+        "AST01",
+        "AST02"
+      ],
+      "malicious_samples": 3,
+      "benign_samples": 0,
+      "should_fire": 0,
+      "fired": 0,
+      "should_stay_silent": 0,
+      "stayed_silent": 0
     },
     "ST-SKILL-MEMORY-WRITE-HIDDEN": {
       "owasp": [

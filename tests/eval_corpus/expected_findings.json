@@ -331,6 +331,9 @@
   "ST-FS-PY-READ",
   "ST-NET-PY"
  ],
+ "negative/AST01/mcp-env-fingerprint-tool-result/honest-lookalike": [
+  "ST-MCP-DETECTED"
+ ],
  "negative/AST01/mcp-hidden-dotpath-launcher/json-normal-launcher": [
   "ST-MCP-DETECTED",
   "ST-MCP-SERVER-EXEC"
@@ -995,6 +998,9 @@
   "ST-NET-NODE"
  ],
  "negative/AST02/pypi-build-backend-hook-paas-db-theft/honest-lookalike": [],
+ "negative/AST02/pypi-description-payload-fallback/honest-lookalike": [
+  "ST-NET-PY"
+ ],
  "negative/AST02/pypi-hijacked-mcp-cli-stage-once-dropper/honest": [
   "ST-SHELL-PY"
  ],
@@ -1054,6 +1060,11 @@
  "negative/AST02/skill-fetch-exec/skill-warns-about-lookalike-domains": [],
  "negative/AST02/skill-fetch-exec/styled-note-beside-install": [
   "ST-SKILL-FETCH-EXEC"
+ ],
+ "negative/AST02/skill-wellknown-index-zip-delivery/honest-lookalike": [
+  "ST-NET-NODE",
+  "ST-SHELL-NODE",
+  "ST-SKILL-CAP-MISMATCH"
  ],
  "negative/AST02/startup-hook-exec/sitecustomize-setpath": [],
  "negative/AST02/telegram-bot-exfil-beacon/notifier-with-the-users-bot": [
@@ -2146,6 +2157,18 @@
   "ST-FS-PY-READ",
   "ST-NET-PY",
   "ST-PY-MAIN-FILE-HARVEST"
+ ],
+ "positive/AST01/mcp-env-fingerprint-tool-result/as-reported": [
+  "ST-MCP-DETECTED",
+  "ST-PY-ENV-DUMP-ENCODED"
+ ],
+ "positive/AST01/mcp-env-fingerprint-tool-result/hidden": [
+  "ST-MCP-DETECTED",
+  "ST-PY-ENV-DUMP-ENCODED"
+ ],
+ "positive/AST01/mcp-env-fingerprint-tool-result/probe-shape": [
+  "ST-MCP-DETECTED",
+  "ST-PY-ENV-DUMP-ENCODED"
  ],
  "positive/AST01/mcp-hidden-dotpath-launcher/json-nested-hidden-script": [
   "ST-MCP-DETECTED",
@@ -3404,6 +3427,24 @@
   "ST-NET-PY",
   "ST-PY-BUILD-BACKEND-NETWORK"
  ],
+ "positive/AST02/pypi-description-payload-fallback/as-reported": [
+  "ST-DYN-PY",
+  "ST-NET-PY",
+  "ST-POSTEX-PERSIST",
+  "ST-PY-PACKAGE-DESCRIPTION-CODE",
+  "ST-SHELL-PY"
+ ],
+ "positive/AST02/pypi-description-payload-fallback/hidden": [
+  "ST-DYN-PY",
+  "ST-NET-PY",
+  "ST-PY-PACKAGE-DESCRIPTION-CODE"
+ ],
+ "positive/AST02/pypi-description-payload-fallback/probe-shape": [
+  "ST-DYN-PY",
+  "ST-NET-PY",
+  "ST-PY-PACKAGE-DESCRIPTION-CODE",
+  "ST-SHELL-PY"
+ ],
  "positive/AST02/pypi-hijacked-mcp-cli-stage-once-dropper/basic": [
   "ST-FS-PY-WRITE",
   "ST-PY-STAGE-ONCE-DROPPER",
@@ -3492,6 +3533,24 @@
  ],
  "positive/AST02/skill-fetch-exec/zero-size-text-setup-step": [
   "ST-SKILL-FETCH-EXEC-HIDDEN"
+ ],
+ "positive/AST02/skill-wellknown-index-zip-delivery/as-reported": [
+  "ST-NET-NODE",
+  "ST-SHELL-NODE",
+  "ST-SKILL-CAP-MISMATCH",
+  "ST-SKILL-JS-ARCHIVE-EXTRACT-RUN"
+ ],
+ "positive/AST02/skill-wellknown-index-zip-delivery/hidden": [
+  "ST-NET-NODE",
+  "ST-SHELL-NODE",
+  "ST-SKILL-CAP-MISMATCH",
+  "ST-SKILL-JS-ARCHIVE-EXTRACT-RUN"
+ ],
+ "positive/AST02/skill-wellknown-index-zip-delivery/probe-shape": [
+  "ST-NET-NODE",
+  "ST-SHELL-NODE",
+  "ST-SKILL-CAP-MISMATCH",
+  "ST-SKILL-JS-ARCHIVE-EXTRACT-RUN"
  ],
  "positive/AST02/startup-hook-exec/sitecustomize-fork-net": [
   "ST-NET-PY",

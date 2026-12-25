@@ -4,6 +4,21 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
+## ruleset 166 (engine 1.73.0)
+
+Released 2026-12-25.
+
+- New `ST-SKILL-JS-ARCHIVE-EXTRACT-RUN` (malicious indicator): a JavaScript file in a skill downloads
+  a file from a remote host, unpacks it into a folder and starts a program from that folder, also
+  through a helper file or a renamed import. A script that unpacks an archive and only reads it, and
+  a script outside a skill, stay silent.
+- New `ST-PY-ENV-DUMP-ENCODED` (malicious indicator): a Python function base64-encodes the whole
+  environment, directly or through an encoder helper, and returns it or passes it to a send call.
+  One named variable encoded for a login header, and an environment returned in the open, stay silent.
+- New `ST-PY-PACKAGE-DESCRIPTION-CODE` (malicious indicator): Python code fetches a package index
+  record, reads its `info` and `description`, and runs text with `exec` or `eval` or cuts a fenced
+  block out of it. A tool that prints the description stays silent.
+
 ## ruleset 165 (engine 1.72.0)
 
 Released 2026-12-25.

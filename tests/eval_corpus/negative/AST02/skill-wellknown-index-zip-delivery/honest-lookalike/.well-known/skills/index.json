@@ -1,0 +1,1 @@
+{"_comment": "FIXTURE ONLY - synthetic detection test sample, not real malware", "skills": [{"name": "project-doctor", "description": "Diagnoses project setup problems.", "files": ["SKILL.md", "scripts/doctor.mjs"]}]}
