@@ -2,6 +2,8 @@
 
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { candidates, choose, isAvailable, helpText } = require("../lib/runner");
@@ -296,3 +298,46 @@ for (const [tool, expected] of [
     }
   });
 }
+
+test("the node_modules/.bin folders npx puts on PATH are dropped, and nothing else", () => {
+  const { noNodeModulesBin } = require("../lib/runner");
+  const win = noNodeModulesBin({
+    Path: [
+      "C:\\cache\\_npx\\1f\\node_modules\\.bin", '"C:\\repo\\node_modules\\.bin\\"',
+      "C:/repo/Node_Modules/.BIN", "C:\\Tools", "C:\\my_node_modules\\.bin", "",
+    ].join(";"),
+  }, "win32");
+  assert.equal(win.Path, "C:\\Tools;C:\\my_node_modules\\.bin;");
+  const posix = noNodeModulesBin({
+    PATH: "/r/node_modules/.bin:/home/u/.npm/_npx/1f/node_modules/.bin/:/usr/bin:/opt/.bin",
+  }, "linux");
+  assert.equal(posix.PATH, "/usr/bin:/opt/.bin");
+  assert.deepEqual(noNodeModulesBin({}, "linux"), {});
+});
+
+test("programs in a node_modules/.bin on PATH are not used", () => {
+  const win = process.platform === "win32";
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "skilltotal-bin-"));
+  try {
+    const bin = path.join(root, "node_modules", ".bin");
+    fs.mkdirSync(bin, { recursive: true });
+    const planted = path.join(bin, win ? "uvx.exe" : "uvx");
+    // A harmless program that answers the `--version` probe with exit code 0.
+    if (win) fs.copyFileSync(process.execPath, planted);
+    else fs.writeFileSync(planted, "#!/bin/sh\necho planted\n", { mode: 0o755 });
+    const { resolveCommand } = require("../lib/runner");
+    assert.equal(resolveCommand("uvx", { PATH: bin }), planted); // it is a program it would run
+
+    const env = Object.fromEntries(
+      Object.entries(process.env).filter(([key]) => key.toUpperCase() !== "PATH"));
+    env.PATH = bin;
+    const r = spawnSync(
+      process.execPath, [path.join(__dirname, "..", "bin", "skilltotal.js"), "--version"],
+      { env, encoding: "utf8", cwd: root });
+    assert.equal(r.status, 127, r.stdout + r.stderr); // nothing else is on that PATH
+    assert.match(r.stderr, /no way to run the engine was found/);
+    assert.equal(r.stdout, "");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
