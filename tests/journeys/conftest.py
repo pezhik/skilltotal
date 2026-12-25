@@ -187,6 +187,15 @@ def offline():
                "NO_PROXY": "", "no_proxy": ""}
 
 
+def needs_host(host: str) -> None:
+    """Skip a test that asks a real server when this machine cannot look its name up. Any other
+    failure to reach it stays a failure of the test."""
+    try:
+        socket.getaddrinfo(host, 443)
+    except socket.gaierror as exc:
+        pytest.skip(f"needs the network: {host} cannot be resolved here ({exc})")
+
+
 def git(repo: Path, *argv: str) -> None:
     subprocess.run(["git", "-C", str(repo), *argv], check=True, capture_output=True)  # nosec
 

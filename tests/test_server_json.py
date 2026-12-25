@@ -9,11 +9,14 @@ same failure already happened once with the documented GitHub Action pin, which 
 from __future__ import annotations
 
 import json
+import urllib.request
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 
 import skilltotal
+from tests.journeys.conftest import needs_host
 
 ROOT = Path(__file__).resolve().parent.parent
 SERVER_JSON = ROOT / "server.json"
@@ -96,14 +99,9 @@ def test_readme_carries_the_ownership_marker(manifest):
 
 
 def test_matches_the_official_schema(manifest):
-    """Validated against the schema the registry publishes, when it is reachable."""
+    """Validated against the schema the registry publishes, when its host can be looked up."""
     jsonschema = pytest.importorskip("jsonschema")
-    import urllib.error
-    import urllib.request
-
-    try:
-        with urllib.request.urlopen(manifest["$schema"], timeout=15) as resp:  # nosec B310
-            schema = json.loads(resp.read().decode("utf-8"))
-    except (urllib.error.URLError, OSError, ValueError):  # offline / CI without network
-        pytest.skip("schema not reachable")
+    needs_host(urlsplit(manifest["$schema"]).hostname)
+    with urllib.request.urlopen(manifest["$schema"], timeout=15) as resp:  # nosec B310
+        schema = json.loads(resp.read().decode("utf-8"))
     jsonschema.validate(manifest, schema)

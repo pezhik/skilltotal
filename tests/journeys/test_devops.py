@@ -10,13 +10,14 @@ import json
 import os
 import re
 import shutil
+import socket
 import subprocess  # nosec B404 - runs the plugin wrapper and git with fixed arguments
 from pathlib import Path
 
 import pytest
 
 from skilltotal import __version__
-from tests.journeys.conftest import ROOT, clean_env, git, needs_git, needs_sh
+from tests.journeys.conftest import ROOT, clean_env, git, needs_git, needs_host, needs_sh
 
 README = (ROOT / "README.md").read_text(encoding="utf-8")
 # The settings table and the full CLI and CI references moved from the README into docs/.
@@ -149,9 +150,21 @@ def test_every_scan_flag_in_the_docs_exists(skilltotal):
 def test_a_missing_repository_says_so(skilltotal):
     if shutil.which("git") is None:
         pytest.skip("needs git")
+    needs_host("github.com")
     run = skilltotal("scan", "https://github.com/pezhik/this-repository-does-not-exist-0000")
     assert run.code == 1
     assert "not found, or it is private" in run.err
+
+
+def test_only_a_name_that_cannot_be_resolved_skips_a_test_of_a_real_server(monkeypatch):
+    def no_dns(*args, **kwargs):
+        raise socket.gaierror(socket.EAI_NONAME, "no such name")
+
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *args, **kwargs: [])
+    needs_host("host.example.invalid")
+    monkeypatch.setattr(socket, "getaddrinfo", no_dns)
+    with pytest.raises(pytest.skip.Exception, match="host.example.invalid cannot be resolved"):
+        needs_host("host.example.invalid")
 
 
 # --- The Claude Code plugin on a developer machine and in CI ----------------------------------
