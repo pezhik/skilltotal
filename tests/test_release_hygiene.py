@@ -46,10 +46,15 @@ def test_the_quick_start_works_with_python_alone():
     quick = text.split("## Quick start", 1)[1].split("**Check what", 1)[0]
     blocks = re.findall(r"```(?:bash|powershell)\n(.*?)```", quick, re.DOTALL)
     assert len(blocks) == 2
-    for block, folder in zip(blocks, ("/bin/", "\\Scripts\\"), strict=True):
+    # On Windows pip runs through python.exe: Smart App Control may refuse the launcher pip.exe.
+    for block, folder, pip in zip(blocks, ("/bin/", "\\Scripts\\"), ("pip", "python -m pip"),
+                                  strict=True):
         assert " -m venv " in block.splitlines()[0]
-        assert f"{folder}pip install skilltotal" in block
+        assert f"{folder}{pip} install skilltotal" in block
         assert f"{folder}skilltotal scan " in block
+    # The way out when it refuses skilltotal.exe; without -P the current folder could be imported.
+    assert "\\Scripts\\python -P -m skilltotal scan " in quick
+    assert "python -m skilltotal" not in quick
     install = text.split("## Install", 1)[1].split("\n## ", 1)[0]
     assert "pipx ensurepath" in install and "uv tool install skilltotal" in install
 

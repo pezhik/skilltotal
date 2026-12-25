@@ -48,9 +48,12 @@ In Windows PowerShell:
 
 ```powershell
 py -m venv $HOME\skilltotal-env
-& $HOME\skilltotal-env\Scripts\pip install skilltotal
+& $HOME\skilltotal-env\Scripts\python -m pip install skilltotal
 & $HOME\skilltotal-env\Scripts\skilltotal scan npm:express
 ```
+
+If Windows refuses to start `skilltotal.exe` (Smart App Control), run
+`& $HOME\skilltotal-env\Scripts\python -P -m skilltotal scan npm:express` (Python 3.11+).
 
 To use it as a library, `pip install skilltotal` into your project's environment.
 

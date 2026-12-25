@@ -3,9 +3,10 @@
     python scripts/readme_picture.py
 
 It scans one inert sample of tests/eval_corpus with the CLI and writes
-docs/assets/demo-scan-light.svg and demo-scan-dark.svg. Every word in the picture is the program's;
-a cut is marked with an ellipsis. The scanner's version is left out, so a release alone changes
-nothing. tests/test_readme_picture.py fails when the files no longer match the output.
+docs/assets/demo-scan-light.svg and demo-scan-dark.svg. The picture is an excerpt:
+the program's own words, with whole lines left out and an ellipsis where a line is cut short. The
+scanner's version is left out, so a release alone changes nothing. tests/test_readme_picture.py
+fails when the files no longer match the output.
 
 README.md loads the files from the main branch and is frozen into each PyPI release, so a published
 page keeps asking for these two names: do not rename or delete them.
