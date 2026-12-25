@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 import re
+import unicodedata
 from datetime import datetime, timezone
 from html.parser import HTMLParser
 from pathlib import Path
@@ -200,8 +201,8 @@ def test_no_value_becomes_markup_or_hides_text(value):
                               "http-equiv", "href", "rel"}, (tag, attrs)
     assert parsed.attrs("a") == clean.attrs("a")
     assert parsed.attrs("meta") == clean.attrs("meta")
-    assert not re.search("[\x00-\x09\x0b-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069"
-                         "\ufeff\ud800-\udfff]", page)
+    # No control (Cc), invisible or direction (Cf) or half-pair (Cs) character but the line feed.
+    assert not {c for c in page if unicodedata.category(c) in {"Cc", "Cf", "Cs"}} - {"\n"}
     assert len(page) < 60_000
 
 
