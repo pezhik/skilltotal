@@ -60,6 +60,24 @@ def render_json(report: Report) -> str:
     return json.dumps(report.to_dict(), indent=2, ensure_ascii=False)
 
 
+def _accept_hint(report: Report, markers_apply: bool) -> str:
+    """How to accept a false positive, naming the inline marker only where it does something: in
+    a local folder, and never for a malicious indicator (its author could hide it that way)."""
+    classes = {f.threat_class for f in report.findings}
+    malicious = ThreatClass.MALICIOUS_INDICATOR in classes
+    if markers_apply and (not malicious
+                          or classes - {ThreatClass.MALICIOUS_INDICATOR, ThreatClass.CAPABILITY}):
+        return ("To accept a false positive: put `# skilltotal:ignore[RULE-ID]` on its "
+                "line, or record the current findings with --write-baseline FILE."
+                + (" The marker has no effect on a malicious indicator." if malicious else ""))
+    hint = ("To accept a false positive: record the current findings with "
+            "--write-baseline FILE and scan with --baseline FILE, or set the rule "
+            "to \"warn\" or \"ignore\" under [policy] in .skilltotal.toml")
+    # A marker in a fetched package or repository is never honored: it is the author's.
+    return hint + ("." if markers_apply
+                   else " (skilltotal:ignore markers apply only to a local folder).")
+
+
 def render_text(report: Report, *, markers_apply: bool = True) -> str:
     """The full text report. ``markers_apply`` says whether inline ``skilltotal:ignore`` markers
     are honored for this source (only a local folder): the hint on how to accept a false positive
@@ -106,15 +124,7 @@ def render_text(report: Report, *, markers_apply: bool = True) -> str:
         lines.append(f"{suppressed} finding occurrence(s) suppressed by an inline "
                      "skilltotal:ignore marker.")
     if report.findings:
-        if markers_apply:
-            lines.append("To accept a false positive: put `# skilltotal:ignore[RULE-ID]` on its "
-                         "line, or record the current findings with --write-baseline FILE.")
-        else:
-            # A marker in a fetched package or repository is never honored: it is the author's.
-            lines.append("To accept a false positive: record the current findings with "
-                         "--write-baseline FILE and scan with --baseline FILE, or set the rule "
-                         "to \"warn\" or \"ignore\" under [policy] in .skilltotal.toml "
-                         "(skilltotal:ignore markers apply only to a local folder).")
+        lines.append(_accept_hint(report, markers_apply))
     if suppressed > 0 or report.findings:
         lines.append("")
 
