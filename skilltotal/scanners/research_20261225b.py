@@ -3,16 +3,19 @@
 Every rule here reports a flow, and a finding needs every link of it. Where the parts are in the
 package but the link between them is not shown, the rule leaves a needs_review note instead.
 
-* ``ST-PY-SETUP-HELPER-HOST-BEACON`` / ``ST-PY-SETUP-HELPER-DEVTCP-SHELL``: a ``setup.py`` that
-  overrides an install command and runs code of a local module (its body on import, or a function
-  it calls) that reads the user or host name and puts it into a request, or opens a ``/dev/tcp``
-  shell.
-* ``ST-PTH-IMPORTED-DECODE-EXEC``: a ``.pth`` line runs code of a module of the package that
-  decodes a blob and passes it to exec or eval.
-* ``ST-GEM-EXTCONF-DOWNLOAD-PERSIST``: a gem's ``extconf.rb`` (or a file it loads) writes a
-  download to a path and names that path in a systemd unit or a cron entry.
-* ``ST-CS-TEMP-EXE-DROP-LAUNCH``: C# code downloads an executable from a raw-content host (or from
-  an address it decrypts) to the Temp folder, and code of the package starts that file.
+Each rule has one shape that makes a finding:
+
+* ``ST-PY-SETUP-HELPER-HOST-BEACON``: a ``setup.py`` that overrides an install command runs code
+  of a local module (its body on import, or a function it calls) in which the user or host name,
+  followed by scope and field, is in a part of a request that is sent: the address, the body, the
+  headers. A name that is the host the request goes to, a digest of the name, the file a download
+  is saved to and ``auth`` are not that.
+* ``ST-PY-SETUP-HELPER-DEVTCP-SHELL``: that code holds one command string in which a shell, or a
+  loop that runs each line it reads, reads from or writes to the ``/dev/tcp`` path or the
+  descriptor the same string opens on it.
+* ``ST-PTH-IMPORTED-DECODE-EXEC``: a ``.pth`` import line runs code of a module of the package
+  in which decoded text is passed to exec or eval, directly or through a variable of the same
+  scope.
 
 Detection reads text and parses Python; nothing is run or imported.
 
@@ -39,13 +42,8 @@ from skilltotal.scanners.pypi_malware import _BEACON_SEND, _CMDCLASS, _HOST_FING
 R_SETUP_BEACON = "ST-PY-SETUP-HELPER-HOST-BEACON"  # nosec B105 - rule id, not a credential
 R_SETUP_DEVTCP = "ST-PY-SETUP-HELPER-DEVTCP-SHELL"  # nosec B105 - rule id, not a credential
 R_PTH_IMPORT = "ST-PTH-IMPORTED-DECODE-EXEC"  # nosec B105 - rule id, not a credential
-R_GEM_PERSIST = "ST-GEM-EXTCONF-DOWNLOAD-PERSIST"  # nosec B105 - rule id, not a credential
-R_CS_DROP = "ST-CS-TEMP-EXE-DROP-LAUNCH"  # nosec B105 - rule id, not a credential
 
 _MAX_EVIDENCE = 4
-_MAX_CALLS = 300
-_MAX_REQUIRES = 400
-_OPEN, _SHUT = "([{", ")]}"
 Place = tuple[str, int]
 
 
@@ -56,7 +54,9 @@ _UNCHARGED = (
     "_dotted",  # 16 parts
     "_Flow.mark", "_Flow.exact", "_Flow.lookup",  # a path of two fields, four classes
     "_Flow._call_level", "_Flow.carries", "_arguments",  # level() charges each item
+    "_Flow.level", "_Flow._parts",  # _open() charges each node and each of its parts
     "_Flow._store",  # 16 targets
+    "_Work.exec_place",  # three lists, the first of each
     "_PyRun._bodies", "_PyRun.named",  # the files one import names; 16 parts
     "_method", "_is_command", "_lines",  # four methods, eight bases, four nodes
 )
@@ -121,17 +121,30 @@ def _walk(budget: _Budget, node: ast.AST):
 
 # --- python: what a start file runs in the package's own modules ---------------------------------
 _DEVTCP = "/dev/tcp/"
-# A shell on the socket: a shell program whose own redirection names the /dev/tcp path or a
-# descriptor above 2 (the one the path was opened on), the running shell taking its input from
-# such a descriptor, or a loop that runs each line it reads. A script whose name ends in `sh`
-# and a redirection among descriptors 1 and 2 are not that.
+# A shell on the socket: a shell program whose own redirection names the /dev/tcp path, or one
+# that names the descriptor the same string opened on that path. A script whose name ends in
+# `sh`, a redirection among descriptors 1 and 2, and a descriptor that was opened on something
+# else are not that.
 _SH = r"(?<![\w./-])(?:(?:/usr(?:/local)?)?/bin/)?(?:ba|z|k|da|a)?sh(?![\w.-])"
-_SHELL_FORM = re.compile(
+_LOOP = r"(?<![\w-])while\s{1,3}read\s{1,3}(?:-r\s{1,3})?\w{1,20}\s{0,3}"
+_LOOP_RUNS = r";\s{0,3}do\s{1,3}(?:eval\s{1,3})?[\"']?\$"
+_SHELL_DIRECT = re.compile(
     _SH + r"[^;|\n'\"]{0,80}?(?:\d{0,3}[<>]{1,2}&?|&>)\s{0,2}/dev/tcp/"
-    r"|" + _SH + r"[^;|\n'\"]{0,80}?\d?[<>]&\s{0,2}(?:[3-9]|\d\d)"
-    r"|(?<![\w./-])exec\s{1,3}[^;|\n'\"]{0,40}?(?<![1-9])0?<&\s{0,2}(?:[3-9]|\d\d)"
-    r"|(?<![\w-])while\s{1,3}read\s{1,3}(?:-r\s{1,3})?\w{1,20}\s{0,3};\s{0,3}do\s{1,3}(?:eval\s{1,3})?[\"']?\$"  # noqa: E501
+    r"|" + _LOOP + _LOOP_RUNS + r"[^\n]{0,200}?(?<![\w-])done\s{0,3}<\s{0,2}/dev/tcp/"
 )
+# The descriptor a string opens on the socket: `exec 5<>/dev/tcp/host/port`.
+_FD_OPENED = re.compile(r"(?<!\d)(\d{1,2})\s{0,2}(?:<>|<|>)\s{0,2}/dev/tcp/")
+# A shell, the running shell (`exec <&5`) or a loop that runs each line it reads, with a
+# redirection to or from a numbered descriptor. It counts when the string opened that
+# descriptor on the socket; a descriptor that saves the terminal (`exec 3>&1`) does not.
+_SHELL_ON_FD = re.compile(
+    _SH + r"[^;|\n'\"]{0,80}?\d?[<>]&\s{0,2}(\d{1,2})(?!\d)"
+    r"|(?<![\w./-])exec\s{1,3}[^;|\n'\"]{0,40}?(?<![1-9])0?<&\s{0,2}(\d{1,2})(?!\d)"
+    r"|" + _LOOP + r"<&\s{0,2}(\d{1,2})\s{0,3}" + _LOOP_RUNS +
+    r"|<&\s{0,2}(\d{1,2})\s{0,3}\|\s{0,3}" + _LOOP + _LOOP_RUNS +
+    r"|" + _LOOP + _LOOP_RUNS + r"[^\n]{0,200}?(?<![\w-])done\s{0,3}<&\s{0,2}(\d{1,2})(?!\d)"
+)
+_MAX_SHELL_TEXT = 4000
 _DECODERS = frozenset({"b64decode", "decompress", "unhexlify", "fromhex", "b32decode", "a85decode", "urlsafe_b64decode", "decodebytes"})  # noqa: E501
 _EXEC_NAMES = frozenset({"exec", "eval"})
 _EXEC_HINT = re.compile(r"exec|eval|getattr")
@@ -154,6 +167,24 @@ _CLIENT_CALLS = frozenset({
     "http.client.HTTPSConnection", "urllib.request.build_opener", "urllib3.PoolManager",
 })
 _CLIENT_METHODS = frozenset({"get", "post", "put", "patch", "request", "open", "urlopen", "send"})
+_CONNECTIONS = frozenset({"http.client.HTTPConnection", "http.client.HTTPSConnection"})
+# The keyword arguments of a request that leave the machine. `auth`, `timeout`, `filename`,
+# `verify` and the like do not count: a name there is not shown to be reported.
+_SENT_KEYWORDS = frozenset({
+    "url", "fullurl", "base_url", "data", "json", "params", "headers", "cookies", "files", "body",
+    "fields", "content",
+})
+# What reads the host name alone. A request whose address is `scheme://`, that name, then a port
+# or a path goes to the machine itself: the name is the address, not what is sent.
+_HOST_CALLS = frozenset({"socket.gethostname", "socket.getfqdn", "platform.node"})
+_URL_SCHEME = re.compile(r"\s{0,8}[A-Za-z][A-Za-z0-9+.-]{0,15}://")
+_OWN_HOST_REST = re.compile(r"(?::\d{1,5})?[/?#]")
+_OWN_HOST_FORMAT = re.compile(r"\s{0,8}[A-Za-z][A-Za-z0-9+.-]{0,15}://(?:%s|\{0?\})(?::\d{1,5})?[/?#]")
+# A digest of a value is not the value.
+_DIGEST_MODULES = ("hashlib.", "hmac.")
+_DIGEST_CALLS = frozenset({"uuid.uuid3", "uuid.uuid5"})
+# The marked fields kept for one variable or class; with more, the whole of it is marked.
+_MAX_FIELDS = 32
 # Calls that answer a question about a value and do not hand the value on.
 _PREDICATES = frozenset({
     "startswith", "endswith", "find", "rfind", "index", "rindex", "count", "isalpha", "isdigit",
@@ -251,7 +282,8 @@ class _Py:
         self._bodies: dict[int, tuple[list[ast.AST], list[ast.AST]]] = {}
         self._calls: list[ast.Call] | None = None
         self._flow: _Flow | None = None
-        self._exec: tuple[dict[str, str], set[str]] | None = None
+        self._exec: tuple[dict[tuple, str], set[tuple], bool] | None = None
+        self._decoders: list[tuple[int, int]] | None = None
         if self.tree is None:
             return
         for n in self.tree.body:
@@ -361,22 +393,38 @@ class _Py:
             self._flow = _Flow(self)
         return self._flow
 
-    def exec_names(self) -> tuple[dict[str, str], set[str]]:
-        """The names that hold exec or eval, and the names that hold decoded text."""
+    def decoders(self) -> list[tuple[int, int]]:
+        """Where each decoding call of the module starts, in order."""
+        if self._decoders is None:
+            self.budget.take(1 + len(self.calls()))
+            self._decoders = sorted((c.lineno, c.col_offset) for c in self.calls()
+                                    if _dotted(c.func).rsplit(".", 1)[-1] in _DECODERS)
+        return self._decoders
+
+    def exec_names(self) -> tuple[dict[tuple, str], set[tuple], bool]:
+        """The variables that hold exec or eval, the variables that hold decoded text, and
+        whether the module decodes anything. A variable is a name in the scope that binds it:
+        ``data`` in one function is not ``data`` in another."""
         if self._exec is None:
-            runners: dict[str, str] = {}
-            decoded: set[str] = set()
-            for n in _walk(self.budget, self.tree) if self.tree is not None else ():
-                if not isinstance(n, ast.Assign):
+            flow = self.flow()
+            runners: dict[tuple, str] = {}
+            decoded: set[tuple] = set()
+            # To ask whether a decoding call sits inside a value.
+            at = self.decoders()
+            self.budget.take(1 + len(flow.assigns))
+            for scope, target, value, _value_scope in flow.assigns:
+                if not isinstance(target, ast.Name):
                     continue
-                names = [t.id for t in n.targets if isinstance(t, ast.Name)]
-                how = _getattr_runner(self, n.value)
+                key = flow.key(scope, target.id)
+                how = _getattr_runner(self, value)
                 if how:
-                    runners.update(dict.fromkeys(names, how))
-                if any(isinstance(c, ast.Call) and _dotted(c.func).rsplit(".", 1)[-1] in _DECODERS
-                       for c in _walk(self.budget, n.value)):
-                    decoded.update(names)
-            self._exec = (runners, decoded)
+                    runners[key] = how
+                i = bisect.bisect_left(at, (value.lineno, value.col_offset))  # type: ignore[attr-defined]
+                end = (getattr(value, "end_lineno", None) or value.lineno,  # type: ignore[attr-defined]
+                       getattr(value, "end_col_offset", None) or 0)
+                if i < len(at) and at[i] < end:
+                    decoded.add(key)
+            self._exec = (runners, decoded, bool(at))
         return self._exec
 
 
@@ -433,9 +481,17 @@ class _Flow:
         self._kids: dict[object, set[tuple]] = {}
         self._carries: dict[int, bool] = {}
         self._changed = False
-        assigns: list[tuple[_Scope, object, ast.AST, _Scope]] = []
-        returns: list[tuple[_Scope, ast.AST, _Scope]] = []
-        calls: list[tuple[_Scope, ast.Call]] = []
+        # A count of the marks made, and for each node the level worked out for it at a count.
+        self._version = 0
+        self._levels: dict[int, tuple[int, int]] = {}
+        # A variable whose every assignment is a read of the host name ("host") or a new
+        # digest object ("digest"); "" when it is also given something else.
+        self._pure: dict[tuple[_Scope, str], str] = {}
+        self._followed = False
+        self.assigns: list[tuple[_Scope, object, ast.AST, _Scope]] = []
+        self.returns: list[tuple[_Scope, ast.AST, _Scope]] = []
+        self.calls: list[tuple[_Scope, ast.Call]] = []
+        assigns, returns, calls = self.assigns, self.returns, self.calls
         bases: list[tuple[_Scope, list[ast.AST], _Scope]] = []
         if py.tree is not None:
             self._read(py.tree, assigns, returns, calls, bases)
@@ -449,13 +505,20 @@ class _Flow:
             for parent in cls.line[1:4]:
                 cls.line += [c for c in parent.line[1:] if c not in cls.line][:4 - len(cls.line)]
         self._first(assigns, calls)
+
+    def _follow(self) -> None:
+        """Follow the values through the module, once, when a request is first asked about."""
+        if self._followed:
+            return
+        self._followed = True
         for _ in range(self.ROUNDS):
+            self.budget.take(1)
             self._changed = False
-            for scope, target, value, value_scope in assigns:
+            for scope, target, value, value_scope in self.assigns:
                 self._store(scope, target, value, value_scope)
-            for d, value, scope in returns:
+            for d, value, scope in self.returns:
                 self.assign(("ret", d), (), value, scope)
-            for scope, call in calls:
+            for scope, call in self.calls:
                 self._call(scope, call)
             if not self._changed:
                 break
@@ -552,8 +615,18 @@ class _Flow:
         mixed: set[tuple[_Scope, str]] = set()
         for scope, target, value, value_scope in assigns:
             self.budget.take(1)
+            if isinstance(target, ast.Starred):
+                target = target.value
+            if isinstance(target, (ast.Tuple, ast.List)):
+                self.budget.take(len(target.elts))
+                for t in target.elts:
+                    t = t.value if isinstance(t, ast.Starred) else t
+                    if isinstance(t, ast.Name):
+                        self._pure[self.key(scope, t.id)] = ""
             if isinstance(target, ast.Name):
                 key = self.key(scope, target.id)
+                kind = "" if target.id in key[0].params else self._kind(value)
+                self._pure[key] = kind if self._pure.get(key, kind) == kind else ""
                 made = None
                 if isinstance(value, ast.Call) and isinstance(value.func, ast.Name):
                     made = self.defs.get(self.key(value_scope, value.func.id))
@@ -656,8 +729,14 @@ class _Flow:
 
     # -- marks -----------------------------------------------------------------------------
     def mark(self, base: object, path: tuple, level: int) -> None:
-        if level <= 0 or self._mark.get((base, path), 0) >= level:
+        if level <= 0 or self.exact(base, path) >= level:
             return
+        kids = self._kids.get(base, ())
+        if path and len(kids) >= _MAX_FIELDS and path not in kids:
+            path = ()
+            if self._mark.get((base, path), 0) >= level:
+                return
+        self._version += 1
         self._mark[(base, path)] = level
         for i in range(len(path)):
             if self._under.get((base, path[:i]), 0) < level:
@@ -690,73 +769,160 @@ class _Flow:
             return 2 if isinstance(node.slice, ast.Constant) and node.slice.value == 1 else 0
         return None
 
-    def level(self, node: ast.AST, scope: _Scope) -> int:
-        """Whether the value of ``node`` carries the user or host name: 0, 1 or 2."""
-        best = 0
-        seen = 0
-        stack: list[tuple[ast.AST, _Scope]] = [(node, scope)]
-        self.budget.take(1)
-        while stack and best < 2:
-            if seen % 64 == 63:
-                self.budget.take(64)
-            seen += 1
-            n, s = stack.pop()
-            if isinstance(n, (ast.Constant, ast.Compare, ast.Lambda)):
-                continue
-            if isinstance(n, _COMPS):
-                inner = self.inner.get(id(n), s)
-                stack.extend((c, inner) for c in ast.iter_child_nodes(n))
-            elif isinstance(n, ast.IfExp):
-                stack += [(n.body, s), (n.orelse, s)]
-            elif isinstance(n, (ast.Name, ast.Attribute, ast.Subscript)):
-                field = self._uname_field(n, s)
-                if field is not None:
-                    best = max(best, field)
-                    continue
-                base, path, root = self.ref(n, s)
-                if base is None:
-                    if root is not n:
-                        stack.append((root, s))
-                    continue
-                got = self.lookup(base, path)
-                if isinstance(root, ast.Call) and got == 1:
-                    stack.extend((a, s) for a in _arguments(root))
-                else:
-                    best = max(best, got)
-            elif isinstance(n, ast.Call):
-                best = max(best, self._call_level(n, s, stack))
-            else:
-                stack.extend((c, s) for c in ast.iter_child_nodes(n))
-        return best
+    def _kind(self, value: ast.AST) -> str:
+        if not isinstance(value, ast.Call):
+            return ""
+        name = self.py.canon(value.func)
+        if name in _HOST_CALLS:
+            return "host"
+        return "digest" if name.startswith(_DIGEST_MODULES) else ""
 
-    def _call_level(self, n: ast.Call, s: _Scope, stack: list) -> int:
+    def _own_host(self, node: ast.AST, scope: _Scope) -> bool:
+        """``node`` is the host name of this machine and nothing else: the call that reads it,
+        or a variable that is given nothing but that call."""
+        if isinstance(node, ast.FormattedValue):
+            node = node.value
+        if isinstance(node, ast.Call):
+            return self.py.canon(node.func) in _HOST_CALLS
+        return isinstance(node, ast.Name) and self._pure.get(self.key(scope, node.id)) == "host"
+
+    def level(self, node: ast.AST, scope: _Scope) -> int:
+        """Whether the value of ``node`` carries the user or host name: 0, 1 or 2. The answer
+        for a node is kept until a new mark is made, so a value that sits inside many others
+        is worked out once."""
+        got = self._open(node, scope, stack := [])
+        while stack:
+            frame = stack[-1]
+            if got is not None:
+                frame[1] = max(frame[1], got)
+            if frame[1] == 2 or frame[3] == len(frame[2]):
+                stack.pop()
+                got = frame[1]
+                self._levels[id(frame[0])] = (got, self._version)
+                continue
+            n, s = frame[2][frame[3]]
+            frame[3] += 1
+            got = self._open(n, s, stack)
+        return got or 0
+
+    def _open(self, n: ast.AST, s: _Scope, stack: list) -> int | None:
+        """The level of ``n`` when it is known without looking inside; else None, with the
+        node put on ``stack`` to be worked out from its parts."""
+        kept = self._levels.get(id(n))
+        if kept is not None and (kept[0] == 2 or kept[1] == self._version):
+            return kept[0]
+        self.budget.take(1)
+        now, parts = self._parts(n, s)
+        self.budget.take(len(parts))
+        if now == 2 or not parts:
+            self._levels[id(n)] = (now, self._version)
+            return now
+        stack.append([n, now, parts, 0])
+        return None
+
+    def _parts(self, n: ast.AST, s: _Scope) -> tuple[int, list[tuple[ast.AST, _Scope]]]:
+        """What the level of ``n`` is made of: a level of its own, and the nodes whose levels
+        it takes the highest of."""
+        if isinstance(n, (ast.Constant, ast.Compare, ast.Lambda)):
+            return 0, []
+        if isinstance(n, _COMPS):
+            inner = self.inner.get(id(n), s)
+            return 0, [(c, inner) for c in ast.iter_child_nodes(n)]
+        if isinstance(n, ast.IfExp):
+            return 0, [(n.body, s), (n.orelse, s)]
+        if isinstance(n, (ast.Name, ast.Attribute, ast.Subscript)):
+            field = self._uname_field(n, s)
+            if field is not None:
+                return field, []
+            base, path, root = self.ref(n, s)
+            if base is None:
+                return 0, ([(root, s)] if root is not n else [])
+            got = self.lookup(base, path)
+            if isinstance(root, ast.Call) and got == 1:
+                return 0, [(a, s) for a in _arguments(root)]
+            return got, []
+        if isinstance(n, ast.Call):
+            return self._call_level(n, s)
+        if isinstance(n, ast.JoinedStr) or (isinstance(n, ast.BinOp) and isinstance(n.op, ast.Add)):
+            return 0, [(p, s) for p in self._glue(n, s)]
+        if isinstance(n, ast.BinOp) and isinstance(n.op, ast.Mod):
+            given = n.right.elts if isinstance(n.right, ast.Tuple) else [n.right]
+            if self._own_format(n.left, given[:1], s):
+                given = given[1:]
+            return 0, [(a, s) for a in (n.left, *given)]
+        return 0, [(c, s) for c in ast.iter_child_nodes(n)]
+
+    def _own_format(self, text: ast.AST, first: list[ast.AST], s: _Scope) -> bool:
+        """``text`` is a format string that puts its first value where the host of a URL is,
+        and that value is the host name of this machine."""
+        fmt = _const_str(text)
+        return bool(fmt is not None and first and _OWN_HOST_FORMAT.match(fmt)
+                    and self._own_host(first[0], s))
+
+    def _glue(self, node: ast.AST, s: _Scope) -> list[ast.AST]:
+        """The parts of an f-string or a chain of ``+`` that are not constants, in order. The
+        host name of this machine is left out where it stands as the host of a URL: after
+        ``scheme://`` and before a port or a path."""
+        parts: list[ast.AST] = []
+        stack = [node]
+        while stack:
+            self.budget.take(1)
+            n = stack.pop()
+            if isinstance(n, ast.BinOp) and isinstance(n.op, ast.Add):
+                stack += [n.right, n.left]
+            elif isinstance(n, ast.JoinedStr):
+                stack.extend(reversed(n.values))
+            else:
+                parts.append(n)
+        out: list[ast.AST] = []
+        for i, p in enumerate(parts):
+            if isinstance(p, ast.Constant):
+                continue
+            if i == 1 and len(parts) > 2:
+                head, rest = _const_str(parts[0]), _const_str(parts[2])
+                if (head is not None and rest is not None and _URL_SCHEME.fullmatch(head)
+                        and _OWN_HOST_REST.match(rest) and self._own_host(p, s)):
+                    continue
+            if isinstance(p, ast.FormattedValue):
+                out.append(p.value)
+                if p.format_spec is not None:
+                    out.append(p.format_spec)
+            else:
+                out.append(p)
+        return out
+
+    def _call_level(self, n: ast.Call, s: _Scope) -> tuple[int, list[tuple[ast.AST, _Scope]]]:
         if self._uname(n, s):
-            return 0
-        if self.py.canon(n.func) in _IDENTITY_CALLS:
-            return 2
+            return 0, []
+        name = self.py.canon(n.func)
+        if name in _IDENTITY_CALLS:
+            return 2, []
+        if name.startswith(_DIGEST_MODULES) or name in _DIGEST_CALLS:
+            return 0, []
         found = self.callee(n.func, s)
         if found is not None:
             got = self.lookup(found if found.kind == "class" else ("ret", found), ())
             if got == 1:
                 # It returns what it is given: this call returns what this call gives it.
-                stack.extend((a, s) for a in _arguments(n))
-            return 2 if got == 2 else 0
+                return 0, [(a, s) for a in _arguments(n)]
+            return (2 if got == 2 else 0), []
         f = n.func
+        given = _arguments(n)
         if isinstance(f, ast.Name):
             if f.id in _OPAQUE:
-                return 0
-        elif isinstance(f, ast.Attribute):
-            if f.attr in _PREDICATES:
-                return 0
-            if f.attr == "get" and n.args and _const_str(n.args[0]) is not None:
-                base, path, root = self.ref(f.value, s)
-                if base is not None and not isinstance(root, ast.Call):
-                    return self.lookup(base, _sub(path, n.args[0].value))  # type: ignore[attr-defined]
-            stack.append((f.value, s))
-        else:
-            stack.append((f, s))
-        stack.extend((a, s) for a in _arguments(n))
-        return 0
+                return 0, []
+            return 0, [(a, s) for a in given]
+        if not isinstance(f, ast.Attribute):
+            return 0, [(a, s) for a in (f, *given)]
+        if f.attr in _PREDICATES:
+            return 0, []
+        if f.attr == "get" and n.args and _const_str(n.args[0]) is not None:
+            base, path, root = self.ref(f.value, s)
+            if base is not None and not isinstance(root, ast.Call):
+                return self.lookup(base, _sub(path, n.args[0].value)), []  # type: ignore[attr-defined]
+        if f.attr == "format" and self._own_format(f.value, n.args[:1], s):
+            given = given[1:]
+        return 0, [(a, s) for a in (f.value, *given)]
 
     # -- following values ------------------------------------------------------------------
     def assign(self, base: object, path: tuple, value: ast.AST, scope: _Scope, cap: int = 2) -> None:  # noqa: E501
@@ -785,14 +951,15 @@ class _Flow:
             if src is not None:
                 called = isinstance(root, ast.Call)
                 cut = len(src_path)
-                for b in self._bases(src):
+                level = self.exact(src, src_path)
+                # A field marked no higher than the whole it is in says nothing more.
+                for b in self._bases(src) if level < 2 else ():
                     kids = self._kids.get(b, ())
                     self.budget.take(len(kids))
                     for q in list(kids):
                         got = self._mark[(b, q)]
-                        if len(q) > cut and q[:cut] == src_path and not (called and got < 2):
+                        if got > level and len(q) > cut and q[:cut] == src_path and not (called and got < 2):  # noqa: E501
                             self.mark(base, (*path, *q[cut:])[:2], min(cap, got))
-                level = self.exact(src, src_path)
                 if called and level == 1:
                     level = max((self.level(a, scope) for a in _arguments(root)), default=0)
         if level is None:
@@ -837,7 +1004,7 @@ class _Flow:
             return
         if isinstance(f, ast.Attribute) and f.attr in _MUTATORS:
             base, path, root = self.ref(f.value, scope)
-            if base is None or isinstance(root, ast.Call):
+            if base is None or isinstance(root, ast.Call) or self._pure.get(base) == "digest":  # type: ignore[call-overload]
                 return
             if f.attr == "update":
                 for a in call.args[:1]:
@@ -902,13 +1069,36 @@ class _Flow:
         return base is not None and not isinstance(root, ast.Call) and (base, path) in self.clients
 
     def carries(self, call: ast.Call) -> bool:
-        """``call`` makes a request and one of its arguments carries the user or host name."""
+        """``call`` makes a request and a part of it that is sent carries the user or host
+        name."""
         got = self._carries.get(id(call))
         if got is None:
             scope = self.call_scope.get(id(call), self.module)
-            got = self._carries[id(call)] = self.sends(call) and any(
-                self.level(a, scope) for a in _arguments(call))
+            got = False
+            if self.sends(call):
+                self._follow()
+                got = any(self.level(a, scope) for a in self._sent(call, scope))
+            self._carries[id(call)] = got
         return got
+
+    def _sent(self, call: ast.Call, scope: _Scope) -> list[ast.AST]:
+        """The arguments of a request that leave the machine: the address, the body, the
+        headers. Not the file ``urlretrieve`` saves to, not ``auth`` or ``timeout``, and not
+        the host name of this machine given as the host to connect to."""
+        self.budget.take(1 + len(call.args) + len(call.keywords))
+        name = self.py.canon(call.func)
+        args = list(call.args)
+        if name == "urllib.request.urlretrieve":
+            args = [*args[:1], *args[3:4]]
+        elif name in _CONNECTIONS and args and self._own_host(args[0], scope):
+            args = args[1:]
+        out = [a.value if isinstance(a, ast.Starred) else a for a in args]
+        for kw in call.keywords:
+            if kw.arg is None or kw.arg in _SENT_KEYWORDS:
+                out.append(kw.value)
+            elif kw.arg == "host" and name in _CONNECTIONS and not self._own_host(kw.value, scope):
+                out.append(kw.value)
+        return out
 
 
 def _arguments(call: ast.Call) -> list[ast.AST]:
@@ -979,9 +1169,9 @@ class _Work:
             place = None
             py = self.parsed.get(rel)
             if py is not None and self.hint("exec", rel):
-                sure, maybe = _decode_exec(py, py.calls())
-                if sure or maybe:
-                    place = (rel, [*sure, *maybe][0].lineno)  # type: ignore[attr-defined]
+                found = [n for part in _decode_exec(py, py.calls()) for n in part[:1]]
+                if found:
+                    place = (rel, found[0].lineno)  # type: ignore[attr-defined]
             self._places[key] = place
         return self._places[key]
 
@@ -1240,21 +1430,26 @@ def _devtcp_nodes(consts: list[ast.AST], budget: _Budget) -> list[ast.AST]:
     command line."""
     budget.take(1 + 2 * len(consts))
     consts = sorted(consts, key=lambda n: (n.lineno, n.col_offset))  # type: ignore[attr-defined]
-    starts: list[int] = []
-    size = 0
-    for n in consts:
-        starts.append(size)
-        size += len(n.value) + 1  # type: ignore[attr-defined]
-    budget.take(size // 8)
-    text = "\n".join(n.value for n in consts)  # type: ignore[attr-defined]
-    at = text.find(_DEVTCP)
     tries = 0
-    while at >= 0 and tries < 40:
+    for n in consts:
+        text: str = n.value  # type: ignore[attr-defined]
+        budget.take(1 + len(text) // 8)
+        at = text.find(_DEVTCP)
+        if at < 0:
+            continue
         tries += 1
+        if tries > 40:
+            break
         budget.take(50)
-        if _SHELL_FORM.search(text, max(0, at - 160), at + 200):
-            return [consts[bisect.bisect_right(starts, at) - 1]]
-        at = text.find(_DEVTCP, at + 1)
+        if len(text) > _MAX_SHELL_TEXT:
+            text = text[max(0, at - _MAX_SHELL_TEXT // 2):at + _MAX_SHELL_TEXT // 2]
+        if _SHELL_DIRECT.search(text):
+            return [n]
+        opened = set(_FD_OPENED.findall(text))
+        for m in itertools.islice(_SHELL_ON_FD.finditer(text), 40) if opened else ():
+            budget.take(1)
+            if opened.intersection(m.groups()):
+                return [n]
     return []
 
 
@@ -1360,23 +1555,28 @@ def _getattr_runner(py: _Py, node: ast.AST) -> str:
     return "maybe" if isinstance(owner, ast.Name) and owner.id not in py.aliases else ""
 
 
-def _decode_exec(py: _Py, calls: list[ast.Call]) -> tuple[list[ast.AST], list[ast.AST]]:
-    """Calls among ``calls`` that pass decoded text to exec or eval: the sure ones, and the ones
-    made through a getattr on a name of unknown value."""
-    if py.tree is None:
-        return [], []
-    runners, decoded = py.exec_names()
+def _decode_exec(py: _Py, calls: list[ast.Call]) -> tuple[list[ast.AST], list[ast.AST], list[ast.AST]]:  # noqa: E501
+    """Calls among ``calls`` that pass decoded text to exec or eval: the sure ones, the ones
+    made through a getattr on a name of unknown value, and, in a module that decodes text,
+    the calls of exec or eval that the decoded text was not seen to reach."""
+    # With no decoding call in the module there is no decoded text to follow.
+    if py.tree is None or not py.decoders():
+        return [], [], []
+    runners, decoded, decodes = py.exec_names()
+    flow = py.flow()
     sure: list[ast.AST] = []
     maybe: list[ast.AST] = []
+    near: list[ast.AST] = []
     for n in calls:
         py.budget.take(1)
         func = n.func
+        scope = flow.call_scope.get(id(n), flow.module)
         how = ""
         if isinstance(func, ast.Name):
             if func.id in _EXEC_NAMES and func.id not in py.funcs:
                 how = "sure"
             else:
-                how = runners.get(func.id, "")
+                how = runners.get(flow.key(scope, func.id), "")
                 if not how and py.canon(func) in ("builtins.exec", "builtins.eval"):
                     how = "sure"
         elif isinstance(func, ast.Attribute):
@@ -1388,12 +1588,14 @@ def _decode_exec(py: _Py, calls: list[ast.Call]) -> tuple[list[ast.AST], list[as
             continue
         carries = any(
             (isinstance(c, ast.Call) and _dotted(c.func).rsplit(".", 1)[-1] in _DECODERS)
-            or (isinstance(c, ast.Name) and c.id in decoded)
+            or (isinstance(c, ast.Name) and flow.key(scope, c.id) in decoded)
             for a in n.args for c in _walk(py.budget, a)
         )
         if carries:
             (sure if how == "sure" else maybe).append(n)
-    return sure, maybe
+        elif decodes and how == "sure" and len(near) < 4:
+            near.append(n)
+    return sure, maybe, near
 
 
 def _pth_import_decode(f: IndexedFile, work: _Work) -> tuple[list[Evidence], Place | None, bool]:
@@ -1405,6 +1607,11 @@ def _pth_import_decode(f: IndexedFile, work: _Work) -> tuple[list[Evidence], Pla
     review: Place | None = None
     done: set[str] = set()
     spent = False
+    # The lines of one file run one after the other in one interpreter, so they are followed as
+    # one run: a module body that an earlier line ran is not read again for a later one.
+    run = _PyRun(work, roots)
+    lines: list[_Py] = []
+    answered: set[tuple[str, tuple[int, ...]]] = set()
     try:
         budget.take(1 + len(f.text) // 4)
         for number, line in enumerate(f.text.splitlines(), 1):
@@ -1418,7 +1625,7 @@ def _pth_import_decode(f: IndexedFile, work: _Work) -> tuple[list[Evidence], Pla
             py = _Py(f.relpath, line, budget)
             if py.tree is None:
                 continue
-            run = _PyRun(work, roots)
+            lines.append(py)  # kept, so that no later line's tree takes its identity
             run.mods[py.rel] = py
             run.follow(py, py.tree)
             budget.take(2 * len(run.mods))
@@ -1427,609 +1634,22 @@ def _pth_import_decode(f: IndexedFile, work: _Work) -> tuple[list[Evidence], Pla
                 mod = run.mods[rel]
                 if rel == f.relpath or h is None or mod.tree is None or not work.hint("exec", rel):
                     continue
-                key = ("exec", run.key(rel))
+                ran = run.key(rel)
+                if (rel, ran) in answered:
+                    continue
+                answered.add((rel, ran))
+                key = ("exec", ran)
                 if key not in mod.memo:
                     mod.memo[key] = _decode_exec(mod, run.calls(rel))
-                sure, maybe = mod.memo[key]  # type: ignore[misc]
+                sure, maybe, near = mod.memo[key]  # type: ignore[misc]
                 if sure:
                     out += [f.evidence_for_lines(number, number), *_lines(h, sure[:2])]
                 elif review is None:
-                    review = (rel, maybe[0].lineno) if maybe else work.exec_place(rel)
+                    first = [*maybe, *near][:1]
+                    review = (rel, first[0].lineno) if first else work.exec_place(rel)
     except (_Spent, RecursionError):
         spent = True
     return out[:_MAX_EVIDENCE], None if out else review, spent
-
-
-# --- ruby: extconf.rb that writes a download and makes it start again ---------------------------
-_RB_NET = re.compile(
-    r"(?<![\w:])Net::HTTP(?!\w)|(?<![\w:])URI\.open(?!\w)|(?<![\w:])OpenURI(?!\w)"
-    r"|(?<![\w:])URI\s{0,3}\([^()\n]{0,200}\)\s{0,3}\.\s{0,3}(?:open|read)(?!\w)"
-    r"|(?<![\w:])TCPSocket\s{0,3}\.\s{0,3}(?:new|open)(?!\w)|(?<![\w.])open\s{0,3}\(\s{0,3}[\"']https?://"  # noqa: E501
-)
-# `curl -fsSL …` or `"curl", "-o", …`: the tool with an option or an address, not `curl/curl.h`.
-_RB_SHELL_GET = re.compile(r"(?<![\w/.-])(?:curl|wget)(?:[\"']\s{0,3},\s{0,3}[\"'])?\s{0,3}(?:-{1,2}[A-Za-z]|https?://)")  # noqa: E501
-_RB_SHELL_OUT = re.compile(r"(?<![\w/.-])(?:curl|wget)(?![\w/.])[^\n]{0,160}?\s(?:-o|-O|--output|>)[\"',\s]{1,6}([~/\w.-]{4,200})")  # noqa: E501
-_RB_ASSIGN = re.compile(r"^[ \t]{0,40}(\w{1,60})\s{0,3}=(?!=)\s{0,3}(\S[^\n]{0,400})$", re.M)
-_RB_BLOCK_VAR = re.compile(r"\|\s{0,3}(\w{1,60})\s{0,3}\|")
-_RB_WRITE = re.compile(r"(?<![\w.])File\s{0,3}\.\s{0,3}(?:write|binwrite)\s{0,3}\(?\s{0,3}")
-_RB_OPEN_WRITE = re.compile(r"(?<![\w.])File\s{0,3}\.\s{0,3}open\s{0,3}\(\s{0,3}")
-_RB_COPY = re.compile(r"(?<![\w.])IO\s{0,3}\.\s{0,3}copy_stream\s{0,3}\(?\s{0,3}")
-# A line that makes something start again: a unit's ExecStart, an @reboot entry, or the crontab
-# command given a new table (`crontab -`, `| crontab`, `"crontab", "-"`). The word crontab in a
-# message to the user is not one.
-_RB_PERSIST_LINE = re.compile(
-    r"ExecStart\s{0,3}=|@reboot(?!\w)|\|\s{0,3}crontab(?![\w.])"
-    r"|(?<![\w.-])crontab[\"']?\s{0,3},?\s{0,3}[\"']?-(?![\w-])"
-)
-_RB_PERSIST = re.compile(
-    r"systemctl\s{1,3}--user(?!\w)|\.config/systemd/user|[\"']systemd[\"']\s{0,3},\s{0,3}[\"']user[\"']"  # noqa: E501
-    r"|ExecStart\s{0,3}=|(?<![\w.-])crontab(?![\w.])|@reboot(?!\w)"
-)
-_RB_REQUIRE = re.compile(r"""(?<![\w.])(require_relative|load|require)\s{0,3}\(?\s{0,3}["'](\.{0,2}/?[\w./-]{1,100})["']""")  # noqa: E501
-# require File.expand_path('../lib/x', __dir__) and require File.join(__dir__, 'x')
-_RB_REQUIRE_FROM = re.compile(
-    r"""(?<![\w.])(?:require|load)\s{0,3}\(?\s{0,3}File\s{0,3}\.\s{0,3}(?:expand_path|join)\s{0,3}\(\s{0,3}"""
-    r"""(?:["']([\w./-]{1,100})["']\s{0,3},\s{0,3}(__dir__|__FILE__|File\.dirname\s{0,3}\(?\s{0,3}__FILE__\s{0,3}\)?)"""
-    r"""|(?:__dir__|File\.dirname\s{0,3}\(?\s{0,3}__FILE__\s{0,3}\)?)((?:\s{0,3},\s{0,3}["'][\w./-]{1,100}["']){1,6}))"""
-)
-_RB_QUOTED = re.compile(r"""["']([\w./-]{1,100})["']""")
-_RB_STRING = re.compile(r"""^\s{0,3}(["'])([^"'\n]{4,200})\1""")
-_RB_WORD = re.compile(r"^\s{0,3}([a-z_]\w{0,60})(?![\w.(])")
-_RB_NAME = re.compile(r"(?<![\w.])[A-Za-z_]\w{0,60}")
-_RB_TOKEN = re.compile(r"[\w/.~-]{1,200}")
-_RB_COPY_OF = re.compile(r"[a-z_]\w{0,60}")
-_NEWLINE = re.compile(r"\n")
-_RB_MAX_FILES = 40
-_RB_MAX_ODD = 8
-# How far after a call its arguments are read. A call and what it writes sit closer than this.
-_RB_NEAR = 300
-
-
-def _rb_requires(g: IndexedFile, budget: _Budget) -> list[tuple[str, str]]:
-    """What ``g`` loads: how (require, require_relative, load) and the path as written, made
-    relative to the folder of ``g`` when the line builds it from ``__dir__`` or ``__FILE__``."""
-    budget.take(1 + len(g.text) // 4)
-    out = [(m.group(1), m.group(2))
-           for m in itertools.islice(_RB_REQUIRE.finditer(g.text), _MAX_REQUIRES)]
-    for m in itertools.islice(_RB_REQUIRE_FROM.finditer(g.text), _MAX_REQUIRES):
-        if m.group(1):
-            # expand_path(x, __FILE__) starts from the file itself, one level deeper.
-            spec = m.group(1) if m.group(2) == "__dir__" or "dirname" in m.group(2) else f"x/{m.group(1)}"  # noqa: E501
-        else:
-            spec = "/".join(_RB_QUOTED.findall(m.group(3)))
-        out.append(("require_relative", spec))
-    budget.take(len(out))
-    return out[:_MAX_REQUIRES]
-
-
-def _rb_names(text: str, start: int = 0, end: int | None = None) -> list[str]:
-    """The names in a piece of Ruby text, each read once: what the lookups below cost."""
-    return _RB_NAME.findall(text, start, len(text) if end is None else end)
-
-
-class _Lines:
-    """Where the lines of a text start, worked out once."""
-
-    def __init__(self, text: str, budget: _Budget) -> None:
-        budget.take(1 + len(text) // 8)
-        self.size = len(text)
-        self.starts = [0, *(m.end() for m in _NEWLINE.finditer(text))]
-        budget.take(len(self.starts))
-
-    def of(self, at: int) -> tuple[int, int]:
-        i = bisect.bisect_right(self.starts, at) - 1
-        end = self.starts[i + 1] - 1 if i + 1 < len(self.starts) else self.size
-        return self.starts[i], end
-
-
-def _rb_dropped(g: IndexedFile, lines: _Lines, budget: _Budget) -> list[tuple[int, str]]:
-    """Where ``g`` writes what it downloaded, and the path: a literal, or the name that holds it."""
-    text = g.text
-    budget.take(1 + len(text) // 2)
-    out: list[tuple[int, str]] = []
-    for m in _RB_SHELL_OUT.finditer(text):
-        budget.take(1)
-        if not g.in_comment(m.start()):
-            out.append((m.start(), m.group(1)))
-    if _RB_NET.search(text) is None:
-        return out
-    # name -> where its values are, and whether it holds a download (worked out when asked).
-    values: dict[str, list[tuple[int, int]]] = {}
-    for m in _RB_ASSIGN.finditer(text):
-        budget.take(1)
-        values.setdefault(m.group(1), []).append(m.span(2))
-    net_vars: dict[str, bool] = {}
-    if "|" in text:
-        for m in _RB_NET.finditer(text):
-            end = min(lines.of(m.start())[1], m.end() + _RB_NEAR)
-            budget.take(1 + (end - m.end()) // 8)
-            for name in _RB_BLOCK_VAR.findall(text, m.end(), end):
-                net_vars[name] = True
-
-    def from_net(start: int, end: int, depth: int = 3) -> bool:
-        budget.take(1 + max(0, end - start) // 4)
-        if _RB_NET.search(text, start, end):
-            return True
-        for name in _rb_names(text, start, end) if depth else ():
-            budget.take(1)
-            if name not in net_vars:
-                net_vars[name] = False  # a name that is built from itself ends here
-                net_vars[name] = any(from_net(s, e, depth - 1) for s, e in values.get(name, ())[:4])
-            if net_vars[name]:
-                return True
-        return False
-
-    def target(at: int) -> str | None:
-        budget.take(8)
-        rest = text[at:at + 220]
-        m = _RB_STRING.match(rest)
-        if m:
-            return m.group(2)
-        m = _RB_WORD.match(rest)
-        return m.group(1) if m else None
-
-    for m in _RB_WRITE.finditer(text):
-        end = min(lines.of(m.start())[1], m.end() + _RB_NEAR)
-        path = target(m.end())
-        if path and from_net(min(end, m.end() + len(path)), end) and not g.in_comment(m.start()):
-            out.append((m.start(), path))
-    for m in _RB_OPEN_WRITE.finditer(text):
-        path = target(m.end())
-        if path and from_net(m.end() + len(path), min(len(text), m.end() + _RB_NEAR + 100)) and not g.in_comment(m.start()):  # noqa: E501
-            out.append((m.start(), path))
-    for m in _RB_COPY.finditer(text):
-        # IO.copy_stream(source, destination)
-        end = min(lines.of(m.start())[1], m.end() + _RB_NEAR)
-        budget.take(1 + (end - m.end()) // 8)
-        comma = text.rfind(",", m.end(), end)
-        path = target(comma + 1) if comma > 0 else None
-        if path and from_net(m.end(), comma) and not g.in_comment(m.start()):
-            out.append((m.start(), path))
-    return out
-
-
-class _Rb:
-    """One Ruby file of a gem's build: what it downloads to where, and what its lines that make
-    something start again name. Read once, however many build scripts load the file."""
-
-    def __init__(self, g: IndexedFile, budget: _Budget) -> None:
-        self.f = g
-        self.budget = budget
-        text = g.text
-        lines = _Lines(text, budget)
-        self.drops = _rb_dropped(g, lines, budget)
-        self._copies: dict[str, list[str]] | None = None
-        self.lines: list[tuple[int, int]] = []
-        self.named: dict[str, tuple[int, int]] = {}
-        budget.take(1 + len(text) // 2)
-        for m in _RB_PERSIST_LINE.finditer(text):
-            budget.take(1)
-            s, e = lines.of(m.start())
-            if (self.lines and self.lines[-1] == (s, e)) or g.in_comment(m.start()):
-                continue
-            self.lines.append((s, e))
-            tokens = _RB_TOKEN.findall(text, s, e)
-            budget.take(len(tokens) + (e - s) // 8)
-            for token in tokens:
-                self.named.setdefault(token, (s, e))
-        self.download: Place | None = None
-        for m in itertools.chain(_RB_NET.finditer(text), _RB_SHELL_GET.finditer(text)):
-            budget.take(1)
-            if not g.in_comment(m.start()):
-                self.download = (g.relpath, g.line_of_offset(m.start()))
-                break
-        self.persist = False
-        for m in _RB_PERSIST.finditer(text):
-            budget.take(1)
-            if not g.in_comment(m.start()):
-                self.persist = True
-                break
-        self._hit: tuple[int, tuple[int, int]] | None | bool = False
-
-    @property
-    def copies(self) -> dict[str, list[str]]:
-        """name -> the names it is copied to (`bin = dst`)."""
-        if self._copies is None:
-            self._copies = {}
-            self.budget.take(1 + len(self.f.text) // 8)
-            for m in _RB_ASSIGN.finditer(self.f.text):
-                self.budget.take(1)
-                value = m.group(2).strip()
-                if _RB_COPY_OF.fullmatch(value) and value != m.group(1):
-                    self._copies.setdefault(value, []).append(m.group(1))
-        return self._copies
-
-    def hit(self) -> tuple[int, tuple[int, int]] | None:
-        """The write of a download whose path a start-again line of this file names."""
-        if self._hit is False:
-            self._hit = self._find()
-        return self._hit  # type: ignore[return-value]
-
-    def _find(self) -> tuple[int, tuple[int, int]] | None:
-        if not self.lines or not self.drops:
-            return None
-        odd = 0
-        for at, path in self.drops:
-            self.budget.take(8)
-            names = [path]
-            for name in names:
-                if len(names) < 6:
-                    names += [c for c in self.copies.get(name, ())[:6] if c not in names]
-            for name in names:
-                if name in self.named:
-                    return at, self.named[name]
-            if not _RB_TOKEN.fullmatch(path) and odd < _RB_MAX_ODD:
-                # A path with a space or an interpolation in it is not one token: look for it
-                # as text, for the first few such paths only.
-                odd += 1
-                for s, e in self.lines[:_MAX_CALLS]:
-                    self.budget.take(1 + (e - s) // 8)
-                    if self.f.text.find(path, s, e) >= 0:
-                        return at, (s, e)
-        return None
-
-
-class _RbWork:
-    """What one scan shares between the build scripts of a gem."""
-
-    def __init__(self, by_path: dict[str, IndexedFile], budget: _Budget) -> None:
-        self.by_path = by_path
-        self.budget = budget
-        self.files: dict[str, _Rb] = {}
-        self.requires: dict[str, list[tuple[str, str]]] = {}
-        self._lib: dict[str, list[str]] | None = None
-
-    def lib(self) -> dict[str, list[str]]:
-        """A bare name is looked up on the load path: the gem's own lib folders."""
-        if self._lib is None:
-            self._lib = {}
-            self.budget.take(1 + 2 * len(self.by_path))
-            for p in self.by_path:
-                at = p.rfind("lib/")
-                if at >= 0 and (at == 0 or p[at - 1] == "/") and p.endswith(".rb"):
-                    self._lib.setdefault(p[at + 4:-3], []).append(p)
-        return self._lib
-
-    def closure(self, f: IndexedFile) -> tuple[list[IndexedFile], bool]:
-        """The files ``f`` loads, itself first, and whether the limit cut the list short."""
-        seen = [f]
-        have = {f.relpath}
-        cut = False
-        for g in seen:
-            self.budget.grow(g.relpath, len(g.text))
-            if g.relpath not in self.requires:
-                self.requires[g.relpath] = _rb_requires(g, self.budget)
-            for how, spec in self.requires[g.relpath]:
-                self.budget.take(4)
-                here = posixpath.normpath(posixpath.join(posixpath.dirname(g.relpath), spec))
-                cands = [here, f"{here}.rb"]
-                if how == "require" and not spec.startswith("."):
-                    cands += self.lib().get(spec, [])[:2]
-                for cand in cands:
-                    if cand in self.by_path and cand not in have:
-                        if len(seen) >= _RB_MAX_FILES:
-                            cut = True
-                            continue
-                        have.add(cand)
-                        seen.append(self.by_path[cand])
-        return seen, cut
-
-
-def _gem_persist(f: IndexedFile, work: _RbWork) -> tuple[list[Evidence], Place | None, bool]:
-    """Evidence, the place for a note, and whether more files are loaded than were read."""
-    files, cut = work.closure(f)
-    download: Place | None = None
-    persist = False
-    for g in files:
-        work.budget.take(1)
-        rb = work.files.get(g.relpath)
-        if rb is None:
-            rb = work.files[g.relpath] = _Rb(g, work.budget)
-        hit = rb.hit()
-        if hit is not None:
-            at, (s, e) = hit
-            return [g.evidence_for_span(at, at + 10), g.evidence_for_span(s, e)], None, False
-        download = download or rb.download
-        persist = persist or rb.persist
-    return [], download if persist else None, cut
-
-
-# --- C#: download an .exe to Temp from a raw-content host and start it ---------------------------
-_CS_FOLD = re.compile(r'"\s{0,3}\+\s{0,3}"')
-_CS_DOWNLOAD_FILE = re.compile(r"(?<!\w)DownloadFile(?:Async|TaskAsync)?\s{0,3}\(")
-_CS_WRITE_BYTES = re.compile(r"(?<!\w)File\s{0,3}\.\s{0,3}WriteAllBytes(?:Async)?\s{0,3}\(")
-_CS_CREATE = re.compile(r"(?<!\w)File\s{0,3}\.\s{0,3}(?:Create|OpenWrite)\s{0,3}\(|(?<!\w)new\s{1,3}FileStream\s{0,3}\(")  # noqa: E501
-_CS_BYTES = re.compile(r"(?<!\w)(?:GetByteArrayAsync|DownloadData(?:Async|TaskAsync)?|ReadAsByteArrayAsync)\s{0,3}\(")  # noqa: E501
-_CS_STREAM = re.compile(r"(?<!\w)(?:GetStreamAsync|GetResponseStream|OpenRead|ReadAsStreamAsync)\s{0,3}\(")  # noqa: E501
-_CS_TEMP = re.compile(
-    r"(?<!\w)GetTempPath\s{0,3}\(|%TEMP%|%TMP%|(?<!\w)GetTempFileName\s{0,3}\("
-    r"|(?<!\w)GetEnvironmentVariable\s{0,3}\(\s{0,3}\"(?:TEMP|TMP)\"", re.I,
-)
-_CS_RAW_HOST = re.compile(r"raw\.githubusercontent\.com|gist\.githubusercontent\.com|pastebin\.com/raw|cdn\.discordapp\.com/attachments", re.I)  # noqa: E501
-_CS_DECRYPT = re.compile(r"(?<!\w)CreateDecryptor\s{0,3}\(|(?<!\w)TransformFinalBlock\s{0,3}\(")
-_CS_EXE = re.compile(r'"([\w .-]{1,60}\.exe)"', re.I)
-_CS_EXE_NAME = re.compile(r'(?<!\w)(\w{1,60})\s{0,3}=\s{0,3}"([\w .-]{1,60}\.exe)"', re.I)
-_CS_START = re.compile(r"(?<!\w)Process\s{0,3}\.\s{0,3}Start\s{0,3}\(|(?<!\w)new\s{1,3}ProcessStartInfo\s{0,3}\(")  # noqa: E501
-_CS_WORD = re.compile(r"[A-Za-z_]\w{0,60}")
-_CS_STRING = re.compile(r'"(?:[^"\\\n]|\\.){0,400}"')
-_CS_FILE_NAME = re.compile(r"(?<!\w)FileName\s{0,3}=(?!=)\s{0,3}([^,;{}]{1,200})[,;}]")
-_CS_ARGUMENTS = re.compile(r"(?<!\w)Arguments\s{0,3}=(?!=)\s{0,3}([^,;{}]{1,200})[,;}]")
-_CS_SHELL = re.compile(r'@?"(?:cmd(?:\.exe)?|%COMSPEC%)"', re.I)
-# `"/c start " + dst` and `$"/c start {dst}"`: the program the command shell is told to start.
-_CS_SHELL_START = re.compile(
-    r'@?"\s{0,3}/c\s{1,3}(?:start\s{1,3})?(?:[^"\\]|\\.){0,40}"\s{0,3}\+\s{0,3}([^+]{1,200})'
-    r'|\$"\s{0,3}/c\s{1,3}(?:start\s{1,3})?[^"{]{0,40}\{\s{0,3}(\w{1,60})\s{0,3}\}[^"{]{0,10}"',
-    re.I,
-)
-_CS_SOURCES = 12
-_CS_METHOD = re.compile(r"(?<![\w.])([A-Za-z_]\w{0,60})\s{0,3}\(([^(){};]{0,300})\)\s{0,40}(?:\{|=>)")  # noqa: E501
-_CS_NOT_METHODS = frozenset({"if", "for", "foreach", "while", "switch", "catch", "using", "lock", "fixed"})  # noqa: E501
-# `name = value;`: the name, and its value read without moving on, so a declaration inside the
-# value of another one is seen too.
-_CS_DECLARED = re.compile(r"(?<![\w.])([A-Za-z_]\w{0,60})\s{0,3}=(?!=)(?=\s{0,3}([^;]{1,400});)")
-_CS_PER_FILE = 20
-_CS_MAX_GIVEN = 400
-
-
-def _cs_args(text: str, opened: int, budget: _Budget, limit: int = 600) -> list[str]:
-    """The arguments of the call whose ``(`` is at ``opened``, split at its own commas. Reads at
-    most ``limit`` characters; an argument list longer than that gives nothing."""
-    out: list[str] = []
-    depth, last, i = 0, opened + 1, opened + 1
-    end = min(len(text), opened + limit)
-    try:
-        while i < end:
-            ch = text[i]
-            if ch == '"':
-                verbatim = text[i - 1] == "@" or text[max(0, i - 2):i] == "@$"
-                i += 1
-                while i < end and text[i] != '"':
-                    i += 2 if text[i] == "\\" and not verbatim else 1
-            elif ch in _OPEN:
-                depth += 1
-            elif ch in _SHUT:
-                if depth == 0:
-                    out.append(text[last:i].strip())
-                    return out
-                depth -= 1
-            elif ch == "," and depth == 0:
-                out.append(text[last:i].strip())
-                last = i + 1
-            i += 1
-        return []
-    finally:
-        budget.take(1 + (i - opened) // 2)
-
-
-def _cs_commented(text: str, at: int) -> bool:
-    # `//` before ``at`` on its line, outside a string literal.
-    low = max(0, at - 400)
-    head = text[max(text.rfind("\n", low, at) + 1, low):at]
-    return "//" in head and "//" in _CS_STRING.sub('""', head)
-
-
-def _cs_shell_start(command: str) -> str:
-    m = _CS_SHELL_START.fullmatch(command.strip())
-    return (m.group(1) or m.group(2)).strip() if m else ""
-
-
-class _Cs:
-    """One C# file: where it writes a download, and where it starts a program."""
-
-    def __init__(self, f: IndexedFile, budget: _Budget) -> None:
-        self.f = f
-        self.budget = budget
-        self.text = text = f.text
-        budget.take(1 + 2 * len(text))
-        folded = _CS_FOLD.sub("", text)
-        # The address is not in the file as text: it is decrypted when the code runs.
-        hidden = (_CS_DECRYPT.search(text) is not None and "Aes" in text
-                  and '"http' not in folded.lower())
-        self.dropper = hidden or bool(_CS_RAW_HOST.search(folded))
-        self._declared: dict[str, str] | None = None
-        self._values: dict[str, str] = {}
-        self._looked = 0
-        self.drops: list[tuple[int, str]] = []
-        # The downloads whose own address is the raw-content one (or the decrypted one).
-        self.marked: set[int] = set()
-        self.starts: list[tuple[int, str]] = []
-        for at, args in self._calls(_CS_DOWNLOAD_FILE):
-            if len(args) >= 2:
-                self.drops.append((at, args[1]))
-                if hidden or self.reaches(args[0]):
-                    self.marked.add(at)
-        for at, args in self._calls(_CS_WRITE_BYTES):
-            if len(args) >= 2 and _CS_BYTES.search(self.value(args[1])):
-                self.drops.append((at, args[0]))
-                if hidden or self.reaches(args[1]):
-                    self.marked.add(at)
-        if _CS_STREAM.search(text) and "CopyTo" in text:
-            from_raw = hidden or any(self.reaches(self._statement(m.start()))
-                                     for m in itertools.islice(_CS_STREAM.finditer(text), 4))
-            for at, args in self._calls(_CS_CREATE):
-                if args and args[0]:
-                    self.drops.append((at, args[0]))
-                    if from_raw:
-                        self.marked.add(at)
-        for at, args in self._calls(_CS_START):
-            if len(args) >= 2 and _CS_SHELL.fullmatch(args[0]):
-                started = _cs_shell_start(args[1])
-                if started:
-                    self.starts.append((at, started))
-            elif args and args[0]:
-                self.starts.append((at, args[0]))
-        # `new ProcessStartInfo { FileName = dst }` and `psi.FileName = dst`.
-        for m in itertools.islice(_CS_FILE_NAME.finditer(text), _CS_PER_FILE):
-            budget.take(8)
-            if _cs_commented(text, m.start()):
-                continue
-            started = m.group(1).strip()
-            if _CS_SHELL.fullmatch(started):
-                command = _CS_ARGUMENTS.search(text, max(0, m.start() - 300), m.end() + 300)
-                started = _cs_shell_start(command.group(1)) if command else ""
-            if started:
-                self.starts.append((m.start(), started))
-
-    def _statement(self, at: int) -> str:
-        low = max(0, at - 300)
-        start = max(self.text.rfind(";", low, at), self.text.rfind("{", low, at), low - 1) + 1
-        end = self.text.find(";", at, at + 400)
-        return self.text[start:end if end >= 0 else at + 400].strip()
-
-    def reaches(self, expr: str, depth: int = 4, seen: set[str] | None = None) -> bool:
-        """Whether ``expr`` is built from a raw-content address: in its own text, or in the value
-        of a name it uses, a few declarations deep."""
-        value = self.value(expr)
-        self.budget.take(1 + len(value) // 4)
-        if _CS_RAW_HOST.search(value):
-            return True
-        seen = set() if seen is None else seen
-        if depth == 0:
-            return False
-        for name in dict.fromkeys(_CS_WORD.findall(_CS_STRING.sub('""', value))):
-            self.budget.take(1)
-            if name in seen or self._looked >= _CS_SOURCES * _CS_PER_FILE:
-                continue
-            seen.add(name)
-            self._looked += 1
-            if self.value(name) != name and self.reaches(name, depth - 1, seen):
-                return True
-        return False
-
-    def _calls(self, pattern: re.Pattern[str]) -> list[tuple[int, list[str]]]:
-        out: list[tuple[int, list[str]]] = []
-        for m in pattern.finditer(self.text):
-            self.budget.take(8)
-            if len(out) >= _CS_PER_FILE:
-                break
-            if not _cs_commented(self.text, m.start()):
-                out.append((m.start(), _cs_args(self.text, m.end() - 1, self.budget)))
-        return out
-
-    def value(self, expr: str) -> str:
-        """``expr``, or the value its name is first declared with, with ``"a" + "b"`` joined."""
-        if expr not in self._values:
-            self.budget.take(1 + len(expr) // 8)
-            value = expr
-            if _CS_WORD.fullmatch(expr):
-                if self._declared is None:
-                    # Every declaration of the file, read in one pass.
-                    self._declared = {}
-                    self.budget.take(1 + len(self.text) // 2)
-                    for m in _CS_DECLARED.finditer(self.text):
-                        self.budget.take(2)
-                        self._declared.setdefault(m.group(1), m.group(2))
-                value = self._declared.get(expr, expr)
-            self._values[expr] = _CS_FOLD.sub("", value)
-        return self._values[expr]
-
-    def param(self, at: int, value: str) -> tuple[str, int] | None:
-        """When the path in ``value`` ends in a parameter of the method that holds ``at``: that
-        method and the position of the parameter."""
-        name, params = "", []
-        self.budget.take(400)
-        for m in _CS_METHOD.finditer(self.text, max(0, at - 3000), at):
-            if m.group(1) not in _CS_NOT_METHODS:
-                name = m.group(1)
-                params = [p.split("=")[0].split()[-1] for p in m.group(2).split(",") if p.split()]
-        for i, p in enumerate(params[:16]):
-            self.budget.take(1 + len(value) // 8)
-            if name and re.search(rf"(?<![\w.\"]){re.escape(p)}(?![\w\"(])", value):
-                return name, i
-        return None
-
-
-def _cs_drop(files: list[IndexedFile], budget: _Budget) -> tuple[list[Evidence], Place | None]:
-    if not files:
-        return [], None
-    budget.start(files[0].relpath, len(files[0].text))
-    parsed: list[_Cs] = []
-    for f in files:
-        budget.grow(f.relpath, len(f.text))
-        budget.take(1 + len(f.text) // 2)
-        if (_CS_DOWNLOAD_FILE.search(f.text) or _CS_START.search(f.text)
-                or _CS_BYTES.search(f.text) or _CS_STREAM.search(f.text)):
-            parsed.append(_Cs(f, budget))
-    droppers = [cs for cs in parsed if cs.dropper and cs.drops]
-    unmarked: list[tuple[_Cs, int]] = []
-    starts = [(cs, at, arg, cs.value(arg)) for cs in parsed for at, arg in cs.starts]
-    if not droppers or not starts:
-        return [], None
-
-    def found(cs: _Cs, at: int, other: _Cs, start_at: int) -> tuple[list[Evidence], None] | None:
-        if at not in cs.marked:
-            # The file names a raw-content address, but this download does not use it.
-            unmarked.append((cs, at))
-            return None
-        return [cs.f.evidence_for_span(at, at + 12),
-                other.f.evidence_for_span(start_at, start_at + 13)], None
-
-    # A started Temp path by the .exe name in it, and the ones that end in a parameter.
-    by_exe: dict[str, tuple[_Cs, int]] = {}
-    by_param: list[tuple[_Cs, int, tuple[str, int]]] = []
-    for other, start_at, _arg, started in starts:
-        budget.take(1 + len(started) // 4)
-        if not _CS_TEMP.search(started):
-            continue
-        names = [m.group(1).lower() for m in _CS_EXE.finditer(started)]
-        for name in names:
-            by_exe.setdefault(name, (other, start_at))
-        if not names and len(by_param) < 8:
-            param = other.param(start_at, started)
-            if param:
-                by_param.append((other, start_at, param))
-    passed: list[tuple[_Cs, int, tuple[str, int]]] = []
-    for cs in droppers:
-        for at, dst in cs.drops:
-            value = cs.value(dst)
-            budget.take(1 + len(value) // 4 + len(cs.starts))
-            if not _CS_TEMP.search(value):
-                continue
-            exe = _CS_EXE.search(value)
-            if exe is None:
-                param = cs.param(at, value) if len(passed) < 8 else None
-                if param:
-                    passed.append((cs, at, param))
-                continue
-            if _CS_WORD.fullmatch(dst):
-                hit = next((found(cs, at, cs, s) for s, arg in cs.starts if arg == dst), None)
-                if hit:
-                    return hit
-            if exe.group(1).lower() in by_exe:
-                hit = found(cs, at, *by_exe[exe.group(1).lower()])
-                if hit:
-                    return hit
-    if passed and by_param:
-        # Both paths are Temp plus a parameter: one caller must give both methods the same
-        # argument, and that argument must name an .exe.
-        exe_names: set[str] = set()
-        # What each of those methods is given, read in one pass over the files.
-        given: dict[tuple[str, int], set[str]] = {
-            key: set() for key in [*(p[2] for p in passed), *(p[2] for p in by_param)]}
-        wanted: dict[str, list[int]] = {}
-        for name, position in given:
-            wanted.setdefault(name, []).append(position)
-        names = "|".join(re.escape(n) for n in sorted(wanted))
-        pattern = re.compile(r"(?<!\w)(" + names + r")\s{0,3}\(")
-        for f in files:
-            budget.take(1 + len(f.text) // 2)
-            exe_names.update(m.group(1) for m in _CS_EXE_NAME.finditer(f.text))
-            for m in itertools.islice(pattern.finditer(f.text), _CS_MAX_GIVEN):
-                args = _cs_args(f.text, m.end() - 1, budget)
-                for position in wanted[m.group(1)]:
-                    if position < len(args) and args[position]:
-                        given[(m.group(1), position)].add(args[position])
-        for cs, at, drop in passed:
-            for other, start_at, start in by_param:
-                both = given[drop] & given[start]
-                budget.take(1 + len(both))
-                for arg in both:
-                    if _CS_EXE.fullmatch(arg) or arg.rsplit(".", 1)[-1] in exe_names:
-                        hit = found(cs, at, other, start_at)
-                        if hit:
-                            return hit
-    cs, at = unmarked[0] if unmarked else (droppers[0], droppers[0].drops[0][0])
-    return [], (cs.f.relpath, cs.f.line_of_offset(at))
 
 
 def _rule(rid: str, title: str, description: str, recommendation: str, cap: Capability, **kw) -> RuleSpec:  # noqa: E501
@@ -2056,35 +1676,18 @@ _REVIEW = {
     ),
     R_PTH_IMPORT: (
         "A .pth line imports a module that can run decoded text",
-        "The module a .pth line imports decodes text and runs it, in a function the line was not "
-        "seen to call or through a getattr on a name whose value is not known. Read the module.",
-    ),
-    R_GEM_PERSIST: (
-        "Gem build script downloads a file, and it or a file it loads sets up cron or systemd",
-        "extconf.rb or a file it loads downloads over the network, and one of them names cron or "
-        "a systemd user unit. The downloaded file was not seen in the unit or the cron entry, so "
-        "this is not a finding. Read what the entry starts.",
-    ),
-    R_CS_DROP: (
-        "C# code downloads from a raw-content host and the package starts a program",
-        "Code of this package downloads from a raw-content host (or from an address it decrypts), "
-        "and code of the package starts a program. The started program was not seen to be the "
-        "downloaded file, so this is not a finding. Read what is started.",
+        "The module a .pth line imports decodes text and calls exec or eval. The decoded text was "
+        "not seen to reach that call in code the line runs: the two are in a function the line "
+        "does not call, the call goes through a getattr on a name whose value is not known, or "
+        "the text that is run comes from somewhere else. This is not a finding. Read the module.",
     ),
 }
 
 
-# The note when a gem's build script loads more files than are read.
-_UNREAD = (
-    "A gem build script loads more files than were read",
-    "extconf.rb in this package loads so many files of the package that the reading stopped at "
-    "its limit. What the rest of them do at install was not read, so this is not a finding and "
-    "not a clean result. Read the files the build script loads.",
-)
 # The note when a start file, or what it runs, uses up the work allowed for its size.
 _LARGE = (
     "A start file was too large to finish reading",
-    "setup.py, a .pth file, a gem's extconf.rb or C# code in this package, with the files it "
+    "setup.py or a .pth file in this package, with the files it "
     "runs, took more work to read than is allowed for its size, so the reading stopped. What "
     "the rest does was not read: this is not a finding and not a clean result. Read the file "
     "and the files it loads.",
@@ -2120,22 +1723,6 @@ class Research20261225bScanner(Scanner):
             "Do not install this package. Remove the .pth file and read the module it imports.",
             Capability.DYNAMIC_CODE_EXECUTION, suffixes=(".pth",),
         ),
-        _rule(
-            R_GEM_PERSIST, "Gem build script downloads a file and starts it from a systemd unit or cron entry",  # noqa: E501
-            "extconf.rb, or a file it loads, writes a download to a path and names that path in a "
-            "systemd unit or a cron entry. A build script that prepares a native extension has no "
-            "reason to leave a downloaded program that starts again later.",
-            "Do not install this gem. Check ~/.config/systemd/user and the crontab if it was.",
-            Capability.INSTALL_TIME_EXECUTION, suffixes=(".rb",),
-        ),
-        _rule(
-            R_CS_DROP, "C# code downloads an executable to Temp from a raw-content host and starts it",  # noqa: E501
-            "Code in this package downloads a file from a raw-content host (or from an address it "
-            "decrypts at run time) into the Temp folder under an .exe name, and code of the "
-            "package starts that file. The program is whatever the address serves.",
-            "Do not use this package. Check the address and the files in Temp.",
-            Capability.SHELL_EXECUTION, suffixes=(".cs",),
-        ),
     ]
 
     def scan(self, index: FileIndex) -> ScanResult:
@@ -2149,11 +1736,8 @@ class Research20261225bScanner(Scanner):
         by_path = {f.relpath: f for f in index.files}
         budget = _Budget()
         work = _Work(by_path, budget)
-        gems = _RbWork(by_path, budget)
         # The start files whose reading stopped at its allowance, with the rules they were read for.
         large: list[tuple[IndexedFile, tuple[str, ...]]] = []
-        unread: IndexedFile | None = None
-        cs_files: list[IndexedFile] = []
         for f in index.files:
             if is_test_path(f.relpath):
                 continue
@@ -2177,32 +1761,13 @@ class Research20261225bScanner(Scanner):
                     note(R_PTH_IMPORT, place)
                     if spent:
                         large.append((f, rules))
-                elif f.suffix == ".rb" and f.name in ("extconf.rb", "mkrf_conf.rb"):
-                    rules = (R_GEM_PERSIST,)
-                    budget.start(f.relpath, len(f.text))
-                    found, place, cut = _gem_persist(f, gems)
-                    ev[R_GEM_PERSIST] += found
-                    note(R_GEM_PERSIST, place)
-                    if cut and not found:
-                        unread = unread or f
-                elif f.suffix == ".cs":
-                    cs_files.append(f)
             except (_Spent, RecursionError):
                 large.append((f, rules))
-        try:
-            found, place = _cs_drop(cs_files, budget)
-            ev[R_CS_DROP] += found
-            note(R_CS_DROP, place)
-        except (_Spent, RecursionError):
-            large.append((cs_files[0], (R_CS_DROP,)))
         notes = [
             NeedsReview(category="supply_chain", title=_REVIEW[rule][0], reason=_REVIEW[rule][1],
                         file=rel, line=line)
             for rule, (rel, line) in review.items() if not ev[rule]
         ]
-        if unread is not None:
-            notes.append(NeedsReview(category="supply_chain", title=_UNREAD[0], reason=_UNREAD[1],
-                                     file=unread.relpath, line=1))
         stopped = next((f for f, rules in large if not all(ev[r] for r in rules)), None)
         if stopped is not None:
             notes.append(NeedsReview(category="supply_chain", title=_LARGE[0], reason=_LARGE[1],
