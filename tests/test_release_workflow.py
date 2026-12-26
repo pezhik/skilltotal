@@ -22,6 +22,12 @@ PERMISSIONS = {
     "github-release": {"contents": "write"},
 }
 CONDITIONS = {"npm-publish": "vars.NPM_PUBLISH == 'true'"}
+# In this order, in the test job: main with its history, the question, and the failure.
+ON_MAIN = (
+    "git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main",
+    'if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then',
+    "exit 1",
+)
 _PUBLISHES = re.compile(r"gh-action-pypi-publish|twine upload|npm publish|gh release|: write\b")
 _KEY = re.compile(r"([\w-]+):(?: +(.*))?$")
 
@@ -85,6 +91,10 @@ def problems(text: str) -> list[str]:
     commands = [line.strip() for line in jobs["test"]["steps"][1]]
     found += [f"the test job does not run `{command}`" for command in (
         "ruff check .", "pytest -n auto", "bandit -r skilltotal") if command not in commands]
+    # A tag on a commit outside main publishes nothing: main is fetched and asked, before any test.
+    on_main = [commands.index(command) if command in commands else -1 for command in ON_MAIN]
+    if -1 in on_main or on_main != sorted(on_main) or on_main[-1] > commands.index("ruff check ."):
+        found.append("the test job does not require the tagged commit to be on main")
     return found
 
 
@@ -112,6 +122,14 @@ def test_nothing_is_published_without_green_tests_build_and_checks():
      "the workflow's own permissions changed"),
     ("  build:\n", "  late:\n    runs-on: ubuntu-latest\n    steps:\n"
      "      - run: npm publish\n\n  build:\n", "late does not wait for test"),
+    ("          if ! git merge-base --is-ancestor", "          if git merge-base --is-ancestor",
+     "the test job does not require the tagged commit to be on main"),
+    ('--is-ancestor "$GITHUB_SHA" origin/main', '--is-ancestor "$GITHUB_SHA" "$GITHUB_SHA"',
+     "the test job does not require the tagged commit to be on main"),
+    ("          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main\n", "",
+     "the test job does not require the tagged commit to be on main"),
+    ("            exit 1\n          fi\n", "          fi\n",
+     "the test job does not require the tagged commit to be on main"),
 ])
 def test_each_way_around_the_checks_is_noticed(old, new, problem):
     text = WORKFLOW.read_text(encoding="utf-8")
