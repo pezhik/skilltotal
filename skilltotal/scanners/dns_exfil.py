@@ -31,6 +31,7 @@ from itertools import islice
 from skilltotal.file_index import IndexedFile
 from skilltotal.models import Evidence
 from skilltotal.scanners.alias_views import alias_view, evidence_on
+from skilltotal.scanners.exchange_secrets import EXCHANGE_KEY_FILE_TEXT
 
 PY_SUFFIXES = (".py", ".pyw")
 JS_SUFFIXES = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".mts", ".cts")
@@ -74,7 +75,8 @@ _SECRET_SOURCE = re.compile(
     r"|(?<![\w$.])process\.env(?!\s*(?:\?\.|\.)\s*[\w$]|\s*\[|[\w$])"
     # A credential file.
     r"|\.ssh/(?!known_hosts\b|authorized_keys\b|[\w.-]+\.pub\b)|\.aws/credentials|\bid_rsa\b"
-    r"(?!\.pub\b)|\.npmrc\b|\.netrc\b|\.git-credentials\b|\.docker/config\.json|\.kube/config\b",
+    r"(?!\.pub\b)|\.npmrc\b|\.netrc\b|\.git-credentials\b|\.docker/config\.json|\.kube/config\b"
+    rf"|{EXCHANGE_KEY_FILE_TEXT}",
     re.IGNORECASE,
 )
 

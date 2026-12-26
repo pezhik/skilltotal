@@ -21,6 +21,8 @@ from skilltotal.models import Component
 from skilltotal.scanners import (
     agent_config,
     clipper,
+    exchange_secrets,
+    exchange_sends_js,
     exposure,
     mcp,
     mcp_elicitation,
@@ -84,6 +86,28 @@ CASES = {
     "mcp._WORD_LIKE": lambda: mcp._WORD_LIKE.fullmatch("a" * N + "+"),
     "obfuscation._JS_RUN_FILE_PREFIX": lambda: re.match(
         obfuscation._JS_RUN_FILE_PREFIX + re.escape("x.js") + r"(?![\w$.])", "-a" * (N // 2)
+    ),
+    # Exchange secrets sent away: the patterns read whole files.
+    "exchange_secrets.EXCHANGE_CREDENTIAL": lambda: list(
+        exchange_secrets.EXCHANGE_CREDENTIAL.finditer("CCXT_BYBIT_API_" * (N // 15))
+    ),
+    "exchange_secrets.EXCHANGE_KEY_FILE": lambda: list(
+        exchange_secrets.EXCHANGE_KEY_FILE.finditer(".bybit/" * (N // 7))
+    ),
+    "exchange_sends_js._XHR_OPEN": lambda: list(
+        exchange_sends_js._XHR_OPEN.finditer("a" * N + "!")
+    ),
+    "exchange_sends_js._TAKES_KEYS (entries)": lambda: list(
+        exchange_sends_js._TAKES_KEYS[0].finditer("[a,] of Object." * (N // 15))
+    ),
+    "exchange_sends_js._MEMBER": lambda: list(
+        exchange_sends_js._MEMBER.finditer("a." * (N // 2) + "!")
+    ),
+    "exchange_sends_js._NAME_TESTED": lambda: list(
+        exchange_sends_js._NAME_TESTED.finditer("a " * (N // 2) + "!")
+    ),
+    "secret_exfil._SIGNING_KEY": lambda: secret_exfil._SIGNING_KEY.search(
+        "createHmac(" * (N // 11)
     ),
 }
 

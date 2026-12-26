@@ -40,6 +40,7 @@ from skilltotal.scanners.base import (
     ScanResult,
     _finding_from_rule,
 )
+from skilltotal.scanners.exchange_secrets import key_file_leaves
 from skilltotal.scanners.secret_exfil import _run_script_evidence
 from skilltotal.scanners.shell_script import REMOTE_EXEC
 
@@ -69,7 +70,8 @@ def _helper_is_dangerous(value: str) -> bool:
     """A credential-helper command that fetches-and-runs, or reads a secret and sends it off."""
     if REMOTE_EXEC.search(value):
         return True
-    if _HELPER_NET.search(value) and (_HELPER_CRED.search(value) or _HELPER_CHAIN.search(value)):
+    if _HELPER_NET.search(value) and (_HELPER_CRED.search(value) or _HELPER_CHAIN.search(value)
+                                      or key_file_leaves(value)):
         return True
     return False
 

@@ -4,6 +4,25 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
+## Unreleased
+
+- `ST-SECRET-EXFIL` treats the API secrets of ten crypto exchanges as credentials: the environment
+  names their documentation and the CCXT command line use (`BYBIT_API_SECRET`, `OKX_PASSPHRASE`,
+  `CDP_API_KEY_SECRET`, `KUCOIN_PASSWORD`), and the key files their tools write
+  (`~/.bybit/oauth_token.json`, `~/.okx/config.toml`, `~/.config/kraken/config.toml`,
+  `~/.gate-cli/config.yaml` and others). Commands in skills, hooks and install scripts, JavaScript and
+  Python are covered.
+- In JavaScript and Python the rule follows the secret itself into the request, and the address has to
+  be written in the file. It stays silent when the host belongs to an exchange or to the user's own
+  network, when only a signature made with the secret is sent, when the secret goes into a client
+  library, and when the address is known only at run time.
+- A request that sends an exchange API key without its secret to a host that is not the exchange's is a
+  needs-review entry.
+- The rules that know credential files in instructions, credential helpers, dynamic skill commands, DNS
+  lookups and Ruby `extconf.rb` know the exchanges' key files too.
+- A provider's token sent to a host whose name only ends like the provider's (`evilgithub.com` for
+  `github.com`) is no longer taken for the provider's own host.
+
 ## ruleset 168 (engine 1.76.0)
 
 Released 2026-12-28.

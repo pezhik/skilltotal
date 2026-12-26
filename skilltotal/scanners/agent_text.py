@@ -25,6 +25,11 @@ from itertools import islice
 from urllib.parse import urlsplit
 
 from skilltotal.name_patterns import any_of
+from skilltotal.scanners.exchange_secrets import (
+    EXCHANGE_FILE_HOSTS,
+    EXCHANGE_FILE_LITERALS,
+    EXCHANGE_KEY_FILE_TEXT,
+)
 from skilltotal.scanners.sensitive_paths import _STRONG_PATHS
 
 Span = tuple[int, int]
@@ -43,6 +48,7 @@ _FILE_EXTRA = (
     r"|~/\.claude\.json|claude_desktop_config\.json|~/\.codex/config\.toml"
     r"|(?:~/|/)\.netrc\b|\.npmrc\b|\.pypirc\b"
     r"|\bid_(?:ed25519|ecdsa|dsa)\b(?!\.pub\b)"
+    rf"|{EXCHANGE_KEY_FILE_TEXT}"
 )
 _ENV_FILE = r"(?<![\w.])\.env\b(?!\.(?:example|sample|template|dist))(?:\.[a-z]{2,12}\b)?"
 _CREDENTIAL_FILE = re.compile(
@@ -56,6 +62,7 @@ _FILE_LITERALS = (
     "wallet.dat", ".ethereum", ".config/solana", ".npmrc", ".pypirc", ".netrc", "gh/hosts.yml",
     ".claude", ".codex", ".gemini", ".cursor", ".codeium", ".vscode", ".kiro", "github-copilot",
     "claude_desktop_config", ".vault-token", "huggingface/token",
+    *EXCHANGE_FILE_LITERALS,
 )
 _LITERAL_REACH = 60  # the longest path of the pattern, on either side of its literal
 # Client settings in a folder's SSH `config` hold no secret.
@@ -683,6 +690,7 @@ _HOME_HOSTS = (
     (re.compile(r"(?i)\.azure"),
      re.compile(r"(?i)^(?:management\.azure|login\.microsoftonline)\.com$")),
     (re.compile(r"(?i)\.docker"), re.compile(r"(?i)(?:^|\.)docker\.(?:com|io)$")),
+    *EXCHANGE_FILE_HOSTS,
 )
 _ONE_TOKEN = re.compile(
     r"(?i)\b(?:token|key|password|secret|credentials?|login|session|cookie|user(?:name)?)\b"
@@ -762,9 +770,17 @@ def _goes_outside(text: str, start: int, end: int, qualified: Callable[[str, int
     return None
 
 
+def _to_its_exchange(text: str, path: Span, host: str) -> bool:
+    """A crypto exchange's token file sent to that exchange, as a whole or not."""
+    written = text[path[0] : path[1]]
+    return any(p.search(written) and h.search(host) for p, h in EXCHANGE_FILE_HOSTS)
+
+
 def _signs_in(text: str, start: int, end: int, path: Span, host: str, whole: bool) -> bool:
     """A token out of the file used to sign in: at the service the file belongs to, or (one value,
     not the file) in a header."""
+    if _to_its_exchange(text, path, host):
+        return True
     if whole:
         return False
     written = text[path[0] : path[1]]
@@ -801,7 +817,9 @@ def credential_file_sends(
             if content is None or _ONE_THING_FROM_ENV.match(text, content[0]):
                 continue
         asked = _asked_for(text, begin, content, end) if content is not None else None
-        if asked is not None:
+        if asked is not None and not _to_its_exchange(
+            text, path, _leaves_machine(text[asked[0] : asked[1]]) or ""
+        ):
             found.append((path, asked))
             if len(found) >= _MAX_FOUND:
                 break

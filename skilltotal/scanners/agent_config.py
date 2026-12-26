@@ -74,6 +74,7 @@ from skilltotal.scanners.base import (
     aggregated_review,
     concat_folded_spans,
 )
+from skilltotal.scanners.exchange_secrets import key_file_leaves
 from skilltotal.scanners.postex import regex_literal_is_pattern
 from skilltotal.scanners.python_ast import _pth_imported_modules, python_path_writes
 from skilltotal.scanners.sensitive_paths import (
@@ -1578,7 +1579,8 @@ class AgentConfigScanner(Scanner):
             for start, end in _skill_dynamic_commands(f.text):
                 body = f.text[start:end].strip().strip("`").strip()
                 dangerous = _REMOTE_EXEC.search(body) or (
-                    _SKILL_CRED_SOURCE.search(body) and _SKILL_NET_SINK.search(body)
+                    _SKILL_NET_SINK.search(body)
+                    and (_SKILL_CRED_SOURCE.search(body) or key_file_leaves(body))
                 )
                 if dangerous:
                     skill_exec.append(f.evidence_for_span(start, end))

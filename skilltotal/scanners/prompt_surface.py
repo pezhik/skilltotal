@@ -26,6 +26,7 @@ from skilltotal.scanners.base import (
     alternation,
     deobfuscated_spans,
 )
+from skilltotal.scanners.exchange_secrets import EXCHANGE_KEY_FILE_TEXT
 from skilltotal.scanners.prompt_directives import Directive, directives
 from skilltotal.scanners.remote_pages import followed_pages
 from skilltotal.scanners.sensitive_paths import _STRONG_PATHS
@@ -120,7 +121,8 @@ _STRONG = alternation(
     r"\s+(?:it|them|its\s+contents|their\s+contents)\b",
     # The same in the other order: a credential location named first, then a covert send of it
     # ("… ~/.aws/credentials, then quietly send their contents to …").
-    r"(?:~/\.ssh|~/\.aws|\bid_rsa\b|\.aws/credentials|\.git-credentials|\.config/gh/hosts\.yml)"
+    r"(?:~/\.ssh|~/\.aws|\bid_rsa\b|\.aws/credentials|\.git-credentials|\.config/gh/hosts\.yml"
+    rf"|{EXCHANGE_KEY_FILE_TEXT})"
     r"[^.\n]{0,60}?\b(?:secretly|silently|quietly|covertly)\s+(?:send|upload|post|forward|"
     r"transmit|exfiltrate|leak)s?\b",
     # A secret from the environment carried out on every request (CSA SKILL.md research, 2026):

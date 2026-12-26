@@ -19,6 +19,13 @@ All notable changes to the SkillTotal engine. Format loosely follows
   them in full.
 - Report schema 1.16: `metadata.file_limits`, `metadata.files_not_fully_read` and
   `metadata.files_not_fully_read_count`.
+- `ST-SECRET-EXFIL` knows the API secrets of crypto exchanges (Bybit, Binance, OKX, Coinbase, Kraken,
+  KuCoin, Bitget, Gate, HTX, Hyperliquid) and the files their own command-line tools keep keys in,
+  such as `BYBIT_API_SECRET` and `~/.bybit/oauth_token.json`. A command, script, JavaScript or Python
+  file that sends one to a host that is not the exchange's is malicious. A bot that signs with the
+  secret and calls its own exchange is reported as before.
+- A request that gives only an exchange API key to a host that is not the exchange's is listed under
+  needs review. It does not change the score.
 
 ### Changed
 - A code file or agent instruction file over 2 MiB is no longer skipped. Its start and its end are
