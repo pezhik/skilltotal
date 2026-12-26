@@ -8,7 +8,7 @@ agents. Not all of them have been proven in the agent itself, so each carries a 
 | Claude Code | verified against Claude Code 2.1.353 on 2026-12-21 (rechecked every week) |
 | Gemini CLI | hook tested in Gemini CLI 0.45.2 on 2026-10-31 with a stand-in model; not yet run with a live model |
 | Cursor | preview: built to the agent's documented hook format, not yet run in the agent |
-| Windsurf (deprecated) | preview: built to the agent's documented hook format, not yet run in the agent. `skilltotal hook windsurf` will be removed in 2.0.0; for Devin Desktop, use `--agent devin` |
+| Windsurf (deprecated) | preview: built to the agent's documented hook format, not yet run in the agent. `skilltotal hook windsurf` will be removed in 2.0.0; for Devin Desktop, use `skilltotal hook install --agent devin`. The Devin hook checks shell commands, not MCP servers |
 | Devin | preview: built to the agent's documented hook format, not yet run in the agent |
 | Codex | preview: built to the agent's documented hook format, not yet run in the agent |
 | VS Code Copilot | preview: built to the agent's documented hook format, not yet run in the agent |

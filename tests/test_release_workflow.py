@@ -22,12 +22,16 @@ PERMISSIONS = {
     "github-release": {"contents": "write"},
 }
 CONDITIONS = {"npm-publish": "vars.NPM_PUBLISH == 'true'"}
-# In this order, in the test job: main with its history, the question, and the failure.
-ON_MAIN = (
+# The whole step, comments aside: no `if:`, no shell of its own, nothing else in its script.
+ON_MAIN = [
+    "- name: Require the tagged commit to be on main",
+    "run: |",
     "git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main",
     'if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then',
+    'echo "::error::the tagged commit $GITHUB_SHA is not on main"',
     "exit 1",
-)
+    "fi",
+]
 _PUBLISHES = re.compile(r"gh-action-pypi-publish|twine upload|npm publish|gh release|: write\b")
 _KEY = re.compile(r"([\w-]+):(?: +(.*))?$")
 
@@ -91,9 +95,16 @@ def problems(text: str) -> list[str]:
     commands = [line.strip() for line in jobs["test"]["steps"][1]]
     found += [f"the test job does not run `{command}`" for command in (
         "ruff check .", "pytest -n auto", "bandit -r skilltotal") if command not in commands]
-    # A tag on a commit outside main publishes nothing: main is fetched and asked, before any test.
-    on_main = [commands.index(command) if command in commands else -1 for command in ON_MAIN]
-    if -1 in on_main or on_main != sorted(on_main) or on_main[-1] > commands.index("ruff check ."):
+    # A tag on a commit outside main publishes nothing: main is fetched and asked in the first step
+    # of the test job that runs a script, and that step is exactly these lines.
+    steps: list[list[str]] = []
+    for line in jobs["test"]["steps"][1]:
+        if line.startswith("      - "):
+            steps.append([])
+        steps[-1].append(line.strip())
+    first = next((step for step in steps
+                  if any(line.removeprefix("- ").startswith("run:") for line in step)), [])
+    if first != ON_MAIN or "defaults" in jobs["test"] or "defaults" in top:
         found.append("the test job does not require the tagged commit to be on main")
     return found
 
@@ -129,6 +140,30 @@ def test_nothing_is_published_without_green_tests_build_and_checks():
     ("          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main\n", "",
      "the test job does not require the tagged commit to be on main"),
     ("            exit 1\n          fi\n", "          fi\n",
+     "the test job does not require the tagged commit to be on main"),
+    ("to be on main\n", "to be on main\n        if: false\n",
+     "the test job does not require the tagged commit to be on main"),
+    ("to be on main\n", "to be on main\n        shell: bash {0}\n",
+     "the test job does not require the tagged commit to be on main"),
+    ("to be on main\n", "to be on main\n        continue-on-error: true\n",
+     "test: a failure is ignored"),
+    ("          git fetch --no-tags", "          exit 0\n          git fetch --no-tags",
+     "the test job does not require the tagged commit to be on main"),
+    ("          if ! git merge-base",
+     "          GITHUB_SHA=$(git rev-parse origin/main)\n          if ! git merge-base",
+     "the test job does not require the tagged commit to be on main"),
+    ("refs/remotes/origin/main\n", "refs/remotes/origin/main || true\n",
+     "the test job does not require the tagged commit to be on main"),
+    ("+refs/heads/main:refs/remotes", "+refs/heads/rc:refs/remotes",
+     "the test job does not require the tagged commit to be on main"),
+    ('is not on main"\n            exit 1', 'is not on main"\n            exit 0',
+     "the test job does not require the tagged commit to be on main"),
+    ("  test:\n    runs-on: ubuntu-latest\n",
+     "  test:\n    runs-on: ubuntu-latest\n    defaults:\n      run:\n        shell: sh\n",
+     "the test job does not require the tagged commit to be on main"),
+    ("          persist-credentials: false\n      - name: Require",
+     "          persist-credentials: false\n      - run: git tag -d \"$GITHUB_REF_NAME\"\n"
+     "      - name: Require",
      "the test job does not require the tagged commit to be on main"),
 ])
 def test_each_way_around_the_checks_is_noticed(old, new, problem):

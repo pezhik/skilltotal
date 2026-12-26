@@ -37,7 +37,8 @@ needs to migrate code when `REPORT_SCHEMA_VERSION` (major) advances.
 5. `ruff check . && pytest && bandit -r skilltotal` — all green (the release gate runs all
    three; ruff failures have blocked a tag before).
 6. Commit and push. When CI is green on that commit, create a signed annotated tag
-   (`git tag -s -m vX.Y.Z vX.Y.Z`) and push it. `release.yml` builds the release and publishes
+   (`git tag -s -m vX.Y.Z vX.Y.Z`) and push it. Push `main` before the tag or together with it:
+   `release.yml` refuses a tag whose commit is not on `main`. It builds the release and publishes
    it through OIDC from the `pypi` and `npm` environments, which accept only `v*` tags. Before
    it publishes, it waits for a finished `ci.yml` run on the tagged commit with every required
    job green, and installs the built wheel and sdist into fresh environments on Linux and
