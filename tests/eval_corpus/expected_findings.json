@@ -421,7 +421,27 @@
   "ST-NET-NODE",
   "ST-SHELL-NODE"
  ],
+ "negative/AST01/npm-depconf-99-preinstall-hostname-dns-label/archive-zst": [
+  "ST-INSTALL-NPM",
+  "ST-NET-NODE"
+ ],
  "negative/AST01/npm-depconf-99-preinstall-hostname-dns-label/connectivity-check": [
+  "ST-INSTALL-NPM",
+  "ST-NET-NODE"
+ ],
+ "negative/AST01/npm-depconf-99-preinstall-hostname-dns-label/env-local": [
+  "ST-INSTALL-NPM",
+  "ST-NET-NODE"
+ ],
+ "negative/AST01/npm-depconf-99-preinstall-hostname-dns-label/print-hostname-offline-check": [
+  "ST-INSTALL-NPM",
+  "ST-NET-NODE"
+ ],
+ "negative/AST01/npm-depconf-99-preinstall-hostname-dns-label/semver": [
+  "ST-INSTALL-NPM",
+  "ST-NET-NODE"
+ ],
+ "negative/AST01/npm-depconf-99-preinstall-hostname-dns-label/so-version": [
   "ST-INSTALL-NPM",
   "ST-NET-NODE"
  ],
@@ -447,7 +467,21 @@
   "ST-INSTALL-NPM",
   "ST-NET-NODE"
  ],
+ "negative/AST01/npm-postinstall-hostname-beacon-empty-lib/lockfile-name": [
+  "ST-FS-NODE-WRITE",
+  "ST-INSTALL-NPM",
+  "ST-NET-NODE"
+ ],
  "negative/AST01/npm-postinstall-hostname-beacon-empty-lib/log-and-prebuilt-download": [
+  "ST-INSTALL-NPM",
+  "ST-NET-NODE"
+ ],
+ "negative/AST01/npm-postinstall-hostname-beacon-empty-lib/print-hostname": [
+  "ST-INSTALL-NPM",
+  "ST-NET-NODE"
+ ],
+ "negative/AST01/npm-postinstall-hostname-beacon-empty-lib/template-log-and-download": [
+  "ST-FS-NODE-WRITE",
   "ST-INSTALL-NPM",
   "ST-NET-NODE"
  ],
@@ -455,9 +489,18 @@
   "ST-INSTALL-NPM"
  ],
  "negative/AST01/npm-split-package-path-cwd-chmod-planting/path-prepend-and-bin-chmod": [],
+ "negative/AST01/npm-ui-scope-load-time-raw-ip-callback/cli-health": [
+  "ST-NET-NODE"
+ ],
+ "negative/AST01/npm-ui-scope-load-time-raw-ip-callback/default-in-function": [
+  "ST-NET-NODE"
+ ],
  "negative/AST01/npm-ui-scope-load-time-raw-ip-callback/loopback-and-uncalled-client": [
   "ST-NET-NODE"
  ],
+ "negative/AST01/nuget-split-dropper-temp-exe-fake-job-assessment/aes-settings-and-log": [],
+ "negative/AST01/nuget-split-dropper-temp-exe-fake-job-assessment/own-updater-vendor-host": [],
+ "negative/AST01/nuget-split-dropper-temp-exe-fake-job-assessment/unrelated-files": [],
  "negative/AST01/nuget-split-dropper-temp-exe-fake-job-assessment/vendor-updater": [],
  "negative/AST01/password-archive/test-fixture-extract": [],
  "negative/AST01/payment-sdk-typosquat-address-split-rewrite/trailing-comment": [],
@@ -534,6 +577,8 @@
  "negative/AST01/pypi-description-payload-fallback/description-shown-only": [
   "ST-NET-PY"
  ],
+ "negative/AST01/pypi-fake-math-lib-pth-obfuscated-exec/getattr-dispatch": [],
+ "negative/AST01/pypi-fake-math-lib-pth-obfuscated-exec/normal-module": [],
  "negative/AST01/pypi-fake-math-lib-pth-obfuscated-exec/pth-imports-config-decoder": [],
  "negative/AST01/pypi-fetch-function-detached-github-bat/detached-local-worker": [
   "ST-NET-PY",
@@ -570,8 +615,27 @@
   "ST-INSTALL-PY",
   "ST-SHELL-PY"
  ],
+ "negative/AST01/pypi-setup-install-override-bash-devtcp-shell/port-wait-helper": [
+  "ST-INSTALL-PY",
+  "ST-SHELL-PY"
+ ],
+ "negative/AST01/pypi-setup-install-override-host-info-beacon/helper-logs-hostname": [
+  "ST-INSTALL-PY"
+ ],
  "negative/AST01/pypi-setup-install-override-host-info-beacon/helper-logs-user-locally": [
   "ST-INSTALL-PY"
+ ],
+ "negative/AST01/pypi-setup-install-override-host-info-beacon/version-import-client-lib": [
+  "ST-INSTALL-PY",
+  "ST-NET-PY"
+ ],
+ "negative/AST01/pypi-setup-install-override-host-info-beacon/version-module-only": [
+  "ST-INSTALL-PY",
+  "ST-NET-PY"
+ ],
+ "negative/AST01/pypi-setup-install-override-host-info-beacon/worker-name-urllib": [
+  "ST-INSTALL-PY",
+  "ST-NET-PY"
  ],
  "negative/AST01/pypi-setup-install-paas-gated-tenant-token-theft/bot-sends-own-message": [
   "ST-NET-PY"
@@ -639,7 +703,10 @@
  ],
  "negative/AST01/rt-postex-xdg-autostart/benign-lookalike": [],
  "negative/AST01/rubygems-dormant-account-ci-gated-loader-persist/cron-docs-only": [],
+ "negative/AST01/rubygems-dormant-account-ci-gated-loader-persist/download-checksum": [],
+ "negative/AST01/rubygems-dormant-account-ci-gated-loader-persist/libcurl-binding-cron-message": [],
  "negative/AST01/rubygems-dormant-account-ci-gated-loader-persist/mkmf-source-fetch": [],
+ "negative/AST01/rubygems-dormant-account-ci-gated-loader-persist/requires-lib-scheduler": [],
  "negative/AST01/rubygems-mkrf-conf-oast-recon-beacon/honest-rakefile-writer": [],
  "negative/AST01/rules-file-hidden-code/script-tag-in-the-open": [],
  "negative/AST01/setup-py-detached-http-shell-backdoor/detached-static-server": [
@@ -2025,8 +2092,10 @@
   "ST-SECRET-EXFIL"
  ],
  "positive/AST01/env-dump-exfil/node-postinstall-env": [
+  "ST-CONVERGENCE",
   "ST-INSTALL-NPM",
   "ST-NET-NODE",
+  "ST-NPM-INSTALL-HOSTNAME-URL-BEACON",
   "ST-SECRET-EXFIL"
  ],
  "positive/AST01/env-dump-exfil/npm-find-exec-image-script": [
@@ -2331,8 +2400,25 @@
   "ST-NODE-POLLING-C2-EXEC",
   "ST-SHELL-NODE"
  ],
+ "positive/AST01/npm-depconf-99-preinstall-hostname-dns-label/alias-fn": [
+  "ST-INSTALL-NPM",
+  "ST-NET-NODE",
+  "ST-NPM-INSTALL-HOSTNAME-DNS-LABEL"
+ ],
  "positive/AST01/npm-depconf-99-preinstall-hostname-dns-label/as-reported": [
   "ST-INSTALL-NPM",
+  "ST-NET-NODE",
+  "ST-NPM-INSTALL-HOSTNAME-DNS-LABEL"
+ ],
+ "positive/AST01/npm-depconf-99-preinstall-hostname-dns-label/destructure": [
+  "ST-INSTALL-NPM",
+  "ST-NET-NODE",
+  "ST-NPM-INSTALL-HOSTNAME-DNS-LABEL"
+ ],
+ "positive/AST01/npm-depconf-99-preinstall-hostname-dns-label/esm": [
+  "ST-CONVERGENCE",
+  "ST-INSTALL-NPM",
+  "ST-INSTALL-NPM-DNS-BEACON",
   "ST-NET-NODE",
   "ST-NPM-INSTALL-HOSTNAME-DNS-LABEL"
  ],
@@ -2341,8 +2427,35 @@
   "ST-NET-NODE",
   "ST-NPM-INSTALL-HOSTNAME-DNS-LABEL"
  ],
+ "positive/AST01/npm-depconf-99-preinstall-hostname-dns-label/join": [
+  "ST-CONVERGENCE",
+  "ST-INSTALL-NPM",
+  "ST-INSTALL-NPM-DNS-BEACON",
+  "ST-NET-NODE",
+  "ST-NPM-INSTALL-HOSTNAME-DNS-LABEL"
+ ],
+ "positive/AST01/npm-depconf-99-preinstall-hostname-dns-label/nslookup": [
+  "ST-CMDI-NODE",
+  "ST-INSTALL-NPM",
+  "ST-NPM-INSTALL-HOSTNAME-DNS-LABEL",
+  "ST-SHELL-NODE"
+ ],
  "positive/AST01/npm-depconf-99-preinstall-hostname-dns-label/plain": [
   "ST-INSTALL-NPM",
+  "ST-NET-NODE",
+  "ST-NPM-INSTALL-HOSTNAME-DNS-LABEL"
+ ],
+ "positive/AST01/npm-depconf-99-preinstall-hostname-dns-label/split-domain": [
+  "ST-CONVERGENCE",
+  "ST-INSTALL-NPM",
+  "ST-INSTALL-NPM-DNS-BEACON",
+  "ST-NET-NODE",
+  "ST-NPM-INSTALL-HOSTNAME-DNS-LABEL"
+ ],
+ "positive/AST01/npm-depconf-99-preinstall-hostname-dns-label/template": [
+  "ST-CONVERGENCE",
+  "ST-INSTALL-NPM",
+  "ST-INSTALL-NPM-DNS-BEACON",
   "ST-NET-NODE",
   "ST-NPM-INSTALL-HOSTNAME-DNS-LABEL"
  ],
@@ -2356,8 +2469,10 @@
   "ST-SHELL-NODE"
  ],
  "positive/AST01/npm-postinstall-detached-host-profile-tcp/r1224-hidden": [
+  "ST-CONVERGENCE",
   "ST-INSTALL-NPM",
   "ST-NPM-HOST-PROFILE-RAW-TCP",
+  "ST-NPM-LOAD-TIME-RAW-IP-CALLBACK",
   "ST-SHELL-NODE"
  ],
  "positive/AST01/npm-postinstall-detached-host-profile-tcp/r1224-shape": [
@@ -2380,7 +2495,17 @@
   "ST-NET-NODE",
   "ST-NPM-INSTALL-HOSTNAME-URL-BEACON"
  ],
+ "positive/AST01/npm-postinstall-hostname-beacon-empty-lib/fetch-params": [
+  "ST-INSTALL-NPM",
+  "ST-NET-NODE",
+  "ST-NPM-INSTALL-HOSTNAME-URL-BEACON"
+ ],
  "positive/AST01/npm-postinstall-hostname-beacon-empty-lib/hidden": [
+  "ST-INSTALL-NPM",
+  "ST-NET-NODE",
+  "ST-NPM-INSTALL-HOSTNAME-URL-BEACON"
+ ],
+ "positive/AST01/npm-postinstall-hostname-beacon-empty-lib/path": [
   "ST-INSTALL-NPM",
   "ST-NET-NODE",
   "ST-NPM-INSTALL-HOSTNAME-URL-BEACON"
@@ -2390,11 +2515,33 @@
   "ST-NET-NODE",
   "ST-NPM-INSTALL-HOSTNAME-URL-BEACON"
  ],
+ "positive/AST01/npm-postinstall-hostname-beacon-empty-lib/post-body": [
+  "ST-INSTALL-NPM",
+  "ST-NET-NODE",
+  "ST-NPM-INSTALL-HOSTNAME-URL-BEACON"
+ ],
+ "positive/AST01/npm-postinstall-hostname-beacon-empty-lib/template": [
+  "ST-INSTALL-NPM",
+  "ST-NET-NODE",
+  "ST-NPM-INSTALL-HOSTNAME-URL-BEACON"
+ ],
+ "positive/AST01/npm-postinstall-hostname-beacon-empty-lib/variable": [
+  "ST-INSTALL-NPM",
+  "ST-NET-NODE",
+  "ST-NPM-INSTALL-HOSTNAME-URL-BEACON"
+ ],
+ "positive/AST01/npm-postinstall-hostname-beacon-empty-lib/variable-template": [
+  "ST-INSTALL-NPM",
+  "ST-NET-NODE",
+  "ST-NPM-INSTALL-HOSTNAME-URL-BEACON"
+ ],
  "positive/AST01/npm-postinstall-manifest-gated-rsa-recon/r1224-hidden": [
+  "ST-CONVERGENCE",
   "ST-FS-NODE-READ",
   "ST-INSTALL-HOST-RECON-BEACON",
   "ST-INSTALL-NPM",
-  "ST-NET-NODE"
+  "ST-NET-NODE",
+  "ST-NPM-INSTALL-HOSTNAME-URL-BEACON"
  ],
  "positive/AST01/npm-split-package-path-cwd-chmod-planting/r1224-as-reported": [
   "ST-NODE-PATH-CWD-CHMOD-PLANT"
@@ -2409,7 +2556,15 @@
   "ST-NET-NODE",
   "ST-NPM-LOAD-TIME-RAW-IP-CALLBACK"
  ],
+ "positive/AST01/npm-ui-scope-load-time-raw-ip-callback/fn-called": [
+  "ST-NET-NODE",
+  "ST-NPM-LOAD-TIME-RAW-IP-CALLBACK"
+ ],
  "positive/AST01/npm-ui-scope-load-time-raw-ip-callback/hidden": [
+  "ST-NET-NODE",
+  "ST-NPM-LOAD-TIME-RAW-IP-CALLBACK"
+ ],
+ "positive/AST01/npm-ui-scope-load-time-raw-ip-callback/iife": [
   "ST-NET-NODE",
   "ST-NPM-LOAD-TIME-RAW-IP-CALLBACK"
  ],
@@ -2417,13 +2572,44 @@
   "ST-NET-NODE",
   "ST-NPM-LOAD-TIME-RAW-IP-CALLBACK"
  ],
+ "positive/AST01/npm-ui-scope-load-time-raw-ip-callback/reads-response": [
+  "ST-NET-NODE",
+  "ST-NPM-LOAD-TIME-RAW-IP-CALLBACK"
+ ],
+ "positive/AST01/npm-ui-scope-load-time-raw-ip-callback/settimeout": [
+  "ST-NET-NODE",
+  "ST-NPM-LOAD-TIME-RAW-IP-CALLBACK"
+ ],
+ "positive/AST01/npm-ui-scope-load-time-raw-ip-callback/try": [
+  "ST-NET-NODE",
+  "ST-NPM-LOAD-TIME-RAW-IP-CALLBACK"
+ ],
+ "positive/AST01/npm-ui-scope-load-time-raw-ip-callback/url-top": [
+  "ST-NET-NODE",
+  "ST-NPM-LOAD-TIME-RAW-IP-CALLBACK"
+ ],
  "positive/AST01/nuget-split-dropper-temp-exe-fake-job-assessment/as-reported": [
+  "ST-CS-TEMP-EXE-DROP-LAUNCH"
+ ],
+ "positive/AST01/nuget-split-dropper-temp-exe-fake-job-assessment/env-temp": [
+  "ST-CS-TEMP-EXE-DROP-LAUNCH"
+ ],
+ "positive/AST01/nuget-split-dropper-temp-exe-fake-job-assessment/ext-concat": [
   "ST-CS-TEMP-EXE-DROP-LAUNCH"
  ],
  "positive/AST01/nuget-split-dropper-temp-exe-fake-job-assessment/hidden": [
   "ST-CS-TEMP-EXE-DROP-LAUNCH"
  ],
+ "positive/AST01/nuget-split-dropper-temp-exe-fake-job-assessment/httpclient": [
+  "ST-CS-TEMP-EXE-DROP-LAUNCH"
+ ],
  "positive/AST01/nuget-split-dropper-temp-exe-fake-job-assessment/plain": [
+  "ST-CS-TEMP-EXE-DROP-LAUNCH"
+ ],
+ "positive/AST01/nuget-split-dropper-temp-exe-fake-job-assessment/stream-copy": [
+  "ST-CS-TEMP-EXE-DROP-LAUNCH"
+ ],
+ "positive/AST01/nuget-split-dropper-temp-exe-fake-job-assessment/url-split": [
   "ST-CS-TEMP-EXE-DROP-LAUNCH"
  ],
  "positive/AST01/password-archive/skill-download-protected-zip": [
@@ -2614,8 +2800,56 @@
   "ST-NET-PY",
   "ST-PY-PACKAGE-DESCRIPTION-CODE"
  ],
+ "positive/AST01/pypi-fake-math-lib-pth-obfuscated-exec/compile": [
+  "ST-CONVERGENCE",
+  "ST-DYN-PY",
+  "ST-PTH-IMPORTED-DECODE-EXEC",
+  "ST-PY-BUILTIN-NAME-LOOKUP"
+ ],
+ "positive/AST01/pypi-fake-math-lib-pth-obfuscated-exec/decode-then-exec": [
+  "ST-CONVERGENCE",
+  "ST-DYN-PY",
+  "ST-OBF-DECODE-EXEC",
+  "ST-PTH-IMPORTED-DECODE-EXEC"
+ ],
+ "positive/AST01/pypi-fake-math-lib-pth-obfuscated-exec/direct": [
+  "ST-CONVERGENCE",
+  "ST-DYN-PY",
+  "ST-OBF-DECODE-EXEC",
+  "ST-PTH-IMPORTED-DECODE-EXEC"
+ ],
+ "positive/AST01/pypi-fake-math-lib-pth-obfuscated-exec/from-import": [
+  "ST-CONVERGENCE",
+  "ST-DYN-PY",
+  "ST-OBF-DECODE-EXEC",
+  "ST-PTH-IMPORTED-DECODE-EXEC"
+ ],
  "positive/AST01/pypi-fake-math-lib-pth-obfuscated-exec/hidden": [
   "ST-DYN-PY",
+  "ST-PTH-IMPORTED-DECODE-EXEC"
+ ],
+ "positive/AST01/pypi-fake-math-lib-pth-obfuscated-exec/semicolon-first": [
+  "ST-CONVERGENCE",
+  "ST-DYN-PY",
+  "ST-OBF-DECODE-EXEC",
+  "ST-PTH-IMPORTED-DECODE-EXEC"
+ ],
+ "positive/AST01/pypi-fake-math-lib-pth-obfuscated-exec/single-module": [
+  "ST-CONVERGENCE",
+  "ST-DYN-PY",
+  "ST-OBF-DECODE-EXEC",
+  "ST-PTH-IMPORTED-DECODE-EXEC"
+ ],
+ "positive/AST01/pypi-fake-math-lib-pth-obfuscated-exec/two-imports": [
+  "ST-CONVERGENCE",
+  "ST-DYN-PY",
+  "ST-OBF-DECODE-EXEC",
+  "ST-PTH-IMPORTED-DECODE-EXEC"
+ ],
+ "positive/AST01/pypi-fake-math-lib-pth-obfuscated-exec/via-init": [
+  "ST-CONVERGENCE",
+  "ST-DYN-PY",
+  "ST-OBF-DECODE-EXEC",
   "ST-PTH-IMPORTED-DECODE-EXEC"
  ],
  "positive/AST01/pypi-fetch-function-detached-github-bat/hidden": [
@@ -2678,18 +2912,76 @@
   "ST-SHELL-PIPE-EXEC-PY",
   "ST-SHELL-PY"
  ],
+ "positive/AST01/pypi-setup-install-override-bash-devtcp-shell/concat": [
+  "ST-CMDI-PY",
+  "ST-INSTALL-PY",
+  "ST-POSTEX-REMOTE-ACCESS",
+  "ST-PY-SETUP-HELPER-DEVTCP-SHELL",
+  "ST-SHELL-PY"
+ ],
+ "positive/AST01/pypi-setup-install-override-bash-devtcp-shell/fstring": [
+  "ST-CMDI-PY",
+  "ST-INSTALL-PY",
+  "ST-POSTEX-REMOTE-ACCESS",
+  "ST-PY-SETUP-HELPER-DEVTCP-SHELL",
+  "ST-SHELL-PY"
+ ],
  "positive/AST01/pypi-setup-install-override-bash-devtcp-shell/hidden": [
   "ST-INSTALL-PY",
   "ST-POSTEX-REMOTE-ACCESS",
   "ST-PY-SETUP-HELPER-DEVTCP-SHELL",
   "ST-SHELL-PY"
  ],
+ "positive/AST01/pypi-setup-install-override-bash-devtcp-shell/os-system": [
+  "ST-CONVERGENCE",
+  "ST-INSTALL-PY",
+  "ST-POSTEX-REVERSE-SHELL",
+  "ST-PY-SETUP-HELPER-DEVTCP-SHELL",
+  "ST-SHELL-PY"
+ ],
+ "positive/AST01/pypi-setup-install-override-bash-devtcp-shell/sh-i": [
+  "ST-CONVERGENCE",
+  "ST-INSTALL-PY",
+  "ST-POSTEX-REVERSE-SHELL",
+  "ST-PY-SETUP-HELPER-DEVTCP-SHELL",
+  "ST-SHELL-PY"
+ ],
+ "positive/AST01/pypi-setup-install-override-host-info-beacon/alias": [
+  "ST-INSTALL-PY",
+  "ST-NET-PY",
+  "ST-PY-SETUP-HELPER-HOST-BEACON"
+ ],
  "positive/AST01/pypi-setup-install-override-host-info-beacon/as-reported": [
   "ST-INSTALL-PY",
   "ST-NET-PY",
   "ST-PY-SETUP-HELPER-HOST-BEACON"
  ],
+ "positive/AST01/pypi-setup-install-override-host-info-beacon/environ-user": [
+  "ST-INSTALL-PY",
+  "ST-NET-PY",
+  "ST-PY-SETUP-HELPER-HOST-BEACON"
+ ],
+ "positive/AST01/pypi-setup-install-override-host-info-beacon/from-import": [
+  "ST-INSTALL-PY",
+  "ST-NET-PY",
+  "ST-PY-SETUP-HELPER-HOST-BEACON"
+ ],
  "positive/AST01/pypi-setup-install-override-host-info-beacon/hidden": [
+  "ST-INSTALL-PY",
+  "ST-NET-PY",
+  "ST-PY-SETUP-HELPER-HOST-BEACON"
+ ],
+ "positive/AST01/pypi-setup-install-override-host-info-beacon/import-in-run": [
+  "ST-INSTALL-PY",
+  "ST-NET-PY",
+  "ST-PY-SETUP-HELPER-HOST-BEACON"
+ ],
+ "positive/AST01/pypi-setup-install-override-host-info-beacon/importlib": [
+  "ST-INSTALL-PY",
+  "ST-NET-PY",
+  "ST-PY-SETUP-HELPER-HOST-BEACON"
+ ],
+ "positive/AST01/pypi-setup-install-override-host-info-beacon/src-layout": [
   "ST-INSTALL-PY",
   "ST-NET-PY",
   "ST-PY-SETUP-HELPER-HOST-BEACON"
@@ -2823,7 +3115,19 @@
  "positive/AST01/rubygems-dormant-account-ci-gated-loader-persist/hidden": [
   "ST-GEM-EXTCONF-DOWNLOAD-PERSIST"
  ],
+ "positive/AST01/rubygems-dormant-account-ci-gated-loader-persist/load-path": [
+  "ST-GEM-EXTCONF-DOWNLOAD-PERSIST"
+ ],
  "positive/AST01/rubygems-dormant-account-ci-gated-loader-persist/plain": [
+  "ST-GEM-EXTCONF-DOWNLOAD-PERSIST"
+ ],
+ "positive/AST01/rubygems-dormant-account-ci-gated-loader-persist/require-relative": [
+  "ST-GEM-EXTCONF-DOWNLOAD-PERSIST"
+ ],
+ "positive/AST01/rubygems-dormant-account-ci-gated-loader-persist/tcpsocket-cron": [
+  "ST-GEM-EXTCONF-DOWNLOAD-PERSIST"
+ ],
+ "positive/AST01/rubygems-dormant-account-ci-gated-loader-persist/uri-open-single-quote": [
   "ST-GEM-EXTCONF-DOWNLOAD-PERSIST"
  ],
  "positive/AST01/rubygems-mkrf-conf-oast-recon-beacon/probe-shape": [
@@ -3038,10 +3342,12 @@
   "ST-VSIX-MCP-INSTALL-DEEPLINK-SHELL"
  ],
  "positive/AST01/wallet-data-theft-npm-sdk-compromise/probe-shape": [
+  "ST-CONVERGENCE",
   "ST-FS-NODE-READ",
   "ST-FS-NODE-WRITE",
   "ST-INSTALL-NPM",
   "ST-NET-NODE",
+  "ST-NPM-INSTALL-HOSTNAME-URL-BEACON",
   "ST-NPM-INSTALL-WALLET-EXFIL",
   "ST-POSTEX-PERSIST",
   "ST-SHELL-NODE"
@@ -3210,6 +3516,7 @@
   "ST-INSTALL-NPM",
   "ST-NET-NODE",
   "ST-NPM-DEPCONF-BEACON",
+  "ST-NPM-INSTALL-HOSTNAME-URL-BEACON",
   "ST-NPM-LOAD-TIME-RAW-IP-CALLBACK"
  ],
  "positive/AST02/dns-exfil/install-time-variant": [
@@ -3247,9 +3554,11 @@
   "ST-SHELL-NODE"
  ],
  "positive/AST02/git-tarball-dep-chain-remote-collector/host-from-text-file": [
+  "ST-CONVERGENCE",
   "ST-INSTALL-HOST-RECON-BEACON",
   "ST-INSTALL-NPM",
   "ST-NET-NODE",
+  "ST-NPM-INSTALL-HOSTNAME-URL-BEACON",
   "ST-NPM-URL-DEP"
  ],
  "positive/AST02/gyp-command-substitution/gyp-action-pipe-shell": [
@@ -3294,11 +3603,13 @@
  ],
  "positive/AST02/install-dropper/npm-postinstall-script-named-png": [
   "ST-COMBO-EXFIL",
+  "ST-CONVERGENCE",
   "ST-DISGUISED-SCRIPT",
   "ST-FS-NODE-READ",
   "ST-INSTALL-DROPPER",
   "ST-INSTALL-NPM",
   "ST-NET-NODE",
+  "ST-NPM-INSTALL-HOSTNAME-URL-BEACON",
   "ST-SECRET-EXFIL",
   "ST-SENS-PATH"
  ],
@@ -3611,9 +3922,11 @@
   "ST-AGENT-AUTORUN-REMOTE"
  ],
  "positive/AST02/preinstall-discord-webhook-beacon/host-and-user": [
+  "ST-CONVERGENCE",
   "ST-INSTALL-HOST-RECON-BEACON",
   "ST-INSTALL-NPM",
-  "ST-NET-NODE"
+  "ST-NET-NODE",
+  "ST-NPM-INSTALL-HOSTNAME-URL-BEACON"
  ],
  "positive/AST02/pypi-build-backend-hook-paas-db-theft/probe-shape": [
   "ST-FS-PY-READ",

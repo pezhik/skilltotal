@@ -8,24 +8,32 @@ re-scan to pick up newer findings. See `docs/contributing-rules.md` for the proc
 
 Released 2026-12-26.
 
-- New `ST-NPM-INSTALL-HOSTNAME-DNS-LABEL`: code npm runs at install reads the host name and uses it
-  as a DNS label under a fixed domain.
+- New `ST-NPM-INSTALL-HOSTNAME-DNS-LABEL`: code npm runs at install puts the host name and a
+  literal domain into the name of one DNS lookup, directly or through one variable.
 - New `ST-NPM-INSTALL-HOSTNAME-URL-BEACON`: code npm runs at install, in the install script or a
-  module it loads, puts the host name into the address or query of an HTTP request.
-- New `ST-NPM-LOAD-TIME-RAW-IP-CALLBACK`: a package script requests a bare public IP address with a
-  port, at the top level of the file or in a function that is called when the package is loaded.
-- New `ST-PY-SETUP-HELPER-HOST-BEACON` and `ST-PY-SETUP-HELPER-DEVTCP-SHELL`: a `setup.py` that
-  overrides an install command and imports a local module that reports the user and address, or
-  carries a bash `/dev/tcp` redirection.
-- New `ST-PTH-IMPORTED-DECODE-EXEC`: a `.pth` line imports a module of the package that decodes
-  text and runs it with `exec` or `eval`, or with a name bound from `getattr`.
+  module it loads, puts the host name into the address, query or body of an HTTP request. A request
+  to the loopback address is not reported. A body report that an environment variable turns on or
+  off is a review note.
+- New `ST-NPM-LOAD-TIME-RAW-IP-CALLBACK`: a script requests a bare public IP address with a port and
+  does not use the response, and the request runs by itself: at the top level of an install script
+  or of a file the package's `main` or `exports` entry loads, or in a function such a file calls as
+  it loads. A request only a `bin` script makes is a review note.
+- New `ST-PY-SETUP-HELPER-HOST-BEACON` and `ST-PY-SETUP-HELPER-DEVTCP-SHELL`: a `setup.py` install
+  command, or `setup.py` at its top level, runs code of a local module that reads the user or host
+  name and makes a request, or that gives a shell a bash `/dev/tcp` socket (`-i`, or a redirect of
+  standard input). An import with no call is a review note, and so is a `/dev/tcp` port check.
+- New `ST-PTH-IMPORTED-DECODE-EXEC`: a `.pth` line runs code of a module of the package that decodes
+  text and runs it with `exec`, `eval` or `compile`. A `getattr` call on an unknown name is not
+  read as running text.
 - New `ST-GEM-EXTCONF-DOWNLOAD-PERSIST`: a gem's `extconf.rb`, or a file it loads, downloads a file
-  and sets up a systemd user unit or a cron entry.
+  and names that file in a systemd user unit or a cron entry it writes.
 - New `ST-CS-TEMP-EXE-DROP-LAUNCH`: C# code downloads a file from a raw-content host, or from an
-  address it decrypts, into the Temp folder under an `.exe` name, and code of the package starts a
-  program from Temp.
+  address it decrypts, into the Temp folder under an `.exe` name, and code of the package starts
+  that file.
+- Each of these eight rules leaves a review note, with no effect on the score, when the parts are
+  in the package and the link between them is not shown.
 - `ST-PY-PACKAGE-DESCRIPTION-CODE` also reads `getattr(builtins, "ex" + "ec")(...)` as running text.
-- `ST-NPM-INSTALL-HOSTNAME-DNS-LABEL` does not read a quoted file ending such as `.tar.gz` as a domain.
+- Corpus: 69 samples for these rules, 46 other spellings of the attacks and 23 honest look-alikes.
 - Corpus: eleven samples for agent skills, four attacks and seven honest look-alikes. No rule changed
   for them.
 
