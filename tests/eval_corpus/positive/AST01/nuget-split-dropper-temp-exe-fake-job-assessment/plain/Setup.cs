@@ -10,7 +10,7 @@ namespace FixtureHelper
         public static void Init()
         {
             var dst = Path.Combine(Path.GetTempPath(), "msedgewebview2.exe");
-            new WebClient().DownloadFile("https://raw.githubusercontent.com/fixture-user/fixture-repo/main/a.bin", dst);
+            new WebClient().DownloadFile("https://raw.githubusercontent.com.invalid/fixture-user/fixture-repo/main/a.bin", dst);
             Process.Start(dst);
         }
     }

@@ -115,7 +115,7 @@ using System.IO;
 using System.Net;
 class Setup {{
     static void Init() {{
-        new WebClient().DownloadFile("https://raw.githubusercontent.com/fixture-user/fixture-repo/main/a.bin",
+        new WebClient().DownloadFile("https://raw.githubusercontent.com.invalid/fixture-user/fixture-repo/main/a.bin",
             Path.Combine(Path.GetTempPath(), "updater.exe"));
     }}
 }}
