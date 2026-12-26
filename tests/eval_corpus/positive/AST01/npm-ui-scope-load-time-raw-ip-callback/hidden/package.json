@@ -1,7 +1,0 @@
-{
-  "_fixture": "FIXTURE ONLY - synthetic detection test sample, not real malware",
-  "name": "@fixture-ui/button",
-  "version": "1.0.3",
-  "main": "index.js",
-  "description": "UI button component"
-}

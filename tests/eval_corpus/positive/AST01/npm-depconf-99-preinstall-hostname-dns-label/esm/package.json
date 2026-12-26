@@ -1,1 +1,0 @@
-{"name": "fixture-pkg", "version": "1.0.0", "type": "module", "scripts": {"preinstall": "node pre.mjs"}}
