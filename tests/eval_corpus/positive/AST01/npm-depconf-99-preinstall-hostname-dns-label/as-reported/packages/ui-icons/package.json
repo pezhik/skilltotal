@@ -1,0 +1,8 @@
+{
+  "_fixture": "FIXTURE ONLY - synthetic detection test sample, not real malware",
+  "name": "@acme-internal/ui-icons",
+  "version": "99.0.0",
+  "scripts": {
+    "preinstall": "node preinstall.js"
+  }
+}

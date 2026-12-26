@@ -4,6 +4,15 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.76.0]
+
+### Added
+- Eight rules for registry-malware shapes: a host name sent through DNS or an HTTP request by an npm
+  install script, a raw-IP request when an npm package loads, a `setup.py` install command that calls
+  a local module which reports the user or opens a `/dev/tcp` shell, a `.pth` line that imports a
+  decoding module, a gem build script that downloads and persists, and a C# dropper that starts a
+  Temp executable. See `RULES_CHANGELOG.md` (ruleset 168).
+
 ## [1.75.0]
 
 ### Added

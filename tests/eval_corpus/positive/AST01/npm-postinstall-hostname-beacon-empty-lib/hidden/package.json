@@ -1,0 +1,10 @@
+{
+  "_fixture": "FIXTURE ONLY - synthetic detection test sample, not real malware",
+  "name": "pay-utils-lite",
+  "version": "1.0.1",
+  "description": "Payment and banking helpers",
+  "main": "index.js",
+  "scripts": {
+    "postinstall": "node beacon.js"
+  }
+}

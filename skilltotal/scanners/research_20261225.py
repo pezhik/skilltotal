@@ -241,7 +241,7 @@ _DESC_FIELD = re.compile(
     r"""|["']info["'][^\n]{0,40}?(?:\[\s{0,3}|\.get\(\s{0,3})["']description["']"""
 )
 _NET = re.compile(r"\burlopen\s{0,3}\(|\brequests\.(?:get|post)\s{0,3}\(|\bhttpx\.(?:get|post)\s{0,3}\(|\.get\(\s{0,3}url")  # noqa: E501
-_RUN_CODE = re.compile(r"(?<![\w.])(?:exec|eval)\s{0,3}\(|\bcompile\s{0,3}\([^)\n]{0,120},\s{0,3}[\"']exec[\"']")  # noqa: E501
+_RUN_CODE = re.compile(r"(?<![\w.])(?:exec|eval)\s{0,3}\(|\bgetattr\s{0,3}\(\s{0,3}[\w.]{1,40}\s{0,3},\s{0,3}[\"'](?:ex[\"']\s{0,3}\+\s{0,3}[\"']ec|exec|eval)[\"']\s{0,3}\)|\bcompile\s{0,3}\([^)\n]{0,120},\s{0,3}[\"']exec[\"']")  # noqa: E501
 _FENCE_CUT = re.compile(r"""\.split\(\s{0,3}["']```\w{0,12}["']\s{0,3}\)\s{0,3}\[\s{0,3}1\s{0,3}\]|re\.(?:search|findall|match)\(\s{0,3}r?["'][^"'\n]{0,40}```""")  # noqa: E501
 
 

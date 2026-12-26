@@ -77,7 +77,7 @@ With pipx or uv the command is plain `skilltotal`; see [Install](#install).
 ([full example with permissions](https://github.com/pezhik/skilltotal/blob/main/docs/ci.md)):
 
 ```yaml
-      - uses: pezhik/skilltotal@v1.75.0
+      - uses: pezhik/skilltotal@v1.76.0
         with: { source: ., fail-on: high }
 ```
 
@@ -277,7 +277,7 @@ Jenkins and rolling out on an existing repository. Anywhere else Python 3.10+ ru
 on the exit code (0 passed, 2 a gate tripped, 1 the scan could not run):
 
 ```bash
-pip install skilltotal==1.75.0      # in a virtual environment outside the checkout
+pip install skilltotal==1.76.0      # in a virtual environment outside the checkout
 skilltotal scan . --fail-on high
 ```
 
@@ -358,14 +358,14 @@ a folder you trust, not from inside the project you want to check: npm reads set
 from the current folder before the scanner starts.
 
 ```bash
-npx -y --package=skilltotal@1.75.0 -- skilltotal scan https://github.com/owner/repo
+npx -y --package=skilltotal@1.76.0 -- skilltotal scan https://github.com/owner/repo
 ```
 
 ## Measured, not asserted
 
 - **[Detection efficacy](https://github.com/pezhik/skilltotal/blob/main/docs/efficacy-report.md)**:
-  recall and precision on a labeled corpus we built and publish (585 malicious and
-  495 benign samples), regenerated every release and enforced by CI as a floor. A perfect score on
+  recall and precision on a labeled corpus we built and publish (605 malicious and
+  505 benign samples), regenerated every release and enforced by CI as a floor. A perfect score on
   our own corpus guards against regressions; it is not a claim about every attack in the wild.
   Each rule behind the survey's OWASP class counts also has labeled samples of its own, listed in
   the report's rule coverage table.

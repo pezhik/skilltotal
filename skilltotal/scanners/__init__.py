@@ -68,6 +68,7 @@ from skilltotal.scanners.research_20261221 import Research20261221Scanner
 from skilltotal.scanners.research_20261223 import Research20261223Scanner
 from skilltotal.scanners.research_20261224 import Research20261224Scanner
 from skilltotal.scanners.research_20261225 import Research20261225Scanner
+from skilltotal.scanners.research_20261225b import Research20261225bScanner
 from skilltotal.scanners.scoped_identity import ScopedIdentityScanner
 from skilltotal.scanners.secret_exfil import SecretExfilScanner
 from skilltotal.scanners.secrets import SecretsScanner
@@ -155,6 +156,7 @@ SCANNERS: list[Scanner] = [
     Research20261223Scanner(),
     Research20261224Scanner(),
     Research20261225Scanner(),
+    Research20261225bScanner(),
     BrowserStoreDecryptScanner(),
     YamlExecScanner(),
     InjectedCodePathsScanner(),

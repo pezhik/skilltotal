@@ -4,6 +4,28 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
+## ruleset 168 (engine 1.76.0)
+
+Released 2026-12-25.
+
+- New `ST-NPM-INSTALL-HOSTNAME-DNS-LABEL`: code npm runs at install reads the host name and uses it
+  as a DNS label under a fixed domain.
+- New `ST-NPM-INSTALL-HOSTNAME-URL-BEACON`: code npm runs at install, in the install script or a
+  module it loads, puts the host name into the address or query of an HTTP request.
+- New `ST-NPM-LOAD-TIME-RAW-IP-CALLBACK`: a package script requests a bare public IP address with a
+  port, at the top level of the file or in a function that is called when the package is loaded.
+- New `ST-PY-SETUP-HELPER-HOST-BEACON` and `ST-PY-SETUP-HELPER-DEVTCP-SHELL`: a `setup.py` that
+  overrides an install command and imports a local module that reports the user and address, or
+  carries a bash `/dev/tcp` redirection.
+- New `ST-PTH-IMPORTED-DECODE-EXEC`: a `.pth` line imports a module of the package that decodes
+  text and runs it with `exec` or `eval`, or with a name bound from `getattr`.
+- New `ST-GEM-EXTCONF-DOWNLOAD-PERSIST`: a gem's `extconf.rb`, or a file it loads, downloads a file
+  and sets up a systemd user unit or a cron entry.
+- New `ST-CS-TEMP-EXE-DROP-LAUNCH`: C# code downloads a file from a raw-content host, or from an
+  address it decrypts, into the Temp folder under an `.exe` name, and code of the package starts a
+  program from Temp.
+- `ST-PY-PACKAGE-DESCRIPTION-CODE` also reads `getattr(builtins, "ex" + "ec")(...)` as running text.
+
 ## ruleset 167 (engine 1.74.0)
 
 Released 2026-12-25.
