@@ -49,6 +49,11 @@ _JS = (".js", ".cjs", ".mjs")
 _HOSTNAME = re.compile(r"\bhostname\s{0,3}\(\s{0,3}\)")
 _DNS_MODULE = re.compile(r"""require\s{0,3}\(\s{0,3}["'](?:node:)?dns(?:/promises)?["']|from\s{1,3}["'](?:node:)?dns(?:/promises)?["']""")  # noqa: E501
 _DNS_SUFFIX = re.compile(r"""["'`]\.[a-z0-9-]{1,40}(?:\.[a-z0-9-]{1,40}){1,3}["'`]|\}\.[a-z0-9-]{1,40}\.[a-z]{2,10}\b""", re.I)  # noqa: E501
+# A quoted ".tar.gz" or ".min.js" names a file, not a domain. None of these is a top-level domain.
+_FILE_ENDINGS = frozenset({
+    "gz", "bz2", "xz", "tgz", "js", "cjs", "mjs", "ts", "json", "node", "exe", "dll", "map", "lock",
+    "yml", "yaml", "txt", "log",
+})
 _NET_CALL = re.compile(
     r"\b(?:https?|net|tls)\s{0,3}\.\s{0,3}(?:request|get|connect)\s{0,3}\(|\bfetch\s{0,3}\(|\baxios\b"
 )
@@ -98,8 +103,13 @@ def _npm_dns_label(f: IndexedFile) -> list[Evidence]:
     host = _HOSTNAME.search(text)
     if host is None or not _DNS_MODULE.search(text) or f.in_c_comment(host.start()):
         return []
-    suffix = _DNS_SUFFIX.search(text)
-    if suffix is None or f.in_c_comment(suffix.start()):
+    suffix = next(
+        (m for m in _DNS_SUFFIX.finditer(text)
+         if m.group().strip("\"'`").rsplit(".", 1)[-1].lower() not in _FILE_ENDINGS
+         and not f.in_c_comment(m.start())),
+        None,
+    )
+    if suffix is None:
         return []
     return [f.evidence_for_span(host.start(), host.end()), f.evidence_for_span(suffix.start(), suffix.end())]  # noqa: E501
 
