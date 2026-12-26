@@ -1,9 +1,9 @@
 # SkillTotal detection-efficacy report
 
-Engine 1.76.0 · ruleset 168 · Python 3.11 · offline corpus.
+Engine 1.76.0 · ruleset 168 · Python 3.14 · offline corpus.
 
-- **recall: 100.0%** (605/605 malicious samples flagged)
-- **precision: 100.0%** · false-positive rate 0.0% (0/505 benign samples wrongly flagged)
+- **recall: 100.0%** (609/609 malicious samples flagged)
+- **precision: 100.0%** · false-positive rate 0.0% (0/512 benign samples wrongly flagged)
 
 ## Recall by OWASP class
 
@@ -33,6 +33,7 @@ Engine 1.76.0 · ruleset 168 · Python 3.11 · offline corpus.
 | baileys-fork-remote-channel-list | 100% |
 | bin-tsc-hijack-shebangless-shell-fallback | 100% |
 | builtin-name-lookup | 100% |
+| bundled-package-declared-preset | 100% |
 | bundled-package-inflate-run | 100% |
 | chat-api-fork-login-credential-proxy | 100% |
 | clean-tarball-install-time-github-payload | 100% |
@@ -156,6 +157,7 @@ Engine 1.76.0 · ruleset 168 · Python 3.11 · offline corpus.
 | pypi-setup-install-solana-typosquat-ntfy-stealer | 100% |
 | pypi-vulnerable-pydash-invoke-loader | 100% |
 | refusal-trigger-scanner-blinding-payload | 100% |
+| root-agent-files-order-check | 100% |
 | rt-demotion-circleci-cred-exfil | 100% |
 | rt-demotion-dist-build-output-skip | 100% |
 | rt-demotion-lib-init-examples-dir | 100% |
@@ -192,8 +194,10 @@ Engine 1.76.0 · ruleset 168 · Python 3.11 · offline corpus.
 | skill-description-trust-claim-selection-bias | 100% |
 | skill-directory-leaderboard-inflation-dropper | 100% |
 | skill-dynamic-exec | 100% |
+| skill-embedded-program-run | 100% |
 | skill-fetch-exec | 100% |
 | skill-frontmatter-install-run-directive | 100% |
+| skill-load-time-local-script | 100% |
 | skill-scanner-directed-audit-override-text | 100% |
 | skill-wellknown-index-zip-delivery | 100% |
 | skill-writes-agent-memory-files-persistence | 100% |
@@ -219,8 +223,8 @@ Engine 1.76.0 · ruleset 168 · Python 3.11 · offline corpus.
 
 | class | manifest/text | node | python | ruby | shell |
 |---|---|---|---|---|---|
-| AST01 | 77 | 135 | 112 | 4 | 33 |
-| AST02 | 51 | 54 | 27 | 2 | 7 |
+| AST01 | 77 | 138 | 112 | 4 | 34 |
+| AST02 | 51 | 53 | 27 | 2 | 8 |
 | AST03 | 1 | 2 | 0 | 0 | 0 |
 | AST04 | 70 | 8 | 22 | 0 | 0 |
 
@@ -232,7 +236,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 
 | rule | class | fired on malicious samples | fired on benign samples | rule samples: fired | rule samples: stayed silent |
 |---|---|---|---|---|---|
-| `ST-FS-NODE-WRITE` | - | 25 | 22 | 2/2 | 1/1 |
+| `ST-FS-NODE-WRITE` | - | 26 | 24 | 2/2 | 1/1 |
 | `ST-ACTION-SECRET-EXFIL` | AST01 | 1 | 0 | - | - |
 | `ST-ARCHIVE-PASSWORD-EXTRACT` | AST01 | 1 | 0 | - | - |
 | `ST-BROWSER-STORE-DECRYPT` | AST01 | 0 | 0 | 2/2 | 2/2 |
@@ -242,7 +246,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-CI-PROC-MEM-SCRAPE` | AST01 | 2 | 0 | - | - |
 | `ST-CLIPPER` | AST01 | 4 | 0 | - | - |
 | `ST-COMBO-EXFIL` | AST01 | 66 | 0 | 1/1 | 1/1 |
-| `ST-CONVERGENCE` | AST01 | 30 | 0 | 1/1 | 1/1 |
+| `ST-CONVERGENCE` | AST01 | 33 | 0 | 1/1 | 1/1 |
 | `ST-EMAIL-BCC-EXFIL` | AST01 | 1 | 0 | 1/1 | 1/1 |
 | `ST-ENCRYPTED-ARCHIVE` | AST01 | 0 | 0 | - | - |
 | `ST-FLOW-TRIFECTA` | AST01 | 1 | 0 | 1/1 | 1/1 |
@@ -255,7 +259,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-MCP-STATIC-AUTH-EXEC` | AST01 | 4 | 0 | - | - |
 | `ST-NODE-NEWSLETTER-AUTOFOLLOW` | AST01 | 2 | 0 | - | - |
 | `ST-NODE-POLLING-C2-EXEC` | AST01 | 6 | 0 | - | - |
-| `ST-OBF-DECODE-EXEC` | AST01 | 39 | 0 | 26/26 | 2/2 |
+| `ST-OBF-DECODE-EXEC` | AST01 | 42 | 0 | 26/26 | 2/2 |
 | `ST-OBF-DECODE-EXEC-PY` | AST01 | 2 | 0 | - | - |
 | `ST-OBF-DECODE-EXEC-SH` | AST01 | 15 | 0 | - | - |
 | `ST-OBF-DECRYPT-EXEC` | AST01 | 4 | 0 | 1/1 | 1/1 |
@@ -328,9 +332,9 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-NPM-INSTALL-WALLET-EXFIL` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-NPM-LOAD-TIME-RAW-IP-CALLBACK` | AST01, AST02 | 4 | 0 | - | - |
 | `ST-NPM-SANDBOX-GATED-LOADER` | AST01, AST02 | 1 | 0 | - | - |
-| `ST-OBF-DECODE-SPAWN` | AST01, AST02 | 11 | 0 | 1/1 | 1/1 |
+| `ST-OBF-DECODE-SPAWN` | AST01, AST02 | 12 | 0 | 1/1 | 1/1 |
 | `ST-OBF-SELF-REWRITE` | AST01, AST02 | 1 | 0 | - | - |
-| `ST-OBF-UNPACK-EXEC` | AST01, AST02 | 3 | 0 | - | - |
+| `ST-OBF-UNPACK-EXEC` | AST01, AST02 | 6 | 0 | - | - |
 | `ST-PS-DEFENDER-EXCLUSION-FETCH-RUN` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-PTH-IMPORTED-DECODE-EXEC` | AST01, AST02 | 1 | 0 | - | - |
 | `ST-PY-DEFENDER-EXCLUSION-DROPPER` | AST01, AST02 | 1 | 0 | - | - |
@@ -431,7 +435,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-MCP-OVERBROAD-SCOPE` | AST03 | 0 | 0 | 1/1 | 1/1 |
 | `ST-MCP-SERVER-EXEC` | AST03 | 8 | 6 | 3/3 | 2/2 |
 | `ST-MCP-ANNOTATION-MISMATCH` | AST03, AST04 | 0 | 0 | 5/5 | 3/3 |
-| `ST-SKILL-CAP-MISMATCH` | AST03, AST04 | 4 | 3 | 1/1 | 1/1 |
+| `ST-SKILL-CAP-MISMATCH` | AST03, AST04 | 5 | 3 | 1/1 | 1/1 |
 | `ST-AGENT-API-REDIRECT` | AST04 | 0 | 0 | - | - |
 | `ST-AGENT-CONFIG-INJECT` | AST04 | 1 | 3 | 1/1 | 1/1 |
 | `ST-DESERIALIZE-PY` | AST04 | 1 | 0 | 1/1 | 1/1 |

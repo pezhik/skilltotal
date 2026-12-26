@@ -6,7 +6,7 @@ re-scan to pick up newer findings. See `docs/contributing-rules.md` for the proc
 
 ## ruleset 168 (engine 1.76.0)
 
-Released 2026-12-25.
+Released 2026-12-26.
 
 - New `ST-NPM-INSTALL-HOSTNAME-DNS-LABEL`: code npm runs at install reads the host name and uses it
   as a DNS label under a fixed domain.
@@ -25,6 +25,9 @@ Released 2026-12-25.
   address it decrypts, into the Temp folder under an `.exe` name, and code of the package starts a
   program from Temp.
 - `ST-PY-PACKAGE-DESCRIPTION-CODE` also reads `getattr(builtins, "ex" + "ec")(...)` as running text.
+- `ST-NPM-INSTALL-HOSTNAME-DNS-LABEL` does not read a quoted file ending such as `.tar.gz` as a domain.
+- Corpus: eleven samples for agent skills, four attacks and seven honest look-alikes. No rule changed
+  for them.
 
 ## ruleset 167 (engine 1.74.0)
 

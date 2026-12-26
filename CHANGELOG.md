@@ -12,6 +12,16 @@ All notable changes to the SkillTotal engine. Format loosely follows
   a local module which reports the user or opens a `/dev/tcp` shell, a `.pth` line that imports a
   decoding module, a gem build script that downloads and persists, and a C# dropper that starts a
   Temp executable. See `RULES_CHANGELOG.md` (ruleset 168).
+- Eleven corpus samples for agent skills, four attacks and seven honest look-alikes: a skill script
+  that saves encoded bytes as a program and starts it, a line that runs a packed helper when the
+  skill loads, a loader in a nested skill that the root agent files tell the agent to run, and a
+  bundled package that runs code where a preset is declared. `docs/detection-coverage.md` names the
+  known misses in skill scripts.
+- The release workflow refuses a tag whose commit is not on `main`.
+
+### Changed
+- Docs mark the Windsurf hook and `--provenance` as deprecated. The Windsurf row names the Devin
+  command and its limit. The caption of the hook picture in the README names no engine version.
 
 ## [1.75.0]
 
