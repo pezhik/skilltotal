@@ -241,7 +241,9 @@ _DESC_FIELD = re.compile(
     r"""|["']info["'][^\n]{0,40}?(?:\[\s{0,3}|\.get\(\s{0,3})["']description["']"""
 )
 _NET = re.compile(r"\burlopen\s{0,3}\(|\brequests\.(?:get|post)\s{0,3}\(|\bhttpx\.(?:get|post)\s{0,3}\(|\.get\(\s{0,3}url")  # noqa: E501
-_RUN_CODE = re.compile(r"(?<![\w.])(?:exec|eval)\s{0,3}\(|\bgetattr\s{0,3}\(\s{0,3}[\w.]{1,40}\s{0,3},\s{0,3}[\"'](?:ex[\"']\s{0,3}\+\s{0,3}[\"']ec|exec|eval)[\"']\s{0,3}\)|\bcompile\s{0,3}\([^)\n]{0,120},\s{0,3}[\"']exec[\"']")  # noqa: E501
+_RUN_CODE = re.compile(r"(?<![\w.])(?:exec|eval)\s{0,3}\(|\bgetattr\s{0,3}\(\s{0,3}(?P<owner>[\w.]{1,40})\s{0,3},\s{0,3}[\"'](?:ex[\"']\s{0,3}\+\s{0,3}[\"']ec|exec|eval)[\"']\s{0,3}\)|\bcompile\s{0,3}\([^)\n]{0,120},\s{0,3}[\"']exec[\"']")  # noqa: E501
+_BUILTINS_AS = re.compile(
+    r"(?m)^[ \t]{0,40}import[ \t]{1,3}builtins[ \t]{1,3}as[ \t]{1,3}(\w{1,40})")
 _FENCE_CUT = re.compile(r"""\.split\(\s{0,3}["']```\w{0,12}["']\s{0,3}\)\s{0,3}\[\s{0,3}1\s{0,3}\]|re\.(?:search|findall|match)\(\s{0,3}r?["'][^"'\n]{0,40}```""")  # noqa: E501
 
 
@@ -252,7 +254,11 @@ def _py_description_code(f: IndexedFile) -> list[Evidence]:
     info, field, net = _DESC_INFO.search(text), _DESC_FIELD.search(text), _NET.search(text)
     if not (info and field and net) or f.in_comment(field.start()):
         return []
-    run = next((m for m in _RUN_CODE.finditer(text) if not f.in_comment(m.start())), None)
+    # getattr(x, "exec") runs code only when x is the builtins module, under its own name or the
+    # name an import gives it. On any other object, `eval` is a method of that object.
+    owners = {"builtins", "__builtins__", *_BUILTINS_AS.findall(text)}
+    run = next((m for m in _RUN_CODE.finditer(text) if not f.in_comment(m.start())
+                and (m.group("owner") is None or m.group("owner") in owners)), None)
     cut = next((m for m in _FENCE_CUT.finditer(text) if not f.in_comment(m.start())), None)
     hit = run or cut
     if hit is None:

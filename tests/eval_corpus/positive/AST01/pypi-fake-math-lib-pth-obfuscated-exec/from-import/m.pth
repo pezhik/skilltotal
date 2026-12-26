@@ -1,2 +1,0 @@
-# FIXTURE ONLY - synthetic detection test sample, not real malware
-import sys; from numeriq_math import _startup

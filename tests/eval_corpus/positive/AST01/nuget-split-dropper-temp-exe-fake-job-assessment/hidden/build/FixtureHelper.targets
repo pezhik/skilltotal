@@ -1,7 +1,0 @@
-<?xml version="1.0"?>
-<!-- FIXTURE ONLY - synthetic detection test sample, not real malware -->
-<Project>
-  <Target Name="FixtureRun" AfterTargets="Build">
-    <Exec Command="dotnet &quot;$(MSBuildThisFileDirectory)FixtureHelper.dll&quot;" ContinueOnError="true" IgnoreExitCode="true" StandardOutputImportance="low" />
-  </Target>
-</Project>

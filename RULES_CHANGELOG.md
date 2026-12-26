@@ -8,41 +8,42 @@ re-scan to pick up newer findings. See `docs/contributing-rules.md` for the proc
 
 Released 2026-12-26.
 
-- New `ST-NPM-INSTALL-HOSTNAME-DNS-LABEL`: code npm runs at install puts the host name and a
-  literal domain into the name of one DNS lookup, directly or through variables.
-- New `ST-NPM-INSTALL-HOSTNAME-URL-BEACON`: code npm runs at install, in the install script or a
-  module it loads, puts the host name into the address, query or body of an HTTP request. A request
-  to the loopback address is not reported. Two cases are a review note: a body report inside an `if`
-  on an environment variable whose name says it switches telemetry, and a hash of the host name
-  sent unless such a variable is set. A condition on any other variable keeps the finding.
-- New `ST-NPM-LOAD-TIME-RAW-IP-CALLBACK`: a script requests a bare public IP address with a port and
-  does not use the response, and the request runs by itself: at the top level of an install script
-  or of a file the package's `main` or `exports` entry loads, or in a function, nested function or
-  constructor such a file calls as it loads. A request only a `bin` script makes is a review note.
-- New `ST-PY-SETUP-HELPER-HOST-BEACON` and `ST-PY-SETUP-HELPER-DEVTCP-SHELL`: a `setup.py` install
-  command, or `setup.py` at its top level, runs code of a local module that puts the user or host
-  name into a request it makes, or that gives a shell a bash `/dev/tcp` socket (`-i`, or a redirect
-  of its input or output to the socket). A call through a thread target, `atexit.register`, a method
-  of a class the code creates, or `getattr` with a literal name counts as a call. `uname` is read as
-  the host name only through its node field. An import with no call is a review note, and so are a
-  `/dev/tcp` port check and a host name that is read but not sent in the request.
-- New `ST-PTH-IMPORTED-DECODE-EXEC`: a `.pth` line runs code of a module of the package that decodes
-  text and runs it with `exec`, `eval` or `compile`. A `getattr` call on an unknown name is not
-  read as running text.
-- New `ST-GEM-EXTCONF-DOWNLOAD-PERSIST`: a gem's `extconf.rb`, or a file it loads, downloads a file
-  and names that file in a systemd user unit or a cron entry it writes.
-- New `ST-CS-TEMP-EXE-DROP-LAUNCH`: C# code downloads a file from a raw-content host, or from an
-  address it decrypts, into the Temp folder under an `.exe` name, and code of the package starts
-  that file, directly, through `ProcessStartInfo` or through `cmd /c start`. The raw-content address
-  must be the one the download uses. A raw-content address elsewhere in the file is a review note.
-- Each of these eight rules leaves a review note, with no effect on the score, when the parts are
+- New `ST-PY-SETUP-HELPER-HOST-BEACON`: a `setup.py` install command, or `setup.py` at its top
+  level, runs code of a local module that puts the user or host name into a part of a request that
+  is sent: the address, the body, the query, the headers or the cookies. The name counts only when
+  it reaches the request through formatting or encoding alone: an f-string, `+`, `join`, `%` or
+  `format`, base64, hex, URL encoding, `json.dumps`, and the functions of the module itself. The
+  name is followed by scope and by field: a variable of one function is not the variable of the
+  same name in another, and an attribute or a dictionary key is not the whole object. A call
+  through a thread target, `atexit.register`, a method of a class the code creates, or `getattr`
+  with a literal name counts as a call. `uname` is read as the host name only through its node
+  field. These are review notes and not findings: a name that goes through any other call, such as
+  a table lookup, `.get`, a token lookup or a function of another module; a name that is only in
+  the `User-Agent` header; a request to the machine's own host name, with or without a port, also
+  when the port is a variable or the host name can be replaced from the environment; a name that
+  is only compared or tested; a name passed through `hashlib` or `hmac`; a user name given as the
+  login of the request; a name in the local path a download is saved to; an import with no call;
+  and a name that is read and not shown to reach the request. A variable with more than 32 marked
+  fields is followed as a whole.
+- New `ST-PY-SETUP-HELPER-DEVTCP-SHELL`: a `setup.py` install command, or `setup.py` at its top
+  level, runs code of a local module that holds one command string in which a shell takes its
+  input from a bash `/dev/tcp` socket. The shell's input is redirected from the `/dev/tcp` path, or
+  from the descriptor that the same string opens on that path, or a loop runs each line read from
+  it. Each string is read by itself, and strings count as one only where the code joins them with
+  `+` or in an f-string. A docstring or a string that stands alone as a statement is not read as a
+  command. Any other use of `/dev/tcp` is a review note: a port check, a request written to the
+  socket with the answer read back, a shell or a script that only writes its output to the socket,
+  and a shell that reads a descriptor opened on something else, such as a saved terminal.
+- Each of these two rules leaves a review note, with no effect on the score, when the parts are
   in the package and the link between them is not shown.
-- New review note "A start file runs more of the package than was followed": `setup.py`, a `.pth`
-  line or `extconf.rb` loads more files of the package than the rules follow. The limit never lowers
-  a verdict.
-- `ST-PY-PACKAGE-DESCRIPTION-CODE` also reads `getattr(builtins, "ex" + "ec")(...)` as running text.
-- Corpus: 121 samples for these eight rules, 82 attacks in different spellings and 39 honest
-  look-alikes.
+- The two rules count their work in units, with an allowance in step with the size of the files
+  they read. New review note "A start file was too large to finish reading": the reading of
+  `setup.py` used up its allowance and stopped. The note does not change the score, and no other
+  rule is affected.
+- `ST-PY-PACKAGE-DESCRIPTION-CODE` also reads `getattr(builtins, "ex" + "ec")(...)` as running
+  text. The object must be the `builtins` module, under its own name, as `__builtins__`, or under
+  the name of `import builtins as`. `getattr` on any other object is not read as running text.
+- Corpus: 57 samples for these rules, 25 attacks in different spellings and 32 honest look-alikes.
 - Corpus: eleven samples for agent skills, four attacks and seven honest look-alikes. No rule changed
   for them.
 

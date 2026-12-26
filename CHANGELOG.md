@@ -7,14 +7,12 @@ All notable changes to the SkillTotal engine. Format loosely follows
 ## [1.76.0]
 
 ### Added
-- Eight rules for registry-malware shapes: a host name sent through DNS or an HTTP request by an npm
-  install script, a raw-IP request that runs when an npm package is installed or loaded, a
-  `setup.py` install command that runs a local module which sends the user or host name or opens a
-  `/dev/tcp` shell, a `.pth` line that runs a decoding module, a gem build script that downloads a
-  file and persists it, and a C# dropper that starts the Temp executable it downloaded. A rule
-  reports a finding when every step of its flow is in the code, and a review note when the parts
-  are present and the link is not shown. A start file that loads more files than the rules follow
-  gets a review note too. See `RULES_CHANGELOG.md` (ruleset 168).
+- Two rules for registry-malware shapes in Python packages: a `setup.py` install command that
+  runs a local module which sends the user or host name, or which gives a shell a `/dev/tcp`
+  socket as its input. A rule reports a finding when every step of its flow is in the code, and a
+  review note when the parts are present and the link is not shown. The rules count their work,
+  and a `setup.py` too large for its allowance gets a review note. See `RULES_CHANGELOG.md`
+  (ruleset 168).
 - Eleven corpus samples for agent skills, four attacks and seven honest look-alikes: a skill script
   that saves encoded bytes as a program and starts it, a line that runs a packed helper when the
   skill loads, a loader in a nested skill that the root agent files tell the agent to run, and a
