@@ -170,7 +170,7 @@ skilltotal scan pypi:requests==2.32.3
   plain http are refused.
 - The report says where the package came from: `component.download_url` is the mirror's file
   URL, and a `needs_review` note ("Fetched through a registry mirror") names the mirror.
-  `--provenance` reads the mirror too.
+  `--provenance` (deprecated) reads the mirror too.
 
 The settings come only from the environment of the process that runs the scan, never from the
 scanned component. Unset, `npm:` and `pypi:` sources are fetched from the public registries as

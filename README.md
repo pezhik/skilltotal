@@ -216,7 +216,7 @@ wrapped in `sudo`, `bash -c`, `$(...)` or PowerShell. Install the CLI first
     <img alt="A coding agent adds a SkillStrike test skill with npx skills add; the SkillTotal plugin denies it and names the file and line, then allows the harmless twin" src="https://raw.githubusercontent.com/pezhik/skilltotal/main/docs/assets/demo-hook-block-light.svg" width="600">
   </picture>
 </p>
-<p align="center"><sub>The plugin's real answers (engine 1.45.0) for a neutered attack from <a href="https://github.com/pezhik/skillstrike">SkillStrike</a> and its harmless twin.</sub></p>
+<p align="center"><sub>The plugin's real answers for a neutered attack from <a href="https://github.com/pezhik/skillstrike">SkillStrike</a> and its harmless twin.</sub></p>
 
 | The scan finds | What happens to the install |
 |---|---|
@@ -252,7 +252,8 @@ agent that cannot ask you gets a denial that says how to go ahead.
 |---|---|
 | Claude Code | verified against Claude Code 2.1.353 on 2026-12-21 (rechecked every week) |
 | Gemini CLI | hook tested in Gemini CLI 0.45.2 on 2026-10-31 with a stand-in model; not yet run with a live model |
-| Cursor, Windsurf, Devin, Codex, VS Code Copilot | preview: built to the agent's documented hook format, not yet run in the agent |
+| Cursor, Devin, Codex, VS Code Copilot | preview: built to the agent's documented hook format, not yet run in the agent |
+| Windsurf (deprecated) | preview: built to the agent's documented hook format, not yet run in the agent. `skilltotal hook windsurf` will be removed in 2.0.0; for Devin Desktop, use `--agent devin` |
 
 The Claude Code version and date are from the run this line was last updated from. A weekly job
 repeats the check on the current Claude Code release.

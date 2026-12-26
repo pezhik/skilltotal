@@ -89,7 +89,8 @@ Everything under `skilltotal/` is a pure library â€” no `print`, no `sys.exit` â
 - **Static and deterministic.** No code from the analyzed component is executed; no LLM
   is consulted. Results are reproducible. Analysis of a local folder, archive or file is
   offline; fetching a remote source (a git clone, the GitHub API size pre-check, the npm or PyPI
-  registry, `--provenance` metadata, and the packages `inventory` and the hooks check) happens in
+  registry, the package metadata the deprecated `--provenance` reads, and the packages `inventory`
+  and the hooks check) happens in
   `collector.py` / `provenance.py`, before analysis. The only other network use is outside the
   engine: `osv_lookup.py` asks OSV about the packages in the agent hook's lockfiles and, with
   `--known-malware`, about installed components. `SKILLTOTAL_OSV=0` forbids both, and
