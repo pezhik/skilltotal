@@ -2,8 +2,8 @@
   "engine_version": "1.76.0",
   "ruleset_version": 168,
   "python_version": "3.14",
-  "positives": 609,
-  "negatives": 512,
+  "positives": 671,
+  "negatives": 541,
   "recall": 1.0,
   "precision": 1.0,
   "fp_rate": 0.0,
@@ -217,11 +217,11 @@
   },
   "coverage_matrix": {
     "AST01": {
-      "manifest/text": 77,
-      "node": 138,
-      "python": 112,
+      "manifest/text": 85,
+      "node": 164,
+      "python": 136,
       "shell": 34,
-      "ruby": 4
+      "ruby": 8
     },
     "AST02": {
       "manifest/text": 51,
@@ -593,7 +593,7 @@
       "owasp": [
         "AST01"
       ],
-      "malicious_samples": 33,
+      "malicious_samples": 54,
       "benign_samples": 0,
       "should_fire": 1,
       "fired": 1,
@@ -605,7 +605,7 @@
         "AST01",
         "AST02"
       ],
-      "malicious_samples": 3,
+      "malicious_samples": 11,
       "benign_samples": 0,
       "should_fire": 0,
       "fired": 0,
@@ -714,7 +714,7 @@
     "ST-FS-NODE-WRITE": {
       "owasp": [],
       "malicious_samples": 26,
-      "benign_samples": 24,
+      "benign_samples": 26,
       "should_fire": 2,
       "fired": 2,
       "should_stay_silent": 1,
@@ -749,7 +749,7 @@
         "AST01",
         "AST02"
       ],
-      "malicious_samples": 3,
+      "malicious_samples": 7,
       "benign_samples": 0,
       "should_fire": 0,
       "fired": 0,
@@ -873,8 +873,8 @@
       "owasp": [
         "AST02"
       ],
-      "malicious_samples": 85,
-      "benign_samples": 52,
+      "malicious_samples": 102,
+      "benign_samples": 61,
       "should_fire": 1,
       "fired": 1,
       "should_stay_silent": 1,
@@ -884,7 +884,7 @@
       "owasp": [
         "AST02"
       ],
-      "malicious_samples": 1,
+      "malicious_samples": 5,
       "benign_samples": 0,
       "should_fire": 0,
       "fired": 0,
@@ -951,8 +951,8 @@
       "owasp": [
         "AST02"
       ],
-      "malicious_samples": 25,
-      "benign_samples": 14,
+      "malicious_samples": 41,
+      "benign_samples": 22,
       "should_fire": 1,
       "fired": 1,
       "should_stay_silent": 1,
@@ -1510,7 +1510,7 @@
         "AST01",
         "AST02"
       ],
-      "malicious_samples": 3,
+      "malicious_samples": 10,
       "benign_samples": 0,
       "should_fire": 0,
       "fired": 0,
@@ -1522,7 +1522,7 @@
         "AST01",
         "AST02"
       ],
-      "malicious_samples": 3,
+      "malicious_samples": 20,
       "benign_samples": 0,
       "should_fire": 0,
       "fired": 0,
@@ -1579,7 +1579,7 @@
         "AST01",
         "AST02"
       ],
-      "malicious_samples": 4,
+      "malicious_samples": 14,
       "benign_samples": 0,
       "should_fire": 0,
       "fired": 0,
@@ -1624,7 +1624,7 @@
       "owasp": [
         "AST01"
       ],
-      "malicious_samples": 42,
+      "malicious_samples": 49,
       "benign_samples": 0,
       "should_fire": 26,
       "fired": 26,
@@ -1782,7 +1782,7 @@
       "owasp": [
         "AST01"
       ],
-      "malicious_samples": 12,
+      "malicious_samples": 14,
       "benign_samples": 2,
       "should_fire": 1,
       "fired": 1,
@@ -1793,7 +1793,7 @@
       "owasp": [
         "AST01"
       ],
-      "malicious_samples": 5,
+      "malicious_samples": 7,
       "benign_samples": 0,
       "should_fire": 0,
       "fired": 0,
@@ -1895,7 +1895,7 @@
         "AST01",
         "AST02"
       ],
-      "malicious_samples": 1,
+      "malicious_samples": 9,
       "benign_samples": 0,
       "should_fire": 0,
       "fired": 0,
@@ -1917,7 +1917,7 @@
       "owasp": [
         "AST01"
       ],
-      "malicious_samples": 3,
+      "malicious_samples": 4,
       "benign_samples": 0,
       "should_fire": 0,
       "fired": 0,
@@ -2242,7 +2242,7 @@
         "AST01",
         "AST02"
       ],
-      "malicious_samples": 1,
+      "malicious_samples": 7,
       "benign_samples": 0,
       "should_fire": 0,
       "fired": 0,
@@ -2254,7 +2254,7 @@
         "AST01",
         "AST02"
       ],
-      "malicious_samples": 2,
+      "malicious_samples": 12,
       "benign_samples": 0,
       "should_fire": 0,
       "fired": 0,
