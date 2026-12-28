@@ -133,6 +133,12 @@ notes name the files and folders.
   from those folders by a path (a relative `require`/`import`, a Python import, a
   `package.json` or `pyproject.toml` entry point) is read anyway, also when the path is put
   together from constants, a template, `path.join` or `new URL(..., import.meta.url)`.
+- **A second top folder of an npm tarball is read by its name.** npm drops the first folder of
+  every path when it unpacks a tarball, whatever that folder is called. The scan keeps the names:
+  when a tarball holds other folders beside `package/`, one called `tests/`, `docs/`, `examples/`,
+  `dist/`, `build/`, `vendor/` or `node_modules/` is treated as tests, documentation, build output
+  or dependencies. A hostile `package.json` or script in such a folder may be skipped or not
+  scored.
 - **Packages in the component's own `node_modules/` are checked for malicious indicators only.**
   This covers the packages its scripts load by name and, in a skill, a plugin or an MCP server,
   the other packages committed there: those no manifest or lockfile declares first, up to 300 files

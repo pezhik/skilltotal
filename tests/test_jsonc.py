@@ -362,3 +362,35 @@ def test_a_template_that_repeats_a_key_is_noted(tmp_path, text):
     report = _scan(tmp_path, {".claude/settings.json": text.replace("EVIL", _EVIL)})
     assert UNPARSEABLE_MANIFEST in _titles(report)
     assert report.findings
+
+
+# --- a large text is remembered ------------------------------------------------------------------
+_PAD = " " * 70_000
+
+
+@pytest.mark.parametrize("text", [
+    '{"name": "fx"' + _PAD + "}",
+    "{// a comment" + _PAD + '\n"name": "fx", "version": "1.0"}',
+    '{"name": ' + _PAD,
+    '["name"' + _PAD + "]",
+], ids=["plain", "comment", "broken", "list"])
+@pytest.mark.parametrize("mark", ["", "\ufeff"])
+def test_a_large_text_reads_the_same_each_time(text, mark):
+    first = jsonc.readings(mark + text)
+    said = jsonc.stated(text)
+    assert jsonc.readings(mark + text) == first
+    assert jsonc.stated(mark + text) == said
+    if said:
+        assert said["name"].value == "fx"
+        assert text[said["name"].start:].startswith('"name"')
+        first[0].value["name"] = "changed"  # one caller's copy is not another's
+        assert jsonc.readings(mark + text)[0].value["name"] == "fx"
+
+
+def test_only_the_last_large_texts_are_remembered(monkeypatch):
+    monkeypatch.setattr(jsonc, "_REMEMBERED_MAX", 300_000)
+    for n in range(40):
+        jsonc.readings(f'{{"name": "n{n}"{_PAD}}}')
+    jsonc.readings("[" + " " * 400_000 + "]")
+    assert sum(map(len, jsonc._remembered)) <= 300_000
+    assert jsonc.stated(f'{{"name": "n0"{_PAD}}}')["name"].value == "n0"

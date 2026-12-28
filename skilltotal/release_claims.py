@@ -12,7 +12,6 @@ metadata the registry drops) are the same version here.
 from __future__ import annotations
 
 import io
-import json
 import re
 from collections.abc import Iterator
 from pathlib import Path
@@ -112,22 +111,11 @@ def _claim(f: IndexedFile, value: str, m: re.Match[str] | None) -> _Claim:
     return _Claim(f.relpath, f.text.count("\n", 0, m.start()) + 1 if m else None, value)
 
 
-def _json_object(f: IndexedFile) -> dict:
-    """A ``package.json``, read as the collector reads it; {} when it is no JSON object."""
-    try:
-        data = jsonc.loads(f.text)
-    except ValueError:
-        return {}
-    return data if isinstance(data, dict) else {}
-
-
-def _json_claim(f: IndexedFile, data: dict, key: str) -> _Claim | None:
-    value = data.get(key)
-    if not isinstance(value, str) or not value.strip():
+def _json_claim(f: IndexedFile, stated: jsonc.Stated | None) -> _Claim | None:
+    if stated is None:
         return None
-    written = re.escape(json.dumps(value, ensure_ascii=False))
-    return _claim(f, value, f.json_search(rf'"{key}"\s*:\s*{written}')
-                  or f.json_search(rf'"{key}"\s*:'))
+    line = None if stated.start is None else f.text.count("\n", 0, stated.start) + 1
+    return _Claim(f.relpath, line, stated.value)
 
 
 _PROJECT_HEADER = re.compile(r"^[^\S\n]*\[[^\S\n]*project[^\S\n]*\]", re.MULTILINE)
@@ -292,9 +280,9 @@ def release_claim_notes(ctx: SourceContext) -> list[NeedsReview]:
             # An editor installs the `extension/` folder and nothing beside it.
             paths = ["extension/package.json" if component.archive_top else "package.json"]
         manifests = _within_budget(root, paths)
-        read = [(f, _json_object(f)) for f in manifests]
-        names = [_json_claim(f, data, "name") for f, data in read]
-        versions = [_json_claim(f, data, "version") for f, data in read]
+        read = [(f, jsonc.stated(f.text)) for f in manifests]
+        names = [_json_claim(f, data.get("name")) for f, data in read]
+        versions = [_json_claim(f, data.get("version")) for f, data in read]
         if len(paths) > 1:
             notes.append(_several_note(paths, len(manifests)))
     else:

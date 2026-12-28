@@ -9,8 +9,11 @@ because it is plain JSON keeps the strict ``bounded_json``.
 
 from __future__ import annotations
 
+import json
 import re
+import threading
 from functools import lru_cache
+from itertools import islice
 from typing import Any, NamedTuple
 
 from skilltotal import bounded_json
@@ -94,12 +97,98 @@ def _template_readings(plain: str) -> list[Reading]:
     return [Reading(last, cut, plain, True), Reading(first, cut, plain, True)]
 
 
+class Stated(NamedTuple):
+    """A key of a manifest that says what its package is, in the first of its ``readings``."""
+
+    value: str
+    start: int | None  # where the key stands in the text, None when it is not seen there
+    end: int | None  # where its value begins
+
+
+# The longest name npm takes. A longer value names no release: it is not searched for.
+MAX_NAME = 214
+_MAX_KEPT = 1000  # and only its beginning is kept, for a note to quote
+_MAX_KEYS = 200  # how many places that write a key are compared with its value
+_STATED_KEYS = {key: re.compile(rf'"{key}"\s*:\s*') for key in ("name", "version")}
+
+# What the last large texts said (None: no JSON). A manifest of several megabytes is read once for
+# what it runs and once for what it names, and a crafted one takes seconds each time.
+_REMEMBERED_MIN = 64 * 1024
+_REMEMBERED_MAX = 8 * 1024 * 1024  # characters of all of them together: the largest manifest read
+_remembered: dict[str, dict[str, Stated] | None] = {}
+_remembering = threading.Lock()
+_UNKNOWN: dict[str, Stated] = {}
+
+
+def _stated_at(plain: str, key: str, value: str) -> tuple[int | None, int | None]:
+    """Where ``plain`` writes ``key`` with ``value``, or its first ``key`` when none is seen to
+    hold it. The value is compared as text: its author chose it, and a pattern made of megabytes
+    of it took seconds."""
+    first = None
+    written = json.dumps(value, ensure_ascii=False) if len(value) <= MAX_NAME else None
+    for m in islice(_STATED_KEYS[key].finditer(plain), _MAX_KEYS):
+        first = first or m
+        if written is None:
+            break
+        if plain.startswith(written, m.end()):
+            return m.span()
+    return first.span() if first else (None, None)
+
+
+def _stated(found: list[Reading]) -> dict[str, Stated]:
+    data = found[0].value if found else None
+    out = {}
+    for key in _STATED_KEYS:
+        value = data.get(key) if isinstance(data, dict) else None
+        if isinstance(value, str) and value.strip():
+            kept = value if len(value) <= _MAX_KEPT else value.lstrip()[:_MAX_KEPT]
+            out[key] = Stated(kept, *_stated_at(found[0].plain, key, value))
+    return out
+
+
+def stated(text: str) -> dict[str, Stated]:
+    """The ``name`` and the ``version`` that ``text``, a ``package.json``, gives its package."""
+    body = text.removeprefix("\ufeff")
+    if len(body) < _REMEMBERED_MIN:
+        return _stated(_readings(body, body))
+    known = _remembered.get(body, _UNKNOWN)
+    if known is _UNKNOWN:
+        known = _stated(readings(body))
+    return known or {}
+
+
 def readings(text: str) -> list[Reading]:
     """Each way a tolerant parser can read ``text``; empty when it is not JSON. There is more than
     one only when U+2028 or U+2029 stands in a line comment (some parsers end the comment there
     and some do not, so each can hide a key from the other) and for a template that repeats a
     key."""
     body = text.removeprefix("\ufeff")
+    if len(body) < _REMEMBERED_MIN:
+        return _readings(text, body)
+    known = _remembered.get(body, _UNKNOWN)
+    if known is None:
+        return []
+    found = _readings(text, body)
+    if known is not _UNKNOWN:
+        return found
+    said = None
+    if found:
+        mark = len(text) - len(body)
+        said = {key: s if s.start is None else Stated(s.value, s.start - mark, s.end - mark)
+                for key, s in _stated(found).items()}
+    with _remembering:
+        _remembered.pop(body, None)
+        room = _REMEMBERED_MAX - len(body) - sum(map(len, _remembered))
+        while room < 0 and _remembered:
+            oldest = next(iter(_remembered))
+            del _remembered[oldest]
+            room += len(oldest)
+        if room >= 0:
+            _remembered[body] = said
+    return found
+
+
+def _readings(text: str, body: str) -> list[Reading]:
     try:
         # The stripped text only when the file is not plain JSON: large documents are common.
         value, cut = bounded_json.loads_cut(body)

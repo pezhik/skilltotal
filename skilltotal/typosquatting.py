@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import re
 
+from skilltotal import jsonc
 from skilltotal.file_index import FileIndex, IndexedFile
 from skilltotal.models import Component, Evidence, Finding, Severity, ThreatClass
 from skilltotal.text_normalize import normalize_with_map
@@ -294,15 +295,38 @@ def alias_replaces_known_name(name: str, target: str) -> bool:
 
 
 def package_name_typosquatting(component: Component, index: FileIndex) -> Finding | None:
-    """Synthesize ST-TYPOSQUAT when an npm/PyPI package name closely resembles a popular package."""
-    if component.type == "npm_package":
+    """Synthesize ST-TYPOSQUAT when an npm/PyPI package name closely resembles a popular package:
+    the name it is known by, else one that its own manifest gives instead of the registry's."""
+    own = _name_typosquatting(component.type, component.name, index)
+    if own is not None or component.type != "npm_package":
+        return own
+    for f in index.files:
+        served = index.registry_release_of(f)
+        if served is None:
+            continue
+        said = jsonc.stated(f.text).get("name")
+        claimed = said.value.strip() if said is not None else ""
+        # npm takes no longer name. A claimed name is looked at for what it resembles and never
+        # spares the package anything.
+        if claimed and claimed != served[0] and len(claimed) <= _MAX_DEPENDENCY_NAME:
+            written = f.evidence_for_span(said.start or 0, said.end or 0)
+            found = _name_typosquatting(component.type, claimed, index, written)
+            if found is not None:
+                return found
+    return None
+
+
+def _name_typosquatting(
+    ctype: str, name: str, index: FileIndex, written: Evidence | None = None,
+) -> Finding | None:
+    if ctype == "npm_package":
         popular, legit, canon, eco = _POPULAR_NPM, _KNOWN_LEGIT_NPM, _canon_npm, "npm"
-    elif component.type == "python_package":
+    elif ctype == "python_package":
         popular, legit, canon, eco = _POPULAR_PYPI, _KNOWN_LEGIT_PYPI, _canon_pypi, "PyPI"
     else:
         return None
 
-    raw = (component.name or "").strip()
+    raw = (name or "").strip()
     if not raw or raw.startswith("@"):
         return None  # scoped npm names are namespace-protected — not a typosquat surface
     norm = canon(raw)
@@ -320,7 +344,7 @@ def package_name_typosquatting(component: Component, index: FileIndex) -> Findin
     if best is None or (best_d == 2 and len(norm) < 6):
         return None  # nothing close, or an extra-conservative cutoff for shorter names
 
-    ev = _name_evidence(index, component.type, raw)
+    ev = written or _name_evidence(index, ctype, raw)
     if ev is None:
         return None  # cannot anchor evidence -> never emit an un-evidenced Finding
 
