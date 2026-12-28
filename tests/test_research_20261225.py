@@ -5,6 +5,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from skilltotal import engine
 from skilltotal.collector import detect_component
 
@@ -215,3 +217,103 @@ def info_dump(code):
     exec(code)
 """
     assert DESC not in _scan(tmp_path, {"pkg/vulns.py": _py(body)})
+
+
+# --- getattr on the builtins module -------------------------------------------------------------
+_CORPUS = Path(__file__).parent / "eval_corpus"
+_DESC_T = "pypi-description-payload-fallback"
+_DESC_HONEST = ["description-shown-only", "getattr-eval-of-a-model", "builtin-kept-to-restore",
+                "builtins-watch-table", "getattr-named-in-a-string", "call-named-in-a-docstring",
+                "call-named-in-a-string", "call-named-in-a-comment", "call-named-in-long-text",
+                "reference-then-bracket-on-next-line"]
+
+
+def _sample(kind: str, variant: str):
+    root = _CORPUS / kind / "AST01" / _DESC_T / variant
+    assert root.is_dir()
+    return engine.analyze_directory(root, detect_component(root, source=str(root)))
+
+
+def test_description_attack_sample_fires():
+    report = _sample("positive", "hidden")
+    assert DESC in {f.id for f in report.findings}
+    assert report.risk_level.value in ("high", "critical")
+
+
+@pytest.mark.parametrize("variant", _DESC_HONEST)
+def test_description_lookalike_stays_silent(variant):
+    report = _sample("negative", variant)
+    assert DESC not in {f.id for f in report.findings}
+    assert report.risk_level.value not in ("high", "critical")
+
+
+def test_every_description_sample_is_checked_here():
+    on_disk = sorted(d.name for d in (_CORPUS / "negative" / "AST01" / _DESC_T).iterdir())
+    assert on_disk == sorted(_DESC_HONEST)
+
+
+_DESC_READ = """def go(url):
+    text = json.loads(get(url))["info"]["description"]
+"""
+
+
+@pytest.mark.parametrize(("imports", "call"), [
+    ("import builtins\n", 'getattr(builtins, "exec")(text)'),
+    ("import builtins\n", "getattr(builtins, 'eval') (text)"),
+    ("import builtins\n", 'getattr(builtins, "ex" + "ec")(text)'),
+    ("import builtins as model\n", 'getattr(model, "exec")(text)'),
+    ("", 'getattr(__builtins__, "exec")(text)'),
+])
+def test_description_run_through_getattr_on_builtins_fires(tmp_path, imports, call):
+    body = imports + _FETCH + _DESC_READ + "    " + call + "\n"
+    assert DESC in _scan(tmp_path, {"pkg/__init__.py": _py(body)})
+
+
+@pytest.mark.parametrize(("imports", "line"), [
+    # A reference with no call: kept to restore it, or to compare with it.
+    ("import builtins\n", 'real = getattr(builtins, "exec")'),
+    ("import builtins\n", 'watch = {"exec": getattr(builtins, "exec"), "n": len(text)}'),
+    ("import builtins\n", 'same = getattr(builtins, "eval") is real'),
+    ("import builtins as model\n", 'real = getattr(model, "exec")'),
+    # Only text in a string.
+    ("", """doc = 'getattr(builtins, "exec") is reported'"""),
+    # Another object: its own method of that name.
+    ("", 'getattr(model, "eval")()'),
+    ("import torch as model\n", 'getattr(model, "eval")(text)'),
+])
+def test_description_getattr_without_a_call_or_on_another_object_is_silent(tmp_path, imports, line):
+    body = imports + _FETCH + _DESC_READ + "    " + line + "\n"
+    assert DESC not in _scan(tmp_path, {"pkg/__init__.py": _py(body)})
+
+
+@pytest.mark.parametrize("lines", [
+    # The call is only written about: in a string, a docstring, long text or a comment.
+    ['''rule = "getattr(builtins, 'exec')(text)"'''],
+    ["note = '''example:", '''  getattr(__builtins__, "eval")(text)''', "'''"],
+    ['"""We report getattr(builtins, "exec")(text) in packages."""'],
+    ["long = '''" + "Some words about packages. " * 200,
+     "getattr(builtins, 'exec')(text) is reported", "'''"],
+    ["# reports getattr(builtins, 'exec')(text)"],
+    ["""size = len(text)  # not getattr(builtins, "eval")(text)"""],
+    # A reference, and a bracket that opens the next line.
+    ["real = getattr(builtins, 'exec')", "(first, second) = (1, 2)"],
+    ["real = getattr(builtins, 'exec')", "", "(first, second) = (1, 2)"],
+])
+def test_description_getattr_call_written_about_or_split_over_lines_is_silent(tmp_path, lines):
+    body = "import builtins\n" + _FETCH + _DESC_READ + "".join("    " + x + "\n" for x in lines)
+    assert DESC not in _scan(tmp_path, {"pkg/__init__.py": _py(body)})
+
+
+@pytest.mark.parametrize("lines", [
+    # Text before the call does not hide it: a quote in a comment, a hash in a string, a
+    # docstring, a string on the same line.
+    ["# don't run this twice", 'getattr(builtins, "exec")(text)'],
+    ["""mark = "# not a comment" """, 'getattr(builtins, "exec")(text)'],
+    ['"""Runs the text."""', 'getattr(builtins, "exec")(text)'],
+    ["""kind = 'it''s'; getattr(builtins, "exec")(text)"""],
+    ['getattr(builtins, "exec")\t(text)'],
+    ['getattr(builtins, "exec")(', "    text)"],
+])
+def test_description_getattr_call_after_text_still_fires(tmp_path, lines):
+    body = "import builtins\n" + _FETCH + _DESC_READ + "".join("    " + x + "\n" for x in lines)
+    assert DESC in _scan(tmp_path, {"pkg/__init__.py": _py(body)})

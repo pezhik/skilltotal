@@ -1,0 +1,8 @@
+{
+  "name": "typed-components-skill",
+  "private": true,
+  "description": "FIXTURE ONLY - synthetic detection test sample, not real malware",
+  "dependencies": {
+    "@fixture-tsconfig/strictest": "^2.0.5"
+  }
+}

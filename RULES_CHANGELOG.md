@@ -4,6 +4,37 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
+## ruleset 168 (engine 1.76.0)
+
+Released 2026-12-28.
+
+- No new rule.
+- `ST-PY-PACKAGE-DESCRIPTION-CODE` also reads `getattr(builtins, "ex" + "ec")(...)` as running
+  text. The object must be the `builtins` module, under its own name, as `__builtins__`, or under
+  the name of `import builtins as`. The call must follow: `getattr(builtins, "exec")` kept as a
+  reference is not read as running text, also when the next line starts with a bracket. The call
+  written in a string, a docstring or a comment is not read. `getattr` on any other object is not
+  read either.
+- For a package scanned from the npm registry, four rules also use the name and version the
+  registry served, not only the ones in `package.json`. `ST-NPM-BIN-SHADOW` and
+  `ST-NPM-BIN-TOOL-NAME-SQUAT` spare a package that names itself as the owner of a command only
+  when the registry's name is the owner too. `ST-NPM-HIGH-VERSION-URL-DEP` counts a major version
+  of 90 or more in either place. `ST-NODE-LOGIN-DEFAULT-PROXY` compares the registry's name too.
+  Nothing these rules reported before is dropped.
+- When an npm tarball holds other folders beside `package/`, an honest manifest in one of them does
+  not spare a hostile manifest in another: the four rules above compare the manifest of each such
+  folder with the registry's answer. Known limit, as in engine 1.75.0: a folder there named `tests`,
+  `docs`, `examples`, `dist`, `build`, `vendor`, `node_modules` or the like is still read as tests,
+  documentation, build output or dependencies, and a hostile manifest or script in it may not be
+  scored.
+- `ST-TYPOSQUAT` also reads the name in an npm package's own manifest when it differs from the name
+  the registry served.
+- Corpus: twenty samples for Python packages. One attack and ten honest look-alikes for the
+  description rule. Two `/dev/tcp` shells in a module that `setup.py` imports, which
+  `ST-POSTEX-REVERSE-SHELL` convicts as before this ruleset, and seven honest look-alikes of them.
+- Corpus: eleven samples for agent skills, four attacks and seven honest look-alikes. No rule changed
+  for them.
+
 ## ruleset 167 (engine 1.74.0)
 
 Released 2026-12-25.

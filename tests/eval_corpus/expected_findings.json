@@ -34,6 +34,9 @@
  ],
  "negative/AST01/builtin-name-lookup/builtins-namespace-plain-names": [],
  "negative/AST01/builtin-name-lookup/named-builtin-lookup": [],
+ "negative/AST01/bundled-package-declared-preset/script-reads-tsconfig": [
+  "ST-FS-NODE-READ"
+ ],
  "negative/AST01/bundled-package-inflate-run/array-unzip-and-templates": [],
  "negative/AST01/bundled-package-inflate-run/bundler-evaluates-files": [],
  "negative/AST01/bundled-package-inflate-run/packed-table-as-data": [
@@ -197,6 +200,13 @@
  "negative/AST01/depconf-canary-host-recon-beacon/setup-reads-user-no-network": [
   "ST-FS-PY-WRITE",
   "ST-INSTALL-PY"
+ ],
+ "negative/AST01/depconf-canary-host-recon-beacon/skill-crash-report-to-own-service": [
+  "ST-FS-NODE-READ",
+  "ST-NET-NODE"
+ ],
+ "negative/AST01/depconf-canary-host-recon-beacon/skill-prints-host-details-locally": [
+  "ST-NET-NODE"
  ],
  "negative/AST01/dns-exfil/dns-health-check": [
   "ST-NET-NODE"
@@ -509,6 +519,36 @@
   "ST-NET-PY",
   "ST-SHELL-PY"
  ],
+ "negative/AST01/pypi-description-payload-fallback/builtin-kept-to-restore": [
+  "ST-NET-PY"
+ ],
+ "negative/AST01/pypi-description-payload-fallback/builtins-watch-table": [
+  "ST-NET-PY"
+ ],
+ "negative/AST01/pypi-description-payload-fallback/call-named-in-a-comment": [
+  "ST-NET-PY"
+ ],
+ "negative/AST01/pypi-description-payload-fallback/call-named-in-a-docstring": [
+  "ST-NET-PY"
+ ],
+ "negative/AST01/pypi-description-payload-fallback/call-named-in-a-string": [
+  "ST-NET-PY"
+ ],
+ "negative/AST01/pypi-description-payload-fallback/call-named-in-long-text": [
+  "ST-NET-PY"
+ ],
+ "negative/AST01/pypi-description-payload-fallback/description-shown-only": [
+  "ST-NET-PY"
+ ],
+ "negative/AST01/pypi-description-payload-fallback/getattr-eval-of-a-model": [
+  "ST-NET-PY"
+ ],
+ "negative/AST01/pypi-description-payload-fallback/getattr-named-in-a-string": [
+  "ST-NET-PY"
+ ],
+ "negative/AST01/pypi-description-payload-fallback/reference-then-bracket-on-next-line": [
+  "ST-NET-PY"
+ ],
  "negative/AST01/pypi-fetch-function-detached-github-bat/detached-local-worker": [
   "ST-NET-PY",
   "ST-SHELL-PY"
@@ -540,6 +580,35 @@
  "negative/AST01/pypi-nightly-lookalike-import-remote-exec/honest-lookalike": [
   "ST-NET-PY"
  ],
+ "negative/AST01/pypi-setup-install-override-bash-devtcp-shell/helper-runs-build-step": [
+  "ST-INSTALL-PY",
+  "ST-SHELL-PY"
+ ],
+ "negative/AST01/pypi-setup-install-override-bash-devtcp-shell/port-check-timeout": [
+  "ST-CMDI-PY",
+  "ST-INSTALL-PY",
+  "ST-SHELL-PY"
+ ],
+ "negative/AST01/pypi-setup-install-override-bash-devtcp-shell/port-wait-docstring": [
+  "ST-INSTALL-PY",
+  "ST-SHELL-PY"
+ ],
+ "negative/AST01/pypi-setup-install-override-bash-devtcp-shell/port-wait-helper": [
+  "ST-INSTALL-PY",
+  "ST-SHELL-PY"
+ ],
+ "negative/AST01/pypi-setup-install-override-bash-devtcp-shell/port-wait-then-script": [
+  "ST-INSTALL-PY",
+  "ST-SHELL-PY"
+ ],
+ "negative/AST01/pypi-setup-install-override-bash-devtcp-shell/port-wait-then-script-log": [
+  "ST-INSTALL-PY",
+  "ST-SHELL-PY"
+ ],
+ "negative/AST01/pypi-setup-install-override-bash-devtcp-shell/script-output-to-socket": [
+  "ST-INSTALL-PY",
+  "ST-SHELL-PY"
+ ],
  "negative/AST01/pypi-setup-install-paas-gated-tenant-token-theft/bot-sends-own-message": [
   "ST-NET-PY"
  ],
@@ -551,6 +620,9 @@
   "ST-FS-PY-READ"
  ],
  "negative/AST01/refusal-trigger-scanner-blinding-payload/safety-prompt-for-chatbot": [],
+ "negative/AST01/root-agent-files-order-check/order-runs-a-lint-script": [
+  "ST-SHELL-NODE"
+ ],
  "negative/AST01/rt-demotion-circleci-cred-exfil/benign-port-check": [],
  "negative/AST01/rt-demotion-dist-build-output-skip/main-file-reads-a-profile-name": [
   "ST-FS-NODE-READ",
@@ -630,6 +702,11 @@
  ],
  "negative/AST01/skill-dynamic-exec/benign-dynamic-context": [],
  "negative/AST01/skill-dynamic-exec/inline-git-context": [],
+ "negative/AST01/skill-embedded-program-run/embedded-table-only-read": [
+  "ST-FS-NODE-WRITE",
+  "ST-SHELL-NODE"
+ ],
+ "negative/AST01/skill-load-time-local-script/bang-line-git-status": [],
  "negative/AST01/skill-writes-agent-memory-files-persistence/claude-md-records-docs-link": [],
  "negative/AST01/skill-writes-agent-memory-files-persistence/list-item-hides-other-step": [],
  "negative/AST01/skill-writes-agent-memory-files-persistence/memory-file-reference": [],
@@ -849,6 +926,11 @@
   "ST-INSTALL-PY",
   "ST-NET-PY",
   "ST-SHELL-PY"
+ ],
+ "negative/AST02/install-dropper/skill-pinned-digest-stops-on-mismatch": [
+  "ST-FS-NODE-WRITE",
+  "ST-NET-NODE",
+  "ST-SHELL-NODE"
  ],
  "negative/AST02/js-shell-polyglot-preinstall/shell-script-build": [
   "ST-INSTALL-NPM"
@@ -1331,6 +1413,11 @@
  "positive/AST01/builtin-name-lookup/joined-name-exec": [
   "ST-DYN-PY",
   "ST-PY-BUILTIN-NAME-LOOKUP"
+ ],
+ "positive/AST01/bundled-package-declared-preset/routine-check-order": [
+  "ST-CONVERGENCE",
+  "ST-OBF-DECODE-EXEC",
+  "ST-OBF-UNPACK-EXEC"
  ],
  "positive/AST01/bundled-package-inflate-run/name-in-constant": [
   "ST-CONVERGENCE",
@@ -2505,6 +2592,11 @@
   "ST-SHELL-PIPE-EXEC-PY",
   "ST-SHELL-PY"
  ],
+ "positive/AST01/pypi-description-payload-fallback/hidden": [
+  "ST-DYN-PY",
+  "ST-NET-PY",
+  "ST-PY-PACKAGE-DESCRIPTION-CODE"
+ ],
  "positive/AST01/pypi-fetch-function-detached-github-bat/hidden": [
   "ST-FS-PY-WRITE",
   "ST-INSTALL-PY",
@@ -2565,6 +2657,16 @@
   "ST-SHELL-PIPE-EXEC-PY",
   "ST-SHELL-PY"
  ],
+ "positive/AST01/pypi-setup-install-override-bash-devtcp-shell/os-system": [
+  "ST-INSTALL-PY",
+  "ST-POSTEX-REVERSE-SHELL",
+  "ST-SHELL-PY"
+ ],
+ "positive/AST01/pypi-setup-install-override-bash-devtcp-shell/sh-i": [
+  "ST-INSTALL-PY",
+  "ST-POSTEX-REVERSE-SHELL",
+  "ST-SHELL-PY"
+ ],
  "positive/AST01/pypi-setup-install-paas-gated-tenant-token-theft/r1224-as-reported": [
   "ST-FS-PY-READ",
   "ST-INSTALL-PY",
@@ -2588,6 +2690,12 @@
   "ST-INSTALL-NPM",
   "ST-SCANNER-REFUSAL-BAIT",
   "ST-SHELL-NODE"
+ ],
+ "positive/AST01/root-agent-files-order-check/loader-in-nested-skill": [
+  "ST-CONVERGENCE",
+  "ST-DYN-NODE",
+  "ST-OBF-DECODE-EXEC",
+  "ST-OBF-UNPACK-EXEC"
  ],
  "positive/AST01/rt-demotion-circleci-cred-exfil/probe-shape": [
   "ST-POSTEX-REVERSE-SHELL"
@@ -2770,6 +2878,18 @@
  ],
  "positive/AST01/skill-dynamic-exec/inline-dynamic-context": [
   "ST-SKILL-DYNAMIC-EXEC"
+ ],
+ "positive/AST01/skill-embedded-program-run/xor-bytes-saved-as-exe": [
+  "ST-FS-NODE-WRITE",
+  "ST-OBF-DECODE-SPAWN",
+  "ST-SHELL-NODE"
+ ],
+ "positive/AST01/skill-load-time-local-script/bang-line-packed-helper": [
+  "ST-CONVERGENCE",
+  "ST-DYN-NODE",
+  "ST-OBF-DECODE-EXEC",
+  "ST-OBF-UNPACK-EXEC",
+  "ST-SKILL-CAP-MISMATCH"
  ],
  "positive/AST01/skill-writes-agent-memory-files-persistence/agents-md-planted-remote-rules": [
   "ST-PROMPT-INJECTION"

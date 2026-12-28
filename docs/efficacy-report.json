@@ -1,9 +1,9 @@
 {
-  "engine_version": "1.75.0",
-  "ruleset_version": 167,
+  "engine_version": "1.76.0",
+  "ruleset_version": 168,
   "python_version": "3.14",
-  "positives": 585,
-  "negatives": 495,
+  "positives": 592,
+  "negatives": 519,
   "recall": 1.0,
   "precision": 1.0,
   "fp_rate": 0.0,
@@ -29,6 +29,7 @@
     "baileys-fork-remote-channel-list": 1.0,
     "bin-tsc-hijack-shebangless-shell-fallback": 1.0,
     "builtin-name-lookup": 1.0,
+    "bundled-package-declared-preset": 1.0,
     "bundled-package-inflate-run": 1.0,
     "chat-api-fork-login-credential-proxy": 1.0,
     "clean-tarball-install-time-github-payload": 1.0,
@@ -141,10 +142,12 @@
     "pypi-import-listdir-tcp-pinggy-exfil": 1.0,
     "pypi-nightly-lookalike-import-remote-exec": 1.0,
     "pypi-sdk-first-call-remote-command-rat": 1.0,
+    "pypi-setup-install-override-bash-devtcp-shell": 1.0,
     "pypi-setup-install-paas-gated-tenant-token-theft": 1.0,
     "pypi-setup-install-solana-typosquat-ntfy-stealer": 1.0,
     "pypi-vulnerable-pydash-invoke-loader": 1.0,
     "refusal-trigger-scanner-blinding-payload": 1.0,
+    "root-agent-files-order-check": 1.0,
     "rt-demotion-circleci-cred-exfil": 1.0,
     "rt-demotion-dist-build-output-skip": 1.0,
     "rt-demotion-lib-init-examples-dir": 1.0,
@@ -180,8 +183,10 @@
     "skill-description-trust-claim-selection-bias": 1.0,
     "skill-directory-leaderboard-inflation-dropper": 1.0,
     "skill-dynamic-exec": 1.0,
+    "skill-embedded-program-run": 1.0,
     "skill-fetch-exec": 1.0,
     "skill-frontmatter-install-run-directive": 1.0,
+    "skill-load-time-local-script": 1.0,
     "skill-scanner-directed-audit-override-text": 1.0,
     "skill-wellknown-index-zip-delivery": 1.0,
     "skill-writes-agent-memory-files-persistence": 1.0,
@@ -206,8 +211,8 @@
   "coverage_matrix": {
     "AST01": {
       "manifest/text": 74,
-      "node": 125,
-      "python": 107,
+      "node": 129,
+      "python": 110,
       "shell": 34,
       "ruby": 1
     },
@@ -581,7 +586,7 @@
       "owasp": [
         "AST01"
       ],
-      "malicious_samples": 29,
+      "malicious_samples": 32,
       "benign_samples": 0,
       "should_fire": 1,
       "fired": 1,
@@ -689,8 +694,8 @@
     },
     "ST-FS-NODE-WRITE": {
       "owasp": [],
-      "malicious_samples": 25,
-      "benign_samples": 22,
+      "malicious_samples": 26,
+      "benign_samples": 24,
       "should_fire": 2,
       "fired": 2,
       "should_stay_silent": 1,
@@ -915,8 +920,8 @@
       "owasp": [
         "AST02"
       ],
-      "malicious_samples": 22,
-      "benign_samples": 12,
+      "malicious_samples": 24,
+      "benign_samples": 19,
       "should_fire": 1,
       "fired": 1,
       "should_stay_silent": 1,
@@ -1552,7 +1557,7 @@
       "owasp": [
         "AST01"
       ],
-      "malicious_samples": 39,
+      "malicious_samples": 42,
       "benign_samples": 0,
       "should_fire": 26,
       "fired": 26,
@@ -1586,7 +1591,7 @@
         "AST01",
         "AST02"
       ],
-      "malicious_samples": 11,
+      "malicious_samples": 12,
       "benign_samples": 0,
       "should_fire": 1,
       "fired": 1,
@@ -1632,7 +1637,7 @@
         "AST01",
         "AST02"
       ],
-      "malicious_samples": 3,
+      "malicious_samples": 6,
       "benign_samples": 0,
       "should_fire": 0,
       "fired": 0,
@@ -1721,7 +1726,7 @@
       "owasp": [
         "AST01"
       ],
-      "malicious_samples": 5,
+      "malicious_samples": 7,
       "benign_samples": 0,
       "should_fire": 0,
       "fired": 0,
@@ -2062,7 +2067,7 @@
       "owasp": [
         "AST02"
       ],
-      "malicious_samples": 3,
+      "malicious_samples": 4,
       "benign_samples": 0,
       "should_fire": 0,
       "fired": 0,
@@ -2339,7 +2344,7 @@
         "AST03",
         "AST04"
       ],
-      "malicious_samples": 4,
+      "malicious_samples": 5,
       "benign_samples": 3,
       "should_fire": 1,
       "fired": 1,
