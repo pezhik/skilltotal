@@ -44,6 +44,7 @@ from skilltotal.collector import (
     _NON_TEXT_SUFFIXES,
     Release,
     SourceContext,
+    classify_source,
     collect,
     vscode_extension_package,
 )
@@ -336,11 +337,14 @@ def analyze_directory(
     def build_index(keep: set[str]) -> FileIndex:
         # Padding an entry point past MAX_FILE_BYTES hid it like padding it into a minified shape:
         # every declared entry point is read up to a larger cap (red team, 2026-11-04).
-        return FileIndex.build(
+        built = FileIndex.build(
             Path(root), exclude=exclude, skip_build_output=not published,
             always_index=install_scripts, keep_minified=keep, keep_max_bytes=entry_cap,
             unread=unread,
         )
+        if classify_source(component.source) == "npm":
+            built.registry_release = (component.name, component.version)
+        return built
 
     index = build_index(entry_points)
     # The file an MCP manifest launches is an entry point too. It is known only once the manifests

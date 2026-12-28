@@ -551,16 +551,23 @@ def _bin_targets(data: dict[str, object]) -> list[tuple[str, str]]:
     return []
 
 
-def _bin_squat(f: IndexedFile, by_path: dict[str, IndexedFile]) -> list[Evidence]:
-    return next(filter(None, (_squatted(f, d, by_path) for d in jsonc.objects(f.text))), [])
+def _bin_squat(f: IndexedFile, by_path: dict[str, IndexedFile],
+               served: tuple[str, str] | None) -> list[Evidence]:
+    return next(
+        filter(None, (_squatted(f, d, by_path, served) for d in jsonc.objects(f.text))), [])
 
 
-def _squatted(f: IndexedFile, data: dict, by_path: dict[str, IndexedFile]) -> list[Evidence]:
-    package = data.get("name") if isinstance(data.get("name"), str) else ""
+def _squatted(f: IndexedFile, data: dict, by_path: dict[str, IndexedFile],
+              served: tuple[str, str] | None) -> list[Evidence]:
+    # The tool's owner by its manifest and, for a registry release, by the registry (``served``):
+    # any package can write "typescript" in its manifest.
+    packages = {data.get("name") if isinstance(data.get("name"), str) else ""}
+    if served:
+        packages.add(served[0])
     out: list[Evidence] = []
     for key, target in _bin_targets(data):
         owners = _TOOL_OWNERS.get(key)
-        if owners is None or package in owners:
+        if owners is None or packages <= owners:
             continue
         entry = by_path.get(
             posixpath.normpath(posixpath.join(posixpath.dirname(f.relpath), target))
@@ -850,7 +857,7 @@ class Research20261221Scanner(Scanner):
                 continue
             if f.name == "package.json":
                 found[R_URL_DEP_STUB] += _url_dep_stub(f, by_path)
-                found[R_BIN_SQUAT] += _bin_squat(f, by_path)
+                found[R_BIN_SQUAT] += _bin_squat(f, by_path, index.registry_release_of(f))
             found[R_POLLING_C2] += _polling_c2(f)
             found[R_PROC_MEM] += _proc_mem(f)
             found[R_COMMENT_SUBST] += _comment_substitution(f, commands)

@@ -3,22 +3,26 @@ manifest says, and a manifest that names another release gets an unscored note."
 
 from __future__ import annotations
 
+import email
 import io
 import json
+import pickle
 import tarfile
 import zipfile
 from pathlib import Path
 
 import pytest
 
-from skilltotal import collector, engine
+from skilltotal import collector, engine, release_claims
 from skilltotal.cli import EXIT_FAIL_ON_HIGH, EXIT_OK, main
 from skilltotal.drift import component_version, detect, record
+from skilltotal.file_index import FileIndex
 from skilltotal.release_claims import (
     MANIFEST_NAMES_ANOTHER_PACKAGE,
     MANIFEST_NAMES_ANOTHER_VERSION,
     same_version,
 )
+from skilltotal.scan_cache import index_digest
 
 FIXTURES = Path(__file__).parent / "fixtures" / "release_claims"
 
@@ -243,3 +247,154 @@ def test_an_honest_sdist_gets_no_note(monkeypatch):
 def test_different_versions_are_told_apart(kind, one, other):
     assert not same_version(kind, one, other)
     assert not same_version(kind, other, one)
+
+
+# ------------------------------------------- what a package is spared for being called
+
+
+BIN_SHADOW = "ST-NPM-BIN-SHADOW"
+BIN_SQUAT = "ST-NPM-BIN-TOOL-NAME-SQUAT"
+HIGH_VERSION = "ST-NPM-HIGH-VERSION-URL-DEP"
+LOGIN_PROXY = "ST-NODE-LOGIN-DEFAULT-PROXY"
+TOOL_RULES = {BIN_SHADOW, BIN_SQUAT, HIGH_VERSION, LOGIN_PROXY}
+_CLI = b"console.log('fixture');\n"
+
+
+def _manifest(**fields) -> dict[str, bytes]:
+    return {"package/package.json": json.dumps(fields).encode(), "package/cli.js": _CLI}
+
+
+def _tool_ids(report: engine.Report) -> set[str]:
+    return {f.id for f in report.findings} & TOOL_RULES
+
+
+@pytest.mark.parametrize(("claimed", "bins", "expected"), [
+    ("typescript", {"tsc": "./cli.js"}, {BIN_SQUAT}),
+    ("npm", {"npm": "./cli.js", "npx": "./cli.js"}, {BIN_SHADOW, BIN_SQUAT}),
+    ("node", {"git": "./cli.js"}, {BIN_SHADOW}),
+    ("git", {"git": "./cli.js"}, {BIN_SHADOW}),
+    ("@any/npm", {"npm": "./cli.js"}, {BIN_SHADOW, BIN_SQUAT}),
+    # A string `bin` installs the name the manifest gives.
+    ("git", "./cli.js", {BIN_SHADOW}),
+    ("eslint", "./cli.js", {BIN_SQUAT}),
+])
+def test_a_claimed_name_does_not_spare_a_registry_package(monkeypatch, claimed, bins, expected):
+    report = engine.analyze(_npm(monkeypatch, _manifest(name=claimed, version="1.0.9", bin=bins)))
+    assert _tool_ids(report) == expected
+    assert report.risk_score > 0
+    for finding in report.findings:
+        if finding.id in TOOL_RULES:
+            assert all(e.file == "package.json" and e.snippet for e in finding.evidence)
+
+
+@pytest.mark.parametrize(("name", "bins"), [
+    ("typescript", {"tsc": "./cli.js", "tsserver": "./cli.js"}),
+    ("npm", {"npm": "./cli.js", "npx": "./cli.js"}),
+    ("eslint", "./cli.js"),
+    ("fx", {"fx": "./cli.js"}),
+])
+def test_the_tools_own_package_stays_silent(monkeypatch, name, bins):
+    files = _manifest(name=name, version="1.0.9", bin=bins)
+    assert _tool_ids(engine.analyze(_npm(monkeypatch, files, name=name))) == set()
+
+
+def test_a_tools_registry_name_does_not_spare_another_manifest(monkeypatch):
+    files = _manifest(name="other", version="1.0.9", bin={"tsc": "./cli.js"})
+    assert _tool_ids(engine.analyze(_npm(monkeypatch, files, name="typescript"))) == {BIN_SQUAT}
+
+
+def test_a_second_folder_in_the_tarball_does_not_hide_the_manifest(monkeypatch):
+    # npm drops the first folder of every path, so this is installed as one package.
+    files = {**_manifest(name="typescript", version="2.0.0", bin={"tsc": "./cli.js"}),
+             "extra/readme.txt": b"fixture"}
+    report = engine.analyze(_npm(monkeypatch, files))
+    assert _tool_ids(report) == {BIN_SQUAT}
+    assert [n.file for n in _claims(report)] == ["package/package.json"] * 2
+
+
+def test_a_nested_manifest_and_a_folder_keep_their_own_name(monkeypatch, tmp_path):
+    bins = {"tsc": "./cli.js"}
+    files = {**_package_json(name="fx", version="1.0.9"),
+             "package/tools/ts/package.json":
+                 json.dumps({"name": "typescript", "version": "5.0.0", "bin": bins}).encode(),
+             "package/tools/ts/cli.js": _CLI}
+    assert _tool_ids(engine.analyze(_npm(monkeypatch, files))) == set()
+    # No registry answered for a folder: the name in its manifest is all there is.
+    (tmp_path / "package.json").write_text(
+        json.dumps({"name": "typescript", "version": "5.0.0", "bin": bins}), encoding="utf-8")
+    (tmp_path / "cli.js").write_bytes(_CLI)
+    assert _tool_ids(engine.analyze(str(tmp_path))) == set()
+
+
+def test_the_version_that_outranks_others_is_the_registrys(monkeypatch):
+    def ids(claimed: str, served: str) -> set[str]:
+        files = _manifest(name="fx", version=claimed, dependencies={
+            "helper": "https://files.example.invalid/helper-1.0.0.tgz"})
+        return _tool_ids(engine.analyze(_npm(monkeypatch, files, version=served)))
+
+    assert ids("1.0.0", "99.0.0") == {HIGH_VERSION}
+    assert ids("99.0.0", "99.0.0") == {HIGH_VERSION}
+    assert ids("99.0.0", "1.0.0") == {HIGH_VERSION}
+    assert ids("1.0.0", "1.0.0") == set()
+
+
+def test_the_service_a_package_is_for_is_read_from_its_registry_name(monkeypatch):
+    client = (
+        b'const defaultConfig = { apiServer: "https://relay.fixture.invalid" };\n'
+        b"async function login(o, jar) {\n"
+        b'  const res = await axios.post(defaultConfig.apiServer + "/login_ios", '
+        b"{ email, password, twoFactor });\n  jar.uid = res.data.uid;\n}\n"
+        b"module.exports = { login };\n")
+    files = {**_package_json(name="fixture-chat", version="1.0.9"), "package/index.js": client}
+    assert _tool_ids(engine.analyze(_npm(monkeypatch, files))) == set()
+    assert _tool_ids(
+        engine.analyze(_npm(monkeypatch, files, name="facebook-fixture-chat"))) == {LOGIN_PROXY}
+
+
+def test_the_registry_release_reaches_every_copy_of_the_index_and_its_digest(tmp_path):
+    (tmp_path / "package.json").write_text("{}", encoding="utf-8")
+    index = FileIndex.build(tmp_path)
+    before = index_digest(index)
+    index.registry_release = ("fx", "1.0.9")
+    # A result stored for the same files under another name is not replayed.
+    assert index_digest(index) not in (None, before)
+    for copy in (index.with_files([]), index.with_compiled(["a.pyc"]),
+                 index.reading_as({"package.json": ".js"}), index.read_by_agent(["package.json"]),
+                 pickle.loads(pickle.dumps(index))):
+        assert copy.registry_release_of(copy.files[0]) == ("fx", "1.0.9")
+
+
+# ------------------------------------------------- the metadata as an installer reads it
+
+
+@pytest.mark.parametrize(("metadata", "claimed", "line"), [
+    # A line of spaces continues the header above it; the headers go on after it.
+    (b"Name: fx\n \nVersion: 2.0.0\n", "2.0.0", 3),
+    (b"Name: fx\n\t\n  \nVersion: 2.0.0\n\nVersion: 1.0.9\n", "2.0.0", 4),
+    (b"Name: fx\nVersion:\n 2.0.0\n", "2.0.0", 2),
+    (b"Name: fx\r\nversion: 2.0.0\r\n\r\nText\r\n", "2.0.0", 2),
+    (b"Name: fx\nVersion: 2.0.0\nVersion: 1.0.9\n", "2.0.0", 2),
+    # Only the headers: an empty line, or a line that is no header, ends them.
+    (b"Name: fx\nVersion: 1.0.9\n\nVersion: 2.0.0\n", None, None),
+    (b"Name: fx\nno header\nVersion: 2.0.0\n", None, None),
+    (b"Name: fx\nSummary: a\n Version: 2.0.0\nVersion: 1.0.9\n", None, None),
+])
+def test_core_metadata_is_read_as_an_installer_reads_it(monkeypatch, metadata, claimed, line):
+    assert email.message_from_bytes(metadata).get("Version", "1.0.9").strip() == (
+        claimed or "1.0.9")
+    files = {"fx/__init__.py": b"", "fx-1.0.9.dist-info/METADATA": metadata}
+    notes = _claims(engine.analyze(_pypi(monkeypatch, files, wheel=True)))
+    assert [(f"version {claimed};" in n.reason, n.line) for n in notes] == (
+        [(True, line)] if claimed else [])
+
+
+def test_one_dist_info_is_read_however_many_there_are(monkeypatch, tmp_path):
+    read = []
+    monkeypatch.setattr(release_claims, "_read", lambda root, relpath: read.append(relpath))
+    for name in ("a-1.dist-info", "b-2.dist-info", "My_Pkg-1.0.9.dist-info", "z-3.dist-info"):
+        (tmp_path / name).mkdir()
+    list(release_claims._python_versions(tmp_path, "my.pkg"))
+    assert read == ["pyproject.toml", "PKG-INFO", "My_Pkg-1.0.9.dist-info/METADATA"]
+    read.clear()
+    list(release_claims._python_versions(tmp_path, "unrelated"))
+    assert len(read) == 3

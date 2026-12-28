@@ -3136,6 +3136,24 @@ class FileIndex:
         # Relative paths of the files marked ``agent_read`` (see ``read_by_agent``). Kept on the
         # index as well as on each file so the scan cache's digest of the index covers it.
         self.agent_read = sorted(f.relpath for f in files if f.agent_read)
+        # (name, version) the npm registry served this component under, None for any other source.
+        # The root package.json states a name and version too, and its author writes both: a rule
+        # that spares a package for what it is called reads ``registry_release_of``.
+        self.registry_release: tuple[str, str] | None = None
+
+    def registry_release_of(self, f: IndexedFile) -> tuple[str, str] | None:
+        """The registry's (name, version) of the package whose manifest is ``f``: for the root
+        ``package.json`` of an npm release. None for a nested manifest and for a component no
+        registry served (a folder, an archive, a repository), where the manifest's own word is all
+        there is. npm drops the first folder of every path in a tarball, so in one that holds
+        several folders and no manifest beside them, each folder's manifest can be the package's."""
+        if self.registry_release is None or f.name != "package.json":
+            return None
+        if f.relpath != "package.json" and (
+            f.relpath.count("/") > 1 or any(g.relpath == "package.json" for g in self.files)
+        ):
+            return None
+        return self.registry_release
 
     # ------------------------------------------------------------------ build
     @classmethod
@@ -3297,7 +3315,7 @@ class FileIndex:
         stats = dict(self.stats)
         stats["indexed"] = stats.get("indexed", 0) + len(extra)
         read = {f.relpath for f in extra}  # no longer among the files set aside
-        return FileIndex(
+        index = FileIndex(
             self.root, files, stats,
             sorted({*self.minified, *(minified or [])} - read), self.git_config,
             links=self.links, unreadable=self.unreadable, skipped_dirs=self.skipped_dirs,
@@ -3307,6 +3325,8 @@ class FileIndex:
             own_outputs=self.own_outputs,
             exclude=self.exclude, compiled=self.compiled,
         )
+        index.registry_release = self.registry_release
+        return index
 
     @staticmethod
     def read_file(
@@ -3465,13 +3485,15 @@ class FileIndex:
         return index
 
     def _with_same_walk(self, files: list[IndexedFile]) -> FileIndex:
-        return FileIndex(
+        index = FileIndex(
             self.root, files, dict(self.stats), list(self.minified), self.git_config,
             links=self.links, unreadable=self.unreadable, skipped_dirs=self.skipped_dirs,
             skip_build_output=self.skip_build_output, large=self.large,
             install_scripts=self.install_scripts, own_outputs=self.own_outputs,
             exclude=self.exclude, compiled=self.compiled,
         )
+        index.registry_release = self.registry_release
+        return index
 
     def select(
         self,

@@ -110,8 +110,8 @@ def _workflow_evidence(f: IndexedFile) -> list[Evidence]:
     return []
 
 
-def _high_version_evidence(f: IndexedFile) -> list[Evidence]:
-    if not any(_high_version_of_url_deps(data) for data in jsonc.objects(f.text)):
+def _high_version_evidence(f: IndexedFile, served: tuple[str, str] | None) -> list[Evidence]:
+    if not any(_high_version_of_url_deps(data, served) for data in jsonc.objects(f.text)):
         return []
     key = f.json_search(r'"version"\s*:\s*"[^"\n]{1,60}"')
     dep = f.json_search(r'"https?://[^"\n]{1,300}"')
@@ -123,13 +123,15 @@ def _high_version_evidence(f: IndexedFile) -> list[Evidence]:
     ]
 
 
-def _high_version_of_url_deps(data: dict) -> bool:
-    version = data.get("version")
+def _high_version_of_url_deps(data: dict, served: tuple[str, str] | None) -> bool:
+    """By the version in the manifest or the one the registry served the package as: the second
+    is what outranks other releases, and the first can be written lower."""
     deps = data.get("dependencies")
-    if not isinstance(version, str) or not isinstance(deps, dict) or not deps:
+    if not isinstance(deps, dict) or not deps:
         return False
-    m = _VERSION.match(version)
-    if m is None or int(m.group(1)) < _MIN_MAJOR:
+    versions = [data.get("version"), *([served[1]] if served else [])]
+    majors = [m.group(1) for v in versions if isinstance(v, str) and (m := _VERSION.match(v))]
+    if not any(int(major) >= _MIN_MAJOR for major in majors):
         return False
     return all(isinstance(v, str) and _URL_SPEC.match(v.strip()) for v in deps.values())
 
@@ -179,7 +181,7 @@ class Research20261216Scanner(Scanner):
             severity=Severity.HIGH,
             title="npm package with a very high version whose dependencies are all archive URLs",
             description=(
-                "package.json has a major version of 90 or more and every installed dependency "
+                "The package has a major version of 90 or more and every installed dependency "
                 "is an archive URL on a host of its own. A version that high outranks every real "
                 "release of a same-named internal package, and the code arrives from the URL at "
                 "install time, outside the registry and this scan."
@@ -220,7 +222,8 @@ class Research20261216Scanner(Scanner):
             if _WORKFLOW.search(f.relpath.replace("\\", "/")):
                 ev[R_RUNNER_LOOP].extend(_workflow_evidence(f))
             elif f.relpath.rsplit("/", 1)[-1] == "package.json":
-                ev[R_HIGH_VERSION].extend(_high_version_evidence(f))
+                ev[R_HIGH_VERSION].extend(
+                    _high_version_evidence(f, index.registry_release_of(f)))
             elif f.suffix == ".py":
                 ev[R_LISTDIR_SOCKET].extend(_listdir_socket_evidence(f))
         return ScanResult(

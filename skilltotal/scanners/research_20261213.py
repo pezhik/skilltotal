@@ -49,7 +49,8 @@ _TAIL_REACH = 600
 
 
 def _manifest_text(index: FileIndex, relpath: str) -> str:
-    """Name, description and keywords of the nearest ``package.json`` at or above ``relpath``."""
+    """Name, description and keywords of the nearest ``package.json`` at or above ``relpath``,
+    and the name the registry served that package under."""
     parts = relpath.split("/")[:-1]
     manifests = {
         f.relpath: f for f in index.files if f.relpath.rsplit("/", 1)[-1] == "package.json"
@@ -57,7 +58,7 @@ def _manifest_text(index: FileIndex, relpath: str) -> str:
     while True:
         key = "/".join([*parts, "package.json"])
         if key in manifests:
-            words: list[object] = []
+            words: list[object] = list(index.registry_release_of(manifests[key]) or ())[:1]
             for data in jsonc.objects(manifests[key].text):
                 kw = data.get("keywords")
                 words += [data.get("name", ""), data.get("description", ""),

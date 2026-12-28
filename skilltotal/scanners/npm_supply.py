@@ -187,7 +187,7 @@ class NpmSupplyScanner(Scanner):
             if f.relpath.rsplit("/", 1)[-1] == "package.json":
                 for manifest in jsonc.objects(f.text):
                     _dependencies(f, manifest, url_deps, git_deps)
-                    shadows.extend(_bin_shadows(f, manifest))
+                    shadows.extend(_bin_shadows(f, manifest, index.registry_release_of(f)))
                     publishes.extend(_install_commands_that_publish(f, manifest))
             if f.relpath in index.install_scripts:
                 publishes.extend(_publishes(f))
@@ -265,14 +265,20 @@ def _entry_evidence(f: IndexedFile, section: str, name: str, spec: str) -> Evide
     return f.evidence_for_span(*(found.span() if found else (0, 1)))
 
 
-def _bin_shadows(f: IndexedFile, manifest: dict) -> list[Evidence]:
-    """``bin`` entries that install a core tool's name from a package that is not that tool."""
+def _bin_shadows(f: IndexedFile, manifest: dict,
+                 served: tuple[str, str] | None) -> list[Evidence]:
+    """``bin`` entries that install a core tool's name from a package that is not that tool. The
+    package is spared for its name only when the name the registry served it under (``served``)
+    says so too: the one in the manifest is whatever its author wrote."""
+    name = manifest.get("name")
+    names = [name if isinstance(name, str) else "", *([served[0]] if served else [])]
+    packages = {n.rsplit("/", 1)[-1].lower() for n in names}
+    if packages <= _CORE_COMMAND_OWNERS:
+        return []
     bins = manifest.get("bin")
+    if served and isinstance(bins, str):  # installs the name the manifest gives the package
+        bins = {names[0].rsplit("/", 1)[-1]: bins}
     if not isinstance(bins, dict):
-        return []  # a string `bin` installs the package's own name
-    package = manifest.get("name")
-    package = package.rsplit("/", 1)[-1].lower() if isinstance(package, str) else ""
-    if package in _CORE_COMMAND_OWNERS:
         return []
     found: list[Evidence] = []
     block = '"bin"' + _COLON + r"\{"
@@ -280,10 +286,11 @@ def _bin_shadows(f: IndexedFile, manifest: dict) -> list[Evidence]:
         if not isinstance(name, str) or not isinstance(target, str):
             continue
         command = name.lower().removesuffix(".exe").removesuffix(".cmd")
-        if command not in _CORE_COMMANDS or command == package:
+        if command not in _CORE_COMMANDS or packages == {command}:
             continue
         entry = re.escape(json.dumps(name)) + _COLON + re.escape(json.dumps(target))
-        m = f.json_search(block, entry) or f.json_search(block)
+        m = (f.json_search(block, entry) or f.json_search(block)
+             or f.json_search('"bin"' + _COLON))
         found.append(f.evidence_for_span(*(m.span() if m else (0, 1))))
     return found
 

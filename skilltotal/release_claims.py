@@ -11,9 +11,12 @@ metadata the registry drops) are the same version here.
 
 from __future__ import annotations
 
+import io
 import json
 import re
 from collections.abc import Iterator
+from email.parser import HeaderParser
+from itertools import takewhile
 from pathlib import Path
 from typing import NamedTuple
 
@@ -123,9 +126,9 @@ _PROJECT_HEADER = re.compile(r"^[^\S\n]*\[[^\S\n]*project[^\S\n]*\]", re.MULTILI
 _TABLE_HEADER = re.compile(r"^[^\S\n]*\[", re.MULTILINE)
 _PROJECT_VERSION = re.compile(
     r"""^[^\S\n]*["']?version["']?[^\S\n]*=[^\S\n]*(?:"([^"\n]+)"|'([^'\n]+)')""", re.MULTILINE)
-# An sdist's PKG-INFO, a wheel's METADATA: headers up to the first empty line, then the README.
-_HEADERS_END = re.compile(r"\n[^\S\n]*\n")
-_METADATA_VERSION = re.compile(r"^Version:[ \t]*(\S+)", re.MULTILINE | re.IGNORECASE)
+# A line the email parser takes for a header or for more of the one above; any other ends them.
+_HEADER_LINE = re.compile(r"[!-9;-~]*:|[ \t]|From ")
+_VERSION_HEADER = re.compile(r"^Version:", re.MULTILINE | re.IGNORECASE)
 
 
 def _pyproject_version(f: IndexedFile) -> _Claim | None:
@@ -138,25 +141,54 @@ def _pyproject_version(f: IndexedFile) -> _Claim | None:
 
 
 def _metadata_version(f: IndexedFile) -> _Claim | None:
-    end = _HEADERS_END.search(f.text)
-    m = _METADATA_VERSION.search(f.text, 0, end.start() if end else len(f.text))
-    return _claim(f, m[1], m) if m else None
+    """The version in an sdist's ``PKG-INFO`` or a wheel's ``METADATA``, by the parser installers
+    read these files with, so a line it reads past (a header folded onto a line of spaces) or
+    stops at does the same here."""
+    # Without the README after the headers: the parser would only split it into lines.
+    headers = "".join(takewhile(_HEADER_LINE.match, io.StringIO(f.text, newline="")))
+    value = str(HeaderParser().parsestr(headers).get("Version", "")).strip()
+    return _claim(f, value, _VERSION_HEADER.search(f.text)) if value else None
 
 
-def _python_versions(root: Path) -> Iterator[_Claim | None]:
-    """The version in each file a Python distribution states it in. A ``package.json`` beside them
-    is the project's JavaScript part, with a version of its own."""
+def _dist_info(root: Path, name: str) -> str | None:
+    """The one ``*.dist-info`` folder at the root that describes the package ``name``. A wheel has
+    exactly one (installers refuse a second), so no more is read however many there are."""
+    try:
+        found = sorted(p.name for p in root.iterdir() if p.name.lower().endswith(".dist-info"))
+    except OSError:
+        return None
+
+    def normalized(text: str) -> str:
+        return re.sub(r"[-_.]+", "-", text).lower()
+
+    own = normalized(name) + "-"
+    return next((d for d in found if normalized(d).startswith(own)), found[0] if found else None)
+
+
+def _python_versions(root: Path, name: str) -> Iterator[_Claim | None]:
+    """The version in each file the Python distribution ``name`` states it in. A ``package.json``
+    beside them is the project's JavaScript part, with a version of its own."""
     f = _read(root, "pyproject.toml")
     if f is not None:
         yield _pyproject_version(f)
-    try:
-        wheel = sorted(p.name for p in root.iterdir() if p.name.lower().endswith(".dist-info"))
-    except OSError:
-        wheel = []
-    for relpath in ("PKG-INFO", *(f"{name}/METADATA" for name in wheel)):
+    wheel = _dist_info(root, name)
+    for relpath in ("PKG-INFO", *([f"{wheel}/METADATA"] if wheel else [])):
         f = _read(root, relpath)
         if f is not None:
             yield _metadata_version(f)
+
+
+def _npm_manifest(root: Path) -> str:
+    """The package's manifest: at the root, or in a folder when the tarball holds several (npm
+    drops the first folder of every path; it packs into ``package/``)."""
+    if is_regular_file(root / "package.json"):
+        return "package.json"
+    try:
+        folders = sorted((p.name for p in root.iterdir()), key=lambda n: (n != "package", n))
+    except OSError:
+        folders = []
+    inside = (f"{name}/package.json" for name in folders)
+    return next((path for path in inside if is_regular_file(root / path)), "package.json")
 
 
 def _shown(value: str) -> str:
@@ -181,11 +213,14 @@ def release_claim_notes(ctx: SourceContext) -> list[NeedsReview]:
     kind = classify_source(component.source)
     name: _Claim | None = None
     if kind == "pypi":
-        versions = list(_python_versions(ctx.root))
+        versions = list(_python_versions(ctx.root, component.name))
     elif kind in ("npm", "vscode", "openvsx"):
-        extension = None if kind == "npm" else vscode_extension_package(ctx.root)
-        inner = extension is not None and extension != ctx.root
-        f = _read(ctx.root, "extension/package.json" if inner else "package.json")
+        if kind == "npm":
+            manifest = _npm_manifest(ctx.root)
+        else:
+            inner = vscode_extension_package(ctx.root) not in (None, ctx.root)
+            manifest = "extension/package.json" if inner else "package.json"
+        f = _read(ctx.root, manifest)
         if f is None:
             return []
         name, versions = _json_claim(f, "name"), [_json_claim(f, "version")]
