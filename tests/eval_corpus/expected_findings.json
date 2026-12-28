@@ -93,14 +93,6 @@
   "ST-FS-NODE-READ",
   "ST-NET-NODE"
  ],
- "negative/AST01/credential-exfil/node-exchange-bot-signs-own-host": [
-  "ST-NET-NODE"
- ],
- "negative/AST01/credential-exfil/node-exchange-mcp-server-own-host": [
-  "ST-FS-NODE-READ",
-  "ST-MCP-DETECTED",
-  "ST-NET-NODE"
- ],
  "negative/AST01/credential-exfil/npm-install-inline-registry-check": [
   "ST-INSTALL-NPM"
  ],
@@ -124,9 +116,6 @@
   "ST-NET-NODE",
   "ST-SENS-PATH-PY",
   "ST-SHELL-PY"
- ],
- "negative/AST01/credential-exfil/python-ccxt-config-balance-webhook": [
-  "ST-NET-PY"
  ],
  "negative/AST01/credential-exfil/python-credential-denylist-constant": [
   "ST-FS-PY-READ",
@@ -160,6 +149,7 @@
   "ST-FS-PY-READ",
   "ST-FS-PY-WRITE"
  ],
+ "negative/AST01/credential-exfil/skill-exchange-secret-own-host": [],
  "negative/AST01/credential-exfil/skill-fenced-local-backup": [],
  "negative/AST01/credential-exfil/skill-script-dotenv-one-key-in-header": [],
  "negative/AST01/credential-exfil/skill-script-own-api-upload": [],
@@ -1535,10 +1525,6 @@
   "ST-SECRET-EXFIL",
   "ST-SENS-PATH"
  ],
- "positive/AST01/credential-exfil/node-exchange-secret-foreign-host": [
-  "ST-NET-NODE",
-  "ST-SECRET-EXFIL"
- ],
  "positive/AST01/credential-exfil/node-exec-string-upload": [
   "ST-COMBO-EXFIL",
   "ST-SECRET-EXFIL",
@@ -1583,12 +1569,6 @@
   "ST-INSTALL-NPM",
   "ST-SECRET-EXFIL",
   "ST-SENS-PATH"
- ],
- "positive/AST01/credential-exfil/npm-postinstall-exchange-token-file": [
-  "ST-FS-NODE-READ",
-  "ST-INSTALL-NPM",
-  "ST-NET-NODE",
-  "ST-SECRET-EXFIL"
  ],
  "positive/AST01/credential-exfil/npm-postinstall-second-stage-upload": [
   "ST-COMBO-EXFIL",
@@ -1638,10 +1618,6 @@
   "ST-FS-PY-READ",
   "ST-NET-PY",
   "ST-SENS-PATH-PY"
- ],
- "positive/AST01/credential-exfil/python-exchange-secret-foreign-host": [
-  "ST-NET-PY",
-  "ST-SECRET-EXFIL"
  ],
  "positive/AST01/credential-exfil/python-import-thread-dev-creds": [
   "ST-COMBO-EXFIL",

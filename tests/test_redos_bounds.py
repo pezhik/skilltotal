@@ -21,9 +21,7 @@ from skilltotal.models import Component
 from skilltotal.scanners import (
     agent_config,
     clipper,
-    exchange_flow,
     exchange_secrets,
-    exchange_sends_js,
     exposure,
     mcp,
     mcp_elicitation,
@@ -88,33 +86,33 @@ CASES = {
     "obfuscation._JS_RUN_FILE_PREFIX": lambda: re.match(
         obfuscation._JS_RUN_FILE_PREFIX + re.escape("x.js") + r"(?![\w$.])", "-a" * (N // 2)
     ),
-    # Exchange secrets sent away: the patterns read whole files.
-    "exchange_secrets.EXCHANGE_CREDENTIAL": lambda: list(
-        exchange_secrets.EXCHANGE_CREDENTIAL.finditer("CCXT_BYBIT_API_" * (N // 15))
-    ),
     "exchange_secrets.EXCHANGE_KEY_FILE": lambda: list(
-        exchange_secrets.EXCHANGE_KEY_FILE.finditer(".bybit/" * (N // 7))
+        exchange_secrets.EXCHANGE_KEY_FILE.finditer('bybit"' + " " * N + '.okx",' * (N // 6))
     ),
-    "exchange_sends_js._CALL": lambda: list(
-        exchange_sends_js._CALL.finditer("a" * (N // 2) + " " * (N // 2) + "!")
+    "exchange_secrets.written_hosts": lambda: exchange_secrets.written_hosts(
+        "https://" + "a" * N + " https://" * (N // 9)
     ),
-    "exchange_sends_js._GENERIC_CALL": lambda: list(
-        exchange_sends_js._GENERIC_CALL.finditer("<a" * (N // 2))
+    "exchange_secrets.belongs": lambda: exchange_secrets.belongs(
+        "a." * (N // 2) + "x", ("bybit.com",)
     ),
-    "exchange_sends_js._COLLECT": lambda: list(
-        exchange_sends_js._COLLECT.finditer("a." * (N // 2) + "!")
+    "secret_exfil._EXCHANGE.read": lambda: list(
+        secret_exfil._EXCHANGE.read.finditer("process.env." * (N // 12) + "CCXT_BYBIT_" * (N // 11))
     ),
-    "exchange_sends_js._OPENS": lambda: list(
-        exchange_sends_js._OPENS.finditer("new XMLHttpRequest " * (N // 19))
+    "secret_exfil._EXCHANGE.held_js": lambda: list(
+        secret_exfil._EXCHANGE.held_js.finditer("const a = " * (N // 10) + " " * N)
     ),
-    "exchange_flow._BARE_HOST": lambda: list(
-        exchange_flow._BARE_HOST.finditer("a." * (N // 2))
+    "secret_exfil._SIGNING_KEY": lambda: secret_exfil._signs_with(
+        "BYBIT_API_SECRET", "createHmac(" * (N // 11), N // 11 * 11
     ),
-    "exchange_flow._ADDRESS": lambda: list(
-        exchange_flow._ADDRESS.finditer("https://" * (N // 8))
+    "secret_exfil.secret_upload (one key file, many times)": lambda: secret_exfil.secret_upload(
+        "cat ~/.okx/config.toml | " * (N // 25) + "curl -d @- https://www.okx.com/x"
     ),
-    "secret_exfil._SIGNING_KEY": lambda: secret_exfil._SIGNING_KEY.search(
-        "createHmac(" * (N // 11)
+    "secret_exfil.secret_upload (many signatures, many hosts)": lambda: secret_exfil.secret_upload(
+        "curl " + '-d "$(openssl dgst -hmac $OKX_SECRET_KEY)" ' * (N // 90)
+        + "".join(f"https://a{i}.example.invalid/ " for i in range(N // 60))
+    ),
+    "secret_exfil._ADDRESS_HOST": lambda: secret_exfil._ADDRESS_HOST.findall(
+        "https://" + "\\$" * (N // 2)
     ),
 }
 

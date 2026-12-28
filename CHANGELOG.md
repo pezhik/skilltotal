@@ -21,12 +21,9 @@ All notable changes to the SkillTotal engine. Format loosely follows
   `metadata.files_not_fully_read_count`.
 - `ST-SECRET-EXFIL` knows the API secrets of crypto exchanges (Bybit, Binance, OKX, Coinbase, Kraken,
   KuCoin, Bitget, Gate, HTX, Hyperliquid) and the files their own command-line tools keep keys in,
-  such as `BYBIT_API_SECRET` and `~/.bybit/oauth_token.json`. A command, script, JavaScript or Python
-  file that sends one to a host that is not the exchange's is malicious. A bot that signs with the
-  secret and calls its own exchange is reported as before.
-- A request that gives only an exchange API key to a host that is not the exchange's, or that may carry
-  the secret where the code does not settle it, is listed under needs review. It does not change the
-  score.
+  such as `BYBIT_API_SECRET` and `~/.bybit/oauth_token.json`. A command in a skill, hook or install
+  script that sends one to a host that is not the exchange's is malicious. The same command to the
+  exchange itself is not.
 
 ### Changed
 - A code file or agent instruction file over 2 MiB is no longer skipped. Its start and its end are
@@ -36,6 +33,10 @@ All notable changes to the SkillTotal engine. Format loosely follows
   only listed, unless a `package.json` names it as an entry point or npm runs it at install.
 - Data and text files (JSON, YAML, TOML, XML, CSV, lockfiles, Markdown, plain text) are read up to
   5 MiB instead of 2 MiB. All files over 2 MiB of a component share 16 MiB, entry points apart.
+
+### Fixed
+- An address with a backslash inside its host (`https://a.example\.github.com`) no longer passes as the
+  service whose name stands after the backslash.
 
 ### Security
 - Padding a code file past the size limit no longer hides all of it: code at its start or at its end

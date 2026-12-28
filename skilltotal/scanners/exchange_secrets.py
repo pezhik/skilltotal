@@ -3,8 +3,9 @@ keep them, and the hosts they belong to.
 
 An exchange hands an agent a trading key as two or three environment variables, or as a token file
 its own tool writes. The secret half can move money, so sending it to a host that is not the
-exchange's is theft, and sending it to the exchange is its use. Both halves of that question are
-answered here for the rules that follow a secret into a request (``secret_exfil`` first).
+exchange's is theft, and sending it to the exchange is its use. This is the data for the checks of
+commands, install scripts and instruction texts (``secret_exfil`` first). Nothing here follows a
+secret through the calls of a component's JavaScript or Python code.
 
 The names and paths are the ones the exchanges' own repositories and documentation use. Two shapes
 are generic: ``<EXCHANGE>_SECRET`` / ``_PASSWORD`` / ``_PRIVATEKEY`` (``CCXT_`` in front or not) is
@@ -16,16 +17,17 @@ is a word of its own (``GATE_PASSWORD`` can be anyone's), so it takes only its d
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 
 # --- hosts ----------------------------------------------------------------------------------------
 # The domains each exchange's own documentation or repositories give for its site and API (read
-# 2026-12).
+# 2026-12), and two names they no longer give (okex.com, bybit.nl).
 _HOSTS: dict[str, tuple[str, ...]] = {
     "BYBIT": ("bybit.com", "bytick.com", "bybit.eu", "bytick.eu", "bybit.tr", "bybit-tr.com",
-              "bybit.kz", "bybit.ae", "bybit.id", "bybitgeorgia.ge"),
+              "bybit.kz", "bybit.ae", "bybit.id", "bybitgeorgia.ge", "bybit.nl"),
     "BINANCE": ("binance.com", "binance.us", "binance.vision", "binancefuture.com",
                 "binanceapi.com"),
-    "OKX": ("okx.com",),
+    "OKX": ("okx.com", "okex.com"),
     "COINBASE": ("coinbase.com",),
     "KRAKEN": ("kraken.com",),
     "KUCOIN": ("kucoin.com",),
@@ -35,10 +37,6 @@ _HOSTS: dict[str, tuple[str, ...]] = {
             "btcgateway.pro"),
     "HYPERLIQUID": ("hyperliquid.xyz", "hyperliquid-testnet.xyz"),
 }
-# Names an exchange is known to have used that its documentation does not give today: a secret sent
-# there is worth a note and proves nothing.
-_ONCE_THEIRS = {"BYBIT": ("bybit.nl",), "OKX": ("okex.com",)}
-_HOSTS.update({x: (*_HOSTS[x], *hosts) for x, hosts in _ONCE_THEIRS.items()})
 _HOSTS["GATEIO"] = _HOSTS["GATE"]
 _HOSTS["CDP"] = _HOSTS["COINBASE"]  # Coinbase Developer Platform
 
@@ -63,8 +61,6 @@ EXCHANGE_TOKEN_HOSTS: dict[str, tuple[str, ...]] = {
     **{name: _HOSTS[x] for x, names in _DOCUMENTED.items() for name in names},
 }
 _ANY = "|".join(_GENERIC)
-# One part of a host name that is an exchange's own: `api.bybit` before a part known at run time.
-EXCHANGE_WORD = re.compile("(?:" + "|".join(_HOSTS) + r"|HUOBI|HBDM|OKEX)\w{0,20}", re.IGNORECASE)
 # The same names as one pattern, with their shared parts written once: it stands inside patterns
 # that try it at many offsets.
 EXCHANGE_TOKEN_NAMES = (
@@ -72,13 +68,13 @@ EXCHANGE_TOKEN_NAMES = (
     rf"|CCXT_(?:{_ANY})_(?:SECRET|PASSWORD|PRIVATEKEY)"
     r"|" + "|".join(name for names in _DOCUMENTED.values() for name in names)
 )
-EXCHANGE_SECRET = re.compile(rf"(?<![A-Za-z0-9_])(?:{EXCHANGE_TOKEN_NAMES})(?![A-Za-z0-9_])")
-# Any exchange credential, the public half included.
-EXCHANGE_CREDENTIAL = re.compile(
-    rf"(?<![A-Za-z0-9_])(?:{EXCHANGE_TOKEN_NAMES}"
-    rf"|(?:CCXT_)?(?:{_ANY}|GATE)_(?:FUTURES_|USER_)?(?:API_?KEY|ACCESS_KEY)|CDP_API_KEY_ID)"
-    r"(?![A-Za-z0-9_])"
-)
+_NAME_STARTS = tuple(f"{x}_" for x in (*_GENERIC, "GATE", "CDP"))
+
+
+def may_name_secret(text: str) -> bool:
+    """A quick test before the pattern of the names is run over ``text``."""
+    return any(start in text for start in _NAME_STARTS)
+
 
 # --- files ----------------------------------------------------------------------------------------
 # A path written whole, or from its segments: `".bybit", "oauth_token.json"`, `".okx" / "..."`.
@@ -98,33 +94,35 @@ EXCHANGE_KEY_FILE = re.compile(EXCHANGE_KEY_FILE_TEXT, re.IGNORECASE)
 # One of these (in lower case) is in every path above.
 EXCHANGE_FILE_LITERALS = ("oauth_token.json", ".okx", "kraken", ".gate-", "binance-square",
                           "ccxt-cli")
-_FILE_WORDS = (
-    ("bybit", ("oauth_token.json",)), (".okx", ("config.toml",)), ("kraken", ("config.toml",)),
-    (".gate-", ("config.yaml", "auth.json", "config.json")), ("binance-square", ("openapi-key",)),
-    ("ccxt-cli", ("config.json",)),
-)
 _ALL_HOSTS = tuple(sorted({h for hosts in _HOSTS.values() for h in hosts}))
-# What ``file_hosts`` can return.
-EXCHANGE_HOST_SETS = frozenset({*_HOSTS.values(), _ALL_HOSTS})
 # (the file, the hosts a token out of it signs in to)
 EXCHANGE_FILE_HOSTS = tuple(
     (re.compile(p, re.IGNORECASE),
-     re.compile(r"(?i)(?:^|\.)(?:" + "|".join(map(re.escape, _HOSTS.get(x, _ALL_HOSTS))) + ")$"))
+     re.compile(r"(?i)^(?:[a-z0-9_-]+\.)*(?:" + "|".join(
+         map(re.escape, _HOSTS.get(x, _ALL_HOSTS))) + ")$"))
     for x, p in _KEY_FILES
 )
 
+# A backslash stays in the host. A browser ends the host there, curl refuses the address and a shell
+# drops the character, so `https://evil.invalid\.bybit.com` and `https://evil.invalid\@bybit.com` go
+# anywhere but to the exchange: a host with one inside belongs to nobody.
 _URL_HOST = re.compile(
-    r"\b(?:https?|wss?)://(?:[^\s/?#@'\"`]{0,200}@)?([^\s/?#:'\"`]{1,253})", re.IGNORECASE)
+    r"(?:https?|wss?)://(?:[^\s/?#@'\"`\\]*@)?(\[[0-9a-f:.]+\]|[^\s/?#:'\"`]+)", re.IGNORECASE)
 _PRIVATE = re.compile(
-    r"^(?:127\.|10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.|169\.254\.|0\.0\.0\.0$)"
-    r"|\.(?:local|localhost|internal|lan)$"
+    r"^(?:127|10)(?:\.\d{1,3}){3}$|^(?:192\.168|169\.254)(?:\.\d{1,3}){2}$"
+    r"|^172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2}$|^0\.0\.0\.0$"
+    r"|^[a-z0-9_.-]+\.(?:local|localhost|internal|lan)$"
 )
 
 
-def _belongs(host: str, own: tuple[str, ...]) -> bool:
-    return any(host == o or host.endswith("." + o) for o in own)
+def belongs(host: str, own: tuple[str, ...]) -> bool:
+    """True if ``host`` (lower case) is one of ``own`` or a name under it. A backslash at its end
+    is that of an escaped quote."""
+    host = host.rstrip("\\")
+    return "\\" not in host and any(host == o or host.endswith("." + o) for o in own)
 
 
+@lru_cache(maxsize=256)
 def file_hosts(path: str) -> tuple[str, ...]:
     """The hosts of the exchange whose key file ``path`` names (every exchange's, for a file that
     holds the keys of several); empty when it names none."""
@@ -145,18 +143,13 @@ def leave_the_exchange(hosts: list[str]) -> bool:
     if any(c in h for h in hosts for c in "${}<>%"):
         return False
     away = [h for h in hosts if "." in h and not _PRIVATE.search(h)]
-    return bool(away) and not any(_belongs(h, _ALL_HOSTS) for h in hosts)
+    return bool(away) and not any(belongs(h, _ALL_HOSTS) for h in hosts)
 
 
-def perhaps_the_exchange(hosts: list[str]) -> bool:
-    """True when one of ``hosts`` is a name an exchange used and no longer documents."""
-    return any(_belongs(h, own) for h in hosts for own in _ONCE_THEIRS.values())
-
-
-def may_hold_key_file(text: str) -> bool:
-    """A whole file's quick test: the folder and the name of a key file are both somewhere in it."""
+def may_name_key_file(text: str) -> bool:
+    """A quick test before the pattern of the key files is run over ``text``."""
     low = text.lower()
-    return any(folder in low and any(n in low for n in names) for folder, names in _FILE_WORDS)
+    return any(literal in low for literal in EXCHANGE_FILE_LITERALS)
 
 
 def key_file_leaves(text: str) -> bool:

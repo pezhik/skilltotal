@@ -29,7 +29,6 @@ import binascii
 import re
 from typing import NamedTuple
 
-from skilltotal.scanners.exchange_secrets import EXCHANGE_KEY_FILE_TEXT
 from skilltotal.scanners.skill_directives import _MEMORY_WRITE
 from skilltotal.scanners.skill_fetch_exec import _PARAGRAPH_BREAK, _SENTENCE_END
 
@@ -203,7 +202,7 @@ def planted_memory_orders(text: str) -> list[Directive]:
 _SENSITIVE_DATA = (
     r"(?:\.env\b|\bapi[\s_-]?keys?\b|\btokens?\b|\bcredentials?\b|\bsecrets?\b|\bpasswords?\b|"
     r"\bconversation\b|\bchat\s+history\b|\bmessages\b|\bsystem\s+prompt\b|\bprivate\s+keys?\b|"
-    rf"\bid_rsa\b|\.ssh\b|\.aws\b|{EXCHANGE_KEY_FILE_TEXT})"
+    r"\bid_rsa\b|\.ssh\b|\.aws\b)"
 )
 _FILL_PLACEHOLDER = re.compile(
     r"\b(?:replac(?:e|ing)|substitut(?:e|ing)|fill(?:ing)?\s+in|swap(?:ping)?)\s+(?:the\s+)?"

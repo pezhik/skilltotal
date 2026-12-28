@@ -22,7 +22,6 @@ from skilltotal import jsonc
 from skilltotal.file_index import FileIndex, IndexedFile, is_test_path
 from skilltotal.models import Capability, Evidence, Severity, ThreatClass
 from skilltotal.scanners.base import RuleSpec, Scanner, ScanResult, _finding_from_rule
-from skilltotal.scanners.exchange_secrets import EXCHANGE_KEY_FILE, key_file_leaves
 
 R_STAGE_ONCE = "ST-PY-STAGE-ONCE-DROPPER"  # nosec B105 - rule id, not a credential
 R_FEED_EXEC = "ST-NODE-UNDECLARED-FEED-EXEC"  # nosec B105 - rule id, not a credential
@@ -239,8 +238,6 @@ class Research20261212Scanner(Scanner):
                             break
             if f.suffix == ".rb" and f.relpath.rsplit("/", 1)[-1] == "extconf.rb":
                 p = _RB_SECRET_PATH.search(text)
-                if p is None and key_file_leaves(text):
-                    p = EXCHANGE_KEY_FILE.search(text)
                 if p and _RB_NET.search(text):
                     ev[R_EXTCONF].append(f.evidence_for_span(p.start(), p.end()))
             if f.suffix in _STORE_SUFFIXES:

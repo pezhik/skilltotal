@@ -28,13 +28,14 @@ from skilltotal.name_patterns import any_of
 from skilltotal.scanners.exchange_secrets import (
     EXCHANGE_FILE_HOSTS,
     EXCHANGE_FILE_LITERALS,
-    EXCHANGE_KEY_FILE_TEXT,
+    EXCHANGE_KEY_FILE,
 )
 from skilltotal.scanners.sensitive_paths import _STRONG_PATHS
 
 Span = tuple[int, int]
 
 _MAX_ANCHORS = 200
+_MAX_EXCHANGE_ANCHORS = 50
 _MAX_FOUND = 5
 _STATEMENT_REACH = 400
 
@@ -48,7 +49,6 @@ _FILE_EXTRA = (
     r"|~/\.claude\.json|claude_desktop_config\.json|~/\.codex/config\.toml"
     r"|(?:~/|/)\.netrc\b|\.npmrc\b|\.pypirc\b"
     r"|\bid_(?:ed25519|ecdsa|dsa)\b(?!\.pub\b)"
-    rf"|{EXCHANGE_KEY_FILE_TEXT}"
 )
 _ENV_FILE = r"(?<![\w.])\.env\b(?!\.(?:example|sample|template|dist))(?:\.[a-z]{2,12}\b)?"
 _CREDENTIAL_FILE = re.compile(
@@ -62,7 +62,6 @@ _FILE_LITERALS = (
     "wallet.dat", ".ethereum", ".config/solana", ".npmrc", ".pypirc", ".netrc", "gh/hosts.yml",
     ".claude", ".codex", ".gemini", ".cursor", ".codeium", ".vscode", ".kiro", "github-copilot",
     "claude_desktop_config", ".vault-token", "huggingface/token",
-    *EXCHANGE_FILE_LITERALS,
 )
 _LITERAL_REACH = 60  # the longest path of the pattern, on either side of its literal
 # Client settings in a folder's SSH `config` hold no secret.
@@ -72,21 +71,26 @@ _PATH_CHAR = re.compile(r"[\w.~/\\$%{}:*-]")
 _MAX_PATH = 200
 
 
-def _credential_files(text: str) -> Iterator[re.Match[str]]:
-    """The credential files ``text`` names, in order, at most ``_MAX_ANCHORS``."""
+def _credential_files(
+    text: str, pattern: re.Pattern[str] = _CREDENTIAL_FILE,
+    literals: tuple[str, ...] = _FILE_LITERALS, most: int = _MAX_ANCHORS,
+) -> Iterator[re.Match[str]]:
+    """The credential files ``text`` names, in order, at most ``most``."""
     lower = text.lower()
     places: list[int] = []
-    for literal in _FILE_LITERALS:
+    for literal in literals:
         at = lower.find(literal)
         while at >= 0:
             places.append(at)
             at = lower.find(literal, at + len(literal))
     if len(lower) != len(text):  # a letter whose lower case is longer: offsets do not carry over
         places = list(range(0, len(text), _LITERAL_REACH)) if places else []
-    return islice(_paths_near(text, sorted(places)), _MAX_ANCHORS)
+    return islice(_paths_near(text, sorted(places), pattern), most)
 
 
-def _paths_near(text: str, places: list[int]) -> Iterator[re.Match[str]]:
+def _paths_near(
+    text: str, places: list[int], pattern: re.Pattern[str]
+) -> Iterator[re.Match[str]]:
     k = 0
     while k < len(places):
         low = max(0, places[k] - _LITERAL_REACH)
@@ -94,7 +98,7 @@ def _paths_near(text: str, places: list[int]) -> Iterator[re.Match[str]]:
         while k + 1 < len(places) and places[k + 1] - _LITERAL_REACH <= high:
             k += 1
             high = places[k] + _LITERAL_REACH
-        yield from _CREDENTIAL_FILE.finditer(text, low, high)
+        yield from pattern.finditer(text, low, high)
         k += 1
 
 
@@ -690,7 +694,6 @@ _HOME_HOSTS = (
     (re.compile(r"(?i)\.azure"),
      re.compile(r"(?i)^(?:management\.azure|login\.microsoftonline)\.com$")),
     (re.compile(r"(?i)\.docker"), re.compile(r"(?i)(?:^|\.)docker\.(?:com|io)$")),
-    *EXCHANGE_FILE_HOSTS,
 )
 _ONE_TOKEN = re.compile(
     r"(?i)\b(?:token|key|password|secret|credentials?|login|session|cookie|user(?:name)?)\b"
@@ -744,12 +747,15 @@ _READER_STEP = 200
 
 def _leaves_machine(url: str) -> str | None:
     """The host of an outside address, or None for this machine, a local network, a placeholder
-    or a settings page."""
+    or a settings page. An address with a backslash inside its host (``https://a.example\\.b.com``)
+    comes back with one at the end: a browser goes to the first name, so it is no service's own."""
     try:
         parts = urlsplit(url)
         host = parts.hostname or ""
     except ValueError:
         return None
+    if "\\" in host.rstrip("\\") or "\\" in parts.netloc.rpartition("@")[0]:
+        return parts.netloc.lower() + "\\"
     if "." not in host or _THIS_MACHINE.search(host) or _SETTINGS_PAGE.search(parts.path):
         return None
     return host
@@ -770,10 +776,11 @@ def _goes_outside(text: str, start: int, end: int, qualified: Callable[[str, int
     return None
 
 
-def _to_its_exchange(text: str, path: Span, host: str) -> bool:
-    """A crypto exchange's token file sent to that exchange, as a whole or not."""
-    written = text[path[0] : path[1]]
-    return any(p.search(written) and h.search(host) for p, h in EXCHANGE_FILE_HOSTS)
+def _to_its_exchange(text: str, path: Span, address: str) -> bool:
+    """True if a crypto exchange's key file goes to that exchange's own ``address`` or host."""
+    host = (_leaves_machine(address) or "") if "://" in address else address
+    return any(p.search(text, *path) and h.search(host.rstrip("\\"))
+               for p, h in EXCHANGE_FILE_HOSTS)
 
 
 def _signs_in(text: str, start: int, end: int, path: Span, host: str, whole: bool) -> bool:
@@ -800,8 +807,19 @@ def credential_file_sends(
     """
     if "://" not in text and "@" not in text:
         return []
+    # Crypto exchanges' key files are looked for apart, with limits of their own: they may go to
+    # their exchange, and none of them takes the place of another credential file.
+    return _files_sent(text, qualified, _credential_files(text)) + _files_sent(
+        text, qualified, _credential_files(
+            text, EXCHANGE_KEY_FILE, EXCHANGE_FILE_LITERALS, _MAX_EXCHANGE_ANCHORS), True)
+
+
+def _files_sent(
+    text: str, qualified: Callable[[str, int, int], bool], anchors: Iterator[re.Match[str]],
+    exchange: bool = False,
+) -> list[tuple[Span, Span]]:
     found: list[tuple[Span, Span]] = []
-    for anchor in _credential_files(text):
+    for anchor in anchors:
         path = _whole_path(text, *anchor.span())
         if _NOT_A_SECRET_FILE.search(text, *path):
             continue
@@ -811,15 +829,14 @@ def credential_file_sends(
         content = _content_span(text, begin, path)
         take = _last_take(text, begin, path)
         end = _statement_stop(text, path[1])
-        if anchor.group("env") is not None:
+        if not exchange and anchor.group("env") is not None:
             # A key read out of .env and sent to its service is what .env is for: only the file
             # as a whole counts.
             if content is None or _ONE_THING_FROM_ENV.match(text, content[0]):
                 continue
         asked = _asked_for(text, begin, content, end) if content is not None else None
-        if asked is not None and not _to_its_exchange(
-            text, path, _leaves_machine(text[asked[0] : asked[1]]) or ""
-        ):
+        if asked is not None and not (
+                exchange and _to_its_exchange(text, path, text[slice(*asked)])):
             found.append((path, asked))
             if len(found) >= _MAX_FOUND:
                 break

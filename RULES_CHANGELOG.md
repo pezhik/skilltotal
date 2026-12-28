@@ -10,28 +10,25 @@ re-scan to pick up newer findings. See `docs/contributing-rules.md` for the proc
   names their documentation and the CCXT command line use (`BYBIT_API_SECRET`, `OKX_PASSPHRASE`,
   `CDP_API_KEY_SECRET`, `KUCOIN_PASSWORD`), and the key files their tools write
   (`~/.bybit/oauth_token.json`, `~/.okx/config.toml`, `~/.config/kraken/config.toml`,
-  `~/.gate-cli/config.yaml` and others). Commands in skills, hooks and install scripts, JavaScript and
-  Python are covered.
-- In JavaScript and Python the rule asks, for each request, which host the address names and whether
-  the secret is in what that call sends. It reads settings field by field, class by class and call by
-  call: a bot token kept beside the secret, another class with a `secret` of its own and a shared
-  `post(url, body)` helper are not the secret. It is a finding only when both the address and the
-  secret are settled by the code of that file. Not covered are a variable name put together from
-  pieces, a client made with a base address (`axios.create`), and a value that crosses files.
-- The rule stays silent when the host belongs to an exchange or to the user's own network, when only a
-  signature made with the secret is sent, when the secret goes into a client library, and when the
-  address is known only at run time.
-- Needs-review entries, which do not change the score: a request that may carry the secret where the
-  code does not settle the value or the address, a request that sends an exchange API key without its
-  secret to a host that is not the exchange's, and a file with more such code than the check follows.
-- The hosts are the ones each exchange names in its own documentation or repositories. Two domains
-  those no longer name but bots still call (`okex.com`, `bybit.nl`) are at most a needs-review entry.
-- In a command, an exchange's key file may go to its exchange only when nothing else is sent with it.
-  An archive that also holds SSH or cloud keys is a finding whatever the host.
-- The rules that know credential files in instructions, credential helpers, dynamic skill commands, DNS
-  lookups and Ruby `extconf.rb` know the exchanges' key files too.
+  `~/.gate-cli/config.yaml` and others).
+- Covered are commands (`curl`, `wget` and the like) in skills, hooks, install scripts and command
+  strings, and a file or archive collected on one line and sent on a later one. In a JavaScript or
+  Python file that runs at install, a request with one of the named variables in it is covered in the
+  same way as one with `NPM_TOKEN`.
+- Not covered is what a component's JavaScript or Python code does with the secret in its own calls
+  when it runs, an exchange's key file that such code reads and posts, and an instruction in the
+  description of a tool parameter to pass that file. A bot that sends the secret to its own backend
+  from its code looks the same as a theft there, and has no finding.
+- The rule stays silent when the command goes to the exchange, when it sends only a signature made with
+  the secret, and when the address is known only at run time. The hosts are the ones each exchange
+  names in its own documentation or repositories, and two older ones (`okex.com`, `bybit.nl`).
+- An exchange's key file may go to its exchange only when nothing else is sent with it. An archive that
+  also holds SSH or cloud keys is a finding whatever the host.
+- The rules that know credential files in instructions, credential helpers, dynamic skill commands and
+  DNS lookups know the exchanges' key files too.
 - A provider's token sent to a host whose name only ends like the provider's (`evilgithub.com` for
-  `github.com`) is no longer taken for the provider's own host.
+  `github.com`) is no longer taken for the provider's own host. The same goes for a host with a
+  backslash inside (`a.example\.github.com`), where a browser goes to the first name.
 
 ## ruleset 168 (engine 1.76.0)
 
