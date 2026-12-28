@@ -131,6 +131,7 @@ from skilltotal.models import (
 from skilltotal.owasp import owasp_for
 from skilltotal.parallel import run_scanners
 from skilltotal.path_literals import ComponentPaths
+from skilltotal.release_claims import release_claim_notes
 from skilltotal.rules import get_rules, unknown_rule_hint
 from skilltotal.scan_cache import ScanCache
 from skilltotal.scanners import SCANNERS
@@ -222,7 +223,8 @@ def add_source_notes(report: Report, ctx: SourceContext) -> None:
 
 def source_notes(ctx: SourceContext) -> list[NeedsReview]:
     """What a report must say about how ``ctx`` was collected: entries left out, what of a release
-    was scanned and what was not read. ``add_source_notes`` adds them to a report."""
+    was scanned and what was not read, a manifest that names another release.
+    ``add_source_notes`` adds them to a report."""
     notes: list[NeedsReview] = []
     if ctx.lost_files:
         notes.append(_lost_files_note(ctx.lost_files))
@@ -245,6 +247,7 @@ def source_notes(ctx: SourceContext) -> list[NeedsReview]:
         notes.append(NeedsReview(
             category="source", title="Fetched through a registry mirror",
             reason=ctx.mirror_note))
+    notes.extend(release_claim_notes(ctx))
     return notes
 
 

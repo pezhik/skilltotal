@@ -51,7 +51,9 @@ Everything under `skilltotal/` is a pure library â€” no `print`, no `sys.exit` â
    resolved through its marketplace's API and its `.vsix` fetched from fixed hosts and extracted
    the same way. Temp dirs are removed when the
    `SourceContext` closes. `Component` (name/type/version) is derived solely from files in the
-   component (`package.json`, `pyproject.toml`/`setup.py`, MCP manifests, `SKILL.md`).
+   component (`package.json`, `pyproject.toml`/`setup.py`, MCP manifests, `SKILL.md`), except
+   that a registry or marketplace source has the name and version the registry resolved; a
+   manifest that names others gets an unscored note (`release_claims.py`).
 2. **Index** (`file_index.py`): walk once, skipping VCS/dependency dirs and binaries; cache
    each file's text and precompute line-start offsets. `evidence_for_span()` maps any match
    offset to an exact `Evidence(file, line_start, line_end, snippet)`.

@@ -5830,8 +5830,8 @@ def _details(scanned: list[str]) -> str:
 
 def _checked_label(source: str, report: dict[str, Any]) -> str:
     """``npm:express`` / ``npm:express@latest`` -> ``npm:express@5.1.0``: the release the verdict
-    is about, when the command named none or a tag. The version comes from the scanned manifest,
-    so it is shown only when plain."""
+    is about, when the command named none or a tag. The version is the registry's answer, shown
+    only when plain."""
     version = str((report.get("component") or {}).get("version") or "")
     if not _PLAIN_VERSION.fullmatch(version):
         return source

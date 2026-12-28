@@ -501,3 +501,41 @@ def test_analyze_end_to_end_reports_a_vscode_extension(transport, source):
         assert any("linux-x64 build" in n and "darwin-arm64" in n for n in notes)
     else:
         assert not any("build of" in n for n in notes)
+
+
+# ------------------------------------------------------------------ what the manifest claims
+
+
+def test_the_marketplaces_name_and_version_win_over_the_manifests(transport):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("extension.vsixmanifest", "<PackageManifest/>")
+        zf.writestr("extension/package.json", json.dumps({
+            "name": "huge", "publisher": "acme", "version": "2.0.0",
+            "engines": {"vscode": "^1.80.0"}}))
+    transport({
+        ("POST", _VSM_QUERY): _Resp(_gallery(("1.0.0", None, False))),
+        ("GET", _VSM_PACKAGE.format(version="1.0.0")): lambda: _Resp(buf.getvalue()),
+    })
+    report = engine.analyze("vscode:acme.tiny")
+    assert (report.component.name, report.component.version) == ("tiny", "1.0.0")
+    notes = [n for n in report.needs_review if n.title.startswith("Manifest names another")]
+    assert [n.file for n in notes] == ["extension/package.json"] * 2
+    assert "names package huge; the registry served tiny" in notes[0].reason
+    assert "names version 2.0.0; the registry served 1.0.0" in notes[1].reason
+
+
+def test_a_manifest_name_in_other_letter_case_is_the_same_extension(transport):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr("extension.vsixmanifest", "<PackageManifest/>")
+        zf.writestr("extension/package.json", json.dumps({
+            "name": "Tiny", "publisher": "Acme", "version": "1.0.0",
+            "engines": {"vscode": "^1.80.0"}}))
+    transport({
+        ("POST", _VSM_QUERY): _Resp(_gallery(("1.0.0", None, False))),
+        ("GET", _VSM_PACKAGE.format(version="1.0.0")): lambda: _Resp(buf.getvalue()),
+    })
+    report = engine.analyze("vscode:acme.tiny")
+    assert (report.component.name, report.component.version) == ("Tiny", "1.0.0")
+    assert not [n for n in report.needs_review if n.title.startswith("Manifest names another")]

@@ -1,0 +1,4 @@
+# FIXTURE ONLY: the registry serves this as 1.0.9
+[project]
+name = "fx"
+version = "2.0.0"

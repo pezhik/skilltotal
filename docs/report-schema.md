@@ -81,10 +81,10 @@ radius of a compromise, not only whether a secret exists.
 ### `component`
 | Field | Type | Notes |
 |-------|------|-------|
-| `name` | string | From `package.json`/`pyproject` or directory name |
+| `name` | string | The registry's name for an `npm:`, `pypi:`, `vscode:` or `openvsx:` source; otherwise from `package.json`/`pyproject` or directory name |
 | `type` | string | `npm_package`, `python_package`, `vscode_extension` (a `package.json` declaring `engines.vscode`, at the root or in the `extension/` folder of an unpacked `.vsix`), `mcp_server`, `agent_skill` (a folder with a `SKILL.md`), `ai_component` (a folder with an `AGENTS.md` or `CLAUDE.md`), `go_project`, `java_project`, `directory` (a local folder or clone with none of these), or `project` (an archive or single file with none of these). Treat an unknown value as `directory`: new types can be added |
 | `source` | string | Resolved local path or the original URL |
-| `version` | string | From manifest if available, else `""` |
+| `version` | string | The version the registry served for an `npm:`, `pypi:`, `vscode:` or `openvsx:` source; otherwise from manifest if available, else `""`. When the manifest of a registry package names another version, `needs_review` has a note, which does not affect the score |
 | `download_url` | string \| null | The distribution artifact fetched for an npm/PyPI source; `null` for git and local sources (added in 1.2) |
 | `artifact_sha256` | string \| null | SHA-256 of the scanned archive: the npm or PyPI file as downloaded, or the local archive. Compare it with `sha256sum` of your file, or with the hash PyPI lists. `null` for a folder, a git source and an editor extension (added in 1.15) |
 

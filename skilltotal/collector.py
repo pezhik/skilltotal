@@ -1,8 +1,9 @@
 """Source collection: resolve a path or URL into a local directory + component identity.
 
-Supported sources: a local directory, or a remote git URL (cloned shallowly into a temp
-directory). Component identity (name/type/version) is derived **only** from the component
-itself — never from the user's environment.
+Supported sources: a local directory or archive, a remote git URL (cloned shallowly into a temp
+directory), a registry or marketplace package. Component identity (name/type/version) is derived
+**only** from the component itself, never from the user's environment; the name and the version of
+a registry package are the ones the registry resolved, whatever the package's own manifest says.
 """
 
 from __future__ import annotations
@@ -397,7 +398,7 @@ def collect(source: str, *, on_size: Callable[[TreeSize], None] | None = None,
 
     ``on_release`` is called with the exact :class:`Release` of a registry package as soon as the
     registry has named it, before the download, and not at all for any other source. Its version is
-    the registry's; ``component.version`` can be what the package's own manifest says.
+    the registry's, as ``component.version`` is.
     """
     kind = classify_source(source)
     if kind == "npm":
@@ -1595,11 +1596,13 @@ def _binaries_note(binaries: list[tuple[str, int]]) -> str | None:
 
 def _collect_archive(
     source: str, ctype: str, version: str, archive_url: str, filename: str,
-    *, name: str | None = None,
+    *, name: str,
 ) -> SourceContext:
-    """Download and extract a registry artifact. ``name`` is the registry's own name for the
-    project, when the artifact may not carry a manifest that says it (a wheel has none at its
-    root, and an sdist folder is named ``project-1.2.3``)."""
+    """Download and extract a registry artifact. ``name`` and ``version`` are the registry's and
+    win over the manifest's: its author can write anything there, and a report on 1.0.9 that says
+    2.0.0 would vouch for the real 2.0.0. ``release_claims`` notes the difference. A wheel has no
+    manifest at its root and an sdist folder is named ``project-1.2.3``, so the registry's name is
+    needed there in any case."""
     data = _http_get(archive_url)
     cut_short: list[bool] = []
     tmp = tempfile.TemporaryDirectory(prefix=TEMP_DIR_PREFIX)
@@ -1614,9 +1617,9 @@ def _collect_archive(
         component = detect_component(root, source=source)
         component = replace(
             component,
-            name=neutralize_hidden(name) if name else component.name,
+            name=neutralize_hidden(name),
             type=ctype,
-            version=component.version or version,
+            version=neutralize_hidden(version) or component.version,
             download_url=archive_url,
             artifact_sha256=hashlib.sha256(data).hexdigest(),
         )
@@ -1943,7 +1946,7 @@ def _collect_npm(source: str,
         chosen, tarball = release
         if on_release is not None:
             on_release(Release(f"npm:{name}@{chosen}"))
-        return _npm_archive(source, chosen, tarball, base if mirrored else None,
+        return _npm_archive(source, name, chosen, tarball, base if mirrored else None,
                             f"{base}/{quote(name, safe='@')}/{quote(pin or 'latest', safe='')}")
     where = "the npm registry mirror" if mirrored else "npm"
     packument = f"{base}/{quote(name, safe='@')}"
@@ -1965,16 +1968,17 @@ def _collect_npm(source: str,
         raise CollectionError(f"npm package '{name}' has no resolvable release")
     if on_release is not None:
         on_release(Release(f"npm:{name}@{chosen}", published=_npm_dates(meta, str(chosen))))
-    return _npm_archive(source, str(chosen), tarball, base if mirrored else None, packument)
+    return _npm_archive(source, name, str(chosen), tarball, base if mirrored else None,
+                        packument)
 
 
-def _npm_archive(source: str, version: str, tarball: str, mirror: str | None,
+def _npm_archive(source: str, name: str, version: str, tarball: str, mirror: str | None,
                  metadata_url: str) -> SourceContext:
     """Fetch and extract an npm tarball; from a mirror, only once its URL is checked."""
     if mirror is None:
-        return _collect_archive(source, "npm_package", version, tarball, tarball)
+        return _collect_archive(source, "npm_package", version, tarball, tarball, name=name)
     tarball = _mirror_download("npm", tarball, metadata_url)
-    ctx = _collect_archive(source, "npm_package", version, tarball, tarball)
+    ctx = _collect_archive(source, "npm_package", version, tarball, tarball, name=name)
     ctx.mirror_note = _mirror_note("npm", mirror)
     return ctx
 
@@ -2585,8 +2589,14 @@ def _vsix_context(source: str, ext_id: str, version: str, ranged_url: str, whole
         package.unlink(missing_ok=True)
         root = _single_root(extract_dir)
         component = detect_component(root, source=source)
-        component = replace(component, type="vscode_extension",
-                            version=component.version or version, download_url=whole_url)
+        # The marketplace's name and version win over the manifest's, as for a registry package
+        # (_collect_archive). Letter case does not tell ids apart: the manifest's is kept.
+        name = ext_id.partition(".")[2]
+        if component.name.casefold() == name.casefold():
+            name = component.name
+        component = replace(component, name=name, type="vscode_extension",
+                            version=neutralize_hidden(version) or component.version,
+                            download_url=whole_url)
         return SourceContext(root=root, component=component, _tempdir=tmp,
                              skipped_entries=skipped, distribution_note=note,
                              unpacked_note=_binaries_note(binaries))
