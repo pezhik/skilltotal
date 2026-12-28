@@ -9,9 +9,9 @@ The names are in the ``needs_review`` notes.
 from __future__ import annotations
 
 from collections.abc import Callable
-from pathlib import PurePosixPath
 
-from skilltotal.read_limits import DATA_SUFFIXES, MAX_FILE_MIB, MIB, mib_text
+from skilltotal.file_index import size_limit
+from skilltotal.read_limits import MAX_FILE_MIB, MIB, ReadLimits, mib_text
 
 INSTALL_CODE = "install_code"
 LOADED_CODE = "loaded_code"
@@ -98,10 +98,10 @@ def how_to_read(files: list[dict], metadata: dict | None) -> str:
     """How to have ``files`` (entries of ``files_not_fully_read``) read in full, as a sentence;
     empty when a higher limit would not do it."""
     limits = (metadata or {}).get("file_limits") or {}
-    code, data = int(limits.get("code_bytes") or 0), int(limits.get("data_bytes") or 0)
+    applied = ReadLimits(code=int(limits.get("code_bytes") or 0),
+                         data=int(limits.get("data_bytes") or 0))
     # One under its limit already was passed over for the total of all large files.
-    over = [f for f in files if f["size"] > (
-        data if PurePosixPath(f["file"]).suffix.lower() in DATA_SUFFIXES else code)]
+    over = [f for f in files if f["size"] > size_limit(f["file"], applied)]
     needed = [mib for f in over if (mib := -(-f["size"] // MIB)) <= MAX_FILE_MIB]
     if needed:
         return (f"To read {'it' if len(files) == 1 else 'more'} in full, run `skilltotal scan` or "

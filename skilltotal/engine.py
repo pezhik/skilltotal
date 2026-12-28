@@ -381,7 +381,7 @@ def analyze_directory(
     entry_points |= launched
     # So are the files a GitHub Action names as what the runner starts, usually a bundle in `dist/`.
     actions = [path for path in action_entry_files(index) if path not in unread]
-    index, unread_actions = _with_action_entries(index, actions)
+    index, unread_actions = _with_action_entries(index, actions, limits)
     entry_points |= set(actions)
     # An extension's entry point read only because it is one is a bundle: judged like build output.
     bundles = frozenset(
@@ -1246,15 +1246,16 @@ _MAX_ACTION_ENTRY_BYTES = 1024 * 1024
 
 
 def _with_action_entries(
-    index: FileIndex, paths: list[str]
+    index: FileIndex, paths: list[str], limits: ReadLimits
 ) -> tuple[FileIndex, list[tuple[str, str]]]:
     """``index`` with the entry files of the component's GitHub Actions read whatever their folder
-    or shape, up to ``_MAX_ACTION_ENTRY_BYTES`` together, and ``(path, why)`` of those that were
-    not."""
+    or shape, up to ``_MAX_ACTION_ENTRY_BYTES`` together or the user's higher limit, and
+    ``(path, why)`` of those that were not."""
     known = {f.relpath for f in index.files}
     extra: list[IndexedFile] = []
     unread: list[tuple[str, str]] = []
-    left = _MAX_ACTION_ENTRY_BYTES
+    raised = limits.code > DEFAULT_LIMITS.code
+    left = limits.code if raised else _MAX_ACTION_ENTRY_BYTES
     too_large: list[str] = []
     for path in paths:
         if path in known or _matches_any(path, index.exclude):

@@ -257,12 +257,20 @@ def test_media_does_not_count_as_work_to_be_done(monkeypatch):
 
 
 def test_a_file_the_index_would_skip_is_not_counted(monkeypatch):
-    """Over MAX_FILE_BYTES the index skips the file whatever it holds, so it is free."""
+    """Over MAX_FILE_BYTES the index reads little or nothing of a file, so it is free."""
     seen = _sizes(monkeypatch, [
         _blob("data/huge.jsonl", collector._MAX_INDEXED_FILE_BYTES + 1),
         _blob("data/small.jsonl", 1_000),
     ])
     assert seen[0].readable == 1_000
+
+
+def test_large_data_files_do_not_refuse_a_repository(monkeypatch):
+    """A few of them are read whole, up to a total: counting all would refuse what fits."""
+    monkeypatch.setattr(collector, "_MAX_READABLE_MB", 100)
+    seen = _sizes(monkeypatch, [_blob(f"data/{n}.json", 3 * MB) for n in range(40)]
+                  + [_blob(f"lib/{n}.js", 3 * MB) for n in range(10)])
+    assert seen[0].readable == 0
 
 
 def test_an_extensionless_file_is_assumed_readable(monkeypatch):

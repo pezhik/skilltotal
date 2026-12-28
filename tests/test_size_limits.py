@@ -20,7 +20,7 @@ from skilltotal.file_index import FileIndex, size_limit
 from skilltotal.guard import evaluate, evaluate_installed, install_action
 from skilltotal.inventory import EDITOR_EXTENSION
 from skilltotal.models import ENTRY_POINT_TOO_LARGE
-from skilltotal.not_analyzed import size_note
+from skilltotal.not_analyzed import size_note, size_warning
 from skilltotal.read_limits import (
     CODE_SUFFIXES,
     DATA_SUFFIXES,
@@ -199,6 +199,27 @@ def test_a_file_of_one_long_line_is_described_in_bytes(tmp_path):
     assert (start, end, entry["size"]) == (0, size, size) and 0 < head < tail < end
     assert entry["lines_read"] == [[1, 1], [1, 1]]
     assert "The first 256 KiB and the last 256 KiB were read" in size_note(entry)
+
+
+def test_a_large_instruction_file_gets_the_limit_that_reads_it(tmp_path):
+    """Its suffix is one of data, its limit is the one of code."""
+    text = "---\nname: a\ndescription: b\n---\n" + "Some words of a skill.\n" * (OVER // 23)
+    _write(tmp_path, {"SKILL.md": text})
+    report = analyze(str(tmp_path)).to_dict()
+    assert "`--max-file-size 3`" in size_warning(report, str)
+    again = analyze(str(tmp_path), limits=ReadLimits.of_mib(3))
+    assert "files_not_fully_read" not in again.metadata
+
+
+def test_the_limit_named_for_a_github_actions_bundle_reads_it(tmp_path):
+    """Bundles of actions share a limit of their own, which a higher number has to replace."""
+    _write(tmp_path, {
+        "action.yml": "name: a\nruns:\n  using: node20\n  main: dist/index.js\n",
+        "dist/index.js": "let a = 1;\n" * (OVER // 11 + 1)})
+    report = analyze(str(tmp_path)).to_dict()
+    assert "`--max-file-size 3`" in size_warning(report, str)
+    again = analyze(str(tmp_path), limits=ReadLimits.of_mib(3))
+    assert "files_not_fully_read" not in again.metadata
 
 
 def test_a_component_read_in_full_says_nothing_about_size(tmp_path):

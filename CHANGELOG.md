@@ -13,22 +13,26 @@ All notable changes to the SkillTotal engine. Format loosely follows
 - The text report, JSON and SARIF name the files over their size limit (the first 50, those the
   component runs first), their size and the lines that were read, and say that the rest may hold code
   that was not checked. `guard` and the Claude Code plugin add one warning line with the file and the
-  `--max-file-size` that reads it in full; size alone stops no install.
+  `--max-file-size` that reads it in full. Size alone stops no install, with two exceptions, as
+  before: a script run at install that was not read in full, and a component of which only very
+  large files could be read, not all of them in full.
 - Report schema 1.16: `metadata.file_limits`, `metadata.files_not_fully_read` and
   `metadata.files_not_fully_read_count`.
 
 ### Changed
 - A code file or agent instruction file over 2 MiB is no longer skipped. Its start and its end are
-  read, 256 KiB each, and all rules run on both, with the file's own line numbers. The middle is not
-  read. A component gets up to 16 files read this way. **Not covered:** a large file that reads like
-  a minified bundle (very long lines) is still only listed, unless a `package.json` names it as an
-  entry point or npm runs it at install.
+  read, 256 KiB each (less when a component has more than four such files), and all rules run on both,
+  with the file's own line numbers. The middle is not read. A component gets up to 16 files read
+  this way. **Not covered:** a large file that reads like a minified bundle (very long lines) is still
+  only listed, unless a `package.json` names it as an entry point or npm runs it at install.
 - Data and text files (JSON, YAML, TOML, XML, CSV, lockfiles, Markdown, plain text) are read up to
   5 MiB instead of 2 MiB. All files over 2 MiB of a component share 16 MiB, entry points apart.
 
 ### Security
-- Code in the first or last 256 KiB of a padded file is now found, also when the padding is inside a
-  string or a comment that is still open where the unread part begins. Code in the middle is not.
+- Padding a code file past the size limit no longer hides all of it: code at its start or at its end
+  is now found in most cases. Not covered: the middle, files past the sixteenth, bundles, and an end
+  part that begins in the middle of a construct the scan cannot follow, such as nested quotes in an
+  f-string. The report names the file each time.
 - A JavaScript file with many `/` and `[` characters could make a scan take very long: the time to
   read a regular expression literal grew with the square of the file. It now grows with its size.
 

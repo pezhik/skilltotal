@@ -123,16 +123,19 @@ def join(name: str, head: str, tail: str, unread: int, *, mid_line: bool,
         text += _closed(cut_state.state_at_end(text, suffix))
     separator = head.count("\n") + 1 + (not head.endswith("\n"))
     text += _comment(suffix, unread) + "\n"
+    if suffix in cut_state.PYTHON:
+        leads = [_python_lead(tail, each, mid_line) for each in states]
+        if len(leads) > 1:  # one reading that does not parse would spoil the others
+            leads = [lead for lead in leads if _parses(lead + tail)] or leads
+    else:
+        leads = [each.before + each.opener for each in states]
+        leads = [lead + "\n" * bool(lead and not each.glued)
+                 for lead, each in zip(leads, states, strict=True)]
     copies = []
-    for number, each in enumerate(states, 1):
-        if suffix in cut_state.PYTHON:
-            lead = _python_lead(tail, each, mid_line)
-        else:
-            lead = each.before + each.opener
-            lead += "\n" * bool(lead and not each.glued)
+    for number, lead in enumerate(leads, 1):
         written = lead + js_tail(lead, tail, name)
         copies.append(text.count("\n") + lead.count("\n") + 1)
-        if number < len(states):
+        if number < len(leads):
             written += "\n" * (not written.endswith("\n"))
             written += _closed(cut_state.state_at_end(written, suffix))
         text += written

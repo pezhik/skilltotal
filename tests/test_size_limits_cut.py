@@ -143,6 +143,14 @@ def test_when_what_is_open_is_not_known_the_end_part_hides_nothing(
         assert found[rule] >= lines and max(found[rule]) <= text.count("\n") + 1
 
 
+def test_python_cut_inside_a_line_is_read_in_the_ways_that_parse(tmp_path, monkeypatch):
+    """The other ways are syntax errors, and one of them would switch off the rules that need the
+    syntax tree for all."""
+    monkeypatch.setattr(cut_state, "_too_dense", lambda text: True)
+    report = _scan(tmp_path, "a.py", "x = '" + "([{}])" * 8000 + "'\n" + PY, SMALL)
+    assert "ST-OBF-DECODE-EXEC" in _found(report)
+
+
 def test_the_end_part_read_in_several_ways_is_one_occurrence(tmp_path, monkeypatch):
     monkeypatch.setattr(file_index, "MAX_STATE_BYTES", 0)
     report = _scan(tmp_path, "a.py", _pad(HASH_LINES) + PY, SMALL)

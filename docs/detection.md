@@ -129,15 +129,17 @@ Scan time grows with the text, so there is a limit on what is read of one file:
 | Data and text: JSON, YAML, TOML, XML, CSV, INI, lockfiles, Markdown, plain text, logs | 5 MiB |
 | An entry point a `package.json` names | 3 MiB |
 | An entry point of a VS Code extension | 8 MiB |
+| What a GitHub Action runs from a build folder (`main`, `pre`, `post`) | 1 MiB for all such files together |
 
 All files over 2 MiB of one component share 16 MiB, entry points apart; those past it count as over
 their limit.
 
 **What happens to a larger file.** Code and agent instructions are read at the start and at the end,
 256 KiB each, or less when a component has more than four such files (at least 64 KiB each, for up
-to 16 files). All rules run on both parts, and evidence has the line numbers of the file itself. A
-string or comment that begins in the unread part is followed to where it ends, so it hides nothing in
-the end part. When that cannot be told, the end part is judged as code.
+to 16 files). All rules run on both parts, and evidence has the line numbers of the file itself. The
+end is read on a best-effort basis. The scan works out which string or comment is still open where
+the end part begins; when it cannot tell, it tries the likely readings. A cut in the middle of a
+construct can still hide what follows it, which is why the file is always named.
 
 **What is not covered.** The middle is not read, so code there is not found. Nothing is read of a
 larger file of any other kind, of code files past the sixteenth, or of a large file that reads like a
@@ -161,9 +163,11 @@ which only very large files could be read, not all in full. `guard` blocks those
 in your own `~/.skilltotal.toml` ([Configuration](configuration.md#your-own-settings)). Code is then
 read up to that number. Data and text are read up to it too, but 3 or 4 leaves them at 5 MiB; 1 or 2
 lowers them. The limits of entry points only go up: 3 leaves an extension's entry point at 8 MiB, and
-1 leaves a `package.json` one at 3. The report records the limits in `metadata.file_limits`. Nothing in the scanned component can change them. Expect 7 to 12 seconds
-of CPU time for each extra MiB of code. The time stays bounded: no more than 16 MiB is read of one
-file, and all large files of a component share 16 MiB or twice your number, whichever is more.
+1 leaves a `package.json` one at 3. What a GitHub Action runs gets a number above 2 in place of its
+1 MiB. The report records the limits in
+`metadata.file_limits`. Nothing in the scanned component can change them. Expect 7 to 25 seconds of
+CPU time for each extra MiB of code, the most for dense code. The time stays bounded: no more than
+16 MiB is read of one file, and all large files of a component share 16 MiB or twice your number, whichever is more.
 
 ## Limitations
 

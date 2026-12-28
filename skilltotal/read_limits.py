@@ -2,7 +2,7 @@
 
 A file over its limit is never dropped without a word. Code and instructions over it are read at
 their start and at their end (``skilltotal.file_parts``); anything else is named as not read.
-The limits exist because scan time grows with the text: about 6.5 s of CPU per MiB of code.
+The limits exist because scan time grows with the text: 6.5 to 25 s of CPU per MiB of code.
 """
 
 from __future__ import annotations
