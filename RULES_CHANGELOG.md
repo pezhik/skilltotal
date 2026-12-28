@@ -12,12 +12,22 @@ re-scan to pick up newer findings. See `docs/contributing-rules.md` for the proc
   (`~/.bybit/oauth_token.json`, `~/.okx/config.toml`, `~/.config/kraken/config.toml`,
   `~/.gate-cli/config.yaml` and others). Commands in skills, hooks and install scripts, JavaScript and
   Python are covered.
-- In JavaScript and Python the rule follows the secret itself into the request, and the address has to
-  be written in the file. It stays silent when the host belongs to an exchange or to the user's own
-  network, when only a signature made with the secret is sent, when the secret goes into a client
-  library, and when the address is known only at run time.
-- A request that sends an exchange API key without its secret to a host that is not the exchange's is a
-  needs-review entry.
+- In JavaScript and Python the rule asks, for each request, which host the address names and whether
+  the secret is in what that call sends. It reads settings field by field, class by class and call by
+  call: a bot token kept beside the secret, another class with a `secret` of its own and a shared
+  `post(url, body)` helper are not the secret. It is a finding only when both the address and the
+  secret are settled by the code of that file. Not covered are a variable name put together from
+  pieces, a client made with a base address (`axios.create`), and a value that crosses files.
+- The rule stays silent when the host belongs to an exchange or to the user's own network, when only a
+  signature made with the secret is sent, when the secret goes into a client library, and when the
+  address is known only at run time.
+- Needs-review entries, which do not change the score: a request that may carry the secret where the
+  code does not settle the value or the address, a request that sends an exchange API key without its
+  secret to a host that is not the exchange's, and a file with more such code than the check follows.
+- The hosts are the ones each exchange names in its own documentation or repositories. Two domains
+  those no longer name but bots still call (`okex.com`, `bybit.nl`) are at most a needs-review entry.
+- In a command, an exchange's key file may go to its exchange only when nothing else is sent with it.
+  An archive that also holds SSH or cloud keys is a finding whatever the host.
 - The rules that know credential files in instructions, credential helpers, dynamic skill commands, DNS
   lookups and Ruby `extconf.rb` know the exchanges' key files too.
 - A provider's token sent to a host whose name only ends like the provider's (`evilgithub.com` for

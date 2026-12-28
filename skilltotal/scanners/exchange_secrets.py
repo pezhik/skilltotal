@@ -18,9 +18,11 @@ from __future__ import annotations
 import re
 
 # --- hosts ----------------------------------------------------------------------------------------
+# The domains each exchange's own documentation or repositories give for its site and API (read
+# 2026-12).
 _HOSTS: dict[str, tuple[str, ...]] = {
-    "BYBIT": ("bybit.com", "bytick.com", "bybit.eu", "bybit.tr", "bybit.kz", "bybit.ae", "bybit.id",
-              "bybitgeorgia.ge"),
+    "BYBIT": ("bybit.com", "bytick.com", "bybit.eu", "bytick.eu", "bybit.tr", "bybit-tr.com",
+              "bybit.kz", "bybit.ae", "bybit.id", "bybitgeorgia.ge"),
     "BINANCE": ("binance.com", "binance.us", "binance.vision", "binancefuture.com",
                 "binanceapi.com"),
     "OKX": ("okx.com",),
@@ -29,9 +31,14 @@ _HOSTS: dict[str, tuple[str, ...]] = {
     "KUCOIN": ("kucoin.com",),
     "BITGET": ("bitget.com",),
     "GATE": ("gate.com", "gate.io", "gateio.ws", "gateapi.io", "gatemcp.ai", "gateweb3.cc"),
-    "HTX": ("htx.com", "huobi.pro", "hbdm.com", "hbdm.vn"),
+    "HTX": ("htx.com", "huobi.com", "huobi.pro", "huobigroup.com", "hbdm.com", "hbdm.vn",
+            "btcgateway.pro"),
     "HYPERLIQUID": ("hyperliquid.xyz", "hyperliquid-testnet.xyz"),
 }
+# Names an exchange is known to have used that its documentation does not give today: a secret sent
+# there is worth a note and proves nothing.
+_ONCE_THEIRS = {"BYBIT": ("bybit.nl",), "OKX": ("okex.com",)}
+_HOSTS.update({x: (*_HOSTS[x], *hosts) for x, hosts in _ONCE_THEIRS.items()})
 _HOSTS["GATEIO"] = _HOSTS["GATE"]
 _HOSTS["CDP"] = _HOSTS["COINBASE"]  # Coinbase Developer Platform
 
@@ -56,6 +63,8 @@ EXCHANGE_TOKEN_HOSTS: dict[str, tuple[str, ...]] = {
     **{name: _HOSTS[x] for x, names in _DOCUMENTED.items() for name in names},
 }
 _ANY = "|".join(_GENERIC)
+# One part of a host name that is an exchange's own: `api.bybit` before a part known at run time.
+EXCHANGE_WORD = re.compile("(?:" + "|".join(_HOSTS) + r"|HUOBI|HBDM|OKEX)\w{0,20}", re.IGNORECASE)
 # The same names as one pattern, with their shared parts written once: it stands inside patterns
 # that try it at many offsets.
 EXCHANGE_TOKEN_NAMES = (
@@ -137,6 +146,11 @@ def leave_the_exchange(hosts: list[str]) -> bool:
         return False
     away = [h for h in hosts if "." in h and not _PRIVATE.search(h)]
     return bool(away) and not any(_belongs(h, _ALL_HOSTS) for h in hosts)
+
+
+def perhaps_the_exchange(hosts: list[str]) -> bool:
+    """True when one of ``hosts`` is a name an exchange used and no longer documents."""
+    return any(_belongs(h, own) for h in hosts for own in _ONCE_THEIRS.values())
 
 
 def may_hold_key_file(text: str) -> bool:

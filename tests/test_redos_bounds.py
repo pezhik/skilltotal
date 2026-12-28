@@ -21,6 +21,7 @@ from skilltotal.models import Component
 from skilltotal.scanners import (
     agent_config,
     clipper,
+    exchange_flow,
     exchange_secrets,
     exchange_sends_js,
     exposure,
@@ -94,17 +95,23 @@ CASES = {
     "exchange_secrets.EXCHANGE_KEY_FILE": lambda: list(
         exchange_secrets.EXCHANGE_KEY_FILE.finditer(".bybit/" * (N // 7))
     ),
-    "exchange_sends_js._XHR_OPEN": lambda: list(
-        exchange_sends_js._XHR_OPEN.finditer("a" * N + "!")
+    "exchange_sends_js._CALL": lambda: list(
+        exchange_sends_js._CALL.finditer("a" * (N // 2) + " " * (N // 2) + "!")
     ),
-    "exchange_sends_js._TAKES_KEYS (entries)": lambda: list(
-        exchange_sends_js._TAKES_KEYS[0].finditer("[a,] of Object." * (N // 15))
+    "exchange_sends_js._GENERIC_CALL": lambda: list(
+        exchange_sends_js._GENERIC_CALL.finditer("<a" * (N // 2))
     ),
-    "exchange_sends_js._MEMBER": lambda: list(
-        exchange_sends_js._MEMBER.finditer("a." * (N // 2) + "!")
+    "exchange_sends_js._COLLECT": lambda: list(
+        exchange_sends_js._COLLECT.finditer("a." * (N // 2) + "!")
     ),
-    "exchange_sends_js._NAME_TESTED": lambda: list(
-        exchange_sends_js._NAME_TESTED.finditer("a " * (N // 2) + "!")
+    "exchange_sends_js._OPENS": lambda: list(
+        exchange_sends_js._OPENS.finditer("new XMLHttpRequest " * (N // 19))
+    ),
+    "exchange_flow._BARE_HOST": lambda: list(
+        exchange_flow._BARE_HOST.finditer("a." * (N // 2))
+    ),
+    "exchange_flow._ADDRESS": lambda: list(
+        exchange_flow._ADDRESS.finditer("https://" * (N // 8))
     ),
     "secret_exfil._SIGNING_KEY": lambda: secret_exfil._SIGNING_KEY.search(
         "createHmac(" * (N // 11)

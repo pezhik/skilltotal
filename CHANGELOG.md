@@ -24,8 +24,9 @@ All notable changes to the SkillTotal engine. Format loosely follows
   such as `BYBIT_API_SECRET` and `~/.bybit/oauth_token.json`. A command, script, JavaScript or Python
   file that sends one to a host that is not the exchange's is malicious. A bot that signs with the
   secret and calls its own exchange is reported as before.
-- A request that gives only an exchange API key to a host that is not the exchange's is listed under
-  needs review. It does not change the score.
+- A request that gives only an exchange API key to a host that is not the exchange's, or that may carry
+  the secret where the code does not settle it, is listed under needs review. It does not change the
+  score.
 
 ### Changed
 - A code file or agent instruction file over 2 MiB is no longer skipped. Its start and its end are
