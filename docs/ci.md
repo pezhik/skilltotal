@@ -268,7 +268,8 @@ twice: once with `--fail-on none` for the report, once with the gate.
    reviewed with it. A malicious indicator needs the baseline or a `[policy]` `warn` instead.
    [Accepting findings](accepting-findings.md) compares every way to do it.
 5. **Decide on `--fail-on-unanalyzed`.** It is off by default, so the gate passes code the scan
-   could not read: files over 2 MiB, minified bundles that are not an entry point or an install
+   could not read: the unread part of files over the
+   [size limit](detection.md#size-limits), minified bundles that are not an entry point or an install
    script, code in languages whose behavior is not analyzed, and compiled code shipped without its
    source. The log still reports that code on every
    run (`Not everything was analyzed: ...`; the action adds a warning annotation, and its job summary

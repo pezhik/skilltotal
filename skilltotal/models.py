@@ -202,6 +202,10 @@ UNANALYZED_INSTALL_SCRIPT = "Install script not analyzed"
 # guard keys on it too: a scan that read nothing vouches for nothing.
 NOTHING_READ = "Nothing in this component could be read"
 
+# The needs_review title for a component where every file that could be read is over 2 MiB and
+# something was not read, or only in part: next to nothing in it was checked.
+ONLY_LARGE_FILES_READ = "Only very large files could be read, not all in full"
+
 # The needs_review title for code the component loads from a folder the walk
 # skips (`require("./vendor/x.js")`) that could not be read (too large, unreadable): it runs, and
 # nothing in it was checked.
@@ -262,6 +266,7 @@ UNPARSEABLE_MANIFEST = "Unparseable manifest or agent settings"
 UNANALYZED_TITLES = frozenset({
     UNANALYZED_INSTALL_SCRIPT,
     NOTHING_READ,
+    ONLY_LARGE_FILES_READ,
     COMPILED_WITHOUT_SOURCE,
     BYTECODE_NOT_COMPARED,
     UNANALYZED_ARCHIVE,

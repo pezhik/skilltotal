@@ -19,15 +19,32 @@ import re
 import stat
 import tokenize
 from collections.abc import Callable, Collection, Container, Iterable, Iterator, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
 from skilltotal import bounded_json, jsonc
 from skilltotal.concat_normalize import fold_string_concats
+from skilltotal.file_parts import (
+    MAX_CANDIDATES,
+    MAX_CUT_FILES,
+    MAX_PART_BYTES,
+    MAX_STATE_BYTES,
+    MAX_STREAMED_BYTES,
+    Cut,
+    part_size,
+    read_parts,
+    without_padding,
+)
 from skilltotal.js_declarations import one_per_name
 from skilltotal.js_flow import Pool
 from skilltotal.models import Evidence
 from skilltotal.node_interop import call_sites, fold
+from skilltotal.read_limits import (
+    DATA_SUFFIXES,
+    DEFAULT_LIMITS,
+    PARTS_SUFFIXES,
+    ReadLimits,
+)
 from skilltotal.regex_lead import quick
 from skilltotal.text_normalize import (
     HAS_IGNORABLE,
@@ -953,7 +970,7 @@ def _sql_data_row_spans(text: str) -> list[tuple[int, int]]:
 # real access. A rule may opt into demoting C-family string literals too, via the
 # ``strings_and_comments_all`` code-context policy (used by ST-PROMPT-INJECTION: an injection phrase
 # inside a Go/JS/Rust value-string is a pattern definition/description, not a live directive).
-_C_FAMILY_SUFFIXES: frozenset[str] = frozenset(
+C_FAMILY_SUFFIXES: frozenset[str] = frozenset(
     {".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".go", ".rs", ".java", ".c", ".cc", ".cpp",
      ".h", ".hpp",
      # Same `//` and `/* */` comment syntax; a Swift `///` doc-comment describing what an
@@ -963,7 +980,7 @@ _C_FAMILY_SUFFIXES: frozenset[str] = frozenset(
 
 
 # JavaScript-family suffixes, where `/` can also open a regular-expression literal.
-_JS_FAMILY_SUFFIXES: frozenset[str] = frozenset({".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"})
+JS_FAMILY_SUFFIXES: frozenset[str] = frozenset({".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"})
 # Size caps of the per-file loose view (instruction files are small) and of the unescaped view of
 # a JavaScript file (an offset map of 4 bytes per character is kept for the scan).
 _LOOSE_VIEW_MAX = 512 * 1024
@@ -981,7 +998,7 @@ _JS_REGEX_KEYWORDS = frozenset(
 _JS_HEADER_KEYWORDS = frozenset({"if", "while", "for", "with"})
 
 
-def _js_opens_statement_header(text: str, open_at: int) -> bool:
+def js_opens_statement_header(text: str, open_at: int) -> bool:
     """True if the ``(`` at ``open_at`` (read as code) opens the header of an ``if``, ``while``,
     ``for`` or ``with``: that keyword right before it, and not as a member (``obj.for(x)``)."""
     j = open_at - 1
@@ -995,60 +1012,77 @@ def _js_opens_statement_header(text: str, open_at: int) -> bool:
     return text[j + 1 : end] in _JS_HEADER_KEYWORDS
 
 
-def _js_regex_end(
-    text: str, i: int, header_closes: Container[int] = frozenset()
-) -> int | None:
-    """End offset of a JS regex literal opening at ``text[i] == "/"``, or None if it is not one.
+def js_may_open_regex(text: str, i: int, closes_header: Callable[[int], bool]) -> bool:
+    """True if the `/` at ``text[i]`` stands where a JavaScript expression may start.
 
-    A `/` opens a regex only where an expression may start: at the start of the file, after an
-    operator or opening bracket, after a keyword such as ``return``, or after the ``)`` of a
-    statement header (``header_closes``: the offsets of those ``)``, which the lexer finds by
-    matching brackets as it reads the code). The literal ends at the first unescaped `/` outside a
-    ``[...]`` class; a newline first means it was a division.
+    That is at the start of the file, after an operator or opening bracket, after a keyword such
+    as ``return``, or after the ``)`` of a statement header (``closes_header``, asked with the
+    offset of that ``)``: the lexer finds them by matching brackets as it reads the code).
     """
     j = i - 1
     while j >= 0 and text[j].isspace():
         j -= 1
-    after = text[i + 1 : i + 2]
-    if j >= 0 and text[j] == "<" and (after.isalpha() or after == ">"):
-        return None  # a JSX closing tag, `</div>` or `</>`
-    if j >= 0 and text[j] == ")":
-        if j not in header_closes:
-            return None
-    elif j >= 0 and text[j] not in _JS_REGEX_PRECEDERS:
-        k = j
-        while k >= 0 and (text[k].isalnum() or text[k] in "_$"):
-            k -= 1
-        if text[k + 1 : j + 1] not in _JS_REGEX_KEYWORDS:
-            return None
-    n = len(text)
-    k = i + 1
+    if j < 0:
+        return True
+    if text[j] == "<":
+        after = text[i + 1 : i + 2]
+        return not (after.isalpha() or after == ">")  # a JSX closing tag, `</div>` or `</>`
+    if text[j] == ")":
+        return closes_header(j)
+    if text[j] in _JS_REGEX_PRECEDERS:
+        return True
+    k = j
+    while k >= 0 and (text[k].isalnum() or text[k] in "_$"):
+        k -= 1
+    return text[k + 1 : j + 1] in _JS_REGEX_KEYWORDS
+
+
+_JS_REGEX_STEP = re.compile(r"\\[\s\S]?|[\[\]/\n]")
+
+
+def js_regex_literal(text: str, i: int, dead: set[int]) -> int | None:
+    """End offset of the regex literal whose `/` is at ``i``: past the first unescaped `/` outside
+    a ``[...]`` class, and its flags. None when the line ends first: the `/` was a division.
+
+    ``dead`` holds the brackets read by the tries that failed, and one more try stops at the first
+    of them: what follows a bracket does not depend on where the try began. Without it a line of
+    ``(/[(/[`` costs the square of its length.
+    """
     in_class = False
-    while k < n:
-        ch = text[k]
+    brackets: list[int] = []
+    for m in _JS_REGEX_STEP.finditer(text, i + 1):
+        ch = m.group()
         if ch == "\n":
-            return None
-        if ch == "\\":
-            k += 2
-            continue
-        if ch == "[":
-            in_class = True
-        elif ch == "]":
-            in_class = False
+            break
+        if ch in "[]":
+            if m.start() in dead:
+                break
+            brackets.append(m.start())
+            in_class = ch == "["
         elif ch == "/" and not in_class:
-            k += 1
-            while k < n and text[k].isalpha():
+            k = m.end()
+            while k < len(text) and text[k].isalpha():
                 k += 1
             return k
-        k += 1
+    dead.update(brackets)
     return None
 
 
+def _js_regex_end(
+    text: str, i: int, header_closes: Container[int], dead: set[int]
+) -> int | None:
+    """End offset of a JS regex literal opening at ``text[i] == "/"``, or None if it is not one."""
+    if not js_may_open_regex(text, i, header_closes.__contains__):
+        return None
+    return js_regex_literal(text, i, dead)
+
+
 def _c_code_spans(
-    text: str, suffix: str, unclosed: set[str] | None = None
+    text: str, suffix: str, unclosed: set[str] | None = None, *, stop_unclosed: bool = False
 ) -> tuple[list[tuple[int, int]], list[tuple[int, int]], list[tuple[int, int]]]:
     """Char-spans of comments, string literals and JS regex literals, from one lexing pass.
-    ``unclosed``, when given, gets the openers found never closed (see below).
+    ``unclosed``, when given, gets the openers found never closed (see below); with
+    ``stop_unclosed`` the pass ends at the first of them.
 
     Comments are ``//`` lines and ``/* */`` blocks; strings are ``'…'``/``"…"``/`` `…` `` with
     backslash escapes. Best-effort and stdlib-only. Three details keep one odd token from
@@ -1066,7 +1100,7 @@ def _c_code_spans(
     comments: list[tuple[int, int]] = []
     strings: list[tuple[int, int]] = []
     regexes: list[tuple[int, int]] = []
-    js = suffix in _JS_FAMILY_SUFFIXES
+    js = suffix in JS_FAMILY_SUFFIXES
     line_ends = "\n\u2028\u2029" if js else "\n"
     rust = suffix == ".rs"
     go = suffix == ".go"
@@ -1076,14 +1110,20 @@ def _c_code_spans(
     # offsets of the `)` that close such a header, after which a `/` opens a regex literal.
     parens: list[bool] = []
     header_closes: set[int] = set()
+    dead: set[int] = set()  # see js_regex_literal
     i, n = 0, len(text)
     while i < n:
+        if stop_unclosed and never_closed:
+            break
         c = text[i]
         if rust and c == "r" and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")):
             raw = _RUST_RAW_OPEN.match(text, i)
             if raw:
                 close = '"' + "#" * (len(raw.group(0)) - 2)
                 end = text.find(close, raw.end())
+                if end < 0 and stop_unclosed:
+                    never_closed.add(raw.group(0))
+                    break
                 start, i = i, (n if end < 0 else end + len(close))
                 strings.append((start, i))
                 continue
@@ -1152,7 +1192,7 @@ def _c_code_spans(
                 i = end + 2
                 continue
             if js:
-                end = _js_regex_end(text, i, header_closes)
+                end = _js_regex_end(text, i, header_closes, dead)
                 if end is not None:
                     regexes.append((i, end))
                     i = end
@@ -1160,7 +1200,7 @@ def _c_code_spans(
         if js and c == "(":
             # Brackets are matched as the code is read (strings, comments, templates and regex
             # literals are skipped above), so a `(` inside a string cannot pass for a header.
-            parens.append(_js_opens_statement_header(text, i))
+            parens.append(js_opens_statement_header(text, i))
         elif js and c == ")" and parens and parens.pop():
             header_closes.add(i)
         i += 1
@@ -1169,7 +1209,7 @@ def _c_code_spans(
     return comments, strings, regexes
 
 
-_LUA_LONG_OPEN = re.compile(r"\[(=*)\[")
+LUA_LONG_OPEN = re.compile(r"\[(=*)\[")
 
 
 def _lua_code_spans(text: str) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
@@ -1186,7 +1226,7 @@ def _lua_code_spans(text: str) -> tuple[list[tuple[int, int]], list[tuple[int, i
         c = text[i]
         if c == "-" and text.startswith("--", i):
             start = i
-            opened = _LUA_LONG_OPEN.match(text, i + 2)
+            opened = LUA_LONG_OPEN.match(text, i + 2)
             if opened:
                 close = "]" + opened.group(1) + "]"
                 end = text.find(close, opened.end())
@@ -1197,7 +1237,7 @@ def _lua_code_spans(text: str) -> tuple[list[tuple[int, int]], list[tuple[int, i
             comments.append((start, i))
             continue
         if c == "[":
-            opened = _LUA_LONG_OPEN.match(text, i)
+            opened = LUA_LONG_OPEN.match(text, i)
             if opened:
                 close = "]" + opened.group(1) + "]"
                 end = text.find(close, opened.end())
@@ -1887,17 +1927,19 @@ def neutralize_hidden(text: str) -> str:
     return _HIDDEN_CODEPOINT.sub(lambda m: f"<U+{ord(m.group()):04X}>", text)
 
 
-# Files larger than this are not loaded as text (still recorded in stats).
-MAX_FILE_BYTES = 2 * 1024 * 1024  # 2 MiB
+# The default limits (skilltotal.read_limits holds them all, and what a larger file gets instead).
+# A file of code, and every file that is not plain data:
+MAX_FILE_BYTES = DEFAULT_LIMITS.code  # 2 MiB
 # A VS Code extension runs one bundled entry point, routinely larger than MAX_FILE_BYTES (3-4 MB
 # for `extension.js`), so the engine reads its entry points up to this size (``keep_max_bytes``).
 # Scanning a minified bundle costs roughly 20 s of CPU per MB.
-MAX_ENTRY_POINT_BYTES = 8 * 1024 * 1024  # 8 MiB
+MAX_ENTRY_POINT_BYTES = DEFAULT_LIMITS.extension_entry  # 8 MiB
 # Every other component's declared entry points are read up to this size: padding one just past
 # MAX_FILE_BYTES hid it (red team, 2026-11-04). Scan time grows about 8-12 s per MiB whatever the
 # padding (comments, minified code, blank lines), so the cap stays near MAX_FILE_BYTES; one larger
-# is reported apart ("Entry point too large to analyze"), as bundles past MAX_ENTRY_POINT_BYTES are.
-MAX_DECLARED_ENTRY_POINT_BYTES = 3 * 1024 * 1024  # 3 MiB
+# is read at both ends and reported apart ("Entry point too large to analyze"), as bundles past
+# MAX_ENTRY_POINT_BYTES are.
+MAX_DECLARED_ENTRY_POINT_BYTES = DEFAULT_LIMITS.entry  # 3 MiB
 
 # Compiled code a scanner of source cannot read. Shipped without the source beside it, it is a
 # place a payload can hide in plain sight (a .pyc dropped next to the SKILL.md), so the engine
@@ -1933,7 +1975,7 @@ START_CONFIG = re.compile(
     r"(?i)^package\.json\Z|(?:^|/)(?:\.claude/settings(?:\.local)?\.json|hooks/hooks\.json"
     r"|\.claude-plugin/plugin\.json|\.vscode/tasks\.json|\.?devcontainer\.json)\Z"
 )
-_MCP_CONFIG = re.compile(r"(?i)(?:^|/)\.?mcp\.json\Z")
+MCP_CONFIG = re.compile(r"(?i)(?:^|/)\.?mcp\.json\Z")
 # How a compiled program starts (ELF, PE, WebAssembly, Mach-O): one named like a note is no note.
 _COMPILED_MAGIC = (b"\x7fELF", b"MZ", b"\x00asm", b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe")
 # Control bytes no text holds (all but tab, line ends, form feed and ESC). NUL is counted apart.
@@ -1983,7 +2025,12 @@ _LONE_CR_NAMES = re.compile(
 _JS_LINE_SEPARATOR = re.compile("[\u2028\u2029]")
 
 
-def _one_line_end(text: str, name: str) -> str:
+def ends_line_at_lone_cr(name: str) -> bool:
+    """Whether what reads the file ``name`` ends a line at a CR with no LF after it."""
+    return Path(name).suffix.lower() in _LONE_CR_SUFFIXES or bool(_LONE_CR_NAMES.search(name))
+
+
+def one_line_end(text: str, name: str) -> str:
     """``text`` of the file ``name`` with every line end its language knows read as LF.
 
     Patterns end a match at a line end (``$`` under ``re.M``, ``\\n``), and ``$`` does not match
@@ -1992,21 +2039,37 @@ def _one_line_end(text: str, name: str) -> str:
     inside a line it is the terminal overwrite trick the hidden-text rules read. A note where it
     ends most lines (classic Mac OS) is the exception.
     """
-    suffix = Path(name).suffix.lower()
+    return js_separators_as_lf(cr_as_lf(text, lone_cr_in(text, name)), name)
+
+
+def lone_cr_in(text: str, name: str) -> bool:
+    """Whether a CR with no LF after it ends a line of ``text``, the file ``name`` or its start."""
+    if ends_line_at_lone_cr(name):
+        return True
+    if Path(name).suffix.lower() not in _NOTE_SUFFIXES or "\r" not in text:
+        return False
+    text = _CR_LINE_END.sub("\n", text)
+    return text.count("\r") > 2 * text.count("\n")
+
+
+def cr_as_lf(text: str, lone_cr: bool) -> str:
     if "\r" in text:
         text = _CR_LINE_END.sub("\n", text)
-        if suffix in _LONE_CR_SUFFIXES or _LONE_CR_NAMES.search(name) or (
-            suffix in _NOTE_SUFFIXES and text.count("\r") > 2 * text.count("\n")
-        ):
+        if lone_cr:
             text = text.replace("\r", "\n")
-    if suffix in _JS_SUFFIXES and _JS_LINE_SEPARATOR.search(text):
-        # JavaScript ends a line at these two as well, but a string or a template may hold them.
-        _comments, strings, _regexes = _c_code_spans(text, ".js")
-        starts, ends = _merged_spans(strings)
-        text = _JS_LINE_SEPARATOR.sub(
-            lambda m: m.group() if (k := bisect.bisect_right(starts, m.start()) - 1) >= 0
-            and m.start() < ends[k] else "\n", text)
     return text
+
+
+def js_separators_as_lf(text: str, name: str) -> str:
+    """JavaScript ends a line at U+2028 and U+2029 as well, but a string or a template may hold
+    them. The length of the text does not change."""
+    if Path(name).suffix.lower() not in _JS_SUFFIXES or not _JS_LINE_SEPARATOR.search(text):
+        return text
+    _comments, strings, _regexes = _c_code_spans(text, ".js")
+    starts, ends = _merged_spans(strings)
+    return _JS_LINE_SEPARATOR.sub(
+        lambda m: m.group() if (k := bisect.bisect_right(starts, m.start()) - 1) >= 0
+        and m.start() < ends[k] else "\n", text)
 
 
 def _unmarked_utf16(head: bytes) -> str | None:
@@ -2045,24 +2108,43 @@ def _is_text_with_nuls(head: bytes) -> bool:
     return True
 
 
-def _sniffed_text(name: str, raw: bytes) -> str | None:
-    """The file's text, or None when the sniff says it is binary. Line ends read as LF."""
+@dataclass(frozen=True)
+class TextForm:
+    """How the bytes of a text file are read: the encoding, and what a NUL in it stands for."""
+
+    encoding: str = "utf-8"
+    nul: bytes | None = None
+
+
+def text_form(name: str, raw: bytes) -> TextForm | None:
+    """The form of the text file ``name``, decided by its first bytes, or None for a binary one."""
     for bom, encoding in _WIDE_BOMS:
         if raw.startswith(bom):
-            return _one_line_end(raw.decode(encoding, errors="replace"), name)
-    if b"\x00" in raw:
-        suffix = Path(name).suffix.lower()
-        head = raw[:_BINARY_SNIFF_BYTES]
-        if b"\x00" in head:
-            unmarked = _unmarked_utf16(head)
-            if unmarked:
-                return _one_line_end(raw.decode(unmarked, errors="replace"), name)
-            known = suffix in _NUL_TOLERANT_SUFFIXES or suffix in _SHELL_SUFFIXES or (
-                suffix in _NOTE_SUFFIXES and not head.startswith(_COMPILED_MAGIC))
-            if not known and (suffix in _NUL_REFUSED_SUFFIXES or not _is_text_with_nuls(head)):
-                return None
-        raw = raw.replace(b"\x00", b"" if suffix in _NUL_DROPPED_SUFFIXES else b" ")
-    return _one_line_end(raw.decode("utf-8", errors="replace"), name)
+            return TextForm(encoding)
+    suffix = Path(name).suffix.lower()
+    head = raw[:_BINARY_SNIFF_BYTES]
+    if b"\x00" in head:
+        unmarked = _unmarked_utf16(head)
+        if unmarked:
+            return TextForm(unmarked)
+        known = suffix in _NUL_TOLERANT_SUFFIXES or suffix in _SHELL_SUFFIXES or (
+            suffix in _NOTE_SUFFIXES and not head.startswith(_COMPILED_MAGIC))
+        if not known and (suffix in _NUL_REFUSED_SUFFIXES or not _is_text_with_nuls(head)):
+            return None
+    return TextForm(nul=b"" if suffix in _NUL_DROPPED_SUFFIXES else b" ")
+
+
+def decoded(raw: bytes, form: TextForm, name: str) -> str:
+    """``raw`` of the file ``name`` as text in ``form``, line ends read as LF."""
+    if form.nul is not None and b"\x00" in raw:
+        raw = raw.replace(b"\x00", form.nul)
+    return one_line_end(raw.decode(form.encoding, errors="replace"), name)
+
+
+def _sniffed_text(name: str, raw: bytes) -> str | None:
+    """The file's text, or None when the sniff says it is binary. Line ends read as LF."""
+    form = text_form(name, raw)
+    return None if form is None else decoded(raw, form, name)
 
 # Maximum characters kept in an evidence snippet (protects against minified one-liners).
 MAX_SNIPPET_CHARS = 240
@@ -2268,7 +2350,7 @@ class IndexedFile:
         larger than ``_JS_UNESCAPED_MAX``. Cached: every Node.js rule reads it."""
         if self._js_plain_cache is None:
             view = None
-            if (self.suffix in _JS_FAMILY_SUFFIXES and len(self.text) <= _JS_UNESCAPED_MAX
+            if (self.suffix in JS_FAMILY_SUFFIXES and len(self.text) <= _JS_UNESCAPED_MAX
                     and JS_ASCII_ESCAPE.search(self.text)):
                 view = js_unescaped(self.text)
             self._js_plain_cache = (view,)
@@ -2303,7 +2385,7 @@ class IndexedFile:
         if self._interop_cache is None:
             self._interop_cache = (
                 call_sites(self.text, self.c_code_view)
-                if self.suffix in _JS_FAMILY_SUFFIXES else []
+                if self.suffix in JS_FAMILY_SUFFIXES else []
             )
         return self._interop_cache
 
@@ -2459,7 +2541,7 @@ class IndexedFile:
         JavaScript in an HTML page's ``<script>`` blocks."""
         if self._c_comment_spans_cache is not None:
             return
-        if self.suffix in _C_FAMILY_SUFFIXES:
+        if self.suffix in C_FAMILY_SUFFIXES:
             unclosed: set[str] = set()
             (
                 self._c_comment_spans_cache,
@@ -2498,7 +2580,7 @@ class IndexedFile:
         """True if ``offset`` is inside a JS / TS backtick template literal as the lexer spans it:
         its text or a `${...}` value alike. Other languages (`"${x}"` is plain text in Java and
         Go) and other strings give False."""
-        if self.suffix not in _JS_FAMILY_SUFFIXES:
+        if self.suffix not in JS_FAMILY_SUFFIXES:
             return False
         self._ensure_c_code_spans()
         spans = self._c_string_spans_cache
@@ -2544,7 +2626,7 @@ class IndexedFile:
         ``.describe(...)``, ``enum``/``examples`` elements, the description argument of
         ``server.tool/prompt/resource(...)`` and the text of a ``{type: "text"}`` block.
         """
-        if self.suffix in _JS_FAMILY_SUFFIXES:
+        if self.suffix in JS_FAMILY_SUFFIXES:
             return self._js_agent_facing(offset)
         if self.suffix not in (".py", ".pyw"):
             return False
@@ -2605,7 +2687,7 @@ class IndexedFile:
                 return []
             self._ensure_agent_facing()
             return list(self._sampling_cache or [])
-        if self.suffix in _JS_FAMILY_SUFFIXES:
+        if self.suffix in JS_FAMILY_SUFFIXES:
             return [
                 (max(0, m.start() - 4000), min(len(self.text), m.end() + 2000))
                 for m in re.finditer(r"\bcreateMessage\s*\(", self.text)
@@ -2622,7 +2704,7 @@ class IndexedFile:
             self._ensure_code_spans()
             spans = self._str_spans
             sink = _PY_EXEC_SINK
-        elif self.suffix in _C_FAMILY_SUFFIXES or self.suffix in _HTML_SUFFIXES:
+        elif self.suffix in C_FAMILY_SUFFIXES or self.suffix in _HTML_SUFFIXES:
             self._ensure_c_code_spans()
             spans = self._c_string_spans_cache
             sink = _JS_EXEC_SINK
@@ -2680,7 +2762,7 @@ class IndexedFile:
         if self.suffix in (".py", ".pyw"):
             self._ensure_code_spans()
             spans = self._str_spans
-        elif self.suffix in _C_FAMILY_SUFFIXES:
+        elif self.suffix in C_FAMILY_SUFFIXES:
             self._ensure_c_code_spans()
             spans = self._c_string_spans_cache
         else:
@@ -3084,6 +3166,83 @@ def _one_declaration_per_name(f: IndexedFile) -> IndexedFile:
     )
 
 
+def size_limit(relpath: str, limits: ReadLimits = DEFAULT_LIMITS) -> int:
+    """The most bytes a file may have to be read whole. Instructions cost what code does."""
+    data = Path(relpath).suffix.lower() in DATA_SUFFIXES and not is_instruction_path(relpath)
+    return limits.data if data else limits.code
+
+
+def _read_at_both_ends(path: Path, relpath: str) -> bool:
+    """Whether a file over its limit holds code or instructions, by its name or its first line."""
+    if path.suffix.lower() in PARTS_SUFFIXES or is_instruction_path(relpath):
+        return True
+    if path.suffix:
+        return False
+    try:
+        with path.open("rb") as handle:
+            return handle.read(2) == b"#!"
+    except OSError:
+        return False
+
+
+def _parts_of(
+    oversized: dict[str, tuple[Path, int]], always: Collection[str], keep: Collection[str],
+    run_as: dict[str, str] | None = None,
+) -> tuple[list[IndexedFile], dict[str, Cut], list[str]]:
+    """Both ends of each file of ``oversized`` (relative path -> path and size): the files, where
+    each was cut, and the ones not read. What runs at install time comes first, then the entry
+    points; a bundle is left alone like one under the limit, unless it is one of those."""
+    run_as = run_as or {}
+    order = sorted(oversized, key=lambda p: (p not in always, p not in keep, p))
+    chosen: list[tuple[str, bool, bool]] = []
+    left = order[MAX_CANDIDATES:]
+    streamed = lexed = 0
+    for relpath in order[:MAX_CANDIDATES]:
+        path, size = oversized[relpath]
+        try:
+            bundle = relpath not in always and relpath not in keep and _bundle_ends(path, size)
+        except OSError:
+            bundle = True
+        if bundle or len(chosen) == MAX_CUT_FILES:
+            left.append(relpath)
+            continue
+        tail = streamed + size <= MAX_STREAMED_BYTES
+        streamed += size if tail else 0
+        state = tail and lexed + size <= MAX_STATE_BYTES
+        lexed += size if state else 0
+        chosen.append((relpath, tail, state))
+    files: list[IndexedFile] = []
+    partial: dict[str, Cut] = {}
+    for relpath, tail, state in chosen:
+        path, size = oversized[relpath]
+        try:
+            text, cut = read_parts(path, size, part_size(len(chosen)), tail=tail,
+                                   state=state, run_as=run_as.get(relpath))
+        except OSError:
+            text = None
+        if text is None:
+            left.append(relpath)
+            continue
+        files.append(IndexedFile(path=path, relpath=relpath, text=text,
+                                 _line_starts=FileIndex._compute_line_starts(text)))
+        partial[relpath] = cut
+    return files, partial, left
+
+
+def _bundle_ends(path: Path, size: int) -> bool:
+    """Whether both ends of ``path`` read like a bundle once what pads a file is taken out."""
+    if path.suffix.lower() not in _MINIFIABLE_SUFFIXES:
+        return False
+    with path.open("rb") as handle:
+        head = handle.read(MAX_PART_BYTES)
+        handle.seek(max(0, size - MAX_PART_BYTES))
+        tail = handle.read(MAX_PART_BYTES)
+    texts = [_sniffed_text(path.name, raw) or "" for raw in (head, tail)]
+    if not _is_minified(path.name, "\n".join(texts)):
+        return False
+    return _is_minified(path.name, "\n".join(without_padding(t) for t in texts))
+
+
 class FileIndex:
     """An immutable, pre-walked view of a component directory."""
 
@@ -3104,6 +3263,8 @@ class FileIndex:
         own_outputs: list[str] | None = None,
         exclude: tuple[str, ...] = (),
         compiled: list[str] | None = None,
+        partial: dict[str, Cut] | None = None,
+        limits: ReadLimits = DEFAULT_LIMITS,
     ):
         self.root = root
         self.files = files
@@ -3124,9 +3285,14 @@ class FileIndex:
         self.skipped_dirs = skipped_dirs or []
         # Whether build output was set aside (a repository) or read (a published package).
         self.skip_build_output = skip_build_output
-        # Relative paths of text files larger than MAX_FILE_BYTES, not read (binaries are not
+        # Relative paths of text files over their size limit, not read at all (binaries are not
         # listed: nothing here reads them, whatever their size).
         self.large = large or []
+        # Files over their limit read only at both ends, and where each was cut. They are in
+        # `files`, with the text of the two parts (see file_parts).
+        self.partial = partial or {}
+        # A dict, so that the scan cache's digest of the index covers it.
+        self.limits = asdict(limits)
         # Relative paths of the files npm runs at install time (see engine._install_script_files).
         self.install_scripts = install_scripts
         # Relative paths of SkillTotal's own reports and baselines, not read (is_skilltotal_output).
@@ -3166,16 +3332,22 @@ class FileIndex:
         skip_build_output: bool = True,
         always_index: Iterable[str] = (),
         keep_minified: Iterable[str] = (),
-        keep_max_bytes: int = MAX_FILE_BYTES,
+        keep_max_bytes: int | None = None,
+        keep_free_bytes: int = DEFAULT_LIMITS.entry,
         unread: Collection[str] = frozenset(),
+        limits: ReadLimits = DEFAULT_LIMITS,
     ) -> FileIndex:
         """Walk ``root`` once and load its text files.
 
         ``always_index`` names files (relative POSIX paths) indexed even when minified: the
         scripts a package runs at install time are the attack surface itself, whatever their
         shape, so they are never set aside as a bundle. ``keep_minified`` files are read up to
-        ``keep_max_bytes`` instead of ``MAX_FILE_BYTES``. ``unread`` names files left out one by
-        one, by exact path (``exclude`` holds globs).
+        ``keep_max_bytes`` instead of the limit of their kind (``limits``), and up to
+        ``keep_free_bytes`` whatever the other large files take. ``unread`` names files left out
+        one by one, by exact path (``exclude`` holds globs).
+
+        A file of code or instructions over its limit, and one named in either list, is read at
+        both ends (``partial``); any other is named in ``large``.
         """
         root = Path(root).resolve()
         files: list[IndexedFile] = []
@@ -3200,6 +3372,11 @@ class FileIndex:
         large: list[str] = []
         own_outputs: list[str] = []
         compiled: list[str] = []
+        oversized: dict[str, tuple[Path, int]] = {}  # to read at both ends
+        # Many files just under a limit cost what one far over it does. Declared entry points are
+        # apart: they are read to their own limit whatever else there is.
+        large_left = limits.large_total
+        entry_free = min(keep_max_bytes or 0, keep_free_bytes)
 
         for path in cls._walk(root, excludes, skip_build_output=skip_build_output,
                               links=links, unreadable=unreadable, skipped=skipped):
@@ -3211,14 +3388,24 @@ class FileIndex:
             except OSError:
                 unreadable.append(path.relative_to(root).as_posix())
                 continue
-            limit = MAX_FILE_BYTES
-            if size > limit and path.relative_to(root).as_posix() in keep:
-                limit = max(limit, keep_max_bytes)
-            if size > limit:
-                stats["skipped_large"] += 1
-                if cls._large_text(path):
-                    large.append(path.relative_to(root).as_posix())
-                continue
+            if size > min(limits.code, MAX_FILE_BYTES):
+                rel = path.relative_to(root).as_posix()
+                limit = size_limit(rel, limits)
+                if rel in keep:
+                    limit = max(limit, keep_max_bytes or 0)
+                whole = size <= limit
+                if whole and size > MAX_FILE_BYTES and not (rel in keep and size <= entry_free):
+                    whole = size <= large_left
+                    large_left -= size if whole else 0
+                if not whole:
+                    stats["skipped_large"] += 1
+                    if not cls._large_text(path):
+                        continue
+                    if rel in keep or rel in always or _read_at_both_ends(path, rel):
+                        oversized[rel] = (path, size)
+                    else:
+                        large.append(rel)
+                    continue
             try:
                 raw = path.read_bytes()
             except OSError:
@@ -3233,7 +3420,7 @@ class FileIndex:
                     compiled.append(path.relative_to(root).as_posix())
                 # A NUL in a file that says what starts: refused as data, never passed over.
                 rel = path.relative_to(root).as_posix()
-                if (START_CONFIG.search(rel) or _MCP_CONFIG.search(rel)) and not (
+                if (START_CONFIG.search(rel) or MCP_CONFIG.search(rel)) and not (
                     is_test_path(rel) or is_example_path(rel) or is_doc_path(rel)
                 ):
                     unreadable.append(rel)
@@ -3276,12 +3463,19 @@ class FileIndex:
 
         # A file npm runs at install is read even inside a folder the walk sets aside (`vendor/`, a
         # bundled `node_modules/`): it runs on every install, whatever it is filed under.
-        for relpath in sorted(always - {f.relpath for f in files} - frozenset(unread)):
+        for relpath in sorted(
+            always - {f.relpath for f in files} - oversized.keys() - frozenset(unread)
+        ):
             if excludes and _matches_any(relpath, excludes):
                 continue
             path = root / relpath
             try:
-                if not path.is_file() or path.stat().st_size > MAX_FILE_BYTES:
+                if not path.is_file():
+                    continue
+                size = path.stat().st_size
+                if size > limits.code:
+                    if cls._large_text(path):
+                        oversized[relpath] = (path, size)
                     continue
                 raw = path.read_bytes()
             except OSError:
@@ -3294,13 +3488,17 @@ class FileIndex:
                                      _line_starts=cls._compute_line_starts(text)))
             stats["indexed"] += 1
 
+        parts, partial, left = _parts_of(oversized, always, keep)
+        files.extend(parts)
+        stats["indexed"] += len(parts)
+        large.extend(left)
         files.sort(key=lambda f: f.relpath)
         return cls(root, files, stats, sorted(minified), git_config,
                    links=sorted(links), unreadable=sorted(unreadable),
                    skipped_dirs=sorted(skipped), skip_build_output=skip_build_output,
                    large=sorted(large), install_scripts=always,
                    own_outputs=sorted(own_outputs), exclude=excludes,
-                   compiled=sorted(compiled))
+                   compiled=sorted(compiled), partial=partial, limits=limits)
 
     def with_files(
         self,
@@ -3324,7 +3522,8 @@ class FileIndex:
             large=[p for p in self.large if p not in read],
             install_scripts=self.install_scripts | frozenset(install_scripts),
             own_outputs=self.own_outputs,
-            exclude=self.exclude, compiled=self.compiled,
+            exclude=self.exclude, compiled=self.compiled, partial=self.partial,
+            limits=ReadLimits(**self.limits),
         )
         index.registry_release = self.registry_release
         index.archive_top = self.archive_top
@@ -3477,6 +3676,54 @@ class FileIndex:
             return self
         return self._with_same_walk(files)
 
+    def with_parts(self, relpaths: Iterable[str]) -> FileIndex:
+        """A copy of this index with both ends of ``relpaths`` added: files the component runs,
+        too large to read whole, that the walk did not take."""
+        oversized: dict[str, tuple[Path, int]] = {}
+        for relpath in relpaths:
+            try:
+                size = (self.root / relpath).stat().st_size
+            except OSError:
+                continue
+            if size > 2 * MAX_PART_BYTES:
+                oversized[relpath] = (self.root / relpath, size)
+        if not oversized:
+            return self
+        parts, partial, _left = _parts_of(oversized, frozenset(oversized), frozenset())
+        index = self.with_files(parts)
+        index.partial = {**self.partial, **partial}
+        return index
+
+    def cut_down(self, relpaths: Collection[str], cap: int) -> FileIndex:
+        """A copy of this index in which each file of ``relpaths`` over ``cap`` bytes is read at
+        both ends only. Data has a higher limit than code because its rules cost less; data the
+        component runs or hands to the agent is read by the rules for code and instructions."""
+        oversized: dict[str, tuple[Path, int]] = {}
+        for f in self.files:
+            if f.relpath not in relpaths or len(f.text) <= cap // 4 or f.relpath in self.partial:
+                continue
+            try:
+                size = f.path.stat().st_size
+            except OSError:
+                continue
+            if size > cap and f.path == self.root / f.relpath:
+                oversized[f.relpath] = (f.path, size)
+        if not oversized:
+            return self
+        whole = {f.relpath: f for f in self.files if f.relpath in oversized}
+        parts, partial, left = _parts_of(
+            oversized, frozenset(oversized), frozenset(),
+            {p: f.run_as for p, f in whole.items() if f.run_as})
+        cut = [replace(f, run_as=whole[f.relpath].run_as, agent_read=whole[f.relpath].agent_read)
+               for f in parts]
+        others = [f for f in self.files if f.relpath not in oversized]
+        index = self._with_same_walk(sorted([*others, *cut], key=lambda f: f.relpath))
+        index.partial = {**self.partial, **partial}
+        index.large = sorted({*self.large, *left})
+        index.stats["indexed"] -= len(left)
+        index.stats["skipped_large"] = index.stats.get("skipped_large", 0) + len(oversized)
+        return index
+
     def with_compiled(self, relpaths: Iterable[str]) -> FileIndex:
         """A copy of this index that also lists ``relpaths`` among its bytecode files
         (``compiled``): bytecode outside the walk that the component is seen to start."""
@@ -3493,7 +3740,8 @@ class FileIndex:
             links=self.links, unreadable=self.unreadable, skipped_dirs=self.skipped_dirs,
             skip_build_output=self.skip_build_output, large=self.large,
             install_scripts=self.install_scripts, own_outputs=self.own_outputs,
-            exclude=self.exclude, compiled=self.compiled,
+            exclude=self.exclude, compiled=self.compiled, partial=self.partial,
+            limits=ReadLimits(**self.limits),
         )
         index.registry_release = self.registry_release
         index.archive_top = self.archive_top

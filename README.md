@@ -382,9 +382,12 @@ npx -y --package=skilltotal@1.76.0 -- skilltotal scan https://github.com/owner/r
 
 ## Limitations
 
-- **Files over 2 MiB are not read.** Minified JavaScript/TypeScript bundles are listed but not
-  analyzed, except the scripts npm runs at install and the entry points a `package.json` names.
-  A VS Code extension's entry points are read up to 8 MiB. When part of the component was not
+- **Large files are not read in full.** Code is read up to 2 MiB and data and text files up to
+  5 MiB. Of larger code only the start and the end are read, and every report names the file and
+  the lines that were read. `--max-file-size` raises the limit
+  ([Size limits](https://github.com/pezhik/skilltotal/blob/main/docs/detection.md#size-limits)).
+- **Minified JavaScript/TypeScript bundles** are listed but not analyzed, except the scripts npm
+  runs at install and the entry points a `package.json` names. When part of the component was not
   read, a low verdict says "Partially analyzed" and lists what was not read and why.
 - **Dependencies are not scanned.** `node_modules/`, `vendor/` and virtual environments are skipped.
 - **Code fetched or generated at run time is not analyzed**, nor are binaries and compiled artifacts.
@@ -395,7 +398,7 @@ npx -y --package=skilltotal@1.76.0 -- skilltotal scan https://github.com/owner/r
   prompt-injection phrasing.
 - **The default gate does not count unread code**, and unread code never passes in silence: the
   log names it (`Not everything was analyzed: ...`), the verdict reads "Partially analyzed", and
-  `--fail-on-unanalyzed` fails on it. That covers files too large to read, minified bundles, code in
+  `--fail-on-unanalyzed` fails on it. That covers files too large to read in full, minified bundles, code in
   languages not analyzed for behavior, and compiled code shipped without its source (a `.pyc`,
   `.pyo` or `.class` with no `.py` or `.java` of the same name beside it).
 - **Detection is at the call/import level.** A capability shows the code is there, not that it is

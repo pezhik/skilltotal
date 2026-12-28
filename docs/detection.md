@@ -98,14 +98,14 @@ malicious indicator fired, whatever the score; `High risk - review before instal
 says what was found ("No significant risks found", "No malicious
 indicators - review capabilities before installing", ...). A low verdict never sounds clean over
 code that was not read: it reads `Partially analyzed - ...` when the component ships code in a
-language whose behavior is not analyzed, or code files that were not read
+language whose behavior is not analyzed, or code files that were not read or not in full
 (`Partially analyzed - 2 code files not read (2 minified)`), and `Not analyzed - nothing in this
 component could be read` when nothing could be read. It also reads `Partially analyzed - runs the
 prebuilt image <name>, whose contents were not checked` when a compose file, manifest, dev
 container, Dockerfile or MCP launch command runs a ready-made image that has the project's own
 name and that nothing in the repository builds. Since 1.64.0 it also reads `Partially analyzed` when
-a data or text file over 2 MiB was not read, a folder of vendored code or build output was skipped,
-a git submodule or Git LFS file was not fetched, or reading the files that the component's commands
+a data or text file over the size limit was not read, a folder of vendored code or build output
+was skipped, a git submodule or Git LFS file was not fetched, or reading the files that the component's commands
 name stopped at a limit. Installed dependencies and virtual environments do not count. This wording does not change
 the score.
 
@@ -119,12 +119,59 @@ Verdict   : LOW - Partially analyzed - 1 folder not read (vendored code)
 These lines hold fixed wording and counts, never a name from the component. The `needs_review`
 notes name the files and folders.
 
+## Size limits
+
+Scan time grows with the text, so there is a limit on what is read of one file:
+
+| File | Read in full up to |
+|---|---|
+| Code, agent instructions (`SKILL.md`, `AGENTS.md`, rule files) and any kind not named below | 2 MiB |
+| Data and text: JSON, YAML, TOML, XML, CSV, INI, lockfiles, Markdown, plain text, logs | 5 MiB |
+| An entry point a `package.json` names | 3 MiB |
+| An entry point of a VS Code extension | 8 MiB |
+
+All files over 2 MiB of one component share 16 MiB, entry points apart; those past it count as over
+their limit.
+
+**What happens to a larger file.** Code and agent instructions are read at the start and at the end,
+256 KiB each, or less when a component has more than four such files (at least 64 KiB each, for up
+to 16 files). All rules run on both parts, and evidence has the line numbers of the file itself. A
+string or comment that begins in the unread part is followed to where it ends, so it hides nothing in
+the end part. When that cannot be told, the end part is judged as code.
+
+**What is not covered.** The middle is not read, so code there is not found. Nothing is read of a
+larger file of any other kind, of code files past the sixteenth, or of a large file that reads like a
+minified bundle, which padding made of very long lines of code does too. An entry point a `package.json`
+names and a script npm runs at install are read at both ends even then.
+
+**How you see it.** Every such file is named in the text report, in JSON
+(`metadata.files_not_fully_read`, with the lines and bytes that were read) and in SARIF, with the
+words that the rest may hold code that was not checked. The list holds up to 50 files: install
+scripts first, then what the component runs (entry points, commands, hook scripts, programs an MCP
+config starts), then the rest. A low verdict reads `Partially analyzed`, and `--fail-on-unanalyzed`
+fails on it. `guard` and the Claude Code plugin name the first file on one warning line, with the
+number to raise the limit to.
+
+Size alone is no evidence of anything, and honest packages ship files this large (the TypeScript
+compiler is 9 MB). So it changes neither the score nor the decision of `guard` or the plugin, with two
+exceptions: a script the package runs at install time that was not read in full, and a component of
+which only very large files could be read, not all in full. `guard` blocks those and the plugin asks.
+
+**Changing it.** `--max-file-size MIB` (1 to 16) on `scan`, `diff` and `guard`, or `max_file_size`
+in your own `~/.skilltotal.toml` ([Configuration](configuration.md#your-own-settings)). Code is then
+read up to that number. Data and text are read up to it too, but 3 or 4 leaves them at 5 MiB; 1 or 2
+lowers them. The limits of entry points only go up: 3 leaves an extension's entry point at 8 MiB, and
+1 leaves a `package.json` one at 3. The report records the limits in `metadata.file_limits`. Nothing in the scanned component can change them. Expect 7 to 12 seconds
+of CPU time for each extra MiB of code. The time stays bounded: no more than 16 MiB is read of one
+file, and all large files of a component share 16 MiB or twice your number, whichever is more.
+
 ## Limitations
 
-- **Files over 2 MiB are not read**, and minified JavaScript/TypeScript bundles are listed but not
-  analyzed. Two kinds of file are read even when minified: the scripts npm runs at install (also
-  when filed in a skipped folder) and the entry points a `package.json` names (`main`, `module`,
-  `browser`, `bin`, `exports`). A VS Code extension's entry points are read up to 8 MiB. A low
+- **Large files are not read in full** ([Size limits](#size-limits)): code in the unread part is not
+  found, and the report names the file.
+- **Minified JavaScript/TypeScript bundles are listed but not analyzed.** Two kinds of file are read
+  even when minified: the scripts npm runs at install (also when filed in a skipped folder) and the
+  entry points a `package.json` names (`main`, `module`, `browser`, `bin`, `exports`). A low
   verdict over unread code reads "Partially analyzed", and the report counts the files in
   `verdict.unanalyzed_files`.
 - **Dependency and environment folders are skipped:** `node_modules/`, `vendor/` (and
@@ -144,7 +191,7 @@ notes name the files and folders.
   the other packages committed there: those no manifest or lockfile declares first, up to 300 files
   or 4 MiB. What else these packages can do (network, files, shell) is not reported. The
   `Folders not analyzed` note says how much was read. A loaded file that was not read (a native
-  addon, a file over 2 MiB, one past the limit, one you excluded with `--exclude`) gets a
+  addon, a file over the size limit, one past the limit, one you excluded with `--exclude`) gets a
   `needs_review` note, and a low verdict reads `Partially analyzed`, unless only tests or examples
   load the file. A low verdict also reads that way when packages past the limit are in no manifest
   or lockfile. Without a lockfile, a package that a declared package's own manifest asks for counts

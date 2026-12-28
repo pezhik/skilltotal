@@ -98,14 +98,16 @@ def test_entry_point_past_its_cap_is_named_as_unread(tmp_path: Path) -> None:
     assert not any(n.title == "Files too large to analyze" for n in report.needs_review)
 
 
-def test_large_file_that_is_not_an_entry_point_is_still_not_read(tmp_path: Path) -> None:
+def test_large_file_that_is_not_an_entry_point_is_read_at_both_ends(tmp_path: Path) -> None:
     root = _write(tmp_path, {
         "package.json": json.dumps({"name": "p", "version": "1.0.0", "main": "index.js"}),
         "index.js": "module.exports = 1;\n",
-        "data/blob.js": _PAYLOAD + _PADDING,
+        "lib/blob.js": _PAYLOAD + _PADDING,
+        "lib/middle.js": _PADDING + _PAYLOAD + _PADDING,
     })
     report = _report(root)
-    assert "ST-COMBO-EXFIL" not in {f.id for f in report.findings}
+    assert {e.file for f in report.findings for e in f.evidence} == {"lib/blob.js"}
+    assert "ST-COMBO-EXFIL" in {f.id for f in report.findings}
     assert any(n.title == "Files too large to analyze" for n in report.needs_review)
 
 

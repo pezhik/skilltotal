@@ -23,7 +23,7 @@ It is the stable, machine-readable contract for any consumer: CI scripts, dashbo
 that imports the engine and returns `Report.to_dict()`.
 
 > **Formal contract:** [`report.schema.json`](report.schema.json) (JSON Schema, report
-> schema version **1.15**) is the machine-readable source of truth. Consumers should validate
+> schema version **1.16**) is the machine-readable source of truth. Consumers should validate
 > against it. `tests/test_report_schema.py` guards it: any change to the report shape that is
 > not reflected in the schema fails CI, forcing a deliberate `REPORT_SCHEMA_VERSION` bump.
 > See [releasing.md](releasing.md) for version-bump rules.
@@ -105,7 +105,7 @@ What the plugin and `guard` act on: malicious indicators block whatever the scor
 | `malicious_indicators` / `risky_constructs` / `exposed_secrets` / `capabilities` | integer | Findings per threat class (`exposed_secrets` counts the `exposure` class, added in 1.6) |
 | `not_analyzed` | array | Present only when part of the component was not read: `{"reason": "skipped_folders", "text": "1 folder not read (vendored code)", "why": "..."}`, one entry per kind of gap. `text` and `why` are fixed wording with counts and never hold a name from the component; the `needs_review` notes name the files. A low verdict's headline then starts with `Partially analyzed` or `Not analyzed` (added in 1.14) |
 | `unanalyzed_code` | object | Present only when the component ships source in a language whose behavior is not analyzed yet, e.g. `{"Go": 12}`; a low verdict then says the analysis was partial (added in 1.7) |
-| `unanalyzed_files` | object | Present only when shipped (non-test) code files were not read at all, counted by reason: `too_large` (over the 2 MiB cap, or a too-large script npm runs at install) and `minified` (a bundle; a `.min` copy next to its readable source is not counted), e.g. `{"minified": 2}`. Data files and assets are not counted. A low verdict then says the analysis was partial; the score is unchanged (added in 1.8) |
+| `unanalyzed_files` | object | Present only when shipped (non-test) code files were not read, or not in full, counted by reason: `too_large` (over the size limit, also when its start and end were read, or a too-large script npm runs at install) and `minified` (a bundle; a `.min` copy next to its readable source is not counted), e.g. `{"minified": 2}`. Data files and assets are not counted. A low verdict then says the analysis was partial; the score is unchanged (added in 1.8) |
 | `unverified_artifacts` | array | Present only when the component runs prebuilt container images that its own files do not build (named in compose files, Kubernetes/Helm manifests, dev containers, Dockerfile `FROM`, MCP `docker run` commands), up to 20: `{"kind": "image", "ref": "quickmirror/lumen", "file": "docker-compose.yml"}`. Docker official images (`postgres`, `node`, ...) are left out, as are images a compose service builds (`build:`) and images the repository's own build publishes. The images are not pulled, so their contents are not checked. When one carries the project's own name, a low verdict says so. The score is unchanged (added in 1.11) |
 
 ### `capabilities`
@@ -172,7 +172,10 @@ Low-confidence or un-evidenced signals. **Never affects the score.**
 | `generated_at` | string | ISO-8601 UTC timestamp |
 | `files_indexed` | integer | Files analyzed |
 | `files_skipped_binary` | integer | Binary files skipped |
-| `files_skipped_large` | integer | Files over the size cap skipped |
+| `files_skipped_large` | integer | Files over their size limit: not read, or read only at the start and the end |
+| `file_limits` | object | The size limits of this scan in bytes: `code_bytes`, `data_bytes`, `entry_point_bytes` and `extension_entry_point_bytes` (added in 1.16) |
+| `files_not_fully_read` | array | Optional; present only when a file was over its limit: `{"file": "lib/a.js", "size": 3145761, "lines_read": [[1, 4300], [48000, 52400]], "bytes_read": [[0, 262101], [2883650, 3145761]]}`. `lines_read` holds the first and last line of each part, `bytes_read` the start and end offset of the same parts; both are empty for a file that was not read. At most 50 entries: install scripts first, then what the component runs, then the rest (added in 1.16) |
+| `files_not_fully_read_count` | integer | How many files were over their limit, listed or not; present with `files_not_fully_read` (added in 1.16) |
 | `scanners_run` | array | Scanner names that ran |
 | `findings_by_severity` | object | Counts per severity |
 | `mcp_tools` | array | One entry per MCP tool the files define (a JSON tool listing, a Python `.tool` decorator, a JS/TS `server.tool` / `registerTool` call): `name`, `file`, `description_sha256`, `schema_sha256` (first 16 hex characters). `skilltotal diff` compares the two sides' lists to report tool definitions that changed. At most 500 entries; empty when the component defines no tools (added in 1.12) |
@@ -216,6 +219,10 @@ the repository root, for Code Scanning), and `--sarif-category NAME` sets
 `runs[0].properties.config_hidden` holds the same object as the JSON report's
 `metadata.config_hidden`; the hidden findings are not results, so they raise no alert.
 
+A file over its size limit is not a result either. Each one is a `warning` in
+`runs[0].invocations[0].toolExecutionNotifications`, with the file's location and what was read of
+it. The run has no `invocations` when every file was read in full.
+
 ## Diff (JSON)
 
 `diff --json` prints one object:
@@ -250,6 +257,7 @@ the repository root, for Code Scanning), and `--sarif-category NAME` sets
 | `risk_score`, `risk_level` | integer, string | As in the scan report |
 | `verdict` | object | The scan report's [`verdict`](#verdict) |
 | `capabilities` | array of string | Capability names |
+| `files_not_fully_read` | array | Present only when a file was over its size limit; as in the scan report's `metadata` |
 | `accepted` | object | Present only when an accept file removed findings ([below](#accepted)) |
 | `release_age` | object | Present only with a minimum release age ([below](#release_age)) |
 

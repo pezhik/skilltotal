@@ -304,7 +304,9 @@ def test_the_action_install_step_does_not_run_a_pip_of_the_folder(folder, tmp_pa
 
 @pytest.mark.parametrize("config", [
     'baseline = "//attacker.invalid/s/b.json"\n', ".".join(["a"] * 50_000) + " = 1\n",
-    "#" * 300_000, 'baseline = "deep.json"\n'])
+    "#" * 300_000, 'baseline = "deep.json"\n',
+    # What is read of a file is not the scanned folder's to choose, in either direction.
+    "max_file_size = 1\n", "max_file_size = 16\n"])
 def test_a_config_that_cannot_be_honored_stops_the_scan(folder, config):
     (folder.project / ".skilltotal.toml").write_text(config, encoding="utf-8")
     (folder.project / "deep.json").write_text("[" * 100_000, encoding="utf-8")

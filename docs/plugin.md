@@ -105,15 +105,17 @@ alone does not count).
     goes on in the background, so the same command, run again once it is done, gets its verdict)
   - the sixth and later packages in one command
   - a package name a letter or two away from a popular one
-  - a package with an install script SkillTotal could not read, or with nothing it could read
+  - a package with an install script SkillTotal could not read in full, or with nothing it could
+    read, or only files over 2 MiB and not all of them in full
   - a release younger than your [minimum release age](#minimum-release-age), or one whose age is not
     known, when you set one
   - an error inside the hook: outside CI, SkillTotal never denies an install because of its own
     failure
 - **Clean:** the package installs as usual, and the agent gets a one-line note with the version
   that was checked and its score. If part of the package could not be analyzed (code in a
-  language SkillTotal does not analyze, a file too large or impossible to parse), the note says
-  "partly analyzed" and lists what was left out.
+  language SkillTotal does not analyze, a file too large to read in full or impossible to parse), the note
+  says "partly analyzed" and lists what was left out. A file over the
+  [size limit](detection.md#size-limits) is named with the `--max-file-size` that reads it in full.
 - **Installs with no package name:** installs from a lockfile, manifest or requirements file
   (`npm ci`, `npm install`, `pip install -r`, `uv sync`, `poetry install`, updates such as
   `npm update`, and `uv run` in a project), from a local path (`pip install -e .`,
@@ -430,10 +432,11 @@ CI.
   program running as you can write. An entry without the engine and ruleset version that produced
   it is ignored, but a program that can write that file can also replace the CLI itself: the hook
   does not defend against code already running on your account.
-- **Minified bundles and files over 2 MiB.** They are listed in the report but not analyzed, and a
-  low verdict then reads "Partially analyzed". The scripts npm runs at install and the entry points
-  a `package.json` names (`main`, `bin`, `exports`, ...) are the exception: they are analyzed even
-  when minified. A VS Code extension's entry points are read up to 8 MiB.
+- **Minified bundles and the middle of large files.** Minified bundles are listed in the report but
+  not analyzed, except the scripts npm runs at install and the entry points a `package.json` names
+  (`main`, `bin`, `exports`, ...). Of a code file over the [size limit](detection.md#size-limits)
+  only the start and the end are read. A low verdict then reads "Partially analyzed", and the
+  hook's message names the file.
 - **Editor extension updates, and servers that update themselves.** An editor extension updates
   from its marketplace, and an MCP server started with `npx -y some-server` runs the latest
   release each time. No install command runs, so the hook sees nothing. The plugin's

@@ -59,7 +59,7 @@ from skilltotal.guard import (
     unanalyzed_install_scripts,
 )
 from skilltotal.models import SKIPPED_FOLDERS, UNANALYZED_TITLES
-from skilltotal.not_analyzed import folders_skipped
+from skilltotal.not_analyzed import folders_skipped, how_to_read, not_fully_read, size_warning
 from skilltotal.untrusted_path import is_network_or_device
 
 # How many packages one command gets checked; the person is asked about the rest.
@@ -5432,8 +5432,8 @@ def hook_response(
     unchecked (a lockfile, a local path, a downloaded script). ``strict`` is CI, where nobody is
     there to answer: what would be asked about is denied, and so is an unchecked install whose
     kind ``allow_unchecked`` does not name. ``strict_by`` names the variable that turned it on,
-    for the person's console line. A package checked only in part (a bundle too large to read,
-    code in a language not analyzed) passes in CI with its gaps on the console line, unless
+    for the person's console line. A package checked only in part (a file too large to read in
+    full, code in a language not analyzed) passes in CI with its gaps on the console line, unless
     ``deny_partial`` (SKILLTOTAL_STRICT_PARTIAL): what it runs at install was read either way, and
     the dependencies a command pulls in are not checked at all, so denying the unread rest of the
     named package by default stopped large packages without making the build much safer.
@@ -5482,6 +5482,7 @@ def hook_response(
     deadline = time.monotonic() + budget_s
     checked = 0
     from_registry = False  # an asked install came from a configured registry or index
+    sizes: list[str] = []  # per package, the file in it that was too large to read in full
     for item in installs:
         if item.unchecked:
             if item.ask and not strict:
@@ -5557,6 +5558,9 @@ def hook_response(
         label = _clip(_checked_label(source, report))
         shown = f"{label} (from the registry mirror)" if item.mirror else label
         shown += _part_checked(item, report)
+        size = size_warning(report, lambda p: f"`{p}`" if _PLAIN_PATH.fullmatch(p) else "")
+        if size:
+            sizes.append(f"In {label}, {size}")
         modules = report.get("submodules") if item.submodules else None
         # Set by the scan when the person's minimum release age holds this release back.
         held_by_age = report.get("release_age")
@@ -5671,7 +5675,7 @@ def hook_response(
             kinds = ",".join(k for k in UNCHECKED_KINDS if k in wanted)
             allow = f"To allow it in CI, set {ALLOW_UNCHECKED_ENV}={kinds}."
         return _answer(permission="deny", reason=reason,
-                       message=_line(reason, allow, strict_note(strict_by),
+                       message=_line(reason, *sizes, allow, strict_note(strict_by),
                                      _not_checked(passed, rest=True), osv_line))
     current = _runs_current_release(command, installs)
     if asked:
@@ -5679,12 +5683,13 @@ def hook_response(
         # The hint only helps for what the scanner read; a custom index or archive it can't.
         reason = f"{reason} {_details(scanned)}" if scanned else reason
         return _answer(permission="ask", reason=reason,
-                       message=_line(reason, _not_checked(unchecked, rest=True), current, osv_line))
-    context = ("SkillTotal checked " + "; ".join(clean) + ", no malicious indicators."
-               if clean else None)
+                       message=_line(reason, *sizes, _not_checked(unchecked, rest=True), current,
+                                     osv_line))
+    context = (_line("SkillTotal checked " + "; ".join(clean) + ", no malicious indicators.",
+                     *sizes) if clean else None)
     return _answer(context=context,
-                   message=_line(_checked(clean), _not_checked(unchecked, rest=bool(clean)),
-                                 current, osv_line))
+                   message=_line(_checked(clean), *sizes,
+                                 _not_checked(unchecked, rest=bool(clean)), current, osv_line))
 
 
 # Registering an MCP server: what it names is started again at every launch of the agent.
@@ -5917,16 +5922,24 @@ def _looks_typosquatted(report: dict[str, Any]) -> bool:
 
 def _ask_detail(report: dict[str, Any]) -> str:
     """Why a scanned package needs approval: nothing in it could be read, a script npm runs at
-    install that the scan could not read (nothing in it was checked), a name that resembles a
-    popular package, else its risk."""
-    from skilltotal.guard import nothing_read
+    install that the scan could not read, a name that resembles a popular package, else its
+    risk."""
+    from skilltotal.guard import nothing_read, only_large_files_read, read_in_part
 
     if nothing_read(report):
         return "nothing in it could be read, so it was not checked"
+    if only_large_files_read(report):
+        return ("only very large files in it could be read, and not all of them in full, so most "
+                "of it was not checked")
     unread = unanalyzed_install_scripts(report)
     if unread:
         shown = next((p for p in unread if _PLAIN_PATH.fullmatch(p)), None)
         script = f"the install script `{shown}`" if shown else "a script it runs at install time"
+        if read_in_part(report, unread):
+            metadata = report.get("metadata")
+            files = [f for f in not_fully_read(metadata)[0] if f["file"] in unread]
+            return (f"{script} is over the size limit and was not fully read, so the unread part "
+                    f"may hold code that was not checked. {how_to_read(files, metadata)}").rstrip()
         return f"{script} could not be analyzed, so nothing in it was checked"
     if _looks_typosquatted(report):
         return ("its name is a letter or two away from a popular package (possible "

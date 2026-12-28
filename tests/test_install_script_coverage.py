@@ -63,7 +63,7 @@ def test_an_install_script_too_large_to_read_blocks_the_guard(tmp_path):
 
     decision = evaluate(report.to_dict())
     assert not decision.allow
-    assert "install script not analyzed: `bin/install.js`" in decision.reasons
+    assert "install script not fully read: `bin/install.js`" in decision.reasons
 
 
 def test_words_of_a_script_that_are_not_files_inside_the_package_are_ignored(tmp_path):

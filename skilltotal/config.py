@@ -23,6 +23,10 @@ The shortest age of a release that `guard` and the Claude Code install hook let 
     [policy]
     min_age = "7d"                    # days (d), hours (h) or weeks (w); off when absent
 
+The largest file read in full, in MiB. Also from ``~/.skilltotal.toml`` only (see
+``user_max_file_size``), an error in any other config:
+    max_file_size = 8                 # a whole number from 1 to 16
+
 `block` overrides severity thresholds (it trips even with no `fail_on` configured, also for a
 capability rule, which the severity gate never counts on its own); `warn`
 is an explicit accept-but-show (the finding stays in the report and still counts toward the
@@ -52,6 +56,7 @@ try:  # Python 3.11+
 except ModuleNotFoundError:  # pragma: no cover
     tomllib = None  # type: ignore[assignment]
 
+from skilltotal.read_limits import MAX_FILE_MIB, MIN_FILE_MIB
 from skilltotal.release_age import parse_age
 from skilltotal.untrusted_path import is_network_or_device
 
@@ -59,7 +64,7 @@ CONFIG_NAME = ".skilltotal.toml"
 _LEVELS = frozenset({"low", "medium", "high", "critical"})
 _POLICY_ACTIONS = frozenset({"block", "warn", "ignore"})
 _KEYS = ("fail_on", "fail_on_score", "fail_on_unanalyzed", "exclude", "ignore", "baseline",
-         "policy")
+         "policy", "max_file_size")
 
 
 # A config is a few lines; tomllib takes quadratic time on some crafted ones (a 100 KB dotted
@@ -105,6 +110,8 @@ class Config:
     policy: dict[str, str] = field(default_factory=dict)
     # ``[policy] min_age``: read by guard and the install hook, from the user's own file only.
     min_age: timedelta | None = None
+    # Whole MiB: read by scan, diff and guard, from the user's own file only.
+    max_file_size: int | None = None
     # The file this config was read from; None for the empty default config.
     path: Path | None = None
 
@@ -186,6 +193,7 @@ def load_config(path: Path) -> Config:
         ignore=_str_list_value(data, "ignore", path),
         baseline=_str_value(data, "baseline", path),
         min_age=_min_age_value(data, path),
+        max_file_size=_max_file_size_value(data, path),
         policy=_policy_value(data, path),
         path=Path(path),
     )
@@ -262,6 +270,53 @@ def user_min_age(notes: list[str] | None = None) -> timedelta | None:
         raise ConfigError(f"{path}: to hold back new releases, write a line min_age = \"7d\" "
                           "under [policy]; no other key sets the limit")
     return limit or None
+
+
+def user_max_file_size(notes: list[str] | None = None) -> int | None:
+    """``max_file_size`` of the user's own ``~/.skilltotal.toml`` in MiB, None when it sets none.
+
+    No other config is read for it: a component or a project could raise the limit to hold a scan
+    up, or lower it to have less of itself read. A value that is no limit is a ``ConfigError``. A
+    file that cannot be read or parsed leaves the default limits, with a line in ``notes`` when it
+    seems to hold one; the rest of the file is not judged here."""
+    path = _user_config()
+    if path is None or not os.path.isfile(path):
+        return None
+    text = ""
+    try:
+        raw = _user_bytes(path)
+        text = (_utf16_text(raw) if b"\0" in raw else None) or raw.decode(
+            "utf-8-sig", errors="replace")
+        data = _parse(text.replace("\r\n", "\n").replace("\r", "\n"), path)
+    except ConfigError as exc:
+        if notes is not None and (not text or "max_file_size" in text):
+            notes.append(f"{exc}; the default file size limits are used")
+        return None
+    return _max_file_size_value(data, path)
+
+
+def user_config_path() -> Path | None:
+    """Where the user's own config is, whether or not there is one."""
+    return _user_config()
+
+
+def _max_file_size_value(data: dict[str, object], path: Path) -> int | None:
+    if "max_file_size" not in data:
+        return None
+    if not _is_user_config(path):
+        raise ConfigError(f"{path}: max_file_size works only in your own ~/{CONFIG_NAME}, where a "
+                          "project or a component cannot change it; use --max-file-size here")
+    value = data["max_file_size"]
+    if (isinstance(value, bool) or not isinstance(value, int)
+            or not MIN_FILE_MIB <= value <= MAX_FILE_MIB):
+        raise ConfigError(f"{path}: max_file_size must be a whole number of MiB from "
+                          f"{MIN_FILE_MIB} to {MAX_FILE_MIB}, not {_shown(value)}")
+    return value
+
+
+def _is_user_config(path: Path) -> bool:
+    user = _user_config()
+    return user is not None and user.exists() and Path(path).samefile(user)
 
 
 def _note(path: Path, unknown: list[str], notes: list[str] | None, problem: str = "") -> None:
@@ -401,8 +456,7 @@ def _min_age_value(data: dict[str, object], path: Path) -> timedelta | None:
     if not isinstance(policy, dict) or "min_age" not in policy:
         return None
     data["policy"] = {k: v for k, v in policy.items() if k != "min_age"}
-    user = _user_config()
-    if user is None or not user.exists() or not Path(path).samefile(user):
+    if not _is_user_config(path):
         raise ConfigError(f"{path}: min_age works only in your own ~/{CONFIG_NAME}, where a "
                           "project or a component cannot change it")
     value = policy["min_age"]

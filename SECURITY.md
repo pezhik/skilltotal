@@ -43,8 +43,10 @@ SkillTotal is built to be pointed at code you do not trust. What it does and doe
   turns it off. `guard --installed` and `inventory` send OSV the names and exact versions of
   installed npm and PyPI components only with `--known-malware`. Scanning sends none of your code
   anywhere. There is no telemetry.
-- **Limits.** Each file over 2 MiB is not read (the verdict says "Partially analyzed"), except a
-  VS Code extension's entry points, which are read up to 8 MiB. Archives,
+- **Limits.** Code is read up to 2 MiB a file and data up to 5 MiB. Of larger code only the start and
+  the end are read, the verdict says "Partially analyzed" and the report names the file. You can
+  raise the limit to 16 MiB with `--max-file-size` or in your own `~/.skilltotal.toml`; a config in
+  the scanned folder cannot. Archives,
   clones and the total text read are capped by environment variables, and a source over a limit
   is refused with the variable to raise: `SKILLTOTAL_MAX_ARCHIVE_MB` (150), `SKILLTOTAL_MAX_EXTRACT_MB`
   (400), `SKILLTOTAL_MAX_ARCHIVE_MEMBERS` (30000), `SKILLTOTAL_MAX_CLONE_MB` (200),

@@ -185,8 +185,11 @@ def test_a_clean_action_stays_clean_and_a_missing_entry_is_no_error(tmp_path: Pa
 
 def test_an_entry_too_big_to_read_is_named(tmp_path: Path):
     files = {"action.yml": _action("dist/index.js"), "dist/index.js": "//" + "x" * (1 << 20)}
-    named = [n.title for n in _report(tmp_path, files).needs_review if "dist/index.js" in n.reason]
-    assert named == ["A GitHub Action's own code was not read"] and named[0] in UNANALYZED_TITLES
+    named = [n for n in _report(tmp_path, files).needs_review
+             if "dist/index.js" in n.reason and n.category == "coverage"]
+    assert [n.title for n in named] == ["Entry point too large to analyze"]
+    assert named[0].title in UNANALYZED_TITLES
+    assert "read only at the start and at the end: dist/index.js" in named[0].reason
 
 
 def test_every_action_of_a_repository_is_read_or_named(tmp_path: Path):
@@ -198,8 +201,10 @@ def test_every_action_of_a_repository_is_read_or_named(tmp_path: Path):
     big = small | {f"a{k:02}/dist/index.js": "//" + "x" * (1 << 20) for k in range(8)}
     report = _report(tmp_path / "big", big)
     assert EXFIL in {f.id for f in report.findings}
-    note = next(n.reason for n in report.needs_review if "a00/dist/index.js" in n.reason)
-    assert "; and 3 more." in note
+    note = next(n.reason for n in report.needs_review
+                if n.title == "Entry point too large to analyze")
+    assert note.startswith("8 declared entry point(s)")
+    assert "a00/dist/index.js" in note and ", and 3 more." in note
 
 
 def test_a_bundle_that_was_read_is_not_named_as_skipped(tmp_path: Path):

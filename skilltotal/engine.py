@@ -36,7 +36,7 @@ from skilltotal.agent_reading import (
 )
 from skilltotal.agent_skill import skill_capability_mismatch
 from skilltotal.archive_members import is_member_path, read_archive, referenced_archives
-from skilltotal.autorun import KIND_MCP_SERVER, autorun_commands
+from skilltotal.autorun import KIND_MCP_SERVER, autorun_commands, component_paths
 from skilltotal.baseline import apply_suppressions
 from skilltotal.bundled_packages import BundledCode, PackageReader, is_real_bundle
 from skilltotal.capabilities import extract_capabilities
@@ -53,9 +53,8 @@ from skilltotal.config_hides import FirstScan
 from skilltotal.file_index import (
     _DATA_CORPUS_SEGMENTS,
     BINARY_SNIFF_BYTES,
-    MAX_DECLARED_ENTRY_POINT_BYTES,
-    MAX_ENTRY_POINT_BYTES,
     MAX_FILE_BYTES,
+    MCP_CONFIG,
     SKIP_BUILD_OUTPUT,
     SKIP_DEPENDENCIES,
     SKIP_DIRS,
@@ -81,6 +80,7 @@ from skilltotal.file_index import (
     is_test_path,
     skill_dirs,
 )
+from skilltotal.file_parts import Cut
 from skilltotal.loaded_code import BARE_MODULE as _BARE_MODULE
 from skilltotal.loaded_code import LOADING_SUFFIXES as _LOADING_SUFFIXES
 from skilltotal.loaded_code import (
@@ -110,6 +110,7 @@ from skilltotal.models import (
     LFS_NOT_FETCHED,
     LOST_FILES,
     NOTHING_READ,
+    ONLY_LARGE_FILES_READ,
     OWN_OUTPUTS_SKIPPED,
     SKIPPED_FOLDERS,
     SUBMODULES_NOT_FETCHED,
@@ -132,6 +133,7 @@ from skilltotal.models import (
 from skilltotal.owasp import owasp_for
 from skilltotal.parallel import run_scanners
 from skilltotal.path_literals import ComponentPaths
+from skilltotal.read_limits import CODE_SUFFIXES, DEFAULT_LIMITS, ReadLimits, mib_text
 from skilltotal.release_claims import release_claim_notes
 from skilltotal.rules import get_rules, unknown_rule_hint
 from skilltotal.scan_cache import ScanCache
@@ -183,11 +185,12 @@ def analyze(
     scan_cache: ScanCache | FirstScan | None = None,
     then: Callable[[Path, Report], None] | None = None,
     on_release: Callable[[Release], None] | None = None,
+    limits: ReadLimits | None = None,
 ) -> Report:
     """Resolve ``source`` (path or URL), analyze it, and return a Report. ``then`` is called with
     the folder that was analyzed and the report while that folder still exists (a download, a
     clone and an unpacked archive are removed at the end). ``on_release`` is
-    passed to :func:`~skilltotal.collector.collect`."""
+    passed to :func:`~skilltotal.collector.collect`. ``limits``: see ``analyze_directory``."""
     with collect(source, **({"on_release": on_release} if on_release else {})) as ctx:
         report = analyze_directory(
             ctx.root,
@@ -199,6 +202,7 @@ def analyze(
             progress=progress,
             suppressed_out=suppressed_out,
             scan_cache=scan_cache,
+            limits=limits,
         )
         if then is not None:
             then(ctx.root, report)
@@ -302,6 +306,7 @@ def analyze_directory(
     suppressed_out: dict[str, str] | None = None,
     scan_cache: ScanCache | FirstScan | None = None,
     unread: Collection[str] = frozenset(),
+    limits: ReadLimits | None = None,
 ) -> Report:
     """Analyze an already-local component directory. Pure: no stdout, no exit.
 
@@ -317,7 +322,10 @@ def analyze_directory(
     ``scan_cache``, if given, replays each scanner whose code and input are unchanged since it
     last scanned the same files (skilltotal.scan_cache); the report is the same either way.
     ``unread`` names single files to leave out, by exact relative path (skilltotal.config_hides).
+    ``limits`` are the size limits of the files read (skilltotal.read_limits), the defaults when
+    not given. They are the caller's to set: nothing in the component changes them.
     """
+    limits = limits or DEFAULT_LIMITS
     if progress is not None:
         progress("Reading files")
     # A published package artifact ships its build output and NOT its sources, so dist/ and build/
@@ -329,7 +337,8 @@ def analyze_directory(
     # So is the code the package runs when it is imported or its command is run: a main file padded
     # with one long comment until it looked minified was skipped, and its payload with it.
     bundled = component.type in _BUNDLED_ENTRY_POINT_TYPES
-    entry_cap = MAX_ENTRY_POINT_BYTES if bundled else MAX_DECLARED_ENTRY_POINT_BYTES
+    entry_cap = limits.extension_entry if bundled else limits.entry
+    entry_free = DEFAULT_LIMITS.extension_entry if bundled else DEFAULT_LIMITS.entry
     package = vscode_extension_package(Path(root)) if component.type == "vscode_extension" else None
     modules = _entry_point_files(Path(root), package)
     entry_points = modules | _python_entry_point_files(Path(root))
@@ -340,7 +349,7 @@ def analyze_directory(
         built = FileIndex.build(
             Path(root), exclude=exclude, skip_build_output=not published,
             always_index=install_scripts, keep_minified=keep, keep_max_bytes=entry_cap,
-            unread=unread,
+            keep_free_bytes=entry_free, unread=unread, limits=limits,
         )
         if classify_source(component.source) == "npm":
             built.registry_release = (component.name, component.version)
@@ -361,12 +370,13 @@ def analyze_directory(
     # a shell runs the `$(...)` inside the strings of a file that is pure JSON.
     walked = {f.relpath for f in index.files}.union(
         index.minified, index.large, index.own_outputs)
+    # (A file read in part is in `files`; read as an entry point, more of it may fit the limit.)
     launched = (
         _mcp_launched_files(index) | _env_loaded_files(index)
         | {path for path in (*run_paths, *read_paths) if path in walked}
         | _shell_started_reports(index)
     ) - entry_points
-    if launched & {*index.minified, *index.large, *index.own_outputs}:
+    if launched & {*index.minified, *index.large, *index.own_outputs, *index.partial}:
         index = build_index(entry_points | launched)
     entry_points |= launched
     # So are the files a GitHub Action names as what the runner starts, usually a bundle in `dist/`.
@@ -463,6 +473,9 @@ def analyze_directory(
     children = children_as_javascript(index, entry_points | index.install_scripts | {
         f.relpath for f in index.files if not _is_fixture_file(f.relpath)})
     index = index.reading_as({p: lang for p, lang in children.items() if p not in languages})
+    # Data has a higher limit than code: what of it runs, or is handed to the agent, does not.
+    index = index.cut_down(
+        {*entry_points, *languages, *children, *read_paths, *index.install_scripts}, entry_cap)
     index = index.one_declaration_per_name()
     disguised_limits = list(dict.fromkeys(disguised_limits))
 
@@ -483,8 +496,8 @@ def analyze_directory(
     indexed = {f.relpath for f in index.files}
     for relpath, script in install_scripts.items():
         # An archive an install command unpacks was read member by member (or has a note below).
-        if relpath not in indexed and relpath not in archives_read:
-            needs_review.append(_unanalyzed_install_script(Path(root), relpath, script))
+        if (relpath not in indexed or relpath in index.partial) and relpath not in archives_read:
+            needs_review.append(_unanalyzed_install_script(index, relpath, script))
     if archive_gaps:
         needs_review.append(_archive_gaps_note(archive_gaps))
     if install_limits:
@@ -513,7 +526,7 @@ def analyze_directory(
                 ),
             )
         )
-    needs_review.extend(_unread_notes(index))
+    needs_review.extend(_unread_notes(index, entry_points))
     if disguised_limits:
         # Reading which files the component's commands start or name stopped at a bound: a file
         # past it may run and was not read as code.
@@ -603,26 +616,8 @@ def analyze_directory(
     # So does a declared entry point: it is the code that runs, so it is named apart from the rest.
     # And so does a GitHub Action's own code.
     noted = {path for path, _why in unread_actions}.union(install_scripts)
-    large_entries = [p for p in index.large if p in entry_points and p not in noted]
-    if large_entries:
-        cap = entry_cap // (1024 * 1024)
-        needs_review.append(aggregated_review(
-            category="coverage",
-            title=ENTRY_POINT_TOO_LARGE,
-            places=[(p, None) for p in large_entries],
-            what=f"declared entry point(s) larger than {cap} MiB were not read",
-            advice="This is the code the component runs, and nothing in it was checked. Read it, "
-                   "or treat the component as unverified.",
-        ))
-    large = [p for p in index.large if p not in install_scripts and p not in entry_points]
-    if large:
-        needs_review.append(aggregated_review(
-            category="coverage",
-            title="Files too large to analyze",
-            places=[(p, None) for p in large],
-            what=f"text file(s) larger than {MAX_FILE_BYTES // (1024 * 1024)} MiB were not read",
-            advice="Nothing in them was checked.",
-        ))
+    oversized_runs = _oversized_that_run(index, entry_points)
+    needs_review.extend(_oversized_notes(index, oversized_runs, noted))
     unanalyzed = _unanalyzed_code(index)
     prebuilt = prebuilt_artifacts(index)
     if unanalyzed:
@@ -856,8 +851,10 @@ def analyze_directory(
         traits=traits,
         findings=_sort_findings(findings),
         needs_review=needs_review,
-        metadata=_metadata(index, findings, suppressed_count, baseline_count, baseline_malicious),
+        metadata=_metadata(index, findings, suppressed_count, baseline_count, baseline_malicious,
+                           oversized_runs),
     )
+    _to_file_lines(report, index)
     return report
 
 
@@ -1258,17 +1255,22 @@ def _with_action_entries(
     extra: list[IndexedFile] = []
     unread: list[tuple[str, str]] = []
     left = _MAX_ACTION_ENTRY_BYTES
+    too_large: list[str] = []
     for path in paths:
         if path in known or _matches_any(path, index.exclude):
             continue
         read, why = FileIndex.read_file(
             index.root, path, keep_minified=True, max_bytes=left)
-        if read is None:
-            unread.append((path, why))
-        else:
+        if read is not None:
             extra.append(read)
             left -= len(read.text)
-    return (index.with_files(extra) if extra else index), unread
+        elif why == "large":
+            too_large.append(path)
+        else:
+            unread.append((path, why))
+    index = index.with_files(extra) if extra else index
+    index = index.with_parts(too_large)
+    return index, unread + [(p, "large") for p in too_large if p not in index.partial]
 
 
 def _entry_point_files(root: Path, package: Path | None = None) -> set[str]:
@@ -2020,13 +2022,157 @@ def _archive_gaps_note(gaps: dict[str, dict[str, int]]) -> NeedsReview:
     )
 
 
-def _unanalyzed_install_script(root: Path, relpath: str, script: str) -> NeedsReview:
+# What a report says of a file read at both ends. No claim about the rest: it was not read.
+_PART_NOT_READ = "The rest was not read and may hold code that was not checked."
+
+
+def _parts_read(cuts: Iterable[Cut]) -> str:
+    """Where files were read: a file past the limit on streamed bytes only at its start."""
+    whole = [cut.tail_start < cut.size for cut in cuts]
+    if all(whole):
+        return "only at the start and at the end"
+    return "only in part" if any(whole) else "only at the start"
+
+
+def _says_what_runs(relpath: str) -> bool:
+    """Whether the file by its name holds what an agent follows or what a program starts."""
+    named = (is_instruction_path(relpath) or START_CONFIG.search(relpath)
+             or MCP_CONFIG.search(relpath))
+    return bool(named) and not (
+        is_test_path(relpath) or is_example_path(relpath) or is_doc_path(relpath))
+
+
+_COMMAND_WORD_END = re.compile(r"[\s;&|()<>`=]+")
+
+
+def _run_by_a_tool(index: FileIndex, among: Collection[str]) -> set[str]:
+    """Those of ``among`` that a command an agent or editor runs on its own names (a hook's
+    ``node ${CLAUDE_PLUGIN_ROOT}/check.js``, an editor task, an MCP server's launch)."""
+    if not among:
+        return set()
+    found: set[str] = set()
+    seen: set[tuple[str, str]] = set()
+    for command in autorun_commands(index).commands:
+        source = command.file.relpath
+        if command.is_http or is_test_path(source) or is_example_path(source):
+            continue
+        folder = posixpath.dirname(source)
+        for piece in command.pieces:
+            for word in _COMMAND_WORD_END.split(piece.text.replace('"', "").replace("'", "")):
+                if word and (folder, word) not in seen:
+                    seen.add((folder, word))
+                    found.update(p for p in component_paths((word,), source) if p in among)
+    return found
+
+
+def _oversized_that_run(index: FileIndex, entry_points: Collection[str]) -> set[str]:
+    """The files over their size limit that the component runs or hands to the agent."""
+    oversized = {*index.partial, *index.large}
+    return _run_by_a_tool(index, oversized) | {
+        p for p in oversized
+        if p in entry_points or p in index.install_scripts or _says_what_runs(p)}
+
+
+def _oversized_notes(
+    index: FileIndex, running: Collection[str], noted: Collection[str]
+) -> list[NeedsReview]:
+    """The files over their size limit, those read at both ends apart from those not read at all,
+    and what the component runs (``running``) apart from the rest."""
+    notes: list[NeedsReview] = []
+    for cut, paths in ((True, sorted(index.partial)), (False, index.large)):
+        left = [p for p in paths if p not in noted]
+        runs = [p for p in left if p in running]
+        others = [p for p in left if p not in running]
+
+        def how(paths: list[str], cut: bool = cut) -> str:
+            return (f"were read {_parts_read(index.partial[p] for p in paths)}" if cut
+                    else "were not read")
+
+        if runs:
+            notes.append(aggregated_review(
+                category="coverage",
+                title=ENTRY_POINT_TOO_LARGE,
+                places=[(p, None) for p in runs],
+                what="declared entry point(s), instruction or settings file(s) over the size "
+                     f"limit {how(runs)}",
+                advice="This is what the component runs or tells the agent. "
+                       + (_PART_NOT_READ if cut else "Nothing in it was checked.")
+                       + " Read it, or treat the component as unverified.",
+            ))
+        if others:
+            notes.append(aggregated_review(
+                category="coverage",
+                title="Files too large to analyze",
+                places=[(p, None) for p in others],
+                what=f"file(s) over the size limit {how(others)}",
+                advice=_PART_NOT_READ if cut else "Nothing in them was checked.",
+            ))
+    return notes
+
+
+def _to_file_lines(report: Report, index: FileIndex) -> None:
+    """Turn the line numbers of files read in part into lines of the files themselves: the rules
+    saw both parts as one text (see ``file_parts.Cut``)."""
+    cuts = index.partial
+    if not cuts:
+        return
+
+    def moved(ev: Evidence) -> Evidence:
+        cut = cuts.get(ev.file)
+        if cut is None:
+            return ev
+        return replace(ev, line_start=cut.line(ev.line_start), line_end=cut.line(ev.line_end))
+
+    def all_moved(evidence: list[Evidence]) -> list[Evidence]:
+        # The end part can be in the text more than once: each place is told once.
+        once = {(ev.file, ev.line_start, ev.line_end, ev.snippet): ev
+                for ev in reversed([moved(ev) for ev in evidence])}
+        return list(reversed(once.values()))
+
+    for finding in report.findings:
+        if any(ev.file in cuts for ev in finding.evidence):
+            finding.evidence = all_moved(finding.evidence)
+    report.capabilities = {
+        kind: all_moved(evidence) for kind, evidence in report.capabilities.items()}
+    for trait in report.traits:
+        for ev in trait.get("evidence") or []:
+            cut = cuts.get(ev["file"])
+            if cut is not None:
+                ev["line_start"] = cut.line(ev["line_start"])
+                ev["line_end"] = cut.line(ev["line_end"])
+    named = re.compile(
+        rf"(?<![\w./-])({'|'.join(re.escape(p) for p in sorted(cuts, key=len, reverse=True))})"
+        r":(\d{1,9})(?!\d)")
+    for note in report.needs_review:
+        note.reason = named.sub(
+            lambda m: f"{m.group(1)}:{cuts[m.group(1)].line(int(m.group(2)))}", note.reason)
+        cut = cuts.get(note.file or "")
+        if cut is not None and note.line is not None:
+            line = cut.line(note.line)
+            note.reason = re.sub(
+                rf"\b([Ll]ine) {note.line}\b", lambda m, n=line: f"{m.group(1)} {n}", note.reason)
+            note.line = line
+
+
+def _unanalyzed_install_script(index: FileIndex, relpath: str, script: str) -> NeedsReview:
+    if relpath in index.partial:
+        return NeedsReview(
+            category="coverage",
+            title=UNANALYZED_INSTALL_SCRIPT,
+            reason=(
+                f"package.json runs {relpath} at install time ({script}), and it was read "
+                f"{_parts_read([index.partial[relpath]])}: it is larger than "
+                f"{mib_text(index.limits['code'])}. "
+                f"{_PART_NOT_READ} Read the script before installing."
+            ),
+            file=relpath,
+        )
     try:
-        too_large = (root / relpath).stat().st_size > MAX_FILE_BYTES
+        too_large = (index.root / relpath).stat().st_size > index.limits["code"]
     except OSError:
         too_large = False
     why = (
-        f"it is larger than {MAX_FILE_BYTES // (1024 * 1024)} MiB" if too_large
+        f"it is larger than {mib_text(index.limits['code'])}" if too_large
         else "it is not text the scanner reads, or it was excluded from the scan"
     )
     return NeedsReview(
@@ -2230,11 +2376,11 @@ def _unread_parts(index: FileIndex, notes: list[NeedsReview]) -> list[tuple[str,
     counted: a checkout where the project was installed has them, and no scan covers
     dependencies."""
     parts = []
-    large = [p for p in index.large if not _is_code_file(index, p) and not _is_fixture_file(p)]
-    if large:
-        parts.append((not_analyzed.LARGE_FILES,
-                      f"{not_analyzed.plural(len(large), 'file')} over "
-                      f"{MAX_FILE_BYTES // (1024 * 1024)} MiB not read"))
+    for paths, how in ((index.large, "not read"), (index.partial, "not fully read")):
+        count = sum(not _is_code_file(index, p) and not _is_fixture_file(p) for p in paths)
+        if count:
+            parts.append((not_analyzed.LARGE_FILES,
+                          f"{not_analyzed.plural(count, 'file')} over the size limit {how}"))
     titles = {n.title for n in notes}
     parts += [part for title, part in _UNREAD_NOTES.items() if title in titles]
     kinds = [kind for rel, kind in index.skipped_dirs
@@ -2364,7 +2510,7 @@ def _unloaded_note(unloaded: list[str]) -> NeedsReview:
         reason=(
             f"The component loads {len(unloaded)} file(s) from a folder the scan otherwise skips, "
             f"and they were not read (a native binary, larger than "
-            f"{MAX_FILE_BYTES // (1024 * 1024)} MiB, unreadable, excluded from the scan, or past "
+            f"{mib_text(MAX_FILE_BYTES)}, unreadable, excluded from the scan, or past "
             f"the {MAX_LOADED_FILES}-file limit): {shown}{more}. That code runs and nothing in it "
             "was checked."
         ),
@@ -2383,30 +2529,26 @@ def _unanalyzed_code(index: FileIndex) -> dict[str, int]:
 
 
 # Source code by suffix, for telling a skipped code file from skipped data or an asset: the
-# languages the scanners read, plus those no scanner reads for behavior yet.
-_CODE_SUFFIXES = frozenset(
-    {
-        ".py", ".pyw", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".mts", ".cts",
-        ".sh", ".bash", ".zsh", ".ps1", ".psm1", ".bat", ".cmd",
-        *_UNANALYZED_LANGUAGES,
-    }
-)
+# languages the scanners read, plus those no scanner reads for behavior yet (all of
+# _UNANALYZED_LANGUAGES).
+_CODE_SUFFIXES = CODE_SUFFIXES
 _MINIFIED_INFIX = re.compile(r"[.-]min(?=\.[^.]+$)", re.IGNORECASE)
 
 
 def _skipped_code_files(index: FileIndex) -> dict[str, int]:
-    """Count the shipped (non-test) code files the scan did not read, by reason: ``too_large``
-    (over MAX_FILE_BYTES, including a script npm runs at install, whatever its suffix) and
+    """Count the shipped (non-test) code files the scan did not read in full, by reason:
+    ``too_large`` (over the size limit, read at both ends or not at all, including a script npm
+    runs at install, whatever its suffix) and
     ``minified`` (a bundle; see file_index._is_minified). A minified copy shipped next to its
     readable source (``x.min.js`` beside ``x.js``) was read in that source and is not counted."""
     indexed = {f.relpath for f in index.files}
     too_large = {
-        p for p in index.large
+        p for p in (*index.large, *index.partial)
         if _is_code_file(index, p) and not is_test_path(p)
     }
     for p in index.install_scripts - indexed:  # one in a skipped folder is not in index.large
         try:
-            if (index.root / p).stat().st_size > MAX_FILE_BYTES:
+            if (index.root / p).stat().st_size > index.limits["code"]:
                 too_large.add(p)
         except OSError:
             continue
@@ -2423,7 +2565,8 @@ def _skipped_code_phrase(skipped: dict[str, int]) -> str:
     reasons = " and ".join(
         f"{n} {'too large' if reason == 'too_large' else reason}" for reason, n in skipped.items()
     )
-    return f"{total} code file{'s' if total != 1 else ''} not read ({reasons})"
+    how = "not fully read" if "too_large" in skipped else "not read"
+    return f"{total} code file{'s' if total != 1 else ''} {how} ({reasons})"
 
 
 def _language_list(unanalyzed: dict[str, int]) -> str:
@@ -2479,7 +2622,7 @@ def _hook_switch_notes(index: FileIndex) -> list[NeedsReview]:
     return notes
 
 
-def _unread_notes(index: FileIndex) -> list[NeedsReview]:
+def _unread_notes(index: FileIndex, entry_points: Collection[str]) -> list[NeedsReview]:
     """What the walk found but did not read: files it could not open, links it did not follow,
     and the whole component when nothing in it could be analyzed. A file passed over in silence
     reads as checked and clean."""
@@ -2519,7 +2662,7 @@ def _unread_notes(index: FileIndex) -> list[NeedsReview]:
         stats = index.stats
         kinds = [
             (stats.get("skipped_binary", 0), "binary"),
-            (stats.get("skipped_large", 0), f"larger than {MAX_FILE_BYTES // (1024 * 1024)} MiB"),
+            (stats.get("skipped_large", 0), "over the size limit"),
             (stats.get("skipped_minified", 0), "minified"),
             (stats.get("skipped_source_map", 0), "source maps without code"),
             (stats.get("skipped_own_output", 0), "SkillTotal reports or baselines"),
@@ -2535,7 +2678,36 @@ def _unread_notes(index: FileIndex) -> list[NeedsReview]:
                 f"covers none of its content."
             ),
         ))
+    elif _only_large_files_read(index, entry_points):
+        notes.append(NeedsReview(
+            category="coverage",
+            title=ONLY_LARGE_FILES_READ,
+            reason=(
+                f"Every file in this component that could be read is larger than "
+                f"{mib_text(MAX_FILE_BYTES)}, and other files were not read, or not in full. "
+                "This report covers only a part of its content."
+            ),
+        ))
     return notes
+
+
+def _only_large_files_read(index: FileIndex, entry_points: Collection[str]) -> bool:
+    """Whether no file of an ordinary size was read, and something was not read in full. A large
+    data file beside padded code says no more about that code than an empty folder would."""
+    stats = index.stats
+    if not (index.partial or index.large or index.unreadable or index.links
+            or stats.get("skipped_binary") or stats.get("skipped_minified")):
+        return False
+    for file in index.files:
+        if file.relpath in index.partial:
+            continue
+        try:
+            large = file.path.stat().st_size > MAX_FILE_BYTES
+        except OSError:
+            large = False
+        if not large or file.relpath in entry_points:
+            return False
+    return True
 
 
 def _skipped_entries_note(count: int) -> NeedsReview:
@@ -3638,10 +3810,43 @@ def _summary(level, score, findings, capabilities, needs_review) -> str:
     return " ".join(parts)
 
 
+# Files over the size limit listed in the metadata; ``files_not_fully_read_count`` counts all.
+MAX_FILES_NOT_FULLY_READ = 50
+
+
+def _files_not_fully_read(index: FileIndex, running: Collection[str]) -> dict:
+    """The files over the size limit with their size and what was read of each, as lines and as
+    byte offsets: install scripts first, then what else the component runs (``running``), then
+    those read in part. And how many there are."""
+    paths = sorted({*index.partial, *index.large}, key=lambda p: (
+        p not in index.install_scripts, p not in running, p not in index.partial, p))
+    if not paths:
+        return {}
+    listed = []
+    for relpath in paths[:MAX_FILES_NOT_FULLY_READ]:
+        cut = index.partial.get(relpath)
+        if cut is None:
+            try:
+                size = (index.root / relpath).stat().st_size
+            except OSError:
+                size = 0
+            listed.append({"file": relpath, "size": size, "lines_read": [], "bytes_read": []})
+            continue
+        read = [[1, max(1, cut.separator - 1)]]
+        offsets = [[0, cut.head_end]]
+        if cut.tail_start < cut.size:
+            offsets.append([cut.tail_start, cut.size])
+            read.append([cut.tail_line, cut.tail_line + cut.tail_lines - 1])
+        listed.append({"file": relpath, "size": cut.size, "lines_read": read,
+                       "bytes_read": offsets})
+    return {"files_not_fully_read": listed, "files_not_fully_read_count": len(paths)}
+
+
 def _metadata(
     index: FileIndex, findings: list[Finding], suppressed_count: int,
     baseline_count: int | None = None,
     baseline_malicious: list[str] | None = None,
+    running: Collection[str] = (),
 ) -> dict:
     by_severity = {s.value: 0 for s in Severity}
     for f in findings:
@@ -3663,6 +3868,14 @@ def _metadata(
         "findings_by_severity": by_severity,
         "suppressed_count": suppressed_count,
         **baseline,
+        # What was read of a file at most, and the files over it: for each, the lines that were
+        # read, none for a file not read at all.
+        "file_limits": {
+            "code_bytes": index.limits["code"], "data_bytes": index.limits["data"],
+            "entry_point_bytes": index.limits["entry"],
+            "extension_entry_point_bytes": index.limits["extension_entry"],
+        },
+        **_files_not_fully_read(index, running),
         # Per MCP tool, a hash of its description and of its schema: what `skilltotal diff`
         # compares to show a tool definition that changed between two versions.
         "mcp_tools": tool_definitions(index),

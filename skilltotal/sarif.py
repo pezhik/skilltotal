@@ -17,6 +17,7 @@ from urllib.parse import quote
 
 from skilltotal import __version__
 from skilltotal.models import Report, Severity, ThreatClass, writable
+from skilltotal.not_analyzed import not_fully_read, size_note
 from skilltotal.owasp import OWASP_TAXONOMY, owasp_for
 from skilltotal.rules import get_rules
 
@@ -91,6 +92,7 @@ def _sarif_doc(report: Report, uri_prefix: str = "", category: str = "") -> dict
                     }
                 },
                 "taxonomies": _taxonomies(),
+                **_invocations(report, uri_prefix),
                 "results": _results(report, uri_prefix),
                 "properties": {
                     "risk_score": report.risk_score,
@@ -103,6 +105,27 @@ def _sarif_doc(report: Report, uri_prefix: str = "", category: str = "") -> dict
             }
         ],
     }
+
+
+def _invocations(report: Report, uri_prefix: str) -> dict:
+    """The files over the size limit, as the scanner's own warnings: no rule matched, but what was
+    not read may matter to whoever reads the alerts. Absent when every file was read in full."""
+    files, count = not_fully_read(report.metadata)
+    if not files:
+        return {}
+    notes = [
+        {
+            "level": "warning",
+            "message": {"text": size_note(f)},
+            "locations": [{"physicalLocation": {
+                "artifactLocation": {"uri": artifact_uri(f["file"], uri_prefix)}}}],
+        }
+        for f in files
+    ]
+    if count > len(files):
+        notes.append({"level": "warning", "message": {
+            "text": f"{count - len(files)} more file(s) over the size limit are not listed here."}})
+    return {"invocations": [{"executionSuccessful": True, "toolExecutionNotifications": notes}]}
 
 
 def _taxonomies() -> list[dict]:

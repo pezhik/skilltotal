@@ -4,6 +4,34 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [Unreleased]
+
+### Added
+- `--max-file-size MIB` on `scan`, `diff` and `guard`, and `max_file_size` in your own
+  `~/.skilltotal.toml`: how much of one file is read in full, from 1 to 16 MiB. The key is an error in
+  any other config, so a scanned folder cannot change what is read of it.
+- The text report, JSON and SARIF name the files over their size limit (the first 50, those the
+  component runs first), their size and the lines that were read, and say that the rest may hold code
+  that was not checked. `guard` and the Claude Code plugin add one warning line with the file and the
+  `--max-file-size` that reads it in full; size alone stops no install.
+- Report schema 1.16: `metadata.file_limits`, `metadata.files_not_fully_read` and
+  `metadata.files_not_fully_read_count`.
+
+### Changed
+- A code file or agent instruction file over 2 MiB is no longer skipped. Its start and its end are
+  read, 256 KiB each, and all rules run on both, with the file's own line numbers. The middle is not
+  read. A component gets up to 16 files read this way. **Not covered:** a large file that reads like
+  a minified bundle (very long lines) is still only listed, unless a `package.json` names it as an
+  entry point or npm runs it at install.
+- Data and text files (JSON, YAML, TOML, XML, CSV, lockfiles, Markdown, plain text) are read up to
+  5 MiB instead of 2 MiB. All files over 2 MiB of a component share 16 MiB, entry points apart.
+
+### Security
+- Code in the first or last 256 KiB of a padded file is now found, also when the padding is inside a
+  string or a comment that is still open where the unread part begins. Code in the middle is not.
+- A JavaScript file with many `/` and `[` characters could make a scan take very long: the time to
+  read a regular expression literal grew with the square of the file. It now grows with its size.
+
 ## [1.76.0]
 
 ### Added
