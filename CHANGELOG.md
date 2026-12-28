@@ -23,7 +23,7 @@ All notable changes to the SkillTotal engine. Format loosely follows
   KuCoin, Bitget, Gate, HTX, Hyperliquid) and the files their own command-line tools keep keys in,
   such as `BYBIT_API_SECRET` and `~/.bybit/oauth_token.json`. A command in a skill, hook or install
   script that sends one to a host that is not the exchange's is reported. The same command to the
-  exchange itself is not.
+  exchange itself is not. A text that asks the agent to send such a file is not covered.
 
 ### Changed
 - A code file or agent instruction file over 2 MiB is no longer skipped. Its start and its end are

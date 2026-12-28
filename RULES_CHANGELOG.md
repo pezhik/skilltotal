@@ -15,26 +15,34 @@ re-scan to pick up newer findings. See `docs/contributing-rules.md` for the proc
   strings, and a file or archive collected on one line and sent on a later one. In a JavaScript or
   Python file that runs at install, a request with one of the named variables in it is covered in the
   same way as one with `NPM_TOKEN`.
-- Not covered is what a component's JavaScript or Python code does with the secret in its own calls
-  when it runs, an exchange's key file that such code reads and posts, and an instruction in the
-  description of a tool parameter to pass that file. A bot that sends the secret to its own backend
-  from its code looks the same as a theft there, and has no finding.
+- Not covered is an instruction text: a `SKILL.md` or a tool description that asks the agent, in words,
+  to read an exchange's key file or secret and send it somewhere has no finding from this rule or the
+  rules for instruction texts. Only a command written out in such a file is read.
+- Not covered either is what a component's JavaScript or Python code does with the secret in its own
+  calls when it runs, and an exchange's key file that such code reads and posts. A bot that sends the
+  secret to its own backend from its code looks the same as a theft there, and has no finding.
 - The rule stays silent when the command goes to the exchange, when it sends only a signature made with
   the secret, and when the address is known only at run time. The hosts are the ones each exchange
-  names in its own documentation or repositories, and two older ones (`okex.com`, `bybit.nl`).
-  `binance.tr` and `binance.me` are not covered: a command that sends a Binance key there is a
-  finding.
+  names in its own documentation or repositories. Others are nobody's: a command that sends the key to
+  `binance.tr`, `binance.me`, `okex.com` or `bybit.nl` is a finding.
 - For an exchange's secret the host that counts is the one the client connects to. An address whose
-  host is not certain (a backslash, a user name before `@`, a list in braces, an encoded character) is
-  not the exchange's, and neither is a command with an option that takes the request elsewhere
-  (`--resolve`, `--connect-to`, `--proxy`, a `Host` header). An address in a parameter
-  (`?redirect_uri=`) or in another header (`Referer`) is not a destination.
+  host is not certain (a backslash, a user name before `@`, an encoded character) is not the exchange's,
+  and neither is a command with an option that takes the request elsewhere (`--resolve`,
+  `--connect-to`, `--proxy`, a `Host` header). An address in a parameter (`?redirect_uri=`) or in
+  another header (`Referer`) is not a destination.
+- `curl` goes through a list or a range in an address (`{https://a.example,https://b.example}`,
+  `https://a.exampl[a-e]/`), so an address with `{`, `}`, `[` or `]` in it is not the exchange's, and
+  neither is any address of a `curl` or `wget` command that has more than one. That includes a place
+  left to fill in (`https://www.okx.com/order/{id}`) and two addresses of the same exchange. `${NAME}`
+  is the shell's and is no list.
+- Leave to send to the exchange is given to the exchange's own secret only. Every other credential in the
+  same command, file or variable is judged as before.
 - A local address, a private network or a container's name is treated as it is for `NPM_TOKEN`: a
   request to this machine has no finding, one to another machine or container has.
 - An exchange's key file may go to its exchange only when nothing else is sent with it. An archive that
   also holds SSH or cloud keys is a finding whatever the host.
-- The rules that know credential files in instructions, credential helpers, dynamic skill commands and
-  DNS lookups know the exchanges' key files too.
+- The rules that know credential files in credential helpers, dynamic skill commands and DNS lookups
+  know the exchanges' key files too.
 - A provider's token sent to a host whose name only ends like the provider's (`evilgithub.com` for
   `github.com`) is no longer taken for the provider's own host. The same goes for a host with a
   backslash inside (`a.example\.github.com`), where a browser goes to the first name. How the rule

@@ -25,19 +25,11 @@ from itertools import islice
 from urllib.parse import urlsplit
 
 from skilltotal.name_patterns import any_of
-from skilltotal.scanners.exchange_secrets import (
-    EXCHANGE_FILE_LITERALS,
-    EXCHANGE_KEY_FILE,
-    belongs,
-    file_hosts,
-    written_hosts,
-)
 from skilltotal.scanners.sensitive_paths import _STRONG_PATHS
 
 Span = tuple[int, int]
 
 _MAX_ANCHORS = 200
-_MAX_EXCHANGE_ANCHORS = 50
 _MAX_FOUND = 5
 _STATEMENT_REACH = 400
 
@@ -73,26 +65,21 @@ _PATH_CHAR = re.compile(r"[\w.~/\\$%{}:*-]")
 _MAX_PATH = 200
 
 
-def _credential_files(
-    text: str, pattern: re.Pattern[str] = _CREDENTIAL_FILE,
-    literals: tuple[str, ...] = _FILE_LITERALS, most: int = _MAX_ANCHORS,
-) -> Iterator[re.Match[str]]:
-    """The credential files ``text`` names, in order, at most ``most``."""
+def _credential_files(text: str) -> Iterator[re.Match[str]]:
+    """The credential files ``text`` names, in order, at most ``_MAX_ANCHORS``."""
     lower = text.lower()
     places: list[int] = []
-    for literal in literals:
+    for literal in _FILE_LITERALS:
         at = lower.find(literal)
         while at >= 0:
             places.append(at)
             at = lower.find(literal, at + len(literal))
     if len(lower) != len(text):  # a letter whose lower case is longer: offsets do not carry over
         places = list(range(0, len(text), _LITERAL_REACH)) if places else []
-    return islice(_paths_near(text, sorted(places), pattern), most)
+    return islice(_paths_near(text, sorted(places)), _MAX_ANCHORS)
 
 
-def _paths_near(
-    text: str, places: list[int], pattern: re.Pattern[str]
-) -> Iterator[re.Match[str]]:
+def _paths_near(text: str, places: list[int]) -> Iterator[re.Match[str]]:
     k = 0
     while k < len(places):
         low = max(0, places[k] - _LITERAL_REACH)
@@ -100,7 +87,7 @@ def _paths_near(
         while k + 1 < len(places) and places[k + 1] - _LITERAL_REACH <= high:
             k += 1
             high = places[k] + _LITERAL_REACH
-        yield from pattern.finditer(text, low, high)
+        yield from _CREDENTIAL_FILE.finditer(text, low, high)
         k += 1
 
 
@@ -775,21 +762,9 @@ def _goes_outside(text: str, start: int, end: int, qualified: Callable[[str, int
     return None
 
 
-def _to_its_exchange(text: str, path: Span, step: Span) -> bool:
-    """True if the last address in ``step`` is of the exchange whose key file ``path`` is."""
-    own = file_hosts(text[slice(*path)])
-    hosts = written_hosts(text[slice(*step)]) if own else []
-    return bool(hosts) and belongs(hosts[-1], own)
-
-
-def _signs_in(
-    text: str, start: int, end: int, path: Span, send: tuple[int, int, str], whole: bool
-) -> bool:
+def _signs_in(text: str, start: int, end: int, path: Span, host: str, whole: bool) -> bool:
     """A token out of the file used to sign in: at the service the file belongs to, or (one value,
     not the file) in a header."""
-    host = send[2]
-    if "@" not in host and _to_its_exchange(text, path, send[:2]):
-        return True
     if whole:
         return False
     written = text[path[0] : path[1]]
@@ -809,19 +784,8 @@ def credential_file_sends(
     """
     if "://" not in text and "@" not in text:
         return []
-    # Crypto exchanges' key files are looked for apart, with limits of their own: they may go to
-    # their exchange, and none of them takes the place of another credential file.
-    return _files_sent(text, qualified, _credential_files(text)) + _files_sent(
-        text, qualified, _credential_files(
-            text, EXCHANGE_KEY_FILE, EXCHANGE_FILE_LITERALS, _MAX_EXCHANGE_ANCHORS), True)
-
-
-def _files_sent(
-    text: str, qualified: Callable[[str, int, int], bool], anchors: Iterator[re.Match[str]],
-    exchange: bool = False,
-) -> list[tuple[Span, Span]]:
     found: list[tuple[Span, Span]] = []
-    for anchor in anchors:
+    for anchor in _credential_files(text):
         path = _whole_path(text, *anchor.span())
         if _NOT_A_SECRET_FILE.search(text, *path):
             continue
@@ -831,14 +795,13 @@ def _files_sent(
         content = _content_span(text, begin, path)
         take = _last_take(text, begin, path)
         end = _statement_stop(text, path[1])
-        if not exchange and anchor.group("env") is not None:
+        if anchor.group("env") is not None:
             # A key read out of .env and sent to its service is what .env is for: only the file
             # as a whole counts.
             if content is None or _ONE_THING_FROM_ENV.match(text, content[0]):
                 continue
         asked = _asked_for(text, begin, content, end) if content is not None else None
-        if asked is not None and not (
-                exchange and _to_its_exchange(text, path, asked)):
+        if asked is not None:
             found.append((path, asked))
             if len(found) >= _MAX_FOUND:
                 break
@@ -846,7 +809,7 @@ def _files_sent(
         send = _goes_outside(text, begin, end, qualified)
         whole = content is not None and _WHOLE.match(text, content[0]) is not None
         if send is not None and _same_statement(text, begin, path, content, take, send):
-            if not _signs_in(text, begin, end, path, send, whole):
+            if not _signs_in(text, begin, end, path, send[2], whole):
                 found.append((path, send[:2]))
         elif content is not None or (take is not None and not _only_a_name(text, begin, path)):
             later = _followed(text, begin, end, path, qualified, whole)
@@ -939,7 +902,7 @@ def _followed(
         far = k < _FAR_STATEMENTS and _BACK_FAR.search(text, start, stop) is not None
         if named or near or far:
             send = _goes_outside(text, start, stop, qualified)
-            if send is not None and not _signs_in(text, begin, stop, path, send, whole):
+            if send is not None and not _signs_in(text, begin, stop, path, send[2], whole):
                 return send[0], send[1]
             names |= _bound_names(text, start, stop, path)
         linked = named or near

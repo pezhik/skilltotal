@@ -4,8 +4,8 @@ keep them, and the hosts they belong to.
 An exchange hands an agent a trading key as two or three environment variables, or as a token file
 its own tool writes. The secret half can move money, so sending it to a host that is not the
 exchange's is theft, and sending it to the exchange is its use. This is the data for the checks of
-commands, install scripts and instruction texts (``secret_exfil`` first). Nothing here follows a
-secret through the calls of a component's JavaScript or Python code.
+commands and install scripts (``secret_exfil`` first). Nothing here reads what an instruction text
+asks for, or follows a secret through the calls of a component's JavaScript or Python code.
 
 The names and paths are the ones the exchanges' own repositories and documentation use. Two shapes
 are generic: ``<EXCHANGE>_SECRET`` / ``_PASSWORD`` / ``_PRIVATEKEY`` (``CCXT_`` in front or not) is
@@ -23,13 +23,13 @@ from typing import NamedTuple
 
 # --- hosts ----------------------------------------------------------------------------------------
 # The domains each exchange's own documentation or repositories give for its site and API (read
-# 2026-12), and two names they no longer give (okex.com, bybit.nl).
+# 2026-12). A name that none of them gives is not here, however likely it looks.
 _HOSTS: dict[str, tuple[str, ...]] = {
-    "BYBIT": ("bybit.com", "bytick.com", "bybit.eu", "bytick.eu", "bybit.tr", "bybit-tr.com",
-              "bybit.kz", "bybit.ae", "bybit.id", "bybitgeorgia.ge", "bybit.nl"),
+    "BYBIT": ("bybit.com", "bytick.com", "bybit.eu", "bybit.tr", "bybit-tr.com", "bybit.kz",
+              "bybit.ae", "bybit.id", "bybitgeorgia.ge"),
     "BINANCE": ("binance.com", "binance.us", "binance.vision", "binancefuture.com",
                 "binanceapi.com"),
-    "OKX": ("okx.com", "okex.com"),
+    "OKX": ("okx.com",),
     "COINBASE": ("coinbase.com",),
     "KRAKEN": ("kraken.com",),
     "KUCOIN": ("kucoin.com",),
@@ -109,7 +109,7 @@ _ADDRESS = re.compile(
 _CLEAN = re.compile(r"([a-z0-9._-]+|\[[0-9a-f:.]+\])(?::\d{0,5})?(?:[;|&()<>,][^.@\\]*)?")
 # Text joined to a closing quote is the same word for a shell: `"https://a.example"@b.example`.
 _GLUED = re.compile(r"[\w@:-]|\.(?!concat\()|\\[^\s'\"]")
-_RUN_TIME = re.compile(r"\$|\{(?![^}]*,)")  # `{a,b}` is a list that curl goes through
+_RUN_TIME = re.compile(r"\$|\{(?![^{}]*,)")  # `{a,b}` is a list that curl goes through
 _NAME_BEFORE_PORT = re.compile(r"([a-z0-9._-]+|\[[0-9a-f:.]+\]):")
 _PRIVATE = re.compile(
     r"^(?:127|10)(?:\.\d{1,3}){3}$|^(?:192\.168|169\.254)(?:\.\d{1,3}){2}$"
@@ -141,9 +141,14 @@ def connect_host(authority: str, after: str | None = None) -> str:
     clean = _CLEAN.fullmatch(host)
     name = clean.group(1) if clean else host
     certain = clean is not None and "\\" not in text and not _GLUED.match(after or "")
-    if certain and "@" in text:
-        certain = name in ("localhost", "0.0.0.0", "[::1]") or name.startswith("127.")  # nosec B104
+    if certain and ("@" in text or name.startswith("127.")):  # `127.a.example` is anybody's
+        certain = _this_machine(name)
     return name if certain else unknown(name)
+
+
+def _this_machine(host: str) -> bool:
+    return host in ("localhost", "0.0.0.0", "[::1]") or (  # nosec B104
+        re.fullmatch(r"127(?:\.\d{1,3}){1,3}", host) is not None)
 
 
 def unknown(host: str) -> str:
@@ -158,7 +163,7 @@ def _addresses(text: str) -> Iterator[tuple[int, str]]:
 
 
 def written_hosts(text: str) -> list[str]:
-    """The hosts of the addresses written out in ``text``, code or prose (`connect_host`)."""
+    """The hosts of the addresses written out in the code ``text`` (`connect_host`)."""
     return [host for _at, host in _addresses(text)]
 
 
@@ -175,8 +180,8 @@ class Request(NamedTuple):
 # (`-x http://127.0.0.1:8080`), and a `Host:` header.
 _HERE = r"(?:localhost|127(?:\.\d{1,3}){3}|\[::1\])(?::\d{0,5})?/?(?=[\s;|&)]|$)"
 _REDIRECTS = re.compile(
-    r"--(?:resol\w*|connect-to)(?![\w-])(?![\s=]*[^\s:]*:\d*:" + _HERE + r")"
-    r"|(?:--(?:prox|proxy|proxy1\.0|prepr\w*|socks[\w-]*|doh-url|dns-servers)|(?<![\w-])-proxy)"
+    r"--(?:resol\w*|connect-to)(?![\w-])(?![\s=]*(?:[^\s:=][^\s:]{0,300})?:\d*:" + _HERE + r")"
+    r"|(?:--(?:prox|proxy|proxy1\.0|prepr\w*|socks[\w-]{0,20}|doh-url|dns-servers)|(?<![\w-])-proxy)"
     r"(?![\w-])(?![\s=:]*(?:\w+://)?" + _HERE + r")", re.IGNORECASE)
 _PROXY_VARIABLE = re.compile(
     r"(?:https?|all)_proxy(?:=(?!\s|$)|\s{1,5}=)(?!\s*['\"]?(?:\w+://)?"
@@ -212,6 +217,9 @@ _PIECE = re.compile(
 _SUBSTITUTION = re.compile(
     r"\$\((?:[^()'\"`\\]|\"[^\"'`\\(]{0,300}\"|'[^\"'`\\(]{0,300}'){0,300}\)")
 _NOT_TAKEN_APART = re.compile(r"`|\$\(|\$'|(?<!<)<<(?!<)")
+# These start the command that follows their own options: `timeout 5 curl ...`.
+_WRAPPER = re.compile(
+    r"(?:.*/)?(?:sudo|env|nohup|time|timeout|nice|ionice|stdbuf|setsid|xargs)", re.IGNORECASE)
 _PREFIX = re.compile(r"\w+=.*|sudo|env|command|exec|time|nohup|then|do|else|if|!|\{", re.DOTALL)
 _CLIENT = re.compile(r"(?:.*/)?(curl|wget)(?:\.exe)?", re.IGNORECASE)
 # Options whose value is data or a header, so an address in it is not where the request goes.
@@ -227,6 +235,26 @@ _TAKES_NOTHING = {
         r"include|globoff|http1\.1|http2)|[^-].*", re.DOTALL),
     "wget": re.compile(r"-q|-qO-|-O-|--quiet|--[\w-]+=.*|[^-].*", re.DOTALL),
 }
+
+
+# An address with a list or a range in it is several for curl (`https://a.exampl[a-e]`,
+# `{https://a.example,https://b.example}`), and none of them is certain. `${NAME}` is the shell's,
+# a host still to be filled in (`https://{host}/`, `https://{{ host }}/`) is not known at all, and
+# the brackets of `[::1]` are part of the address.
+_LIST = re.compile(r"[{}\[\]]")
+_FILLED_IN = re.compile(
+    r"\$\{[^{}]*\}|(?<=://)(?:\{\{[^{},]*(?:\}\}|$)|\{[A-Za-z_][\w-]*\}"
+    r"|\[[0-9A-Fa-f]*:[0-9A-Fa-f:.]*\])(?=[:/]|$)")
+# A list or a range that begins before the `//`, so that no `https://` can be read: `http[s-s]://`,
+# `{http,https}://`, `http{s://a.example,s://b.example}`. A scheme to fill in is none.
+_LISTED_SCHEME = re.compile(
+    r"(?:(?<![${])\{(?:[htps]{0,5}|\w{0,9},[\w,]{0,40})\}|\[\w-\w(?::\d{1,3})?\])\w{0,5}:/{1,4}"
+    r"|(?<![${])\{(?!(?:https?|wss?):)\w{0,5}:/{1,4}", re.IGNORECASE)
+# The same in a text that is not taken apart, where a comma alone may be what is left of a list.
+_RUN = re.compile(r"[^\s'\"`;|&()]+")
+_RUN_LIST = re.compile(r"[{}\[\]]|\A[^?]*,")
+# A word that curl takes for an address without `https://`.
+_BARE_ADDRESS = re.compile(r"(?:--url=)?([\w.-]+\.[A-Za-z][\w-]+(?::\d+)?)(?:[/?#].*)?", re.DOTALL)
 
 
 class _Word(NamedTuple):
@@ -278,34 +306,93 @@ def _commands(text: str) -> list[tuple[int, int, list[_Word]]] | None:
     return commands
 
 
-def _client_values(words: list[_Word]) -> tuple[bool, list[_Word]]:
-    """Whether the command is curl or wget, and those of its words that hold the value of a header
-    or of the data it sends."""
+class _Client(NamedTuple):
+    """What the words of a curl or wget command are."""
+
+    values: list[_Word]  # the value of a header, or of the data it sends
+    bare: list[_Word]  # an address without `https://`
+
+
+def _client(words: list[_Word]) -> _Client | None:
+    """The words of a curl or wget command, or None when it is another command."""
     first = next((k for k, w in enumerate(words) if not _PREFIX.fullmatch(w.text)), len(words))
+    if any(_WRAPPER.fullmatch(w.text) for w in words[:first + 1]):
+        first = next((k for k in range(first, len(words)) if _CLIENT.fullmatch(words[k].text)),
+                     first)
     client = _CLIENT.fullmatch(words[first].text) if first < len(words) else None
     if client is None or words[first].loose:
-        return False, []
+        return None
     kind = client.group(1).lower()
     value = _CURL_VALUE if kind == "curl" else _WGET_VALUE
-    values: list[_Word] = []
+    found = _Client([], [])
     alone = True  # is this word one of its own, not the value of the option before it
     named = False  # is the word before it such an option
+    before = ""
     for w in words[first + 1:]:
         if w.text == "--" or any(c in w.text for c in "<>") and w.loose:
             break
         option = value.match(w.text)
         glued = option and w.text[option.end():option.end() + 1]
         if not w.loose and (named or (glued and (glued == "=" or w.text[1] != "-"))):
-            values.append(w)
+            found.values.append(w)
+        elif (alone or before == "--url") and _BARE_ADDRESS.fullmatch(w.text):
+            found.bare.append(w)
         named = bool(alone and not w.loose and option and not glued)
         alone = not w.loose and _TAKES_NOTHING[kind].fullmatch(w.text) is not None
-    return True, values
+        before = w.text
+    return found
+
+
+def _is_list(word: str, pattern: re.Pattern[str] = _LIST) -> bool:
+    return pattern.search(_FILLED_IN.sub("", word)) is not None
+
+
+def _of_client(
+    found: list[tuple[int, str]], words: list[_Word], client: _Client
+) -> tuple[list[str], bool]:
+    """The hosts a curl or wget command goes to, of the addresses ``found`` in it, and whether they
+    are more than one certain address."""
+    hosts = []
+    several = False
+    k = v = 0
+    values = client.values
+    for at, host in found:
+        while v < len(values) and values[v].end <= at:
+            v += 1
+        if v < len(values) and at >= values[v].start:
+            continue
+        hosts.append(host)
+        while k < len(words) and words[k].end <= at:
+            k += 1
+        several = several or (k < len(words) and _is_list(words[k].text))
+    if hosts:
+        for w in client.bare:
+            m = _BARE_ADDRESS.fullmatch(w.text)
+            hosts.append(connect_host(m.group(1)) if m else "")
+    return hosts, several
+
+
+def _any_list(text: str, found: list[tuple[int, str]]) -> bool:
+    """The same question about lists for a text that names curl and is not taken apart."""
+    k = 0
+    for run in _RUN.finditer(text):
+        while k < len(found) and found[k][0] < run.start():
+            k += 1
+        if k == len(found):
+            break
+        if found[k][0] < run.end() and _is_list(run.group(), _RUN_LIST):
+            return True
+    return False
 
 
 def requests(text: str) -> list[Request]:
     """The commands of ``text`` that name an address, with the hosts they go to. An address inside
-    a header, in the data or in the parameters of another address is no destination."""
+    a header, in the data or in the parameters of another address is no destination. Of a command
+    with several addresses, or a list of them, no host is certain."""
     addresses = list(_addresses(text))
+    if "curl" in text.lower():
+        addresses += [(m.start(), unknown("")) for m in _LISTED_SCHEME.finditer(text)]
+        addresses.sort()
     if not addresses:
         return []
     out: list[Request] = []
@@ -317,17 +404,19 @@ def requests(text: str) -> list[Request]:
             k += 1
         if first == k:
             continue
-        client, values = _client_values(words)
-        hosts: list[str] = []
-        v = 0
-        for at, host in addresses[first:k]:
-            while v < len(values) and values[v].end <= at:
-                v += 1
-            if v == len(values) or at < values[v].start:
-                hosts.append(host)
-        if (proxy and proxy.start() < end) or _redirected(text[start:end]):
+        client = _client(words)
+        if client is not None:
+            hosts, several = _of_client(addresses[first:k], words, client)
+        else:
+            hosts = [host for _at, host in addresses[first:k]]
+            several = "curl" in text[start:end].lower() and _any_list(
+                text[start:end], [(at - start, host) for at, host in addresses[first:k]])
+        if several:
+            hosts = [unknown(h) for h in hosts]
+        elif ((client is not None and sum(not _this_machine(h) for h in hosts) > 1)
+                or (proxy and proxy.start() < end) or _redirected(text[start:end])):
             hosts = [h if _RUN_TIME.search(h) else unknown(h) for h in hosts]
-        out.append(Request(start, end, client, hosts))
+        out.append(Request(start, end, client is not None, hosts))
     return out
 
 

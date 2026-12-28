@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import re
 import time
+from functools import partial
 from pathlib import Path
 
 import pytest
@@ -113,6 +114,12 @@ CASES = {
     "exchange_secrets._redirected": lambda: exchange_secrets._redirected(
         "curl " + "--resolve " + " " * N + "a" * N + "-headers @{" * (N // 11)
     ),
+    "exchange_secrets._redirected (equals signs)": lambda: exchange_secrets._redirected(
+        "curl https://api.bybit.com/x --resolve" + "=" * N
+    ),
+    "exchange_secrets._redirected (colons)": lambda: exchange_secrets._redirected(
+        "curl https://api.bybit.com/x --proxy" + ":=" * (N // 2)
+    ),
     "exchange_secrets.belongs": lambda: exchange_secrets.belongs(
         "a." * (N // 2) + "x", ("bybit.com",)
     ),
@@ -144,6 +151,70 @@ def test_pattern_is_linear_on_crafted_input(name):
     CASES[name]()
     elapsed = time.process_time() - started
     assert elapsed < LIMIT, f"{name}: {elapsed:.2f}s on {N:,} characters"
+
+
+# Every pattern of the exchange checks, a new one included, on what is repeated in their words: a
+# start of a match and what may follow it, and many such starts.
+EXCHANGE_PATTERNS = {
+    **{f"exchange_secrets.{name}": value for name, value in vars(exchange_secrets).items()
+       if isinstance(value, re.Pattern)},
+    **{f"exchange_secrets._TAKES_NOTHING[{name}]": value
+       for name, value in exchange_secrets._TAKES_NOTHING.items()},
+    "exchange_secrets.EXCHANGE_TOKEN_NAMES": re.compile(exchange_secrets.EXCHANGE_TOKEN_NAMES),
+    **{f"secret_exfil.{name}": getattr(secret_exfil, name) for name in (
+        "_JS_EXCHANGE_IN_URL", "_EXCHANGE_VARIABLE", "_SIGNING_KEY", "_RAW_CLIENT")},
+    **{f"secret_exfil._EXCHANGE.{name}": value
+       for name, value in secret_exfil._EXCHANGE._asdict().items()},
+}
+REPEATED = [
+    ("curl --resolve", "="), ("curl --resolve ", "a"), ("curl --resolve a:", "1"),
+    ("curl", " --resolve="), ("curl --proxy", ":="), ("curl", " --socks"), ("curl", " -x "),
+    ("", "--socks"), ("", "--resolve="), ("", "{a,"), ("{", ","), ("{s}", "a"), ("", "[a-a]"),
+    ("curl -", "s"), ("curl -Headers", " "), ("curl", " -Headers @{"), ("curl -H host:", " "),
+    ("", "--header="), ("", "http_proxy= "), ("http_proxy", " "), ("https://", "a"),
+    ("https://", "a@"), ("", "https://a"), ("https://a", "'"), ("https://a", "$"),
+    ("https://a/", "${a}"), ("", "://{{"), ("://{{", "a"), ("://[", ":"), ("", "{"), ("{", "a"),
+    ("", "[a-"), ("", "a,"), ("", "a."), ("", "/"), ("", "/curl"), ("a=", "="), ("", "\\"),
+    ("\"", "\\a"), ("", "''"), ("", "''\"\""), ("", " ''"), ("", "$("), ("$(", "a"), ("", "$('a'"),
+    ("", "\\\n"), ("--url=", "a."), ("--url=a.b:", "1"), ("", ".okx'"), (".okx'", " "),
+    ("", "Application Support'"), ("", "BYBIT_"), ("", "CCXT_BYBIT_"), ("", "$env:"),
+    ("", "process.env."), ("process.env[", " "), ("", "os.environ.get("), ("os.environ[", " "),
+    ("", "const a = "), ("const a =", " "), ("a = ", "a"), ("", "createHmac("),
+    ("createHmac(", "a"), (" -hmac", " "), ("", " -macopt "), ("", " nc"), ("`https://a/", "?a="),
+]
+
+
+# These are asked of a whole word, or at one place; the others are searched for.
+OF_A_WORD = ("_CLEAN", "_WRAPPER", "_PREFIX", "_CLIENT", "_BARE_ADDRESS", "_TAKES_NOTHING")
+AT_ONE_PLACE = ("_NAME_BEFORE_PORT", "_PIECE", "_GLUED", "_CURL_VALUE", "_WGET_VALUE")
+
+
+@pytest.mark.parametrize("name", sorted(EXCHANGE_PATTERNS))
+def test_exchange_pattern_is_linear_on_repeated_text(name):
+    pattern = EXCHANGE_PATTERNS[name]
+    if any(word in name for word in OF_A_WORD):
+        ask = pattern.fullmatch
+    elif any(word in name for word in AT_ONE_PLACE):
+        ask = pattern.match
+    else:
+        ask = partial(_all, pattern)
+    for head, unit in REPEATED:
+        text = head + unit * (30_000 // len(unit))
+        started = time.process_time()
+        ask(text)
+        ask(text + "\0")
+        elapsed = time.process_time() - started
+        assert elapsed < LIMIT, f"{name}: {elapsed:.2f}s on {head!r} and many {unit!r}"
+
+
+@pytest.mark.parametrize("client", ["curl", "timeout 5 curl", "bash -c 'curl", "Invoke-RestMethod"])
+def test_exchange_requests_are_read_in_linear_time(client):
+    for head, unit in REPEATED:
+        text = f"{client} https://api.bybit.com/x {head}" + unit * (30_000 // len(unit))
+        started = time.process_time()
+        exchange_secrets.requests(text)
+        elapsed = time.process_time() - started
+        assert elapsed < LIMIT, f"{elapsed:.2f}s on {head!r} and many {unit!r}"
 
 
 def test_a_name_followed_by_many_blank_lines_does_not_stall_the_scan(tmp_path: Path):
