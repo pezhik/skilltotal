@@ -1622,6 +1622,7 @@ def _collect_archive(
             version=neutralize_hidden(version) or component.version,
             download_url=archive_url,
             artifact_sha256=hashlib.sha256(data).hexdigest(),
+            archive_top=root == extract_dir,
         )
         return SourceContext(root=root, component=component, _tempdir=tmp,
                              skipped_entries=skipped, cut_short=any(cut_short))
@@ -2596,7 +2597,7 @@ def _vsix_context(source: str, ext_id: str, version: str, ranged_url: str, whole
             name = component.name
         component = replace(component, name=name, type="vscode_extension",
                             version=neutralize_hidden(version) or component.version,
-                            download_url=whole_url)
+                            download_url=whole_url, archive_top=root == extract_dir)
         return SourceContext(root=root, component=component, _tempdir=tmp,
                              skipped_entries=skipped, distribution_note=note,
                              unpacked_note=_binaries_note(binaries))

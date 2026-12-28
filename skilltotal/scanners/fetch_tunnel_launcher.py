@@ -564,8 +564,10 @@ def _one_per_line(evidence: list[Evidence]) -> list[Evidence]:
 def platform_fetch_evidence(index: FileIndex) -> list[Evidence]:
     out: list[Evidence] = []
     for pkg in index.select(names=("package.json",)):
-        m = _NPM_NAME.search(pkg.text)
-        if m is None or not _PLATFORM_NAME.search(m.group(1)):
+        # Either name marks a platform package: a manifest that claims another does not hide it.
+        names = [m.group(1) for m in [_NPM_NAME.search(pkg.text)] if m]
+        names += (index.registry_release_of(pkg) or ())[:1]
+        if not any(map(_PLATFORM_NAME.search, names)):
             continue
         if not any(
             isinstance(scripts, dict) and isinstance(scripts.get(k), str)

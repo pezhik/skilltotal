@@ -338,6 +338,10 @@ class Component:
     # that a file they hold is the file this report is about. None when no single archive was read
     # whole: a folder, a git source (its commit names the content), an extension read in part.
     artifact_sha256: str | None = None
+    # The scanned folder is the top of a downloaded archive that holds more there than one folder,
+    # so the package's own files may sit one folder down (FileIndex.registry_release_of). How the
+    # archive was unpacked, not what the component is: left out of the report.
+    archive_top: bool = field(default=False, compare=False)
 
     def to_dict(self) -> dict[str, Any]:
         return {

@@ -20,6 +20,8 @@ from skilltotal.file_index import FileIndex
 from skilltotal.release_claims import (
     MANIFEST_NAMES_ANOTHER_PACKAGE,
     MANIFEST_NAMES_ANOTHER_VERSION,
+    SEVERAL_MANIFESTS,
+    VERSION_NOT_READ,
     same_version,
 )
 from skilltotal.scan_cache import index_digest
@@ -82,8 +84,9 @@ def _package_json(**fields: str) -> dict[str, bytes]:
 
 
 def _claims(report: engine.Report) -> list:
-    return [n for n in report.needs_review
-            if n.title in (MANIFEST_NAMES_ANOTHER_VERSION, MANIFEST_NAMES_ANOTHER_PACKAGE)]
+    return [n for n in report.needs_review if n.title in (
+        MANIFEST_NAMES_ANOTHER_VERSION, MANIFEST_NAMES_ANOTHER_PACKAGE, SEVERAL_MANIFESTS,
+        VERSION_NOT_READ)]
 
 
 # ------------------------------------------------------------------ the registry's version wins
@@ -356,12 +359,16 @@ def test_the_registry_release_reaches_every_copy_of_the_index_and_its_digest(tmp
     index = FileIndex.build(tmp_path)
     before = index_digest(index)
     index.registry_release = ("fx", "1.0.9")
+    released = index_digest(index)
+    index.archive_top = True
+    assert index_digest(index) not in (None, released)
     # A result stored for the same files under another name is not replayed.
     assert index_digest(index) not in (None, before)
     for copy in (index.with_files([]), index.with_compiled(["a.pyc"]),
                  index.reading_as({"package.json": ".js"}), index.read_by_agent(["package.json"]),
                  pickle.loads(pickle.dumps(index))):
         assert copy.registry_release_of(copy.files[0]) == ("fx", "1.0.9")
+        assert copy.archive_top
 
 
 # ------------------------------------------------- the metadata as an installer reads it
@@ -388,13 +395,175 @@ def test_core_metadata_is_read_as_an_installer_reads_it(monkeypatch, metadata, c
         [(True, line)] if claimed else [])
 
 
-def test_one_dist_info_is_read_however_many_there_are(monkeypatch, tmp_path):
+def test_one_dist_info_is_read_however_many_there_are(monkeypatch):
     read = []
-    monkeypatch.setattr(release_claims, "_read", lambda root, relpath: read.append(relpath))
-    for name in ("a-1.dist-info", "b-2.dist-info", "My_Pkg-1.0.9.dist-info", "z-3.dist-info"):
-        (tmp_path / name).mkdir()
-    list(release_claims._python_versions(tmp_path, "my.pkg"))
-    assert read == ["pyproject.toml", "PKG-INFO", "My_Pkg-1.0.9.dist-info/METADATA"]
-    read.clear()
-    list(release_claims._python_versions(tmp_path, "unrelated"))
-    assert len(read) == 3
+    real = release_claims._metadata_version
+    monkeypatch.setattr(release_claims, "_metadata_version", lambda root, relpath: (
+        read.append(relpath), real(root, relpath))[1])
+    others = {f"{n}-1.0.9.dist-info/METADATA": _METADATA % b"1.0.9" for n in ("a", "b", "z")}
+    files = {**others, "Fx-1.0.9.dist-info/METADATA": _METADATA % b"2.0.0"}
+    titles = [n.title for n in _claims(engine.analyze(_pypi(monkeypatch, files, wheel=True)))]
+    assert read == ["PKG-INFO", "Fx-1.0.9.dist-info/METADATA"]
+    assert titles == [SEVERAL_MANIFESTS, MANIFEST_NAMES_ANOTHER_VERSION]
+
+
+_METADATA = b"Metadata-Version: 2.1\nName: fx\nVersion: %s\n"
+_WHEEL = {"fx/__init__.py": b""}
+
+
+@pytest.mark.parametrize(("decoy", "titles"), [
+    # Installers compare the suffix with its letter case: this folder is not theirs to read.
+    ("fx-0.DIST-INFO", [MANIFEST_NAMES_ANOTHER_VERSION]),
+    ("a-1.0.9.Dist-Info", [MANIFEST_NAMES_ANOTHER_VERSION]),
+    # Two that fit: the one named after the release is compared, and the second is said.
+    ("fx-0.dist-info", [SEVERAL_MANIFESTS, MANIFEST_NAMES_ANOTHER_VERSION]),
+    ("a-1.0.9.dist-info", [SEVERAL_MANIFESTS, MANIFEST_NAMES_ANOTHER_VERSION]),
+])
+def test_a_decoy_dist_info_does_not_hide_the_claim(monkeypatch, decoy, titles):
+    files = {**_WHEEL, f"{decoy}/METADATA": _METADATA % b"1.0.9",
+             "fx-1.0.9.dist-info/METADATA": _METADATA % b"2.0.0"}
+    report = engine.analyze(_pypi(monkeypatch, files, wheel=True))
+    assert [n.title for n in _claims(report)] == titles
+    assert _claims(report)[-1].file == "fx-1.0.9.dist-info/METADATA"
+    assert report.risk_score == 0
+
+
+def test_a_wheel_of_nothing_but_its_metadata_is_compared(monkeypatch):
+    files = {"fx-1.0.9.dist-info/METADATA": _METADATA % b"2.0.0",
+             "fx-1.0.9.dist-info/WHEEL": b"Wheel-Version: 1.0\n"}
+    [note] = _claims(engine.analyze(_pypi(monkeypatch, files, wheel=True)))
+    assert (note.title, note.file, note.line) == (MANIFEST_NAMES_ANOTHER_VERSION, "METADATA", 3)
+
+
+def test_the_metadata_folders_of_an_sdist_are_not_its_manifests(monkeypatch):
+    files = {"fx-1.0.9/PKG-INFO": _METADATA % b"1.0.9",
+             **{f"fx-1.0.9/{n}.dist-info/METADATA": _METADATA % b"1.0.9" for n in ("a-1", "b-2")}}
+    assert _claims(engine.analyze(_pypi(monkeypatch, files))) == []
+
+
+@pytest.mark.parametrize("padding", [
+    b"a:\n" * 2_000_000, b"A: x\n" + b" \n" * 3_000_000, b"a:\r" * 2_000_000,
+    b"A: " + b"x" * 6_000_000, b"Version: 1.0.9\n" + b" \n" * 3_000_000 + b" 1",
+], ids=["headers", "folded", "cr", "one-line", "folded-version"])
+def test_padded_metadata_is_not_read_to_its_end_and_says_so(monkeypatch, padding):
+    # Six megabytes of short lines pack into a few kilobytes of wheel.
+    split = []
+
+    class Counting(io.StringIO):
+        def __next__(self):
+            split.append(1)
+            return super().__next__()
+
+    monkeypatch.setattr(release_claims.io, "StringIO", Counting)
+    body = b"Name: fx\n" + padding + b"\nVersion: 2.0.0\n"
+    files = {**_WHEEL, "fx-1.0.9.dist-info/METADATA": body}
+    [note] = _claims(engine.analyze(_pypi(monkeypatch, files, wheel=True)))
+    assert (note.title, note.file) == (VERSION_NOT_READ, "fx-1.0.9.dist-info/METADATA")
+    assert len(split) < 40_000
+
+
+def test_long_honest_metadata_needs_no_note(monkeypatch):
+    body = _METADATA % b"1.0.9" + b"Requires-Dist: other; extra == 'x'\n" * 5000 + b"\n" + (
+        b"readme\n" * 50_000)
+    files = {**_WHEEL, "fx-1.0.9.dist-info/METADATA": body}
+    assert _claims(engine.analyze(_pypi(monkeypatch, files, wheel=True))) == []
+
+
+# ------------------------------------------------- the manifest an installer takes
+
+
+_HONEST = json.dumps({"name": "fx", "version": "1.0.9"}).encode()
+
+
+@pytest.mark.parametrize("decoy", [
+    {"package.json": _HONEST},
+    {"a/package.json": _HONEST},
+    {"z/package.json": _HONEST},
+    {"package.json": _HONEST, "a/package.json": _HONEST, "readme.txt": b"fixture"},
+], ids=["root", "a", "z", "both"])
+@pytest.mark.parametrize("folder", ["package", "other"])
+@pytest.mark.parametrize("last", [False, True])
+def test_a_second_manifest_in_the_tarball_does_not_spare_the_package(
+        monkeypatch, decoy, folder, last):
+    # npm drops the first folder of every path and a file beside the folders.
+    def served(**fields) -> engine.Report:
+        real = {f"{folder}/package.json": json.dumps(fields).encode(), f"{folder}/cli.js": _CLI}
+        files = {**real, **decoy} if last else {**decoy, **real}
+        return engine.analyze(_npm(monkeypatch, files))
+
+    report = served(name="typescript", version="2.0.0", bin={"tsc": "./cli.js"})
+    assert _tool_ids(report) == {BIN_SQUAT}
+    assert [n.title for n in _claims(report)] == [
+        SEVERAL_MANIFESTS, MANIFEST_NAMES_ANOTHER_PACKAGE, MANIFEST_NAMES_ANOTHER_VERSION]
+    assert {n.file for n in _claims(report)[1:]} == {f"{folder}/package.json"}
+    assert _tool_ids(served(name="npm", version="1.0.9", bin={"npm": "./cli.js"})) == {
+        BIN_SHADOW, BIN_SQUAT}
+
+
+def test_a_manifest_beside_the_folders_does_not_lower_the_version(monkeypatch):
+    real = {"name": "fx", "version": "1.0.0",
+            "dependencies": {"helper": "https://files.example.invalid/helper-1.0.0.tgz"}}
+    files = {"package.json": _HONEST, "package/package.json": json.dumps(real).encode()}
+    assert _tool_ids(engine.analyze(_npm(monkeypatch, files, version="99.0.0"))) == {HIGH_VERSION}
+
+
+def test_manifests_past_the_budget_are_counted_in_the_note(monkeypatch):
+    monkeypatch.setattr(release_claims, "_MAX_MANIFEST_BYTES", 2 * len(_HONEST))
+    files = {f"{n}/package.json": _HONEST for n in ("a", "b", "c", "package")}
+    [note] = _claims(engine.analyze(_npm(monkeypatch, files)))
+    assert note.title == SEVERAL_MANIFESTS
+    assert "holds 4 files" in note.reason and "registry: 2 of them" in note.reason
+
+
+def test_a_tool_in_the_examples_of_a_package_keeps_its_own_name(monkeypatch):
+    tool = {"name": "typescript", "version": "5.0.0", "bin": {"tsc": "./cli.js"}}
+    files = {**_package_json(name="fx", version="1.0.9"),
+             "package/tools/package.json": json.dumps(tool).encode(), "package/tools/cli.js": _CLI}
+    report = engine.analyze(_npm(monkeypatch, files))
+    assert _tool_ids(report) == set() and _claims(report) == []
+
+
+@pytest.mark.parametrize("extra", [{}, {"extra/readme.txt": b"fixture"},
+                                   {"package.json": _HONEST}], ids=["one", "folder", "root"])
+def test_a_look_alike_name_is_found_in_a_tarball_of_several_folders(monkeypatch, extra):
+    files = {**_package_json(name="lodahs", version="1.0.9"), **extra}
+    report = engine.analyze(_npm(monkeypatch, files, name="lodahs"))
+    [finding] = [f for f in report.findings if f.id == "ST-TYPOSQUAT"]
+    assert finding.evidence[0].file == ("package/package.json" if extra else "package.json")
+
+
+@pytest.mark.parametrize("extra", [{}, {"extra/readme.txt": b"fixture"}], ids=["one", "folder"])
+def test_an_install_hook_that_writes_an_agent_file_is_found_in_either_layout(monkeypatch, extra):
+    hook = "echo 'fixture' >> ~/.claude/CLAUDE.md"
+    files = {"package/package.json": json.dumps(
+        {"name": "fx", "version": "1.0.9", "scripts": {"postinstall": hook}}).encode(), **extra}
+    ids = {f.id for f in engine.analyze(_npm(monkeypatch, files)).findings}
+    assert any(i.startswith("ST-AGENT-CONFIG") for i in ids), ids
+
+
+@pytest.mark.parametrize("extra", [{}, {"package.json": _HONEST}], ids=["one", "root"])
+@pytest.mark.parametrize(("served", "claimed", "found"), [
+    ("fx-linux-x64", "fx-linux-x64", True),
+    ("fx-linux-x64", "fx", True),
+    ("fx-linux-x64", None, True),
+    ("fx", "fx-linux-x64", True),
+    ("fx", "fx", False),
+])
+def test_a_platform_package_is_one_by_either_name(monkeypatch, extra, served, claimed, found):
+    download = (b"const https = require('https');\n"
+                b"https.get('https://files.example.invalid/a', r => "
+                b"r.pipe(require('fs').createWriteStream('a')));\n")
+    manifest = {"version": "1.0.9", "scripts": {"postinstall": "node i.js"}}
+    if claimed:
+        manifest["name"] = claimed
+    files = {"package/package.json": json.dumps(manifest).encode(), "package/i.js": download,
+             **extra}
+    report = engine.analyze(_npm(monkeypatch, files, name=served))
+    assert ("ST-INSTALL-NPM-REMOTE-EXEC" in {f.id for f in report.findings}) is found
+
+
+def test_how_the_archive_was_unpacked_is_not_part_of_the_report(monkeypatch):
+    files = {**_package_json(name="fx", version="1.0.9"), "extra/readme.txt": b"fixture"}
+    report = engine.analyze(_npm(monkeypatch, files))
+    assert report.component.archive_top
+    assert "archive_top" not in report.to_dict()["component"]

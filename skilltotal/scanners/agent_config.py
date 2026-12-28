@@ -1672,7 +1672,7 @@ class AgentConfigScanner(Scanner):
 
         for f in index.files:
             suffix = f.suffix
-            if f.relpath == "package.json":
+            if f.relpath == "package.json" or index.registry_release_of(f):
                 AgentConfigScanner._npm_install_hook_writes(f, record)
                 continue
             if suffix not in _CODE_SUFFIXES and suffix != ".pth":

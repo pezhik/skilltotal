@@ -15,21 +15,24 @@ import io
 import json
 import re
 from collections.abc import Iterator
-from email.parser import HeaderParser
-from itertools import takewhile
 from pathlib import Path
 from typing import NamedTuple
 
 from skilltotal import jsonc
-from skilltotal.collector import SourceContext, classify_source, vscode_extension_package
+from skilltotal.collector import SourceContext, classify_source
 from skilltotal.file_index import FileIndex, IndexedFile, is_regular_file, neutralize_hidden
 from skilltotal.models import NeedsReview
 
 MANIFEST_NAMES_ANOTHER_VERSION = "Manifest names another version than the registry"
 MANIFEST_NAMES_ANOTHER_PACKAGE = "Manifest names another package than the registry"
+SEVERAL_MANIFESTS = "Several files could be the package's manifest"
+VERSION_NOT_READ = "Version in the package metadata not read"
 
 # Larger than the index reads: padding a manifest must not keep the comparison from being made.
 _MAX_MANIFEST_BYTES = 8 * 1024 * 1024
+# Core metadata is read only so far. Build tools write the version on its second or third line, and
+# millions of header lines pack into a few kilobytes of wheel.
+_MAX_METADATA_BYTES = 64 * 1024
 _MAX_SHOWN = 80
 _MAX_VERSION = 200  # a longer text is no version: compared as it is written
 
@@ -101,20 +104,25 @@ def _read(root: Path, relpath: str) -> IndexedFile | None:
     if not is_regular_file(root / relpath):
         return None
     return FileIndex.read_file(root, relpath, keep_minified=True,
-                               max_bytes=_MAX_MANIFEST_BYTES)[0]
+                               max_bytes=_MAX_MANIFEST_BYTES, line_index=False)[0]
 
 
 def _claim(f: IndexedFile, value: str, m: re.Match[str] | None) -> _Claim:
-    return _Claim(f.relpath, f.evidence_for_span(*m.span()).line_start if m else None, value)
+    # Counted here: a list of where every line starts costs seconds on megabytes of blank lines.
+    return _Claim(f.relpath, f.text.count("\n", 0, m.start()) + 1 if m else None, value)
 
 
-def _json_claim(f: IndexedFile, key: str) -> _Claim | None:
-    """The top-level ``key`` of a ``package.json``, read as the collector reads it."""
+def _json_object(f: IndexedFile) -> dict:
+    """A ``package.json``, read as the collector reads it; {} when it is no JSON object."""
     try:
         data = jsonc.loads(f.text)
     except ValueError:
-        return None
-    value = data.get(key) if isinstance(data, dict) else None
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _json_claim(f: IndexedFile, data: dict, key: str) -> _Claim | None:
+    value = data.get(key)
     if not isinstance(value, str) or not value.strip():
         return None
     written = re.escape(json.dumps(value, ensure_ascii=False))
@@ -126,9 +134,7 @@ _PROJECT_HEADER = re.compile(r"^[^\S\n]*\[[^\S\n]*project[^\S\n]*\]", re.MULTILI
 _TABLE_HEADER = re.compile(r"^[^\S\n]*\[", re.MULTILINE)
 _PROJECT_VERSION = re.compile(
     r"""^[^\S\n]*["']?version["']?[^\S\n]*=[^\S\n]*(?:"([^"\n]+)"|'([^'\n]+)')""", re.MULTILINE)
-# A line the email parser takes for a header or for more of the one above; any other ends them.
-_HEADER_LINE = re.compile(r"[!-9;-~]*:|[ \t]|From ")
-_VERSION_HEADER = re.compile(r"^Version:", re.MULTILINE | re.IGNORECASE)
+_HEADER_NAME = re.compile(r"([!-9;-~]*):")
 
 
 def _pyproject_version(f: IndexedFile) -> _Claim | None:
@@ -140,55 +146,89 @@ def _pyproject_version(f: IndexedFile) -> _Claim | None:
     return _claim(f, m[1] or m[2], m) if m else None
 
 
-def _metadata_version(f: IndexedFile) -> _Claim | None:
-    """The version in an sdist's ``PKG-INFO`` or a wheel's ``METADATA``, by the parser installers
-    read these files with, so a line it reads past (a header folded onto a line of spaces) or
-    stops at does the same here."""
-    # Without the README after the headers: the parser would only split it into lines.
-    headers = "".join(takewhile(_HEADER_LINE.match, io.StringIO(f.text, newline="")))
-    value = str(HeaderParser().parsestr(headers).get("Version", "")).strip()
-    return _claim(f, value, _VERSION_HEADER.search(f.text)) if value else None
-
-
-def _dist_info(root: Path, name: str) -> str | None:
-    """The one ``*.dist-info`` folder at the root that describes the package ``name``. A wheel has
-    exactly one (installers refuse a second), so no more is read however many there are."""
+def _metadata_version(root: Path, relpath: str) -> _Claim | None:
+    """The version in an sdist's ``PKG-INFO`` or a wheel's ``METADATA``, read line by line the way
+    the email parser of the installers does: the first ``Version:`` counts, with the lines folded
+    under it (one of spaces alone is such a line), and a line that is no header ends the search.
+    ``value`` is "" when the first ``_MAX_METADATA_BYTES`` do not settle it."""
+    if not is_regular_file(root / relpath):
+        return None
     try:
-        found = sorted(p.name for p in root.iterdir() if p.name.lower().endswith(".dist-info"))
+        with (root / relpath).open("rb") as handle:
+            raw = handle.read(_MAX_METADATA_BYTES + 1)
     except OSError:
         return None
+    cut = len(raw) > _MAX_METADATA_BYTES
+    if cut:  # the last line may be half a line: not judged
+        raw = raw[:_MAX_METADATA_BYTES]
+        raw = raw[: max(raw.rfind(b"\n"), raw.rfind(b"\r")) + 1]
+    text = raw.decode("utf-8", errors="replace").removeprefix("\ufeff")
+    found: list[str] = []
+    at = 0
+    for number, line in enumerate(io.StringIO(text, newline=""), start=1):
+        if line[0] in " \t":
+            if found:
+                found.append(line)
+            continue
+        if found:
+            break
+        header = _HEADER_NAME.match(line)
+        if header is None and not line.startswith("From "):
+            return None
+        if header is not None and header[1].lower() == "version":
+            found, at = [line[header.end():]], number
+    else:
+        if cut:
+            return _Claim(relpath, None, "")
+    value = "".join(found).strip()
+    return _Claim(relpath, at, value) if value else None
+
+
+def _dist_infos(root: Path, name: str, version: str) -> list[str]:
+    """The ``*.dist-info`` folders at the top of a wheel, the one that describes ``name`` at
+    ``version`` first. pip minds the letter case of the suffix, and refuses two."""
+    try:
+        found = sorted(p.name for p in root.iterdir() if p.name.endswith(".dist-info"))
+    except OSError:
+        return []
 
     def normalized(text: str) -> str:
         return re.sub(r"[-_.]+", "-", text).lower()
 
     own = normalized(name) + "-"
-    return next((d for d in found if normalized(d).startswith(own)), found[0] if found else None)
+
+    def rank(folder: str) -> tuple[bool, bool]:
+        release = folder.removesuffix(".dist-info").rpartition("-")[2]
+        return not normalized(folder).startswith(own), not same_version("pypi", release, version)
+
+    return sorted(found, key=rank)
 
 
-def _python_versions(root: Path, name: str) -> Iterator[_Claim | None]:
-    """The version in each file the Python distribution ``name`` states it in. A ``package.json``
-    beside them is the project's JavaScript part, with a version of its own."""
+def _python_versions(root: Path, dist_info: str | None) -> Iterator[_Claim | None]:
+    """The version in each file a Python distribution states it in. A ``package.json`` beside them
+    is the project's JavaScript part, with a version of its own."""
     f = _read(root, "pyproject.toml")
     if f is not None:
         yield _pyproject_version(f)
-    wheel = _dist_info(root, name)
-    for relpath in ("PKG-INFO", *([f"{wheel}/METADATA"] if wheel else [])):
-        f = _read(root, relpath)
-        if f is not None:
-            yield _metadata_version(f)
+    yield _metadata_version(root, "PKG-INFO")
+    if root.name.endswith(".dist-info"):  # a wheel of nothing else: its one folder is the root
+        yield _metadata_version(root, "METADATA")
+    if dist_info is not None:
+        yield _metadata_version(root, f"{dist_info}/METADATA")
 
 
-def _npm_manifest(root: Path) -> str:
-    """The package's manifest: at the root, or in a folder when the tarball holds several (npm
-    drops the first folder of every path; it packs into ``package/``)."""
-    if is_regular_file(root / "package.json"):
-        return "package.json"
+def _npm_manifests(root: Path, archive_top: bool) -> list[str]:
+    """The files that can be the package's manifest, the likeliest first: the one at the root, or,
+    at the top of a tarball with more there than one folder, the one in each folder as well
+    (``FileIndex.registry_release_of``). npm packs into ``package/``."""
+    if not archive_top:
+        return ["package.json"]
     try:
-        folders = sorted((p.name for p in root.iterdir()), key=lambda n: (n != "package", n))
+        names = sorted((p.name for p in root.iterdir()), key=lambda n: (n != "package", n))
     except OSError:
-        folders = []
-    inside = (f"{name}/package.json" for name in folders)
-    return next((path for path in inside if is_regular_file(root / path)), "package.json")
+        names = []
+    paths = [*(f"{name}/package.json" for name in names), "package.json"]
+    return [path for path in paths if is_regular_file(root / path)]
 
 
 def _shown(value: str) -> str:
@@ -205,32 +245,73 @@ def _note(title: str, what: str, claim: _Claim, served: str) -> NeedsReview:
         file=claim.file, line=claim.line)
 
 
+def _several_note(paths: list[str], compared: int) -> NeedsReview:
+    return NeedsReview(
+        category="source", title=SEVERAL_MANIFESTS,
+        reason=(f"The archive holds {len(paths)} files an installer could take for the package's "
+                f"manifest, {_shown(paths[0])} and {_shown(paths[1])} among them. An ordinary "
+                f"package has one. Compared with the registry: {compared} of them."),
+        file=paths[0], line=None)
+
+
+def _within_budget(root: Path, paths: list[str]) -> list[IndexedFile]:
+    """``paths`` read in order while they stay under ``_MAX_MANIFEST_BYTES`` together."""
+    out: list[IndexedFile] = []
+    left = _MAX_MANIFEST_BYTES
+    for path in paths:
+        try:
+            left -= (root / path).stat().st_size
+        except OSError:
+            continue
+        if left < 0:
+            break
+        f = _read(root, path)
+        if f is not None:
+            out.append(f)
+    return out
+
+
 def release_claim_notes(ctx: SourceContext) -> list[NeedsReview]:
     """Notes on a registry package whose manifest names another version or, for npm and editor
-    extensions, another package than the registry served. Nothing for any other source: no
-    registry answered for it, so there is nothing to compare with."""
-    component = ctx.component
+    extensions, another package than the registry served, and on one with several files that could
+    be its manifest. Nothing for any other source: no registry answered for it, so there is nothing
+    to compare with."""
+    component, root = ctx.component, ctx.root
     kind = classify_source(component.source)
-    name: _Claim | None = None
+    names: list[_Claim | None] = []
+    notes = []
     if kind == "pypi":
-        versions = list(_python_versions(ctx.root, component.name))
+        folders = _dist_infos(root, component.name, component.version)
+        versions = list(_python_versions(root, folders[0] if folders else None))
+        if component.archive_top and len(folders) > 1:
+            notes.append(_several_note([f"{d}/METADATA" for d in folders], 1))
     elif kind in ("npm", "vscode", "openvsx"):
         if kind == "npm":
-            manifest = _npm_manifest(ctx.root)
+            paths = _npm_manifests(root, component.archive_top)
         else:
-            inner = vscode_extension_package(ctx.root) not in (None, ctx.root)
-            manifest = "extension/package.json" if inner else "package.json"
-        f = _read(ctx.root, manifest)
-        if f is None:
-            return []
-        name, versions = _json_claim(f, "name"), [_json_claim(f, "version")]
+            # An editor installs the `extension/` folder and nothing beside it.
+            paths = ["extension/package.json" if component.archive_top else "package.json"]
+        manifests = _within_budget(root, paths)
+        read = [(f, _json_object(f)) for f in manifests]
+        names = [_json_claim(f, data, "name") for f, data in read]
+        versions = [_json_claim(f, data, "version") for f, data in read]
+        if len(paths) > 1:
+            notes.append(_several_note(paths, len(manifests)))
     else:
         return []
-    notes = []
-    if name is not None and name.value.strip() != component.name:
+    name = next((n for n in names if n is not None and n.value.strip() != component.name), None)
+    if name is not None:
         notes.append(_note(MANIFEST_NAMES_ANOTHER_PACKAGE, "package", name, component.name))
-    other = next((v for v in versions
-                  if v is not None and not same_version(kind, v.value, component.version)), None)
+    other = next((v for v in versions if v is not None and v.value
+                  and not same_version(kind, v.value, component.version)), None)
     if other is not None:
         notes.append(_note(MANIFEST_NAMES_ANOTHER_VERSION, "version", other, component.version))
+    unread = next((v for v in versions if v is not None and not v.value), None)
+    if unread is not None:
+        notes.append(NeedsReview(
+            category="source", title=VERSION_NOT_READ,
+            reason=(f"The first {_MAX_METADATA_BYTES // 1024} KB of the package metadata do not "
+                    "settle which version it names, so it was not compared with the version the "
+                    "registry served. Build tools write the version on the first lines."),
+            file=unread.file, line=None))
     return notes

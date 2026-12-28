@@ -344,6 +344,7 @@ def analyze_directory(
         )
         if classify_source(component.source) == "npm":
             built.registry_release = (component.name, component.version)
+            built.archive_top = component.archive_top
         return built
 
     index = build_index(entry_points)

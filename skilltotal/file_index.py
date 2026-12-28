@@ -3140,20 +3140,21 @@ class FileIndex:
         # The root package.json states a name and version too, and its author writes both: a rule
         # that spares a package for what it is called reads ``registry_release_of``.
         self.registry_release: tuple[str, str] | None = None
+        # Whether ``root`` is the top of the downloaded archive (see Component.archive_top).
+        self.archive_top = False
 
     def registry_release_of(self, f: IndexedFile) -> tuple[str, str] | None:
         """The registry's (name, version) of the package whose manifest is ``f``: for the root
         ``package.json`` of an npm release. None for a nested manifest and for a component no
         registry served (a folder, an archive, a repository), where the manifest's own word is all
-        there is. npm drops the first folder of every path in a tarball, so in one that holds
-        several folders and no manifest beside them, each folder's manifest can be the package's."""
+        there is.
+
+        Installers drop the first folder of every path in a tarball. In one that holds more than a
+        single folder at its top, the manifest of any of those folders can be the one installed,
+        and a file beside them is dropped by npm: none of them is taken at its own word."""
         if self.registry_release is None or f.name != "package.json":
             return None
-        if f.relpath != "package.json" and (
-            f.relpath.count("/") > 1 or any(g.relpath == "package.json" for g in self.files)
-        ):
-            return None
-        return self.registry_release
+        return self.registry_release if f.relpath.count("/") <= self.archive_top else None
 
     # ------------------------------------------------------------------ build
     @classmethod
@@ -3326,16 +3327,18 @@ class FileIndex:
             exclude=self.exclude, compiled=self.compiled,
         )
         index.registry_release = self.registry_release
+        index.archive_top = self.archive_top
         return index
 
     @staticmethod
     def read_file(
         root: Path, relpath: str, *, keep_minified: bool = False,
-        max_bytes: int = MAX_FILE_BYTES,
+        max_bytes: int = MAX_FILE_BYTES, line_index: bool = True,
     ) -> tuple[IndexedFile | None, str]:
         """Read one file under ``root`` the way the walk does: ``(file, "")`` when it is text,
         else ``(None, why)`` with why in "large", "binary", "minified", "unreadable".
-        ``keep_minified`` reads a minified one too."""
+        ``keep_minified`` reads a minified one too. Without ``line_index`` the file has its text
+        and no line offsets: for a caller that takes no evidence from it."""
         path = root / relpath
         try:
             if path.stat().st_size > max_bytes:
@@ -3349,8 +3352,8 @@ class FileIndex:
         text = text.removeprefix("\ufeff")
         if not keep_minified and _is_minified(path.name, text):
             return None, "minified"
-        return IndexedFile(path=path, relpath=relpath, text=text,
-                           _line_starts=FileIndex._compute_line_starts(text)), ""
+        starts = FileIndex._compute_line_starts(text) if line_index else [0]
+        return IndexedFile(path=path, relpath=relpath, text=text, _line_starts=starts), ""
 
     @staticmethod
     def _large_text(path: Path) -> bool:
@@ -3493,6 +3496,7 @@ class FileIndex:
             exclude=self.exclude, compiled=self.compiled,
         )
         index.registry_release = self.registry_release
+        index.archive_top = self.archive_top
         return index
 
     def select(

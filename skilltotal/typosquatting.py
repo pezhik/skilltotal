@@ -377,7 +377,10 @@ def _name_evidence(index: FileIndex, ctype: str, raw: str) -> Evidence | None:
     distribution carries (an sdist's root ``PKG-INFO``, a wheel's ``*.dist-info/METADATA``).
     """
     if ctype == "npm_package":
-        candidates = [(_root_file(index, ("package.json",)), _NPM_NAME)]
+        # The manifest a tarball of several folders installs is in one of them.
+        in_folder = next((f for f in index.files
+                          if "/" in f.relpath and index.registry_release_of(f)), None)
+        candidates = [(in_folder, _NPM_NAME), (_root_file(index, ("package.json",)), _NPM_NAME)]
     else:
         candidates = [
             (_root_file(index, ("pyproject.toml",)), _PY_MANIFEST_NAME),
