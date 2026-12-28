@@ -92,6 +92,27 @@ CASES = {
     "exchange_secrets.written_hosts": lambda: exchange_secrets.written_hosts(
         "https://" + "a" * N + " https://" * (N // 9)
     ),
+    "exchange_secrets.written_hosts (quotes)": lambda: exchange_secrets.written_hosts(
+        "https://a" + "'" * N + "https://a" + "${a" * (N // 3)
+    ),
+    "exchange_secrets.requests (options)": lambda: exchange_secrets.requests(
+        "curl https://a.example " + "-e https://a.example " * (N // 21)
+    ),
+    "exchange_secrets.requests (commands)": lambda: exchange_secrets.requests(
+        "curl -x a -H host: https://a.example;" * (N // 36)
+    ),
+    "exchange_secrets.requests (substitutions)": lambda: exchange_secrets.requests(
+        "curl https://a.example " + "$(a'b'" * (N // 6)
+    ),
+    "exchange_secrets.requests (one long word)": lambda: exchange_secrets.requests(
+        "curl https://a.example -" + "s" * N + "\\s" * (N // 2)
+    ),
+    "exchange_secrets.requests (one quote)": lambda: exchange_secrets.requests(
+        "curl https://a.example " + "''\"\"" * (N // 4) + "'"
+    ),
+    "exchange_secrets._redirected": lambda: exchange_secrets._redirected(
+        "curl " + "--resolve " + " " * N + "a" * N + "-headers @{" * (N // 11)
+    ),
     "exchange_secrets.belongs": lambda: exchange_secrets.belongs(
         "a." * (N // 2) + "x", ("bybit.com",)
     ),

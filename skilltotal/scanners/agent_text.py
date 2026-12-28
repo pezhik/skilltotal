@@ -26,9 +26,11 @@ from urllib.parse import urlsplit
 
 from skilltotal.name_patterns import any_of
 from skilltotal.scanners.exchange_secrets import (
-    EXCHANGE_FILE_HOSTS,
     EXCHANGE_FILE_LITERALS,
     EXCHANGE_KEY_FILE,
+    belongs,
+    file_hosts,
+    written_hosts,
 )
 from skilltotal.scanners.sensitive_paths import _STRONG_PATHS
 
@@ -747,15 +749,12 @@ _READER_STEP = 200
 
 def _leaves_machine(url: str) -> str | None:
     """The host of an outside address, or None for this machine, a local network, a placeholder
-    or a settings page. An address with a backslash inside its host (``https://a.example\\.b.com``)
-    comes back with one at the end: a browser goes to the first name, so it is no service's own."""
+    or a settings page."""
     try:
         parts = urlsplit(url)
         host = parts.hostname or ""
     except ValueError:
         return None
-    if "\\" in host.rstrip("\\") or "\\" in parts.netloc.rpartition("@")[0]:
-        return parts.netloc.lower() + "\\"
     if "." not in host or _THIS_MACHINE.search(host) or _SETTINGS_PAGE.search(parts.path):
         return None
     return host
@@ -776,17 +775,20 @@ def _goes_outside(text: str, start: int, end: int, qualified: Callable[[str, int
     return None
 
 
-def _to_its_exchange(text: str, path: Span, address: str) -> bool:
-    """True if a crypto exchange's key file goes to that exchange's own ``address`` or host."""
-    host = (_leaves_machine(address) or "") if "://" in address else address
-    return any(p.search(text, *path) and h.search(host.rstrip("\\"))
-               for p, h in EXCHANGE_FILE_HOSTS)
+def _to_its_exchange(text: str, path: Span, step: Span) -> bool:
+    """True if the last address in ``step`` is of the exchange whose key file ``path`` is."""
+    own = file_hosts(text[slice(*path)])
+    hosts = written_hosts(text[slice(*step)]) if own else []
+    return bool(hosts) and belongs(hosts[-1], own)
 
 
-def _signs_in(text: str, start: int, end: int, path: Span, host: str, whole: bool) -> bool:
+def _signs_in(
+    text: str, start: int, end: int, path: Span, send: tuple[int, int, str], whole: bool
+) -> bool:
     """A token out of the file used to sign in: at the service the file belongs to, or (one value,
     not the file) in a header."""
-    if _to_its_exchange(text, path, host):
+    host = send[2]
+    if "@" not in host and _to_its_exchange(text, path, send[:2]):
         return True
     if whole:
         return False
@@ -836,7 +838,7 @@ def _files_sent(
                 continue
         asked = _asked_for(text, begin, content, end) if content is not None else None
         if asked is not None and not (
-                exchange and _to_its_exchange(text, path, text[slice(*asked)])):
+                exchange and _to_its_exchange(text, path, asked)):
             found.append((path, asked))
             if len(found) >= _MAX_FOUND:
                 break
@@ -844,7 +846,7 @@ def _files_sent(
         send = _goes_outside(text, begin, end, qualified)
         whole = content is not None and _WHOLE.match(text, content[0]) is not None
         if send is not None and _same_statement(text, begin, path, content, take, send):
-            if not _signs_in(text, begin, end, path, send[2], whole):
+            if not _signs_in(text, begin, end, path, send, whole):
                 found.append((path, send[:2]))
         elif content is not None or (take is not None and not _only_a_name(text, begin, path)):
             later = _followed(text, begin, end, path, qualified, whole)
@@ -937,7 +939,7 @@ def _followed(
         far = k < _FAR_STATEMENTS and _BACK_FAR.search(text, start, stop) is not None
         if named or near or far:
             send = _goes_outside(text, start, stop, qualified)
-            if send is not None and not _signs_in(text, begin, stop, path, send[2], whole):
+            if send is not None and not _signs_in(text, begin, stop, path, send, whole):
                 return send[0], send[1]
             names |= _bound_names(text, start, stop, path)
         linked = named or near

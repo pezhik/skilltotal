@@ -22,13 +22,23 @@ re-scan to pick up newer findings. See `docs/contributing-rules.md` for the proc
 - The rule stays silent when the command goes to the exchange, when it sends only a signature made with
   the secret, and when the address is known only at run time. The hosts are the ones each exchange
   names in its own documentation or repositories, and two older ones (`okex.com`, `bybit.nl`).
+  `binance.tr` and `binance.me` are not covered: a command that sends a Binance key there is a
+  finding.
+- For an exchange's secret the host that counts is the one the client connects to. An address whose
+  host is not certain (a backslash, a user name before `@`, a list in braces, an encoded character) is
+  not the exchange's, and neither is a command with an option that takes the request elsewhere
+  (`--resolve`, `--connect-to`, `--proxy`, a `Host` header). An address in a parameter
+  (`?redirect_uri=`) or in another header (`Referer`) is not a destination.
+- A local address, a private network or a container's name is treated as it is for `NPM_TOKEN`: a
+  request to this machine has no finding, one to another machine or container has.
 - An exchange's key file may go to its exchange only when nothing else is sent with it. An archive that
   also holds SSH or cloud keys is a finding whatever the host.
 - The rules that know credential files in instructions, credential helpers, dynamic skill commands and
   DNS lookups know the exchanges' key files too.
 - A provider's token sent to a host whose name only ends like the provider's (`evilgithub.com` for
   `github.com`) is no longer taken for the provider's own host. The same goes for a host with a
-  backslash inside (`a.example\.github.com`), where a browser goes to the first name.
+  backslash inside (`a.example\.github.com`), where a browser goes to the first name. How the rule
+  finds the host in an address is otherwise unchanged for the tokens it knew before.
 
 ## ruleset 168 (engine 1.76.0)
 

@@ -98,9 +98,12 @@ from skilltotal.scanners.exchange_secrets import (
     EXCHANGE_TOKEN_HOSTS,
     EXCHANGE_TOKEN_NAMES,
     belongs,
+    connect_host,
+    destinations,
     file_hosts,
     may_name_key_file,
     may_name_secret,
+    requests,
     written_hosts,
 )
 from skilltotal.scanners.install_scripts import (
@@ -367,12 +370,8 @@ _IN_AUTH_OPTION = re.compile(
     r"(?:(?<![\w-])-H|--header|(?<![\w-])-u|--user|--oauth2-bearer|-Headers)(?:\s+|=)"
     r"[\"']?[^\"'\n]{0,300}$"
 )
-# The host of each address, with `user:password@` left out. A backslash stays in the host: a browser
-# ends the host there (`https://evil.invalid\@github.com`), a shell drops it, and no reading makes
-# the name written after it the owner of the address. (`https://x:\${TOKEN}@github.com` in a quoted
-# script is an escaped dollar in the password.)
-_ADDRESS_HOST = re.compile(
-    r"https?://(?:(?:[^\s/?#@'\"`\\]|\\{1,4}\$)*@)?([^\s/?#:'\"`]+)", re.IGNORECASE)
+# The host of each address, with `user:password@` left out.
+_ADDRESS_HOST = re.compile(r"https?://(?:[^\s/?#@'\"`]*@)?([^\s/?#:'\"`]+)", re.IGNORECASE)
 
 
 # An empty quote pair joined to a word (`~/.s''sh/id_""rsa`): the shell drops it, so the path the
@@ -400,8 +399,11 @@ def _all_own(hosts: list[str], own_hosts: tuple[str, ...]) -> bool:
     not under ``github.com``)."""
     return all(
         any(h == own or h.endswith("." + own) for own in own_hosts)
-        for h in ("" if _split_by_backslash(h) else h.rsplit("@", 1)[-1] for h in hosts)
+        for h in ("" if _split_by_backslash(h) else h
+                  for h in (h.rsplit("@", 1)[-1] for h in hosts))
     )
+
+
 # The instance-metadata address reads credentials only when asked for them; how that is sent on
 # is a different question, left to the sensitive-path rule and the combination.
 _METADATA = re.compile(r"169\.254\.169\.254")
@@ -469,10 +471,15 @@ def _leaves_its_exchange(text: str, own: tuple[str, ...], strict: bool) -> bool:
     """True if ``text``, which sends an exchange's key file, shows that it goes to a host that is
     not one of ``own``: the exchange's own tools send the file's contents to the exchange. An
     address filled in at run time shows nothing."""
-    hosts = written_hosts(text)
+    hosts = destinations(text)
     if not hosts:
         return bool(_PUBLISHES_FILE.search(text) or _DNS_LOOKUP.search(text)
                     or (not strict and _RAW_CLIENT.search(text)))
+    return _goes_elsewhere(hosts, own)
+
+
+def _goes_elsewhere(hosts: list[str], own: tuple[str, ...]) -> bool:
+    """True if one of ``hosts`` is written out and neither this machine nor one of ``own``."""
     return any(not belongs(h, own) and not _loopback(h) and "$" not in h and "{" not in h
                for h in hosts)
 
@@ -492,7 +499,7 @@ def _exchange_file_sent(text: str, env: str, strict: bool) -> tuple[int, int] | 
         files = list(_exchange_files(part))
         # Taken in one statement and sent in another: then the command as a whole is asked. Each
         # question is asked once, however often a file is named.
-        here = bool(files) and _sends(part) and bool(written_hosts(part))
+        here = bool(files) and _sends(part) and bool(destinations(part))
         asked, known = (part, {}) if here else (text, whole)
         for m, own in files:
             if own not in known:
@@ -593,26 +600,47 @@ def _named_token_sent(text: str) -> tuple[int, int] | None:
     """
     if "$" not in text or not _NET_CLIENT.search(text):
         return None
-    return _variable_sent(text, _TOKEN_VARIABLE, [
-        h.lower() for h in _ADDRESS_HOST.findall(text)
-    ]) or (_variable_sent(text, _EXCHANGE_VARIABLE, written_hosts(text))
-           if may_name_secret(text) else None)
+    return _variable_sent(text) or (
+        _exchange_variable_sent(text) if may_name_secret(text) else None)
 
 
-def _variable_sent(
-    text: str, variable: re.Pattern[str], hosts: list[str]
-) -> tuple[int, int] | None:
+def _exchange_variable_sent(text: str) -> tuple[int, int] | None:
+    """The span of an exchange secret a command sends to a host that is not its exchange's. The
+    secret is held against the hosts of the curl or wget it is written in; one written anywhere
+    else against all of ``text``, where the exchange's own host or an address filled in at run time
+    shows that it may go there."""
+    sent = [r for r in requests(text) if r.hosts]
+    starts = [r.start for r in sent]
+    everywhere = [h for r in sent for h in r.hosts]
+    known = not any("$" in h or "{" in h for h in everywhere)
+    away: dict[tuple[str, int], bool] = {}
+    for m in _EXCHANGE_VARIABLE.finditer(text) if sent else ():
+        name, own = m.group(1), EXCHANGE_TOKEN_HOSTS[m.group(1)]
+        k = bisect_right(starts, m.start()) - 1
+        if k >= 0 and not (sent[k].client and m.start() < sent[k].end):
+            k = -1
+        if (name, k) not in away:
+            away[name, k] = _goes_elsewhere(sent[k].hosts, own) if k >= 0 else (
+                known and _goes_elsewhere(everywhere, own)
+                and not any(belongs(h, own) for h in everywhere))
+        if away[name, k] and not _signs_with(name, text, m.start()):
+            return m.span()
+    return None
+
+
+def _variable_sent(text: str) -> tuple[int, int] | None:
+    hosts = [h.lower() for h in _ADDRESS_HOST.findall(text)]
     if not hosts or any("$" in h or "{" in h for h in hosts):
         return None
     hosts = [h for h in hosts if not _loopback(h)]
     if not hosts:
         return None
     at_home: dict[str, bool] = {}  # is one of the hosts its own
-    for m in variable.finditer(text):
+    for m in _TOKEN_VARIABLE.finditer(text):
         name = m.group(1)
         if name not in at_home:
             at_home[name] = any(_own_host(name, h) for h in hosts)
-        if at_home[name] or _signs_with(name, text, m.start()):
+        if at_home[name]:
             continue
         if name in _GATEWAY_KEYS and _IN_AUTH_OPTION.search(
             text, max(0, m.start() - _STAGE_WINDOW), m.start()
@@ -3765,11 +3793,9 @@ class _ExchangeMarks:
             used = name in line and re.search(rf"(?<![\w./-]){re.escape(name)}(?![\w.-])", line)
             if used:
                 sources.append((used.start(), read_at, own, encodes or encoded))
-        # What holds the keys of two exchanges may go to neither.
-        mixed = len({own for _at, _no, own, _enc in sources}) > 1
         for at, read_at, own, encoded in sources:
             for name in _names_written(line, at, False):
-                self._mark(name, (read_at, () if mixed else own, encoded))
+                self._mark(name, (read_at, own, encoded))
         return None
 
     def _mark(self, name: str, mark: tuple[int, tuple[str, ...], bool]) -> None:
@@ -3778,7 +3804,7 @@ class _ExchangeMarks:
         was = self.marked.get(name)
         if was is None and len(self.marked) < _MAX_EXCHANGE_MARKED:
             self.marked[name] = mark
-        elif was is not None and was[1] != mark[1]:
+        elif was is not None and was[1] != mark[1]:  # the keys of two exchanges go to neither
             self.marked[name] = was[0], (), was[2]
 
 
@@ -3905,13 +3931,14 @@ _HOST_OPTION = re.compile(r"\bhost(?:name)?[\"'`]?\s*:\s*\\?[\"'`]([A-Za-z0-9.-]
 _AUTH_HEADER_BEFORE = re.compile(r"(?i)(?:authorization|x-api-key|api-key)\W[^,;{}]{0,80}$")
 
 
-def _foreign_hosts(text: str) -> list[str]:
+def _foreign_hosts(
+    text: str, written: Callable[[str], list[str]] = _ADDRESS_HOST.findall
+) -> list[str]:
     """The hosts written out in ``text`` (an address, a ``hostname`` option, an address kept in
     base64), this machine left out; empty when one of them is filled in at run time."""
-    hosts = [m.group(1) for m in _ADDRESS_HOST.finditer(text)]
-    hosts += _HOST_OPTION.findall(text)
+    hosts = written(text) + _HOST_OPTION.findall(text)
     for m in _JS_B64_CALL.finditer(text):
-        hosts += _ADDRESS_HOST.findall(_decoded_url(m.group(1) or m.group(2)) or "")
+        hosts += written(_decoded_url(m.group(1) or m.group(2)) or "")
     hosts = [h.lower() for h in hosts]
     if any("$" in h or "{" in h for h in hosts):
         return []
@@ -3921,7 +3948,8 @@ def _foreign_hosts(text: str) -> list[str]:
 def _foreign_token(text: str, read: re.Pattern[str] = _CODE_TOKEN) -> tuple[int, int] | None:
     """The first named token read in ``text`` when none of the hosts there is its own service."""
     tokens = list(islice(read.finditer(text), _MAX_CODE_TOKENS))
-    hosts = _foreign_hosts(text) if tokens else []
+    hosts = _foreign_hosts(
+        text, written_hosts if read is _EXCHANGE.read else _ADDRESS_HOST.findall) if tokens else []
     at_home: dict[str, bool] = {}  # is one of the hosts its own
     for m in tokens if hosts else ():
         name = m["dot"] or m["taken"] or m["py"]
@@ -4026,11 +4054,11 @@ def _token_in_request(f: IndexedFile) -> Evidence | None:
 def _own_host(token: str, host: str) -> bool:
     """True if ``host`` belongs to the service that issued the token named ``token``."""
     token = token.upper()
-    if _split_by_backslash(host):
-        return False
     if token in EXCHANGE_TOKEN_HOSTS:
         return belongs(host, EXCHANGE_TOKEN_HOSTS[token])
     host = host.rsplit("@", 1)[-1].split(":", 1)[0]
+    if _split_by_backslash(host):
+        return False
     own = _TOKEN_OWN_HOSTS.get(token, ()) + _COMMAND_OWN_HOSTS.get(token, ())
     if any(host == o or host.endswith("." + o) for o in own):
         return True
@@ -4095,12 +4123,12 @@ def _tokens_in_urls(text: str) -> list[re.Match[str]]:
 
 def _token_stays(token: str, host: str) -> bool:
     """True if ``host``, as written in an address, is the service of ``token`` or this machine."""
-    host = host.lower()
+    if token in EXCHANGE_TOKEN_HOSTS:
+        host = connect_host(host)
+        return belongs(host, EXCHANGE_TOKEN_HOSTS[token]) or _loopback(host)
+    host = host.lower().rsplit("@", 1)[-1].split(":", 1)[0]
     if _split_by_backslash(host):
         return False
-    host = host.rsplit("@", 1)[-1].split(":", 1)[0]
-    if token in EXCHANGE_TOKEN_HOSTS:
-        return belongs(host, EXCHANGE_TOKEN_HOSTS[token]) or _loopback(host)
     return _loopback(host) or any(
         host == own or host.endswith("." + own) for own in _TOKEN_OWN_HOSTS[token])
 

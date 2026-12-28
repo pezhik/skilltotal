@@ -22,7 +22,7 @@ All notable changes to the SkillTotal engine. Format loosely follows
 - `ST-SECRET-EXFIL` knows the API secrets of crypto exchanges (Bybit, Binance, OKX, Coinbase, Kraken,
   KuCoin, Bitget, Gate, HTX, Hyperliquid) and the files their own command-line tools keep keys in,
   such as `BYBIT_API_SECRET` and `~/.bybit/oauth_token.json`. A command in a skill, hook or install
-  script that sends one to a host that is not the exchange's is malicious. The same command to the
+  script that sends one to a host that is not the exchange's is reported. The same command to the
   exchange itself is not.
 
 ### Changed
@@ -35,8 +35,9 @@ All notable changes to the SkillTotal engine. Format loosely follows
   5 MiB instead of 2 MiB. All files over 2 MiB of a component share 16 MiB, entry points apart.
 
 ### Fixed
-- An address with a backslash inside its host (`https://a.example\.github.com`) no longer passes as the
-  service whose name stands after the backslash.
+- `ST-SECRET-EXFIL`: a token sent to a host whose name only ends like its service's (`evilgithub.com`)
+  is reported, and so is one sent to an address with a backslash inside the host
+  (`https://a.example\.github.com`), which some clients take to the first name.
 
 ### Security
 - Padding a code file past the size limit no longer hides all of it: code at its start or at its end
