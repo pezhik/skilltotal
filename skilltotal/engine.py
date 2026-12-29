@@ -140,7 +140,7 @@ from skilltotal.rules import get_rules, unknown_rule_hint
 from skilltotal.scan_cache import ScanCache
 from skilltotal.scanners import SCANNERS
 from skilltotal.scanners.artifact_provenance import prebuilt_artifacts
-from skilltotal.scanners.base import MAX_EVIDENCE_PER_FINDING, aggregated_review
+from skilltotal.scanners.base import MAX_EVIDENCE_PER_FINDING, ScanResult, aggregated_review
 from skilltotal.scanners.compiled_run import KIND_PROGRAM, bytecode_source, started_binaries
 from skilltotal.scanners.disguised_script import (
     DISGUISE_SUFFIXES,
@@ -645,6 +645,9 @@ def analyze_directory(
         scan_cache.run(index, SCANNERS, lambda idx, todo: run_scanners(idx, todo, checked))
         if scan_cache is not None else run_scanners(index, SCANNERS, checked)
     )
+    if index.read_last:
+        alone = run_scanners(index.without_large(), SCANNERS)
+        results = [_with_hidden(r, a) for r, a in zip(results, alone, strict=True)]
     unfinished: set[str] = set()
     for result in results:
         unfinished.update(result.unfinished_files)
@@ -2335,6 +2338,22 @@ def _scan_bundled(
             if finding.id in _BUNDLED_RULE_IDS and evidence:
                 found.append(_finding_with_evidence(finding, evidence))
     return _split_code_context_evidence(found, own, regex_only)[0], notes, bool(notes)
+
+
+def _with_hidden(result: ScanResult, alone: ScanResult) -> ScanResult:
+    """``result`` with the evidence of ``alone``, the same scanner's result without the large
+    files, first. A scanner stops at MAX_EVIDENCE_SCANNED matches, often over several readings of
+    the files, so a large file of comments could leave no place for a match in another file."""
+    first = {f.id: f for f in alone.findings}
+    findings = []
+    for finding in result.findings:
+        small = first.pop(finding.id, None)
+        if small is not None:
+            known = {(e.file, e.line_start, e.line_end) for e in small.evidence}
+            finding = replace(finding, evidence=[*small.evidence, *(
+                e for e in finding.evidence if (e.file, e.line_start, e.line_end) not in known)])
+        findings.append(finding)
+    return replace(result, findings=[*findings, *first.values()])
 
 
 # How often what bundled code loads from the rest of the component is followed again.

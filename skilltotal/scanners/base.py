@@ -266,32 +266,23 @@ def findings_from_rules(index: FileIndex, rules: list[RuleSpec]) -> list[Finding
 
 
 def _rule_matches(index: FileIndex, rule: RuleSpec) -> Iterator[Evidence]:
-    files = index.select(suffixes=rule.suffixes, names=rule.names)
-    # Every reading of the other files comes before any of the large ones (FileIndex.read_last).
-    last = frozenset(index.read_last)
-    yield from _matches_in([f for f in files if f.relpath not in last], rule)
-    yield from _matches_in([f for f in files if f.relpath in last], rule)
-
-
-def _matches_in(files: list[IndexedFile], rule: RuleSpec) -> Iterator[Evidence]:
     pattern: re.Pattern[str] = rule.pattern  # type: ignore[assignment]
     if rule.node_interop:
-        for f in files:
+        for f in index.select(suffixes=rule.suffixes, names=rule.names):
             view = f.interop_view()
             for m in quick(pattern, view).finditer(view):
                 yield f.evidence_for_span(m.start(), m.end())
     elif rule.json_keys:
-        for f in files:
+        for f in index.select(suffixes=rule.suffixes, names=rule.names):
             for plain in f.json_plain():
                 for m in quick(pattern, plain).finditer(plain):
                     yield f.evidence_for_span(m.start(), m.end())
     else:
-        for f in files:
-            for _m, ev in f.finditer(pattern):
-                yield ev
+        for _f, _m, ev in index.search(pattern, suffixes=rule.suffixes, names=rule.names):
+            yield ev
     # JavaScript resolves character escapes in identifiers and strings before it runs anything,
     # so the same pattern is read over the source with those escapes written out.
-    for f in files:
+    for f in index.select(suffixes=rule.suffixes, names=rule.names):
         plain = f.js_unescaped_or_none()
         if plain is None:
             continue

@@ -3319,6 +3319,11 @@ class FileIndex:
         last = frozenset(self.read_last)
         return sorted(files, key=lambda f: (f.relpath in last, f.relpath))
 
+    def without_large(self) -> FileIndex:
+        """This index without its large files (``read_last``), the same walk otherwise."""
+        last = frozenset(self.read_last)
+        return self._with_same_walk([f for f in self.files if f.relpath not in last], ())
+
     def registry_release_of(self, f: IndexedFile) -> tuple[str, str] | None:
         """The registry's (name, version) of the package whose manifest is ``f``: for the root
         ``package.json`` of an npm release. None for a nested manifest and for a component no
