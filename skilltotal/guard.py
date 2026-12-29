@@ -113,8 +113,8 @@ def evaluate(report: dict[str, Any], block_on: str = DEFAULT_BLOCK_LEVEL, *,
         reasons.append("not analyzed: nothing in it could be read")
 
     elif only_large_files_read(report):
-        reasons.append("not analyzed in full: only very large files in it could be read, and not "
-                       "all of them in full")
+        reasons.append("not analyzed in full: only very large files in it could be read, and "
+                       "those are checked for malicious indicators only")
 
     # A name a letter or two from a popular package: the hook asks about it, and only the person
     # can say which name was meant. Its score says nothing; an impostor often copies the code.
@@ -138,7 +138,7 @@ def install_action(report: dict[str, Any], *, extension: bool | None = None) -> 
     * ``block``: the hook denies. Malicious indicators were found.
     * ``review``: the hook asks the person. The scored risk is high or critical, a script the
       package runs at install time was not read or not in full, nothing in the component could
-      be read, or nothing but very large files and not all in full, or its name is a letter or
+      be read, or nothing but very large files, or its name is a letter or
       two from a popular package's. An agent with nobody to ask does not install.
     * ``allow``: the hook lets it through. A statement about the files that were read, with the
       limits every report names (dependencies, known vulnerabilities, runtime behaviour).

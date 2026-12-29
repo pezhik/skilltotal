@@ -134,10 +134,17 @@ Scan time grows with the text, so there is a limit on what is read of one file:
 All files over 2 MiB of one component share 16 MiB, entry points apart; those past it count as over
 their limit.
 
+**Files over 2 MiB are checked apart.** Each is checked on its own, for malicious indicators only.
+Risky constructs, secrets and capabilities in it are not reported, and rules about text look at it
+only when it is an instruction file or the instructions send the agent to it. Links between a large
+file and the other files are not followed: when one reads a credential and the other sends it, there
+is no finding. In return a large file cannot hide anything: it changes nothing in what the scan of the
+other files finds. Two kinds of file are scanned with the others up to 3 MiB, or 8 MiB in a VS Code
+extension: entry points, and scripts or instructions that a command or an instruction file names.
+
 **What happens to a larger file.** Code and agent instructions are read at the start and at the end,
 256 KiB each, or less when a component has more than four such files (at least 64 KiB each, for up
-to 16 files). All rules run on both parts, and evidence has the line numbers of the file itself. The
-end is read on a best-effort basis. The scan works out which string or comment is still open where
+to 16 files). Evidence has the line numbers of the file itself. The end is read on a best-effort basis. The scan works out which string or comment is still open where
 the end part begins; when it cannot tell, it tries the likely readings. A cut in the middle of a
 construct can still hide what follows it, which is why the file is always named.
 
@@ -151,20 +158,20 @@ limit, so a bundle over 2 MiB is still named, without a number, when you raise t
 (`metadata.files_not_fully_read`, with the lines and bytes that were read) and in SARIF, with the
 words that the rest may hold code that was not checked. The list holds up to 50 files: install
 scripts first, then what the component runs (entry points, commands, hook scripts, programs an MCP
-config starts), then the rest. A low verdict reads `Partially analyzed`, and `--fail-on-unanalyzed`
+config starts), then the rest. A low verdict reads `Partially analyzed`, also when a file over 2 MiB was read in full, and `--fail-on-unanalyzed`
 fails on it. `guard` and the Claude Code plugin name the first file on one warning line, with the
 number to raise the limit to, if that would get the file read.
 
 Size alone is no evidence of anything, and honest packages ship files this large (the TypeScript
 compiler is 9 MB). So it changes neither the score nor the decision of `guard` or the plugin, with two
 exceptions: a script the package runs at install time that was not read in full, and a component of
-which only very large files could be read, not all in full. `guard` blocks those and the plugin asks.
+which only files over 2 MiB could be read. `guard` blocks those and the plugin asks.
 
-**Changing it.** `--max-file-size MIB` (1 to 16) on `scan`, `diff` and `guard`, or `max_file_size`
+**Changing it.** `--max-file-size MIB` (2 to 16) on `scan`, `diff` and `guard`, or `max_file_size`
 in your own `~/.skilltotal.toml` ([Configuration](configuration.md#your-own-settings)). Code is then
-read up to that number. Data and text are read up to it too, but 3 or 4 leaves them at 5 MiB; 1 or 2
-lowers them. The limits of entry points only go up: 3 leaves an extension's entry point at 8 MiB, and
-1 leaves a `package.json` one at 3. What a GitHub Action runs gets a number above 2 in place of its
+read up to that number. Data and text are read up to it too, but 3 or 4 leaves them at 5 MiB. No
+number lowers a limit: 3 leaves an extension's entry point at 8 MiB. What is over 2 MiB, or over the
+limit of an entry point in the table, is still checked for malicious indicators only. What a GitHub Action runs gets a number above 2 in place of its
 1 MiB. The report records the limits in
 `metadata.file_limits`. Nothing in the scanned component can change them. Expect 7 to 25 seconds of
 CPU time for each extra MiB of code, the most for dense code. The time stays bounded: no more than
@@ -172,8 +179,8 @@ CPU time for each extra MiB of code, the most for dense code. The time stays bou
 
 ## Limitations
 
-- **Large files are not read in full** ([Size limits](#size-limits)): code in the unread part is not
-  found, and the report names the file.
+- **Files over 2 MiB are checked for malicious indicators only** ([Size limits](#size-limits)), each on
+  its own. Code in a part that was not read is not found. The report names the file.
 - **Minified JavaScript/TypeScript bundles are listed but not analyzed.** Two kinds of file are read
   even when minified: the scripts npm runs at install (also when filed in a skipped folder) and the
   entry points a `package.json` names (`main`, `module`, `browser`, `bin`, `exports`). A low

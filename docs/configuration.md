@@ -59,7 +59,7 @@ project's file must not look as if it set the limit, or be able to change it.
 Two keys count only in `.skilltotal.toml` in your home folder:
 
 ```toml
-max_file_size = 8          # MiB of one file read in full, a whole number from 1 to 16
+max_file_size = 8          # MiB of one file read in full, a whole number from 2 to 16
 
 [policy]
 min_age = "7d"             # guard and the plugin: hold releases younger than this
@@ -67,7 +67,7 @@ min_age = "7d"             # guard and the plugin: hold releases younger than th
 
 `max_file_size` is the same as [`--max-file-size`](detection.md#size-limits), which overrides it. It
 is read whatever folder you are in and whatever config is applied, `--no-config` included. It
-never lowers the limit of an entry point. The plugin, `inventory` and the MCP server keep the default
+never lowers a limit. The plugin, `inventory` and the MCP server keep the default
 limits. When your home
 folder is itself inside what you scan, the key is not used and a note on stderr says so: use the flag.
 

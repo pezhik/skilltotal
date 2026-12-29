@@ -78,7 +78,7 @@ A component blocks when any of these holds, at every `--block-on` level:
 
 - it has a malicious indicator;
 - a script it runs at install time could not be read in full, or nothing in it could be read, or
-  only files over 2 MiB and not all of them in full;
+  only files over 2 MiB, which are checked for malicious indicators only;
 - its name is a letter or two away from a popular npm or PyPI package (not checked for editor
   extensions, which an editor installs by marketplace id, not by the name in their `package.json`);
 - with `--state`, it was updated and the update added a malicious indicator or a high or critical

@@ -67,7 +67,7 @@ SITUATIONS = {
     "an entry point not fully read": (
         _report(headline="Partially analyzed - 1 code file not fully read (1 too large)",
                 notes=[(ENTRY_POINT_TOO_LARGE, "lib/index.js")]), "allow"),
-    "only very large files read, not all in full": (
+    "only very large files read": (
         _report(notes=[(ONLY_LARGE_FILES_READ, None)]), "review"),
     "capabilities only": (
         _report(findings=[{"id": "ST-SHELL-NODE", "threat_class": "capability"}]), "allow"),

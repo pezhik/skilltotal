@@ -1,7 +1,9 @@
 """How much of a component is read: the size limits by kind of file, and what the rest gets.
 
-A file over its limit is never dropped without a word. Code and instructions over it are read at
-their start and at their end (``skilltotal.file_parts``); anything else is named as not read.
+A file over 2 MiB (``DEFAULT_LIMITS.code``; an entry point over 3 or 8) is never read with the rest
+of a component. It is checked apart (``skilltotal.large_files``), whole up to the limits here. Code
+and instructions over them are read at their start and at their end (``skilltotal.file_parts``);
+anything else is named as not read.
 The limits exist because scan time grows with the text: 6.5 to 25 s of CPU per MiB of code.
 """
 
@@ -46,22 +48,21 @@ class ReadLimits:
 
     @classmethod
     def of_mib(cls, mib: int) -> ReadLimits:
-        """The limits for a user's ``--max-file-size``: above the default for code it raises every
-        lower limit to ``mib``. Below it, it lowers the limits for code and data, and never those
-        of the entry points: a smaller number must not hide what the component runs."""
+        """The limits for a user's ``--max-file-size``: every lower limit is raised to ``mib``, and
+        at the default for code nothing changes. There is no way below it."""
         if not MIN_FILE_MIB <= mib <= MAX_FILE_MIB:
             raise ValueError(f"expected {MIN_FILE_MIB} to {MAX_FILE_MIB} MiB, got {mib}")
         size, base = mib * MIB, cls()
-        pick = max if size > base.code else min
         return cls(
-            code=size, data=pick(size, base.data), entry=max(size, base.entry),
+            code=size, data=max(size, base.data), entry=max(size, base.entry),
             extension_entry=max(size, base.extension_entry),
             large_total=max(base.large_total, 2 * size),
         )
 
 
-# What a user may set. Past 16 MiB one crafted file would hold a scan for minutes.
-MIN_FILE_MIB = 1
+# What a user may set. Files up to 2 MiB are read with the rest of the component, so no limit is
+# lower. Past 16 MiB one crafted file would hold a scan for minutes.
+MIN_FILE_MIB = 2
 MAX_FILE_MIB = 16
 
 DEFAULT_LIMITS = ReadLimits()

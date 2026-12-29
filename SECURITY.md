@@ -48,7 +48,8 @@ SkillTotal is built to be pointed at code you do not trust. What it does and doe
   the key from joining.
   Scanning sends none of your code anywhere. There is no telemetry.
 - **Limits.** Code is read up to 2 MiB a file and data up to 5 MiB. Of larger code only the start and
-  the end are read, the verdict says "Partially analyzed" and the report names the file. You can
+  the end are read. A file over 2 MiB is checked on its own, for malicious indicators only. A low
+  verdict then says "Partially analyzed", and the report names the file. You can
   raise the limit to 16 MiB with `--max-file-size` or in your own `~/.skilltotal.toml`; a config in
   the scanned folder cannot. Archives,
   clones and the total text read are capped by environment variables, and a source over a limit

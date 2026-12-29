@@ -106,7 +106,7 @@ alone does not count).
   - the sixth and later packages in one command
   - a package name a letter or two away from a popular one
   - a package with an install script SkillTotal could not read in full, or with nothing it could
-    read, or only files over 2 MiB and not all of them in full
+    read, or only files over 2 MiB, which are checked for malicious indicators only
   - a release younger than your [minimum release age](#minimum-release-age), or one whose age is not
     known, when you set one
   - an error inside the hook: outside CI, SkillTotal never denies an install because of its own
@@ -436,7 +436,7 @@ CI.
 - **Minified bundles and the middle of large files.** Minified bundles are listed in the report but
   not analyzed, except the scripts npm runs at install and the entry points a `package.json` names
   (`main`, `bin`, `exports`, ...). Of a code file over the [size limit](detection.md#size-limits)
-  only the start and the end are read. A low verdict then reads "Partially analyzed", and the
+  only the start and the end are read, and only malicious indicators are reported. A low verdict then reads "Partially analyzed", and the
   hook's message names the file.
 - **Editor extension updates, and servers that update themselves.** An editor extension updates
   from its marketplace, and an MCP server started with `npx -y some-server` runs the latest

@@ -171,7 +171,7 @@ Low-confidence or un-evidenced signals. **Never affects the score.**
 | `schema_version` | string | Report schema version (= `REPORT_SCHEMA_VERSION`) |
 | `ruleset_version` | integer | Detection ruleset version (= `RULESET_VERSION`) |
 | `generated_at` | string | ISO-8601 UTC timestamp |
-| `files_indexed` | integer | Files analyzed |
+| `files_indexed` | integer | Files analyzed, those over 2 MiB that were checked on their own included |
 | `files_skipped_binary` | integer | Binary files skipped |
 | `files_skipped_large` | integer | Files over their size limit: not read, or read only at the start and the end |
 | `file_limits` | object | The size limits of this scan in bytes: `code_bytes`, `data_bytes`, `entry_point_bytes` and `extension_entry_point_bytes` (added in 1.16) |

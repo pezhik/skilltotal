@@ -351,7 +351,7 @@ def build_parser() -> argparse.ArgumentParser:
             "What blocks (exit 2): 'malicious' = malicious indicators; "
             "'high' (default) = also risk level high/critical; 'medium' = also medium. "
             "At every level an install script that was not read in full, a component with nothing "
-            "readable (or nothing but very large files, not all in full) and a name a letter or "
+            "readable (or nothing but files over 2 MiB) and a name a letter or "
             "two from a popular package also block. "
             "Capabilities alone never block. With --installed, editor extensions default to "
             "'malicious'."
@@ -609,10 +609,11 @@ def _size_argument(sub: argparse.ArgumentParser) -> None:
         type=_mib_arg,
         default=None,
         help=(
-            "Read files up to MIB in full, a whole number from 1 to 16. By default code is read "
+            "Read files up to MIB in full, a whole number from 2 to 16. By default code is read "
             "up to 2 MiB and data up to 5 MiB; of larger code only the start and the end are "
-            "read, and the report says so. It never lowers the limit of an entry point (3 MiB, 8 "
-            "in an editor extension). Scan time grows with it. Overrides max_file_size in your own "
+            "read, and the report says so. A file over 2 MiB is checked on its own, for malicious "
+            "indicators only. An entry point is read up to 3 MiB (8 in an editor extension) at "
+            "any setting. Scan time grows with it. Overrides max_file_size in your own "
             "~/.skilltotal.toml; a config in the scanned folder cannot set it."
         ),
     )

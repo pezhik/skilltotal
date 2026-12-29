@@ -5929,8 +5929,8 @@ def _ask_detail(report: dict[str, Any]) -> str:
     if nothing_read(report):
         return "nothing in it could be read, so it was not checked"
     if only_large_files_read(report):
-        return ("only very large files in it could be read, and not all of them in full, so most "
-                "of it was not checked")
+        return ("only very large files in it could be read, and those are checked for malicious "
+                "indicators only")
     unread = unanalyzed_install_scripts(report)
     if unread:
         shown = next((p for p in unread if _PLAIN_PATH.fullmatch(p)), None)

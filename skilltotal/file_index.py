@@ -19,32 +19,16 @@ import re
 import stat
 import tokenize
 from collections.abc import Callable, Collection, Container, Iterable, Iterator, Sequence
-from dataclasses import asdict, dataclass, field, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from skilltotal import bounded_json, jsonc
 from skilltotal.concat_normalize import fold_string_concats
-from skilltotal.file_parts import (
-    MAX_CANDIDATES,
-    MAX_CUT_FILES,
-    MAX_PART_BYTES,
-    MAX_STATE_BYTES,
-    MAX_STREAMED_BYTES,
-    Cut,
-    part_size,
-    read_parts,
-    without_padding,
-)
 from skilltotal.js_declarations import one_per_name
 from skilltotal.js_flow import Pool
 from skilltotal.models import Evidence
 from skilltotal.node_interop import call_sites, fold
-from skilltotal.read_limits import (
-    DATA_SUFFIXES,
-    DEFAULT_LIMITS,
-    PARTS_SUFFIXES,
-    ReadLimits,
-)
+from skilltotal.read_limits import DEFAULT_LIMITS
 from skilltotal.regex_lead import quick
 from skilltotal.text_normalize import (
     HAS_IGNORABLE,
@@ -1927,8 +1911,8 @@ def neutralize_hidden(text: str) -> str:
     return _HIDDEN_CODEPOINT.sub(lambda m: f"<U+{ord(m.group()):04X}>", text)
 
 
-# The default limits (skilltotal.read_limits holds them all, and what a larger file gets instead).
-# A file of code, and every file that is not plain data:
+# What the walk reads, whatever limit the user sets. A larger file is checked apart from the rest
+# (skilltotal.large_files), so that it cannot use up a bound the others depend on.
 MAX_FILE_BYTES = DEFAULT_LIMITS.code  # 2 MiB
 # A VS Code extension runs one bundled entry point, routinely larger than MAX_FILE_BYTES (3-4 MB
 # for `extension.js`), so the engine reads its entry points up to this size (``keep_max_bytes``).
@@ -3166,84 +3150,6 @@ def _one_declaration_per_name(f: IndexedFile) -> IndexedFile:
     )
 
 
-def size_limit(relpath: str, limits: ReadLimits = DEFAULT_LIMITS) -> int:
-    """The most bytes a file may have to be read whole. Instructions cost what code does."""
-    data = Path(relpath).suffix.lower() in DATA_SUFFIXES and not is_instruction_path(relpath)
-    return limits.data if data else limits.code
-
-
-def _read_at_both_ends(path: Path, relpath: str) -> bool:
-    """Whether a file over its limit holds code or instructions, by its name or its first line."""
-    if path.suffix.lower() in PARTS_SUFFIXES or is_instruction_path(relpath):
-        return True
-    if path.suffix:
-        return False
-    try:
-        with path.open("rb") as handle:
-            return handle.read(2) == b"#!"
-    except OSError:
-        return False
-
-
-def _parts_of(
-    oversized: dict[str, tuple[Path, int]], always: Collection[str], keep: Collection[str],
-    run_as: dict[str, str] | None = None,
-) -> tuple[list[IndexedFile], dict[str, Cut], list[str]]:
-    """Both ends of each file of ``oversized`` (relative path -> path and size): the files, where
-    each was cut, and the ones not read. What runs at install time comes first, then the entry
-    points; a bundle is left alone like one under the limit, unless it is one of those."""
-    run_as = run_as or {}
-    order = sorted(oversized, key=lambda p: (p not in always, p not in keep, p))
-    chosen: list[tuple[str, bool, bool]] = []
-    left = order[MAX_CANDIDATES:]
-    streamed = lexed = 0
-    for relpath in order[:MAX_CANDIDATES]:
-        path, size = oversized[relpath]
-        bundle = relpath not in always and relpath not in keep and reads_like_bundle(path, size)
-        if bundle or len(chosen) == MAX_CUT_FILES:
-            left.append(relpath)
-            continue
-        tail = streamed + size <= MAX_STREAMED_BYTES
-        streamed += size if tail else 0
-        state = tail and lexed + size <= MAX_STATE_BYTES
-        lexed += size if state else 0
-        chosen.append((relpath, tail, state))
-    files: list[IndexedFile] = []
-    partial: dict[str, Cut] = {}
-    for relpath, tail, state in chosen:
-        path, size = oversized[relpath]
-        try:
-            text, cut = read_parts(path, size, part_size(len(chosen)), tail=tail,
-                                   state=state, run_as=run_as.get(relpath))
-        except OSError:
-            text = None
-        if text is None:
-            left.append(relpath)
-            continue
-        files.append(IndexedFile(path=path, relpath=relpath, text=text,
-                                 _line_starts=FileIndex._compute_line_starts(text)))
-        partial[relpath] = cut
-    return files, partial, left
-
-
-def reads_like_bundle(path: Path, size: int) -> bool:
-    """Whether a large file is passed over as a minified bundle: both its ends must read like one,
-    also once what pads a file is taken out."""
-    if path.suffix.lower() not in _MINIFIABLE_SUFFIXES:
-        return False
-    try:
-        with path.open("rb") as handle:
-            head = handle.read(MAX_PART_BYTES)
-            handle.seek(max(0, size - MAX_PART_BYTES))
-            tail = handle.read(MAX_PART_BYTES)
-    except OSError:
-        return True  # cannot be read either way
-    texts = [_sniffed_text(path.name, raw) or "" for raw in (head, tail)]
-    if not _is_minified(path.name, "\n".join(texts)):
-        return False
-    return _is_minified(path.name, "\n".join(without_padding(t) for t in texts))
-
-
 class FileIndex:
     """An immutable, pre-walked view of a component directory."""
 
@@ -3264,16 +3170,9 @@ class FileIndex:
         own_outputs: list[str] | None = None,
         exclude: tuple[str, ...] = (),
         compiled: list[str] | None = None,
-        partial: dict[str, Cut] | None = None,
-        limits: ReadLimits = DEFAULT_LIMITS,
-        read_last: Iterable[str] = (),
     ):
         self.root = root
-        # Relative paths of the large files (over MAX_FILE_BYTES and no entry point read in full,
-        # or cut). They come after all others in ``files``: a rule stops at MAX_EVIDENCE_SCANNED
-        # matches, and a large file of comments took every place before the file with the payload.
-        self.read_last = sorted(read_last)
-        self.files = self._in_order(files) if self.read_last else files
+        self.files = files
         self.stats = stats
         # Relative paths of bytecode files (BYTECODE_SUFFIXES) the walk found; binary, so not read.
         self.compiled = compiled or []
@@ -3291,14 +3190,9 @@ class FileIndex:
         self.skipped_dirs = skipped_dirs or []
         # Whether build output was set aside (a repository) or read (a published package).
         self.skip_build_output = skip_build_output
-        # Relative paths of text files over their size limit, not read at all (binaries are not
+        # Relative paths of text files larger than MAX_FILE_BYTES, not read (binaries are not
         # listed: nothing here reads them, whatever their size).
         self.large = large or []
-        # Files over their limit read only at both ends, and where each was cut. They are in
-        # `files`, with the text of the two parts (see file_parts).
-        self.partial = partial or {}
-        # A dict, so that the scan cache's digest of the index covers it.
-        self.limits = asdict(limits)
         # Relative paths of the files npm runs at install time (see engine._install_script_files).
         self.install_scripts = install_scripts
         # Relative paths of SkillTotal's own reports and baselines, not read (is_skilltotal_output).
@@ -3314,15 +3208,6 @@ class FileIndex:
         self.registry_release: tuple[str, str] | None = None
         # Whether ``root`` is the top of the downloaded archive (see Component.archive_top).
         self.archive_top = False
-
-    def _in_order(self, files: Iterable[IndexedFile]) -> list[IndexedFile]:
-        last = frozenset(self.read_last)
-        return sorted(files, key=lambda f: (f.relpath in last, f.relpath))
-
-    def without_large(self) -> FileIndex:
-        """This index without its large files (``read_last``), the same walk otherwise."""
-        last = frozenset(self.read_last)
-        return self._with_same_walk([f for f in self.files if f.relpath not in last], ())
 
     def registry_release_of(self, f: IndexedFile) -> tuple[str, str] | None:
         """The registry's (name, version) of the package whose manifest is ``f``: for the root
@@ -3347,22 +3232,16 @@ class FileIndex:
         skip_build_output: bool = True,
         always_index: Iterable[str] = (),
         keep_minified: Iterable[str] = (),
-        keep_max_bytes: int | None = None,
-        keep_free_bytes: int = DEFAULT_LIMITS.entry,
+        keep_max_bytes: int = MAX_FILE_BYTES,
         unread: Collection[str] = frozenset(),
-        limits: ReadLimits = DEFAULT_LIMITS,
     ) -> FileIndex:
         """Walk ``root`` once and load its text files.
 
         ``always_index`` names files (relative POSIX paths) indexed even when minified: the
         scripts a package runs at install time are the attack surface itself, whatever their
         shape, so they are never set aside as a bundle. ``keep_minified`` files are read up to
-        ``keep_max_bytes`` instead of the limit of their kind (``limits``), and up to
-        ``keep_free_bytes`` whatever the other large files take. ``unread`` names files left out
-        one by one, by exact path (``exclude`` holds globs).
-
-        A file of code or instructions over its limit, and one named in either list, is read at
-        both ends (``partial``); any other is named in ``large``.
+        ``keep_max_bytes`` instead of ``MAX_FILE_BYTES``. ``unread`` names files left out one by
+        one, by exact path (``exclude`` holds globs).
         """
         root = Path(root).resolve()
         files: list[IndexedFile] = []
@@ -3387,12 +3266,6 @@ class FileIndex:
         large: list[str] = []
         own_outputs: list[str] = []
         compiled: list[str] = []
-        oversized: dict[str, tuple[Path, int]] = {}  # to read at both ends
-        read_last: set[str] = set()
-        # Many files just under a limit cost what one far over it does. Declared entry points are
-        # apart: they are read to their own limit whatever else there is.
-        large_left = limits.large_total
-        entry_free = min(keep_max_bytes or 0, keep_free_bytes)
 
         for path in cls._walk(root, excludes, skip_build_output=skip_build_output,
                               links=links, unreadable=unreadable, skipped=skipped):
@@ -3404,25 +3277,14 @@ class FileIndex:
             except OSError:
                 unreadable.append(path.relative_to(root).as_posix())
                 continue
-            if size > min(limits.code, MAX_FILE_BYTES):
-                rel = path.relative_to(root).as_posix()
-                limit = size_limit(rel, limits)
-                if rel in keep:
-                    limit = max(limit, keep_max_bytes or 0)
-                whole = size <= limit
-                if whole and size > MAX_FILE_BYTES and not (rel in keep and size <= entry_free):
-                    whole = size <= large_left
-                    large_left -= size if whole else 0
-                    read_last.add(rel)
-                if not whole:
-                    stats["skipped_large"] += 1
-                    if not cls._large_text(path):
-                        continue
-                    if rel in keep or rel in always or _read_at_both_ends(path, rel):
-                        oversized[rel] = (path, size)
-                    else:
-                        large.append(rel)
-                    continue
+            limit = MAX_FILE_BYTES
+            if size > limit and path.relative_to(root).as_posix() in keep:
+                limit = max(limit, keep_max_bytes)
+            if size > limit:
+                stats["skipped_large"] += 1
+                if cls._large_text(path):
+                    large.append(path.relative_to(root).as_posix())
+                continue
             try:
                 raw = path.read_bytes()
             except OSError:
@@ -3461,9 +3323,7 @@ class FileIndex:
                 stats["skipped_own_output"] += 1
                 own_outputs.append(relpath)
                 continue
-            if (relpath not in always and relpath not in keep and _is_minified(path.name, text)
-                    # Over the default limit: judged as it is there, where padding is no bundle.
-                    and (size <= MAX_FILE_BYTES or reads_like_bundle(path, size))):
+            if _is_minified(path.name, text) and relpath not in always and relpath not in keep:
                 stats["skipped_minified"] += 1
                 minified.append(relpath)
                 continue
@@ -3482,19 +3342,12 @@ class FileIndex:
 
         # A file npm runs at install is read even inside a folder the walk sets aside (`vendor/`, a
         # bundled `node_modules/`): it runs on every install, whatever it is filed under.
-        for relpath in sorted(
-            always - {f.relpath for f in files} - oversized.keys() - frozenset(unread)
-        ):
+        for relpath in sorted(always - {f.relpath for f in files} - frozenset(unread)):
             if excludes and _matches_any(relpath, excludes):
                 continue
             path = root / relpath
             try:
-                if not path.is_file():
-                    continue
-                size = path.stat().st_size
-                if size > limits.code:
-                    if cls._large_text(path):
-                        oversized[relpath] = (path, size)
+                if not path.is_file() or path.stat().st_size > MAX_FILE_BYTES:
                     continue
                 raw = path.read_bytes()
             except OSError:
@@ -3502,37 +3355,29 @@ class FileIndex:
             text = _sniffed_text(path.name, raw)
             if text is None:
                 continue
-            if size > MAX_FILE_BYTES:
-                read_last.add(relpath)
             text = text.removeprefix("\ufeff")
             files.append(IndexedFile(path=path, relpath=relpath, text=text,
                                      _line_starts=cls._compute_line_starts(text)))
             stats["indexed"] += 1
 
-        parts, partial, left = _parts_of(oversized, always, keep)
-        files.extend(parts)
-        stats["indexed"] += len(parts)
-        large.extend(left)
         files.sort(key=lambda f: f.relpath)
         return cls(root, files, stats, sorted(minified), git_config,
                    links=sorted(links), unreadable=sorted(unreadable),
                    skipped_dirs=sorted(skipped), skip_build_output=skip_build_output,
                    large=sorted(large), install_scripts=always,
                    own_outputs=sorted(own_outputs), exclude=excludes,
-                   compiled=sorted(compiled), partial=partial, limits=limits,
-                   read_last=read_last | partial.keys())
+                   compiled=sorted(compiled))
 
     def with_files(
         self,
         extra: list[IndexedFile],
         minified: list[str] | None = None,
         install_scripts: Iterable[str] = (),
-        partial: dict[str, Cut] | None = None,
     ) -> FileIndex:
         """A copy of this index with ``extra`` files added (read outside the walk, e.g. code the
         component loads from a folder the walk skipped) and ``minified`` bundles noted. Those of
         them named in ``install_scripts`` run at install time like the walk's own (a script in an
-        archive an install command unpacks). ``partial`` says where those read in part were cut."""
+        archive an install command unpacks)."""
         files = sorted([*self.files, *extra], key=lambda f: f.relpath)
         stats = dict(self.stats)
         stats["indexed"] = stats.get("indexed", 0) + len(extra)
@@ -3546,8 +3391,6 @@ class FileIndex:
             install_scripts=self.install_scripts | frozenset(install_scripts),
             own_outputs=self.own_outputs,
             exclude=self.exclude, compiled=self.compiled,
-            partial={**self.partial, **(partial or {})},
-            limits=ReadLimits(**self.limits), read_last={*self.read_last, *(partial or {})},
         )
         index.registry_release = self.registry_release
         index.archive_top = self.archive_top
@@ -3700,53 +3543,6 @@ class FileIndex:
             return self
         return self._with_same_walk(files)
 
-    def with_parts(self, relpaths: Iterable[str]) -> FileIndex:
-        """A copy of this index with both ends of ``relpaths`` added: files the component runs,
-        too large to read whole, that the walk did not take."""
-        oversized: dict[str, tuple[Path, int]] = {}
-        for relpath in relpaths:
-            try:
-                size = (self.root / relpath).stat().st_size
-            except OSError:
-                continue
-            if size > 2 * MAX_PART_BYTES:
-                oversized[relpath] = (self.root / relpath, size)
-        if not oversized:
-            return self
-        parts, partial, _left = _parts_of(oversized, frozenset(oversized), frozenset())
-        return self.with_files(parts, partial=partial)
-
-    def cut_down(self, relpaths: Collection[str], cap: int) -> FileIndex:
-        """A copy of this index in which each file of ``relpaths`` over ``cap`` bytes is read at
-        both ends only. Data has a higher limit than code because its rules cost less; data the
-        component runs or hands to the agent is read by the rules for code and instructions."""
-        oversized: dict[str, tuple[Path, int]] = {}
-        for f in self.files:
-            if f.relpath not in relpaths or len(f.text) <= cap // 4 or f.relpath in self.partial:
-                continue
-            try:
-                size = f.path.stat().st_size
-            except OSError:
-                continue
-            if size > cap and f.path == self.root / f.relpath:
-                oversized[f.relpath] = (f.path, size)
-        if not oversized:
-            return self
-        whole = {f.relpath: f for f in self.files if f.relpath in oversized}
-        parts, partial, left = _parts_of(
-            oversized, frozenset(oversized), frozenset(),
-            {p: f.run_as for p, f in whole.items() if f.run_as})
-        cut = [replace(f, run_as=whole[f.relpath].run_as, agent_read=whole[f.relpath].agent_read)
-               for f in parts]
-        others = [f for f in self.files if f.relpath not in oversized]
-        index = self._with_same_walk(
-            sorted([*others, *cut], key=lambda f: f.relpath), {*self.read_last, *partial})
-        index.partial = {**self.partial, **partial}
-        index.large = sorted({*self.large, *left})
-        index.stats["indexed"] -= len(left)
-        index.stats["skipped_large"] = index.stats.get("skipped_large", 0) + len(oversized)
-        return index
-
     def with_compiled(self, relpaths: Iterable[str]) -> FileIndex:
         """A copy of this index that also lists ``relpaths`` among its bytecode files
         (``compiled``): bytecode outside the walk that the component is seen to start."""
@@ -3757,17 +3553,13 @@ class FileIndex:
         index.compiled = compiled
         return index
 
-    def _with_same_walk(
-        self, files: list[IndexedFile], read_last: Iterable[str] | None = None
-    ) -> FileIndex:
+    def _with_same_walk(self, files: list[IndexedFile]) -> FileIndex:
         index = FileIndex(
             self.root, files, dict(self.stats), list(self.minified), self.git_config,
             links=self.links, unreadable=self.unreadable, skipped_dirs=self.skipped_dirs,
             skip_build_output=self.skip_build_output, large=self.large,
             install_scripts=self.install_scripts, own_outputs=self.own_outputs,
-            exclude=self.exclude, compiled=self.compiled, partial=self.partial,
-            limits=ReadLimits(**self.limits),
-            read_last=self.read_last if read_last is None else read_last,
+            exclude=self.exclude, compiled=self.compiled,
         )
         index.registry_release = self.registry_release
         index.archive_top = self.archive_top

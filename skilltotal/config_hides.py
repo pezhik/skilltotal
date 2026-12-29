@@ -37,9 +37,9 @@ from skilltotal.file_index import (
     _matches_any,
     is_instruction_file,
     is_instruction_path,
-    size_limit,
 )
 from skilltotal.file_parts import MAX_PART_BYTES
+from skilltotal.large_files import size_limit
 from skilltotal.models import Evidence, Finding, Report, Severity, ThreatClass
 from skilltotal.read_limits import DEFAULT_LIMITS, PARTS_SUFFIXES, ReadLimits
 

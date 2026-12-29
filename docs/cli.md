@@ -178,7 +178,7 @@ skilltotal scan ./services/agent --sarif --output agent.sarif --sarif-uri-prefix
 | `--fail-on-unanalyzed` | Exit 2 when part of the component could not be analyzed: a file too large to read in full, minified, unreadable or unparseable, code in a language whose behavior is not analyzed, a file missing from the scanned copy, a submodule or Git LFS file that was not fetched. Binaries and skipped folders (dependencies, vendored code, build output) do not count |
 | `--fail-on-default LEVEL` | The `--fail-on` level to use only when no gate flag is given and the config sets no `fail_on` or `fail_on_score`; for wrappers such as the GitHub Action |
 | `--exclude GLOB` | Skip matching paths (repeatable; added to the config's `exclude`) |
-| `--max-file-size MIB` | Read files up to `MIB` in full, a whole number from 1 to 16. By default code is read up to 2 MiB and data up to 5 MiB. It never lowers the limit of an entry point. A raised limit costs time ([Size limits](detection.md#size-limits)). Overrides `max_file_size` in your own `~/.skilltotal.toml` |
+| `--max-file-size MIB` | Read files up to `MIB` in full, a whole number from 2 to 16. By default code is read up to 2 MiB and data up to 5 MiB. It never lowers a limit. A file over 2 MiB is checked for malicious indicators only, at any limit. A raised limit costs time ([Size limits](detection.md#size-limits)). Overrides `max_file_size` in your own `~/.skilltotal.toml` |
 | `--staged` | Scan what the next commit will contain (git's index), not the working tree; untracked and ignored files are left out. The pre-commit hook uses it |
 | `--config FILE` | Read this `.skilltotal.toml` instead of the one in the current directory |
 | `--no-config` | Ignore any `.skilltotal.toml`. Use it to scan somebody else's repository from its own folder |
@@ -270,7 +270,8 @@ A component blocks (exit 2) when any of these holds, at every `--block-on` level
 - it has a malicious indicator;
 - its risk level is at or above the block level (not at `malicious`);
 - a script it runs at install time could not be read in full;
-- nothing in it could be read, or only files over 2 MiB and not all of them in full;
+- nothing in it could be read, or only files over 2 MiB, which are checked for malicious
+  indicators only;
 - its name is a letter or two away from a popular npm or PyPI package (possible typosquatting;
   not checked for editor extensions, installed or named by `vscode:` or `openvsx:`);
 - you set a [minimum release age](#minimum-release-age) and the release is younger, or its age is

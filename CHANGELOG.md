@@ -8,15 +8,14 @@ All notable changes to the SkillTotal engine. Format loosely follows
 
 ### Added
 - `--max-file-size MIB` on `scan`, `diff` and `guard`, and `max_file_size` in your own
-  `~/.skilltotal.toml`: how much of one file is read in full, from 1 to 16 MiB. The key is an error in
+  `~/.skilltotal.toml`: how much of one file is read in full, from 2 to 16 MiB. The key is an error in
   any other config, so a scanned folder cannot change what is read of it.
 - The text report, JSON and SARIF name the files over their size limit (the first 50, those the
   component runs first), their size and the lines that were read, and say that the rest may hold code
   that was not checked. `guard` and the Claude Code plugin add one warning line with the file and the
   `--max-file-size` that reads it in full; a minified bundle, which no limit reads, gets no
   number. Size alone stops no install, with two exceptions, as before: a script run at install that
-  was not read in full, and a component of which only very large files could be read, not all of
-  them in full.
+  was not read in full, and a component of which only files over 2 MiB could be read.
 - Report schema 1.16: `metadata.file_limits`, `metadata.files_not_fully_read` and
   `metadata.files_not_fully_read_count`.
 - `ST-SECRET-EXFIL` knows the API secrets of crypto exchanges (Bybit, Binance, OKX, Coinbase, Kraken,
@@ -40,13 +39,14 @@ All notable changes to the SkillTotal engine. Format loosely follows
   launchd or systemd.
 
 ### Changed
-- A code file or agent instruction file over 2 MiB is no longer skipped. Its start and its end are
-  read, 256 KiB each (less when a component has more than four such files), and all rules run on both,
-  with the file's own line numbers. The middle is not read. A component gets up to 16 files read
-  this way. **Not covered:** a large file that reads like a minified bundle (very long lines) is still
-  only listed, unless a `package.json` names it as an entry point or npm runs it at install.
-- Data and text files (JSON, YAML, TOML, XML, CSV, lockfiles, Markdown, plain text) are read up to
-  5 MiB instead of 2 MiB. All files over 2 MiB of a component share 16 MiB, entry points apart.
+- A code file or agent instruction file over 2 MiB is no longer skipped. It is checked on its own, for
+  malicious indicators only. Its start and its end are read, 256 KiB each (less when a component has
+  more than four such files). The middle is not read. A component gets up to 16 files read this way.
+  A data or text file (JSON, YAML, TOML, XML, CSV, lockfiles, Markdown, plain text) is checked the
+  same way and read in full up to 5 MiB. The scan of the other files is the same as before.
+  **Not covered:** what a large file does together with other files is not seen. A large file that
+  reads like a minified bundle (very long lines) is still only listed, unless a `package.json` names it
+  as an entry point or npm runs it at install.
 
 ### Fixed
 - `ST-SECRET-EXFIL`: a token sent to a host whose name only ends like its service's (`evilgithub.com`)
@@ -54,8 +54,8 @@ All notable changes to the SkillTotal engine. Format loosely follows
   (`https://a.example\.github.com`), which some clients take to the first name.
 
 ### Security
-- Padding a code file past the size limit no longer hides all of it: code at its start or at its end
-  is now found in most cases. Not covered: the middle, files past the sixteenth, bundles, and an end
+- Padding a code file past the size limit no longer hides all of it: a malicious indicator at its
+  start or at its end is now found in most cases. Not covered: the middle, files past the sixteenth, bundles, and an end
   part that begins in the middle of a construct the scan cannot follow, such as nested quotes in an
   f-string. The report names the file each time.
 - A JavaScript file with many `/` and `[` characters could make a scan take very long: the time to

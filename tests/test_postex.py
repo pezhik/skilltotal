@@ -410,11 +410,11 @@ def test_extension_bundle_keeps_capabilities_and_tactics_and_demotes_other_risk(
     assert "ST-SENS-PATH" in _ids(_analyze(pkg))  # an npm main is scored as before
 
 
-def test_large_entry_point_is_indexed_whole_only_with_a_raised_limit(tmp_path: Path):
+def test_large_entry_point_is_indexed_only_with_a_raised_limit(tmp_path: Path):
     big = tmp_path / "extension.js"
     big.write_text("x" * (MAX_FILE_BYTES + 10), encoding="utf-8")
     plain = FileIndex.build(tmp_path, keep_minified={"extension.js"})
-    assert "extension.js" in plain.partial
+    assert not plain.files and plain.large == ["extension.js"]
     raised = FileIndex.build(tmp_path, keep_minified={"extension.js"},
                              keep_max_bytes=4 * MAX_FILE_BYTES)
-    assert [f.relpath for f in raised.files] == ["extension.js"] and not raised.partial
+    assert [f.relpath for f in raised.files] == ["extension.js"]

@@ -35,7 +35,7 @@ def _report(root: Path, files: dict[str, str]) -> dict:
 
 @pytest.mark.parametrize(("files", "reason", "text"), [
     ({"data/words.txt": LARGE_DATA}, not_analyzed.LARGE_FILES,
-     "1 file over the size limit not read"),
+     "1 file over 2 MiB not fully checked"),
     ({"vendor/lib/a.js": "x()\n"}, not_analyzed.FOLDERS, "1 folder not read (vendored code)"),
     ({".gitmodules": SUBMODULE}, not_analyzed.SUBMODULES, "git submodules not fetched"),
 ])
@@ -51,7 +51,7 @@ def test_each_gap_is_in_the_headline_with_its_reason(tmp_path, files, reason, te
 def test_several_gaps_are_all_named(tmp_path):
     verdict = _report(tmp_path, {"data/words.txt": LARGE_DATA, "vendor/a.js": "x()\n"})["verdict"]
     assert verdict["headline"] == (
-        "Partially analyzed - 1 file over the size limit not read; "
+        "Partially analyzed - 1 file over 2 MiB not fully checked; "
         "1 folder not read (vendored code)")
     assert len(verdict["not_analyzed"]) == 2
 

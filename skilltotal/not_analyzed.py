@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from skilltotal.file_index import size_limit
+from skilltotal.large_files import size_limit
 from skilltotal.read_limits import MAX_FILE_MIB, MIB, ReadLimits, mib_text
 
 INSTALL_CODE = "install_code"
@@ -39,12 +39,12 @@ _WHY = {
     UNFOLLOWED: "Tracing the values in it takes more work than the scan allows.",
     PREBUILT_IMAGE: "The scan reads files and does not download container images.",
     LANGUAGE: "Only the checks for secrets, sensitive paths and hidden characters cover it.",
-    CODE_FILES: "A code file over the size limit is read only at its start and end, and "
-                "the rest may hold code that was not checked. Minified bundles are skipped.",
+    CODE_FILES: "A large code file is checked on its own, for malicious indicators only, and past "
+                "the size limit only at its start and end. Minified bundles are skipped.",
     COMPILED: "The scan reads source code, not bytecode.",
     ARCHIVE: "Some of it is compiled, encrypted, damaged, too large or nested too deep.",
-    LARGE_FILES: "Data over the size limit is skipped, and instructions over it are read only at "
-                 "their start and end.",
+    LARGE_FILES: "A large file is checked on its own, for malicious indicators only. Past the size "
+                 "limit instructions are read only at their start and end, and data is skipped.",
     COMMAND_FILES: "The scan reached its limit for reading such files.",
     SUBMODULES: "A submodule is a separate repository. Fetch it, or scan "
              "that repository by its URL.",

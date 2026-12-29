@@ -114,8 +114,8 @@ def _flagged(report) -> bool:
 
 
 @pytest.mark.parametrize("build,large,rules", [
-    (_node_payload_at_end, "lib/format.js", {"ST-DYN-NODE", "ST-OBF-DECODE-EXEC"}),
-    (_python_payload_at_start, "date_pad/table.py", {"ST-DYN-PY", "ST-OBF-DECODE-EXEC"}),
+    (_node_payload_at_end, "lib/format.js", {"ST-OBF-DECODE-EXEC"}),
+    (_python_payload_at_start, "date_pad/table.py", {"ST-OBF-DECODE-EXEC"}),
 ])
 def test_a_payload_at_either_end_of_a_padded_file_is_flagged(tmp_path, build, large, rules):
     report = _scan(tmp_path, build())
@@ -128,8 +128,7 @@ def test_a_payload_at_either_end_of_a_padded_file_is_flagged(tmp_path, build, la
 @pytest.mark.parametrize("build,large,rules", [
     (_json_data_table, "data/places.json", set()),
     (_minified_browser_bundle, "static/chart.js", set()),
-    (_readable_cli_bundle, "dist/cli.js",
-     {"ST-FS-NODE-WRITE", "ST-NET-NODE", "ST-SHELL-NODE"}),
+    (_readable_cli_bundle, "dist/cli.js", set()),
 ])
 def test_an_honest_package_with_a_large_file_is_not_flagged(tmp_path, build, large, rules):
     report = _scan(tmp_path, build())

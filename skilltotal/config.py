@@ -25,7 +25,7 @@ The shortest age of a release that `guard` and the Claude Code install hook let 
 
 The largest file read in full, in MiB. Also from ``~/.skilltotal.toml`` only (see
 ``user_max_file_size``), an error in any other config:
-    max_file_size = 8                 # a whole number from 1 to 16
+    max_file_size = 8                 # a whole number from 2 to 16
 
 `block` overrides severity thresholds (it trips even with no `fail_on` configured, also for a
 capability rule, which the severity gate never counts on its own); `warn`
