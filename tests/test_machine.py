@@ -25,6 +25,7 @@ class Panel:
         self.seen: list[tuple[str, str, dict, bytes]] = []
         self.answers = {"POST": (201, {"id": "1", "name": "PC-1", "key": KEY}), "PUT": (204, None)}
         self.location = ""
+        self.retry_after = "0"
         panel = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -36,6 +37,8 @@ class Panel:
                 self.send_response(status)
                 if panel.location:
                     self.send_header("Location", panel.location)
+                if status == 429 and panel.retry_after is not None:
+                    self.send_header("Retry-After", panel.retry_after)
                 self.send_header("Content-Length", str(len(raw)))
                 self.end_headers()
                 self.wfile.write(raw)
@@ -98,6 +101,56 @@ def test_send_sends_what_the_snapshot_prints(panel, home, capsys):
     assert json.loads(body) == json.loads(printed[printed.index("{"):])
     out = capsys.readouterr()
     assert "Sent" in out.out and KEY not in out.out + out.err
+
+
+@pytest.mark.parametrize("asked, least", [
+    ("7", 7), ("0", 0), ("007", 7), (" 9 ", 9),
+    # No number of seconds, or too many: the longest wait, never more.
+    (None, 60), ("", 60), ("-5", 60), ("soon", 60), ("1e9", 60), ("1.5", 60), ("+3", 60),
+    ("nan", 60), ("inf", 60), ("Wed, 21 Oct 2026 07:28:00 GMT", 60), ("3600", 60),
+    ("9" * 5000, 60), ("\u0667", 60),
+])
+def test_the_servers_wait_is_limited(asked, least):
+    waits = []
+    answers = [machine.Busy(asked), (204, b"")]
+
+    def send(*_args):
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    joined = machine.Joined("https://panel.example.com", "PC-1", KEY)
+    assert machine.send_snapshot(joined, build_snapshot([], {}), send, wait=waits.append) == ""
+    assert len(waits) == 1 and least + 1 <= waits[0] <= least + 5
+    assert answers == []
+
+
+def test_a_busy_server_is_asked_once_more(panel, home, capsys, monkeypatch):
+    waits = []
+    _join(panel)
+    before = len(panel.seen)
+    panel.answers["PUT"] = (429, {"detail": "x"})
+    panel.retry_after = "9" * 400
+    monkeypatch.setattr("skilltotal.cli.time.sleep", waits.append)
+    assert cli.main(["inventory", "--send"]) == cli.EXIT_ERROR
+    assert [method for method, *_ in panel.seen[before:]] == ["PUT", "PUT"]
+    assert len(waits) == 1 and 61 <= waits[0] <= 65
+    err = capsys.readouterr().err
+    assert "Trying once more" in err and "429" in err
+
+    def server_recovers(seconds):
+        panel.answers["PUT"] = (204, None)
+
+    monkeypatch.setattr("skilltotal.cli.time.sleep", server_recovers)
+    assert cli.main(["inventory", "--send"]) == 0
+    assert "Sent" in capsys.readouterr().out
+
+
+def test_a_busy_server_does_not_hold_up_joining(panel, home, monkeypatch, capsys):
+    monkeypatch.setattr("time.sleep", lambda s: pytest.fail("waited"))
+    panel.answers["POST"] = (429, None)
+    assert _join(panel) == cli.EXIT_ERROR and "429" in capsys.readouterr().err
 
 
 def test_nothing_is_sent_without_the_option(panel, home):
@@ -213,7 +266,8 @@ def test_a_snapshot_over_the_limit_drops_detail_not_components():
         sent = json.loads(body)["components"]
         assert len(sent) == 20 and all(c["findings_total"] == 50 for c in sent)
         seen.append(left_out)
-    assert seen[0] == "" and len(set(seen)) == 3
+        assert json.loads(body).get("left_out", "") == left_out  # the snapshot says so itself
+    assert seen == ["", "code_lines", "findings"]
     with pytest.raises(machine.MachineError):
         machine.fitting(snapshot, 100)
 

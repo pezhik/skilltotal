@@ -2,10 +2,10 @@
 
 Nothing here runs by itself. ``skilltotal machine join`` is a person's or an IT team's decision,
 and only ``skilltotal inventory --send`` sends anything: the document ``inventory --snapshot``
-prints, to the one server the machine joined.
+prints, with what was left out for size, to the one server the machine joined.
 
-The key the server gives lets a machine replace its own snapshot and nothing else. It is kept in
-the user's home folder, readable by that user only, and is never printed.
+The key the server gives is used for that alone. It is kept in the user's home folder, readable by
+that user only, and is never printed.
 
 Pure library: no printing. Every failure is a :class:`MachineError` with a line for the person.
 """
@@ -16,7 +16,9 @@ import contextlib
 import json
 import os
 import re
+import secrets
 import tempfile
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable
@@ -31,6 +33,7 @@ CODE_ENV = "SKILLTOTAL_JOIN_CODE"
 MAX_SNAPSHOT_BYTES = 2 * 1024 * 1024  # the server takes no more
 _MAX_ANSWER = 64 * 1024
 _TIMEOUT_S = 60.0
+_LONGEST_WAIT_S = 60  # the server counts requests by the minute; its word cannot hold a job up
 _KEY = re.compile(r"[A-Za-z0-9_-]{16,200}")
 _LOOPBACK = {"localhost", "127.0.0.1", "::1"}
 
@@ -39,6 +42,16 @@ Send = Callable[[str, str, bytes, dict[str, str]], tuple[int, bytes]]
 
 class MachineError(Exception):
     """Could not join or send; the text is for the person at the machine."""
+
+
+class Busy(MachineError):
+    """The server answered 429; ``wait`` is how many seconds it asks for, within our limit."""
+
+    def __init__(self, retry_after: str | None) -> None:
+        super().__init__("the server has too many requests at the moment (429); try again later")
+        # Digits only: a date, a negative number or anything else is no number of seconds.
+        asked = re.fullmatch(r"0*([0-9]{1,9})", (retry_after or "").strip(), re.ASCII)
+        self.wait = min(int(asked[1]), _LONGEST_WAIT_S) if asked else _LONGEST_WAIT_S
 
 
 @dataclass(frozen=True)
@@ -114,7 +127,8 @@ def leave(home: Path) -> bool:
 
 
 def http_send(method: str, url: str, body: bytes, headers: dict[str, str]) -> tuple[int, bytes]:
-    """One request. A redirect is an answer, never followed: the key goes to one server."""
+    """One request. A redirect is an answer, never followed: the key goes to one server.
+    :class:`Busy` when the server has too many requests."""
     request = urllib.request.Request(  # noqa: S310 - server_address allowed the scheme
         url, data=body, method=method,
         headers={"Content-Type": "application/json", "User-Agent": "skilltotal", **headers})
@@ -124,6 +138,8 @@ def http_send(method: str, url: str, body: bytes, headers: dict[str, str]) -> tu
             return answer.status, answer.read(_MAX_ANSWER)
     except urllib.error.HTTPError as exc:
         with exc:
+            if exc.code == 429:
+                raise Busy(exc.headers.get("Retry-After")) from None
             return exc.code, exc.read(_MAX_ANSWER)
 
 
@@ -171,31 +187,45 @@ def join(home: Path, server: str, code: str, name: str, send: Send = http_send) 
 
 
 def fitting(snapshot: dict[str, Any], limit: int = MAX_SNAPSHOT_BYTES) -> tuple[bytes, str]:
-    """The snapshot as the bytes to send and what had to be left out to fit. A component with
-    very many findings must not keep the whole machine out of its company's sight."""
+    """The snapshot as the bytes to send and what had to be left out to fit: "", ``code_lines``
+    or ``findings`` (all but their number), which the snapshot then says itself in ``left_out``.
+    A component with very many findings must not keep the whole machine out of its company's
+    sight."""
     def with_findings(change: Callable[[list], list]) -> dict[str, Any]:
         return {**snapshot, "components": [{**c, "findings": change(c["findings"])}
                                            for c in snapshot["components"]]}
 
     steps: list[tuple[str, Callable[[], dict[str, Any]]]] = [
         ("", lambda: snapshot),
-        ("code lines", lambda: with_findings(lambda found: [
+        ("code_lines", lambda: with_findings(lambda found: [
             {**f, "evidence": [{"file": e["file"], "line": e["line"]} for e in f["evidence"]]}
             for f in found])),
-        ("findings, except their number", lambda: with_findings(lambda found: [])),
+        ("findings", lambda: with_findings(lambda found: [])),
     ]
     for left_out, build in steps:
-        body = json.dumps(build(), ensure_ascii=False, separators=(",", ":")).encode()
+        document = {**build(), "left_out": left_out} if left_out else build()
+        body = json.dumps(document, ensure_ascii=False, separators=(",", ":")).encode()
         if len(body) <= limit:
             return body, left_out
     raise MachineError("the snapshot is too large to send")
 
 
-def send_snapshot(joined: Joined, snapshot: dict[str, Any], send: Send = http_send) -> str:
-    """Send the snapshot; returns what had to be left out for its size ("" when nothing)."""
+def send_snapshot(joined: Joined, snapshot: dict[str, Any], send: Send = http_send, *,
+                  wait: Callable[[float], None] = time.sleep) -> str:
+    """Send the snapshot; returns what :func:`fitting` left out for its size. A server with too
+    many requests is asked once more, after ``wait``."""
     body, left_out = fitting(snapshot)
-    status, answer = _call(send, "PUT", f"{joined.server}/machines/snapshot", body,
-                           {"Authorization": f"Bearer {joined.key}"})
+
+    def put() -> tuple[int, dict[str, Any]]:
+        return _call(send, "PUT", f"{joined.server}/machines/snapshot", body,
+                     {"Authorization": f"Bearer {joined.key}"})
+
+    try:
+        status, answer = put()
+    except Busy as busy:
+        # The random part keeps machines that were refused together from returning together.
+        wait(busy.wait + 1 + secrets.randbelow(5))
+        status, answer = put()
     if status == 401:
         raise MachineError("the server no longer knows this machine: it was removed from the "
                            "company. Run `skilltotal machine leave`, then join with a new code")

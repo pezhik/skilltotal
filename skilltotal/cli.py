@@ -1958,19 +1958,27 @@ def _joined_company():
     return joined
 
 
+def _wait_for_server(seconds: float) -> None:
+    print(f"The server has too many requests at the moment. Trying once more in {seconds:.0f} "
+          "seconds.", file=sys.stderr, flush=True)
+    time.sleep(seconds)
+
+
 def _send_snapshot(joined, snapshot: dict) -> bool:
     from skilltotal.machine import MachineError, send_snapshot
     from skilltotal.report import _terminal_safe
 
     try:
-        left_out = send_snapshot(joined, snapshot)
+        left_out = send_snapshot(joined, snapshot, wait=_wait_for_server)
     except MachineError as exc:
         print(f"error: {_terminal_safe(str(exc))}", file=sys.stderr)
         return False
     print(_terminal_safe(f"Sent {len(snapshot['components'])} components to {joined.server} "
                          f"as {joined.name}."))
     if left_out:
-        print(f"Left out to fit the size limit: {left_out}.")
+        dropped = {"code_lines": "code lines",
+                   "findings": "findings, except their number"}[left_out]
+        print(f"Left out to fit the size limit: {dropped}.")
     return True
 
 

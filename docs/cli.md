@@ -389,7 +389,7 @@ skilltotal inventory --json --state ~/.skilltotal-state.json --accept accept.jso
 | `--sbom` | Print a CycloneDX 1.6 AI-BOM with the scan results as properties ([AI-BOM](installed-components.md#ai-bom)) |
 | `--html FILE` | Write the inventory to `FILE` as one HTML page to send to someone else ([what is in it](installed-components.md#html-page)). Cannot be combined with `--json`, `--sbom` or `--snapshot` |
 | `--snapshot` | Print, as JSON, what this machine can share with others ([what is in it](installed-components.md#a-snapshot-to-share)) |
-| `--send` | Send that snapshot to the server this machine joined ([reporting to your company](installed-components.md#reporting-to-your-company)). Cannot be combined with `--snapshot`, `--sbom`, `--json` or `--no-scan` |
+| `--send` | Send that snapshot to the server this machine joined ([reporting to your company](installed-components.md#reporting-to-your-company), [every day](installed-components.md#reporting-every-day)). Exit code 1 when it was not sent. Cannot be combined with `--snapshot`, `--sbom`, `--json` or `--no-scan` |
 | `--no-code-lines` | With `--snapshot` or `--send`: leave out the code lines shown as evidence for each finding |
 | `--no-scan` | List only. Cannot be combined with `--state`, `--accept` or `--write-accept` |
 | `--project DIR` | Also read this project's agent configs |

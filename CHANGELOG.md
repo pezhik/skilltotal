@@ -32,6 +32,11 @@ All notable changes to the SkillTotal engine. Format loosely follows
 - `skilltotal machine join` connects a machine to its company's server: it sends the join code and
   the machine's name, and stores the key it gets back. Only `skilltotal inventory --send` sends the
   snapshot there. `skilltotal machine leave` deletes the key.
+- `skilltotal inventory --send` also says what it dropped to stay under 2 MiB (`left_out`). When the
+  server has too many requests, the command waits as long as the server asks, 65 seconds at most, and
+  tries once more.
+  [How to run it every day](docs/installed-components.md#reporting-every-day) with Task Scheduler,
+  launchd or systemd.
 
 ### Changed
 - A code file or agent instruction file over 2 MiB is no longer skipped. Its start and its end are

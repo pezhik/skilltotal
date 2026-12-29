@@ -316,7 +316,7 @@ For each component it gives the name, version, package, content hash, risk and f
 - code lines that look as if they hold a credential.
 
 The remaining code lines are text from the component. Read the snapshot before you share it, or use
-`--no-code-lines`. The command prints the snapshot and does not send it anywhere.
+`--no-code-lines`. `--snapshot` prints the snapshot and does not send it anywhere.
 
 ## Reporting to your company
 
@@ -337,9 +337,93 @@ your home folder.
 
 Only `inventory --send` sends a snapshot, and only to the server the machine joined. The address
 must be `https://` (`http://` works only for a server on the same machine), and redirects are not
-followed. The key can replace this machine's snapshot and cannot read anything. If the snapshot is
-over 2 MiB, the code lines are left out. If it is still over, the lists of findings are left out
-too, and only their number is sent. The command says what it left out.
+followed. If the snapshot is over 2 MiB, the code lines are left out. If it is still over, the lists
+of findings are left out too, and only their number is sent. The command says what it left out, and
+the snapshot says it in one more field, `left_out`. Otherwise what is sent is what `--snapshot`
+prints.
+
+SkillTotal uses the key only to send this machine's snapshot. Whoever gets hold of the key can send
+one in this machine's name, so treat it as a password.
 
 `skilltotal machine leave` deletes the key. The company keeps the last snapshot until an
 administrator removes the machine.
+
+### Reporting every day
+
+SkillTotal has no background service. To keep the company's list current, let the system's own
+scheduler run `skilltotal inventory --send` once a day.
+
+- **Run it as the user who joined.** The key is in that user's home folder, and the command reads
+  that user's components. A job of root or SYSTEM finds neither.
+- **Use the full path of the program.** A scheduler's `PATH` is short. `which skilltotal` prints the
+  path, in PowerShell `(Get-Command skilltotal).Source`. The path must keep working after the terminal
+  closes, so do not use one from a temporary environment.
+- **Run it by hand once first.** Exit code 0 means the report was sent, 1 that it was not. The
+  output says why.
+- **Spread the start** when many machines report. A server that gets too many requests at once
+  refuses some of them. The command then waits as long as the server asks, 65 seconds at most, and
+  tries once more. If that fails too, it exits with 1, and the next run sends the report.
+
+**Windows**, with Task Scheduler. Run this in PowerShell as the user who joined:
+
+```powershell
+$program = (Get-Command skilltotal).Source
+$action = New-ScheduledTaskAction -Execute $program -Argument "inventory --send"
+$trigger = New-ScheduledTaskTrigger -Daily -At 10:00 -RandomDelay (New-TimeSpan -Minutes 30)
+$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+Register-ScheduledTask -TaskName "SkillTotal report" -Action $action -Trigger $trigger -Settings $settings
+```
+
+`-StartWhenAvailable` makes up for a start missed while the computer was off. Without the two battery
+settings, a laptop on battery does not report. The task runs only while the user is signed in, and a
+console window is open while it runs. `Get-ScheduledTaskInfo "SkillTotal report"` shows the exit code of
+the last run.
+
+**macOS**, with launchd. Save this LaunchAgent as
+`~/Library/LaunchAgents/ai.skilltotal.report.plist`, with your path of the program, and load it with
+`launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/ai.skilltotal.report.plist`:
+
+```xml
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>ai.skilltotal.report</string>
+  <key>ProgramArguments</key><array>
+    <string>/bin/sh</string><string>-c</string>
+    <string>/usr/local/bin/skilltotal inventory --send >> "$HOME/skilltotal-report.log" 2>&amp;1</string>
+  </array>
+  <key>StartCalendarInterval</key><dict><key>Hour</key><integer>10</integer><key>Minute</key><integer>10</integer></dict>
+</dict></plist>
+```
+
+A start missed while the Mac slept runs when it wakes. One missed while it was off does not run
+until the next day.
+
+**Linux**, with a systemd user timer, which also makes up for a missed start (cron does not). Save the
+first part as `~/.config/systemd/user/skilltotal-report.service`, with your path of the program, and
+the second as `~/.config/systemd/user/skilltotal-report.timer`:
+
+```ini
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/skilltotal inventory --send
+```
+
+```ini
+[Timer]
+OnCalendar=*-*-* 10:00
+RandomizedDelaySec=30min
+Persistent=true
+
+[Install]
+WantedBy=timers.target
+```
+
+```bash
+systemctl --user daemon-reload
+systemctl --user enable --now skilltotal-report.timer
+journalctl --user -u skilltotal-report      # what the last runs said
+```
+
+User timers run while the user is signed in. For a machine nobody signs in to, run
+`loginctl enable-linger` once.

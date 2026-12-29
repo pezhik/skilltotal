@@ -394,3 +394,9 @@ values are cut at 200 characters. Each component has these fields and no others:
 | `findings_total`, `findings` | integer, array | The first 50 findings: `rule`, `severity`, `class`, and up to 3 pieces of `evidence` with `file`, `line` and `code` |
 
 `code` is null when the line may hold a secret, and absent with `--no-code-lines`.
+
+`inventory --send` sends this object with one more top-level field when it was too large:
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `left_out` | string | What was dropped to stay under 2 MiB: `code_lines`, or `findings` (the lists of findings, with their number kept). Absent when nothing was dropped |
