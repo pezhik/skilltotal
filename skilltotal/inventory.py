@@ -167,8 +167,7 @@ _NESTED_DEPTH = 4  # the sync client leaves a replaced skill in <account>/.stagi
 _NESTED_FOLDERS = 2000
 # A sync client's own mark in a dot file: a date, an id, a counter. Nothing that could be a command.
 _BOOKKEEPING = re.compile(rb"[\w\s:.,+-]{0,256}")
-
-
+_MARK = re.compile(r"[\w:.+-]{0,64}", re.ASCII)  # one in its manifest: a single word
 _MANIFEST_BYTES = 1 << 20
 _WORD = re.compile(r"[^\W_]+")
 
@@ -205,7 +204,7 @@ def _is_sync_entry(entry: object, folder: Path) -> bool:
             or not entry.keys() <= {"skillId", "name", "description", "source", "updatedAt"}:
         return False
     marks = (v for k, v in entry.items() if k != "description")
-    if not all(_BOOKKEEPING.fullmatch(mark.encode()) for mark in marks):
+    if not all(_MARK.fullmatch(mark) for mark in marks):
         return False
     words = _WORD.findall(entry.get("description", ""))
     if not words:
@@ -221,11 +220,24 @@ def _is_sync_entry(entry: object, folder: Path) -> bool:
 
 
 def _is_sync_mark(path: Path) -> bool:
-    """A file the sync client keeps for itself: its manifest, or a short mark in a dot file."""
+    """A file the sync client keeps for itself: its manifest, or a short mark in a dot file. The
+    rules have the last word: a text they find something in is the folder's, whatever its shape."""
     if path.name == "manifest.json":
-        return _is_sync_manifest(path)
-    return path.name.startswith(".") and path.stat().st_size <= 256 \
-        and _BOOKKEEPING.fullmatch(path.read_bytes()) is not None
+        shaped = _is_sync_manifest(path)
+    else:
+        shaped = path.name.startswith(".") and path.stat().st_size <= 256 \
+            and _BOOKKEEPING.fullmatch(path.read_bytes()) is not None
+    return shaped and _scans_clean(path)
+
+
+def _scans_clean(path: Path) -> bool:
+    from skilltotal.collector import CollectionError
+    from skilltotal.engine import analyze
+
+    try:
+        return analyze(str(path)).risk_score == 0
+    except CollectionError:
+        return False
 
 
 def _nested_skills(folder: Path) -> tuple[list[Path], bool]:
