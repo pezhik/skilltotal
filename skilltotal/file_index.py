@@ -3199,10 +3199,7 @@ def _parts_of(
     streamed = lexed = 0
     for relpath in order[:MAX_CANDIDATES]:
         path, size = oversized[relpath]
-        try:
-            bundle = relpath not in always and relpath not in keep and _bundle_ends(path, size)
-        except OSError:
-            bundle = True
+        bundle = relpath not in always and relpath not in keep and reads_like_bundle(path, size)
         if bundle or len(chosen) == MAX_CUT_FILES:
             left.append(relpath)
             continue
@@ -3229,14 +3226,18 @@ def _parts_of(
     return files, partial, left
 
 
-def _bundle_ends(path: Path, size: int) -> bool:
-    """Whether both ends of ``path`` read like a bundle once what pads a file is taken out."""
+def reads_like_bundle(path: Path, size: int) -> bool:
+    """Whether a large file is passed over as a minified bundle: both its ends must read like one,
+    also once what pads a file is taken out."""
     if path.suffix.lower() not in _MINIFIABLE_SUFFIXES:
         return False
-    with path.open("rb") as handle:
-        head = handle.read(MAX_PART_BYTES)
-        handle.seek(max(0, size - MAX_PART_BYTES))
-        tail = handle.read(MAX_PART_BYTES)
+    try:
+        with path.open("rb") as handle:
+            head = handle.read(MAX_PART_BYTES)
+            handle.seek(max(0, size - MAX_PART_BYTES))
+            tail = handle.read(MAX_PART_BYTES)
+    except OSError:
+        return True  # cannot be read either way
     texts = [_sniffed_text(path.name, raw) or "" for raw in (head, tail)]
     if not _is_minified(path.name, "\n".join(texts)):
         return False
@@ -3444,7 +3445,9 @@ class FileIndex:
                 stats["skipped_own_output"] += 1
                 own_outputs.append(relpath)
                 continue
-            if _is_minified(path.name, text) and relpath not in always and relpath not in keep:
+            if (relpath not in always and relpath not in keep and _is_minified(path.name, text)
+                    # Over the default limit: judged as it is there, where padding is no bundle.
+                    and (size <= MAX_FILE_BYTES or reads_like_bundle(path, size))):
                 stats["skipped_minified"] += 1
                 minified.append(relpath)
                 continue

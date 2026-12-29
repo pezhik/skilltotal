@@ -165,6 +165,7 @@
             "properties": {
               "file": { "type": "string" },
               "size": { "type": "integer", "minimum": 0, "description": "Bytes." },
+              "minified": { "const": true, "description": "Present when the file looks like a minified bundle, which is skipped at any size limit." },
               "lines_read": {
                 "type": "array",
                 "description": "First and last line (1-based, inclusive) of each part read; empty when nothing was read.",

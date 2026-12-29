@@ -280,8 +280,8 @@ risky construct also blocks. Each reason is printed under `Decision  : BLOCK` an
 JSON `reasons`.
 
 Any other file over the [size limit](detection.md#size-limits) does not block. It is named on a
-`Warning` line, with the `--max-file-size` that reads it in full, and in the JSON
-`files_not_fully_read`.
+`Warning` line and in the JSON `files_not_fully_read`. The line also gives the `--max-file-size` that
+reads it in full, when one does: a minified bundle that is no entry point is skipped at any limit.
 
 Capabilities alone never block: a legitimate MCP server with shell or network access passes, so
 the guard is quiet enough to leave on everywhere. Unlike `--fail-on`, it weighs the risk level

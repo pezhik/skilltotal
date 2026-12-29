@@ -174,7 +174,7 @@ Low-confidence or un-evidenced signals. **Never affects the score.**
 | `files_skipped_binary` | integer | Binary files skipped |
 | `files_skipped_large` | integer | Files over their size limit: not read, or read only at the start and the end |
 | `file_limits` | object | The size limits of this scan in bytes: `code_bytes`, `data_bytes`, `entry_point_bytes` and `extension_entry_point_bytes` (added in 1.16) |
-| `files_not_fully_read` | array | Optional; present only when a file was over its limit: `{"file": "lib/a.js", "size": 3145761, "lines_read": [[1, 4300], [48000, 52400]], "bytes_read": [[0, 262101], [2883650, 3145761]]}`. `lines_read` holds the first and last line of each part, `bytes_read` the start and end offset of the same parts; both are empty for a file that was not read. At most 50 entries: install scripts first, then what the component runs, then the rest (added in 1.16) |
+| `files_not_fully_read` | array | Optional; present only when a file was over its limit: `{"file": "lib/a.js", "size": 3145761, "lines_read": [[1, 4300], [48000, 52400]], "bytes_read": [[0, 262101], [2883650, 3145761]]}`. `lines_read` holds the first and last line of each part, `bytes_read` the start and end offset of the same parts; both are empty for a file that was not read. `"minified": true` marks a file over 2 MiB that looks like a minified bundle, which is skipped at any limit. At most 50 entries: install scripts first, then what the component runs, then the rest (added in 1.16) |
 | `files_not_fully_read_count` | integer | How many files were over their limit, listed or not; present with `files_not_fully_read` (added in 1.16) |
 | `scanners_run` | array | Scanner names that ran |
 | `findings_by_severity` | object | Counts per severity |

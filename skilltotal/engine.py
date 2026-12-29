@@ -78,6 +78,7 @@ from skilltotal.file_index import (
     is_instruction_path,
     is_regular_file,
     is_test_path,
+    reads_like_bundle,
     skill_dirs,
 )
 from skilltotal.file_parts import Cut
@@ -3818,8 +3819,16 @@ MAX_FILES_NOT_FULLY_READ = 50
 def _files_not_fully_read(index: FileIndex, running: Collection[str]) -> dict:
     """The files over the size limit with their size and what was read of each, as lines and as
     byte offsets: install scripts first, then what else the component runs (``running``), then
-    those read in part. And how many there are."""
-    paths = sorted({*index.partial, *index.large}, key=lambda p: (
+    those read in part. And how many there are. A bundle over the default limit stays among them
+    when a higher limit let it through: it is not read at any limit."""
+    def size_of(relpath: str) -> int:
+        try:
+            return (index.root / relpath).stat().st_size
+        except OSError:
+            return 0
+
+    bundles = {p for p in index.minified if size_of(p) > MAX_FILE_BYTES}
+    paths = sorted({*index.partial, *index.large, *bundles}, key=lambda p: (
         p not in index.install_scripts, p not in running, p not in index.partial, p))
     if not paths:
         return {}
@@ -3827,11 +3836,13 @@ def _files_not_fully_read(index: FileIndex, running: Collection[str]) -> dict:
     for relpath in paths[:MAX_FILES_NOT_FULLY_READ]:
         cut = index.partial.get(relpath)
         if cut is None:
-            try:
-                size = (index.root / relpath).stat().st_size
-            except OSError:
-                size = 0
-            listed.append({"file": relpath, "size": size, "lines_read": [], "bytes_read": []})
+            size = size_of(relpath)
+            entry = {"file": relpath, "size": size, "lines_read": [], "bytes_read": []}
+            # What the component runs is no bundle to the walk: a higher limit does read it.
+            if relpath in bundles or (relpath not in running and reads_like_bundle(
+                    index.root / relpath, size)):
+                entry["minified"] = True
+            listed.append(entry)
             continue
         read = [[1, max(1, cut.separator - 1)]]
         offsets = [[0, cut.head_end]]

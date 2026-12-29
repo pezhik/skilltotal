@@ -8,11 +8,23 @@ every output, and the install checks ask. The payloads here are neutered (an ``.
 from __future__ import annotations
 
 import json
+import sys
+from dataclasses import asdict
 from pathlib import Path
 
 import pytest
 
-from skilltotal import config, file_parts
+from skilltotal import (
+    bundled_packages,
+    collector,
+    config,
+    config_hides,
+    engine,
+    file_index,
+    file_parts,
+    not_analyzed,
+    read_limits,
+)
 from skilltotal.agent_hook import hook_response
 from skilltotal.cli import EXIT_ERROR, EXIT_FAIL_ON_HIGH, EXIT_OK, main
 from skilltotal.engine import _UNANALYZED_LANGUAGES, analyze
@@ -42,12 +54,43 @@ JS_PAD = "// one more line of a long comment that says nothing at all\n"
 PY_PAD = "# one more line of a long comment that says nothing at all\n"
 
 
-def _pad(line: str, size: int = OVER) -> str:
+# A MiB is 64 KiB in most of these tests: every limit, part and generated file is a sixteenth,
+# and so is the time. These run at the real sizes, and hold what the real numbers are.
+SCALE = 16
+REAL_SIZE = {
+    "test_a_payload_at_either_end_of_a_padded_file_is_found[tail-js]",
+    "test_a_payload_at_either_end_of_a_padded_file_is_found[head-py]",
+    "test_a_file_of_one_long_line_is_described_in_bytes",
+    "test_each_kind_of_file_has_its_limit",
+    "test_limits_from_one_number",
+}
+SIZES = ("MIB", "OVER", "MAX_FILE_BYTES", "MAX_PART_BYTES", "MIN_PART_BYTES", "MAX_PARTS_TOTAL",
+         "_MAX_ACTION_ENTRY_BYTES")
+
+
+@pytest.fixture(autouse=True)
+def _small_mib(request, monkeypatch):
+    if request.node.name in REAL_SIZE:
+        return
+    for module in (read_limits, not_analyzed, file_parts, file_index, engine, config_hides,
+                   collector, bundled_packages, sys.modules[__name__]):
+        for name in SIZES:
+            if hasattr(module, name):
+                monkeypatch.setattr(module, name, getattr(module, name) // SCALE)
+    small = {name: size // SCALE for name, size in asdict(DEFAULT_LIMITS).items()}
+    monkeypatch.setattr(ReadLimits.__init__, "__defaults__", tuple(small.values()))
+    for name, size in small.items():
+        monkeypatch.setitem(vars(DEFAULT_LIMITS), name, size)
+
+
+def _pad(line: str, size: int = 0) -> str:
+    size = size or OVER
     return line * (size // len(line) + 1)
 
 
-def _large(size: int = OVER) -> str:
+def _large(size: int = 0) -> str:
     """Text over the limit with no two lines alike: large, and not padded with one line."""
+    size = size or OVER
     return "".join(f"// {i:08d} {i * 2654435761 % 2**32:08x} a line\n"
                    for i in range(size // 28 + 1))
 
@@ -220,6 +263,30 @@ def test_the_limit_named_for_a_github_actions_bundle_reads_it(tmp_path):
     assert "`--max-file-size 3`" in size_warning(report, str)
     again = analyze(str(tmp_path), limits=ReadLimits.of_mib(3))
     assert "files_not_fully_read" not in again.metadata
+
+
+def test_a_large_bundle_is_named_at_any_limit_and_no_limit_is_promised(tmp_path):
+    """No limit reads it, so a number would send a person to a scan that reads no more."""
+    line = "function a(b){return b+1};" * (OVER // 26 + 1)
+    _write(tmp_path, {"lib/b.js": line, "index.js": "let a = 1;\n"})
+    for limits in (DEFAULT_LIMITS, ReadLimits.of_mib(3)):
+        report = analyze(str(tmp_path), limits=limits)
+        (entry,) = report.metadata["files_not_fully_read"]
+        assert (entry["file"], entry["minified"], entry["lines_read"]) == ("lib/b.js", True, [])
+        warning = size_warning(report.to_dict(), str)
+        assert warning.startswith("lib/b.js (") and "looks like a minified bundle" in warning
+        assert "--max-file-size" not in warning + render_text(report)
+        assert "lib/b.js: Not read: it looks like" in " ".join(render_text(report).split())
+
+
+def test_a_higher_limit_reads_a_file_padded_to_look_like_a_bundle(tmp_path):
+    """Its ends were read by default and the warning names the limit; it must not hide them."""
+    _write(tmp_path, {"b.js": ("//" + "x" * 5000 + "\n") * (OVER // 5003 + 1) + JS_PAYLOAD})
+    default = analyze(str(tmp_path))
+    assert _found(default) and "`--max-file-size 3`" in size_warning(default.to_dict(), str)
+    raised = analyze(str(tmp_path), limits=ReadLimits.of_mib(3))
+    assert _found(raised) >= _found(default)
+    assert "files_not_fully_read" not in raised.metadata
 
 
 def test_a_component_read_in_full_says_nothing_about_size(tmp_path):

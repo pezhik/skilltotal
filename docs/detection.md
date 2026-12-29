@@ -144,7 +144,8 @@ construct can still hide what follows it, which is why the file is always named.
 **What is not covered.** The middle is not read, so code there is not found. Nothing is read of a
 larger file of any other kind, of code files past the sixteenth, or of a large file that reads like a
 minified bundle, which padding made of very long lines of code does too. An entry point a `package.json`
-names and a script npm runs at install are read at both ends even then.
+names and a script npm runs at install are read at both ends even then. A bundle is skipped at any
+limit, so a bundle over 2 MiB is still named, without a number, when you raise the limit.
 
 **How you see it.** Every such file is named in the text report, in JSON
 (`metadata.files_not_fully_read`, with the lines and bytes that were read) and in SARIF, with the
@@ -152,7 +153,7 @@ words that the rest may hold code that was not checked. The list holds up to 50 
 scripts first, then what the component runs (entry points, commands, hook scripts, programs an MCP
 config starts), then the rest. A low verdict reads `Partially analyzed`, and `--fail-on-unanalyzed`
 fails on it. `guard` and the Claude Code plugin name the first file on one warning line, with the
-number to raise the limit to.
+number to raise the limit to, if that would get the file read.
 
 Size alone is no evidence of anything, and honest packages ship files this large (the TypeScript
 compiler is 9 MB). So it changes neither the score nor the decision of `guard` or the plugin, with two

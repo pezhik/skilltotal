@@ -13,9 +13,10 @@ All notable changes to the SkillTotal engine. Format loosely follows
 - The text report, JSON and SARIF name the files over their size limit (the first 50, those the
   component runs first), their size and the lines that were read, and say that the rest may hold code
   that was not checked. `guard` and the Claude Code plugin add one warning line with the file and the
-  `--max-file-size` that reads it in full. Size alone stops no install, with two exceptions, as
-  before: a script run at install that was not read in full, and a component of which only very
-  large files could be read, not all of them in full.
+  `--max-file-size` that reads it in full; a minified bundle, which no limit reads, gets no
+  number. Size alone stops no install, with two exceptions, as before: a script run at install that
+  was not read in full, and a component of which only very large files could be read, not all of
+  them in full.
 - Report schema 1.16: `metadata.file_limits`, `metadata.files_not_fully_read` and
   `metadata.files_not_fully_read_count`.
 

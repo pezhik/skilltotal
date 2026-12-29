@@ -115,7 +115,8 @@ alone does not count).
   that was checked and its score. If part of the package could not be analyzed (code in a
   language SkillTotal does not analyze, a file too large to read in full or impossible to parse), the note
   says "partly analyzed" and lists what was left out. A file over the
-  [size limit](detection.md#size-limits) is named with the `--max-file-size` that reads it in full.
+  [size limit](detection.md#size-limits) is named, with the `--max-file-size` that
+  reads it in full if one does.
 - **Installs with no package name:** installs from a lockfile, manifest or requirements file
   (`npm ci`, `npm install`, `pip install -r`, `uv sync`, `poetry install`, updates such as
   `npm update`, and `uv run` in a project), from a local path (`pip install -e .`,

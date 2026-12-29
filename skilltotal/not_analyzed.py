@@ -76,6 +76,9 @@ def size_note(entry: dict) -> str:
     """One sentence on an entry of ``metadata.files_not_fully_read``, without the file's name."""
     size = mib_text(entry["size"])
     read = entry["lines_read"]
+    if entry.get("minified"):
+        return (f"Not read: it looks like a minified bundle ({size}), and those are skipped. "
+                "It may hold code that was not checked.")
     if not read:
         return f"Over the size limit ({size}) and not read. It may hold code that was not checked."
     if len(read) > 1 and read[0][1] >= read[1][0]:  # both parts are on one long line
@@ -96,12 +99,13 @@ def not_fully_read(metadata: dict | None) -> tuple[list[dict], int]:
 
 def how_to_read(files: list[dict], metadata: dict | None) -> str:
     """How to have ``files`` (entries of ``files_not_fully_read``) read in full, as a sentence;
-    empty when a higher limit would not do it."""
+    empty when a higher limit would not do it. A minified bundle is skipped at any limit."""
     limits = (metadata or {}).get("file_limits") or {}
     applied = ReadLimits(code=int(limits.get("code_bytes") or 0),
                          data=int(limits.get("data_bytes") or 0))
     # One under its limit already was passed over for the total of all large files.
-    over = [f for f in files if f["size"] > size_limit(f["file"], applied)]
+    over = [f for f in files
+            if not f.get("minified") and f["size"] > size_limit(f["file"], applied)]
     needed = [mib for f in over if (mib := -(-f["size"] // MIB)) <= MAX_FILE_MIB]
     if needed:
         return (f"To read {'it' if len(files) == 1 else 'more'} in full, run `skilltotal scan` or "
@@ -121,6 +125,11 @@ def size_warning(report: dict, name: Callable[[str], str]) -> str:
         return ""
     first = files[0]
     shown = name(str(first["file"])) or "a file"
+    if first.get("minified"):
+        more = f"; {count - 1} more large file(s) were not read in full" if count > 1 else ""
+        return (f"{shown} ({mib_text(first['size'])}) looks like a minified bundle and was not "
+                f"read{more}, so there may be code that was not checked. "
+                f"{how_to_read(files, metadata)}").rstrip()
     more = f" and {count - 1} more" if count > 1 else ""
     how = "not fully read" if first["lines_read"] else "not read"
     return (f"{shown} ({mib_text(first['size'])}){more} {'is' if count == 1 else 'are'} over the "
