@@ -32,11 +32,16 @@ re-scan to pick up newer findings. See `docs/contributing-rules.md` for the proc
   another header (`Referer`) is not a destination.
 - `curl` goes through a list or a range in an address (`{https://a.example,https://b.example}`,
   `https://a.exampl[a-e]/`), so an address with `{`, `}`, `[` or `]` in it is not the exchange's, and
-  neither is any address of a `curl` or `wget` command that has more than one, two of the same exchange
-  included. `${NAME}` is the shell's and is no list. One name in the path
+  neither is any address of a `curl` or `wget` command in which the rule sees more than one, two of the
+  same exchange included. `${NAME}` is the shell's and is no list. One name in the path
   (`https://www.okx.com/order/{orderId}`: letters, digits and underscores) is a place left to fill in and
   is allowed. In the host or the parameters, with a comma, dots or a second pair of braces, or inside
   `bash -c '...'` or a here-document, it is not.
+- Known limit: beside the exchange's own address, a second one is seen when it begins with `https://` or
+  `http://` or is a plain domain name (`a.example/x`). It is not seen when it is written without
+  `https://` as an IP address, a name without a dot or in another unusual form, when it is a plain
+  domain name right after an option the rule does not know (`--no-buffer`), or when the command is
+  inside `bash -c '...'` or `$(...)`, there not even with `https://`. Such a command has no finding.
 - `KRAKEN_API_SECRET` and the other names that begin with `KRAKEN_` may also go to `kraken.io`, an image
   service that uses the same name. Another exchange's secret, or Kraken's key file, sent there is a
   finding.
