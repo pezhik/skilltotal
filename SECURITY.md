@@ -44,7 +44,8 @@ SkillTotal is built to be pointed at code you do not trust. What it does and doe
   installed npm and PyPI components only with `--known-malware`.
   `machine join` sends the join code and the machine's name to the server you name.
   `inventory --send` sends that server the snapshot that `inventory --snapshot` prints, which can
-  include code lines from findings (`--no-code-lines` leaves them out), with the key from joining.
+  include code lines from findings (`--no-code-lines` leaves them out), and what was left out of it
+  for size, with the key from joining.
   Scanning sends none of your code anywhere. There is no telemetry.
 - **Limits.** Code is read up to 2 MiB a file and data up to 5 MiB. Of larger code only the start and
   the end are read, the verdict says "Partially analyzed" and the report names the file. You can

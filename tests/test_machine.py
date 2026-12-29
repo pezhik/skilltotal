@@ -254,7 +254,8 @@ def test_addresses_that_work(good):
 
 
 @pytest.mark.parametrize("text", ["", "[]", "{}", "{", '{"server": "http://h", "name": "x", '
-                                  f'"key": "{KEY}"' + "}", '{"server": 1, "name": 2, "key": 3}'])
+                                  f'"key": "{KEY}"' + "}", '{"server": 1, "name": 2, "key": 3}',
+                                  pytest.param("[" * 100_000, id="deeply nested")])
 def test_a_damaged_key_file_is_named(home, text):
     kept = machine.machine_file(home)
     kept.parent.mkdir()
