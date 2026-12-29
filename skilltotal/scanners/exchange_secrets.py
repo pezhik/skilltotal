@@ -62,6 +62,10 @@ EXCHANGE_TOKEN_HOSTS: dict[str, tuple[str, ...]] = {
     **{f"CCXT_{x}_{end}": _HOSTS[x] for x in _GENERIC for end in _CCXT_ENDS},
     **{name: _HOSTS[x] for x, names in _DOCUMENTED.items() for name in names},
 }
+# An image service, Kraken.io, has the same name and its key goes to `api.kraken.io`. Only the plain
+# names are shared: the exchange's key file and the CCXT names are the exchange's alone.
+EXCHANGE_TOKEN_HOSTS.update({name: (*own, "kraken.io") for name, own in EXCHANGE_TOKEN_HOSTS.items()
+                             if name.startswith("KRAKEN_")})
 _ANY = "|".join(_GENERIC)
 # The same names as one pattern, with their shared parts written once: it stands inside patterns
 # that try it at many offsets.
@@ -245,6 +249,11 @@ _LIST = re.compile(r"[{}\[\]]")
 _FILLED_IN = re.compile(
     r"\$\{[^{}]*\}|(?<=://)(?:\{\{[^{},]*(?:\}\}|$)|\{[A-Za-z_][\w-]*\}"
     r"|\[[0-9A-Fa-f]*:[0-9A-Fa-f:.]*\])(?=[:/]|$)")
+# One name to fill in, in the path (`https://a.example/order/{orderId}`): curl takes the braces off
+# and asks one address, and what comes after the host's slash cannot change the host.
+_NAME_IN_PATH = re.compile(
+    r"(?:--url=)?https?://[^/?#\\,{}\[\]]+/(?:\$\{\w+\}|[^?#,{}\[\]])*"
+    r"(?<!\$)\{[A-Za-z0-9_]+\}(?:\$\{\w+\}|[^,{}\[\]])*", re.IGNORECASE)
 # A list or a range that begins before the `//`, so that no `https://` can be read: `http[s-s]://`,
 # `{http,https}://`, `http{s://a.example,s://b.example}`. A scheme to fill in is none.
 _LISTED_SCHEME = re.compile(
@@ -255,6 +264,10 @@ _RUN = re.compile(r"[^\s'\"`;|&()]+")
 _RUN_LIST = re.compile(r"[{}\[\]]|\A[^?]*,")
 # A word that curl takes for an address without `https://`.
 _BARE_ADDRESS = re.compile(r"(?:--url=)?([\w.-]+\.[A-Za-z][\w-]+(?::\d+)?)(?:[/?#].*)?", re.DOTALL)
+
+
+# Where a redirection begins in a word; the group is there when its file is the next word.
+_REDIRECTION = re.compile(r"[<>](?:[^<>]*[<>])*(\Z)?")
 
 
 class _Word(NamedTuple):
@@ -326,25 +339,41 @@ def _client(words: list[_Word]) -> _Client | None:
     value = _CURL_VALUE if kind == "curl" else _WGET_VALUE
     found = _Client([], [])
     alone = True  # is this word one of its own, not the value of the option before it
+    free = True  # may it be an address: also after a word the shell may drop or split
     named = False  # is the word before it such an option
-    before = ""
+    sure = True  # no `--` and no redirection yet: from there on nothing is taken for a value
     for w in words[first + 1:]:
-        if w.text == "--" or any(c in w.text for c in "<>") and w.loose:
-            break
+        if w.text == "--":
+            alone, free, named, sure = True, True, False, False
+            continue
+        redirection = _REDIRECTION.search(w.text) if w.loose else None
+        if redirection:
+            w = w._replace(text=w.text[:redirection.start()])
+            if free and _BARE_ADDRESS.fullmatch(w.text):
+                found.bare.append(w)
+            # The word after a lone `>` is the name of a file.
+            alone = free = redirection.group(1) is None
+            named = sure = False
+            continue
         option = value.match(w.text)
         glued = option and w.text[option.end():option.end() + 1]
         if not w.loose and (named or (glued and (glued == "=" or w.text[1] != "-"))):
-            found.values.append(w)
-        elif (alone or before == "--url") and _BARE_ADDRESS.fullmatch(w.text):
+            if sure:
+                found.values.append(w)
+        elif free and _BARE_ADDRESS.fullmatch(w.text):
             found.bare.append(w)
         named = bool(alone and not w.loose and option and not glued)
         alone = not w.loose and _TAKES_NOTHING[kind].fullmatch(w.text) is not None
-        before = w.text
+        free = alone or w.loose or w.text == "--url"
     return found
 
 
 def _is_list(word: str, pattern: re.Pattern[str] = _LIST) -> bool:
     return pattern.search(_FILLED_IN.sub("", word)) is not None
+
+
+def _has_name_in_path(word: str) -> bool:
+    return word.count(":/") == 1 and _NAME_IN_PATH.fullmatch(word) is not None
 
 
 def _of_client(
@@ -364,7 +393,8 @@ def _of_client(
         hosts.append(host)
         while k < len(words) and words[k].end <= at:
             k += 1
-        several = several or (k < len(words) and _is_list(words[k].text))
+        several = several or (k < len(words) and _is_list(words[k].text)
+                              and not _has_name_in_path(words[k].text))
     if hosts:
         for w in client.bare:
             m = _BARE_ADDRESS.fullmatch(w.text)
@@ -373,7 +403,8 @@ def _of_client(
 
 
 def _any_list(text: str, found: list[tuple[int, str]]) -> bool:
-    """The same question about lists for a text that names curl and is not taken apart."""
+    """The same question about lists for a text that names curl and is not taken apart. A name to
+    fill in counts as a list here: a second address without `https://` would not be seen."""
     k = 0
     for run in _RUN.finditer(text):
         while k < len(found) and found[k][0] < run.start():

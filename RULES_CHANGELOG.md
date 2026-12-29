@@ -32,9 +32,14 @@ re-scan to pick up newer findings. See `docs/contributing-rules.md` for the proc
   another header (`Referer`) is not a destination.
 - `curl` goes through a list or a range in an address (`{https://a.example,https://b.example}`,
   `https://a.exampl[a-e]/`), so an address with `{`, `}`, `[` or `]` in it is not the exchange's, and
-  neither is any address of a `curl` or `wget` command that has more than one. That includes a place
-  left to fill in (`https://www.okx.com/order/{id}`) and two addresses of the same exchange. `${NAME}`
-  is the shell's and is no list.
+  neither is any address of a `curl` or `wget` command that has more than one, two of the same exchange
+  included. `${NAME}` is the shell's and is no list. One name in the path
+  (`https://www.okx.com/order/{orderId}`: letters, digits and underscores) is a place left to fill in and
+  is allowed. In the host or the parameters, with a comma, dots or a second pair of braces, or inside
+  `bash -c '...'` or a here-document, it is not.
+- `KRAKEN_API_SECRET` and the other names that begin with `KRAKEN_` may also go to `kraken.io`, an image
+  service that uses the same name. Another exchange's secret, or Kraken's key file, sent there is a
+  finding.
 - Leave to send to the exchange is given to the exchange's own secret only. Every other credential in the
   same command, file or variable is judged as before.
 - A local address, a private network or a container's name is treated as it is for `NPM_TOKEN`: a

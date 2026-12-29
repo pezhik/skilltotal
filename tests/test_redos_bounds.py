@@ -170,10 +170,13 @@ REPEATED = [
     ("curl --resolve", "="), ("curl --resolve ", "a"), ("curl --resolve a:", "1"),
     ("curl", " --resolve="), ("curl --proxy", ":="), ("curl", " --socks"), ("curl", " -x "),
     ("", "--socks"), ("", "--resolve="), ("", "{a,"), ("{", ","), ("{s}", "a"), ("", "[a-a]"),
+    ("curl", " >a"), ("curl ", "<a>"),
     ("curl -", "s"), ("curl -Headers", " "), ("curl", " -Headers @{"), ("curl -H host:", " "),
     ("", "--header="), ("", "http_proxy= "), ("http_proxy", " "), ("https://", "a"),
     ("https://", "a@"), ("", "https://a"), ("https://a", "'"), ("https://a", "$"),
-    ("https://a/", "${a}"), ("", "://{{"), ("://{{", "a"), ("://[", ":"), ("", "{"), ("{", "a"),
+    ("https://a/", "${a}"), ("https://a/", "{a}"), ("https://a/{", "a"),
+    ("https://a/{a}", "a"), ("https://a/{a}", "${a}"), ("https://a/", "$"), ("https://a/", "{"),
+    ("", "://{{"), ("://{{", "a"), ("://[", ":"), ("", "{"), ("{", "a"),
     ("", "[a-"), ("", "a,"), ("", "a."), ("", "/"), ("", "/curl"), ("a=", "="), ("", "\\"),
     ("\"", "\\a"), ("", "''"), ("", "''\"\""), ("", " ''"), ("", "$("), ("$(", "a"), ("", "$('a'"),
     ("", "\\\n"), ("--url=", "a."), ("--url=a.b:", "1"), ("", ".okx'"), (".okx'", " "),
@@ -185,7 +188,8 @@ REPEATED = [
 
 
 # These are asked of a whole word, or at one place; the others are searched for.
-OF_A_WORD = ("_CLEAN", "_WRAPPER", "_PREFIX", "_CLIENT", "_BARE_ADDRESS", "_TAKES_NOTHING")
+OF_A_WORD = ("_CLEAN", "_WRAPPER", "_PREFIX", "_CLIENT", "_BARE_ADDRESS", "_TAKES_NOTHING",
+             "_NAME_IN_PATH")
 AT_ONE_PLACE = ("_NAME_BEFORE_PORT", "_PIECE", "_GLUED", "_CURL_VALUE", "_WGET_VALUE")
 
 
