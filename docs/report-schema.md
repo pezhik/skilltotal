@@ -376,7 +376,9 @@ The accept file is meant to be reviewed and edited; its format is in
 ## Machine snapshot (JSON)
 
 `inventory --snapshot` prints one object: `format` (`skilltotal-machine-snapshot`), `version`,
-`engine_version`, `ruleset_version`, `components_total` and `components` (5,000 at most). Text
+`engine_version`, `ruleset_version`, `components_total` and `components` (5,000 at most). When
+there are more, `components_total` is higher than the number listed. The first skill of every folder
+comes before the second of any, so a folder with many skills does not push out other components. Text
 values are cut at 200 characters. Each component has these fields and no others:
 
 | Field | Type | Notes |
@@ -400,4 +402,4 @@ in what `--send` sends.
 
 | Field | Type | Notes |
 |-------|------|-------|
-| `left_out` | string | What was dropped to stay under 2 MiB: `findings` (the lists of findings, with their number kept). Absent when nothing was dropped |
+| `left_out` | string | What was dropped to stay under 2 MiB: `findings` (the lists of findings, with their number kept). If that was not enough, the last components are missing too, and `components_total` is higher than the number listed. Absent when nothing was dropped |

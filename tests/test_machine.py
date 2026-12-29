@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from skilltotal import cli, machine
-from skilltotal.inventory import DiscoveredComponent
+from skilltotal.inventory import DiscoveredComponent, discover
 from skilltotal.snapshot import build_snapshot
 
 KEY = "stm_" + "k" * 43
@@ -53,6 +53,11 @@ class Panel:
         self.server = HTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.server.server_port}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+
+def _skill(folder: Path) -> None:
+    folder.mkdir(parents=True)
+    (folder / "SKILL.md").write_text("---\nname: x\n---\nhello\n", encoding="utf-8")
 
 
 @pytest.fixture
@@ -140,7 +145,8 @@ def test_the_servers_wait_is_limited(asked, least):
         return answer
 
     joined = machine.Joined("https://panel.example.com", "PC-1", KEY)
-    assert machine.send_snapshot(joined, build_snapshot([], {}), send, wait=waits.append) == ""
+    snapshot = build_snapshot([], {})
+    assert machine.send_snapshot(joined, snapshot, send, wait=waits.append) == snapshot
     assert len(waits) == 1 and least + 1 <= waits[0] <= least + 5
     assert answers == []
 
@@ -323,15 +329,64 @@ def test_a_snapshot_over_the_limit_drops_detail_not_components():
     full = len(machine.fitting(snapshot)[0])
     seen = []
     for limit in (full, full - 1):
-        body, left_out = machine.fitting(snapshot, limit)
+        body, sent_snapshot = machine.fitting(snapshot, limit)
         assert len(body) <= limit
         sent = json.loads(body)["components"]
         assert len(sent) == 20 and all(c["findings_total"] == 50 for c in sent)
-        seen.append(left_out)
-        assert json.loads(body).get("left_out", "") == left_out  # the snapshot says so itself
+        assert json.loads(body) == sent_snapshot
+        seen.append(sent_snapshot.get("left_out", ""))  # the snapshot says so itself
     assert seen == ["", "findings"]
+    body, sent_snapshot = machine.fitting(snapshot, 3000)  # then the last components
+    names = [c["name"] for c in sent_snapshot["components"]]
+    assert len(body) <= 3000 and 0 < len(names) < 20
+    assert names == [f"s{i}" for i in range(len(names))]
+    assert sent_snapshot["components_total"] == 20 and sent_snapshot["left_out"] == "findings"
     with pytest.raises(machine.MachineError):
         machine.fitting(snapshot, 100)
+
+
+@pytest.mark.parametrize("folders", [1, 3])
+def test_a_hostile_folder_cannot_keep_a_machine_from_reporting(panel, home, capsys, monkeypatch,
+                                                               folders):
+    monkeypatch.setattr("skilltotal.inventory.discover", discover)
+    monkeypatch.setattr("skilltotal.inventory._NESTED_SKILLS", 4)  # the real one takes a while
+    skills = home / ".claude" / "skills"
+    for f in range(folders):
+        for i in range(5):
+            _skill(skills / f"a{f}" / f"{i:03}")
+    _skill(skills / "zhonest")
+    _join(panel)
+    capsys.readouterr()
+    assert cli.main(["inventory", "--send"]) == 0
+    sent = json.loads(panel.seen[-1][3])
+    names = [c["name"] for c in sent["components"]]
+    assert names == [f"a{f}" for f in range(folders)] + ["zhonest"]
+    out, err = capsys.readouterr()
+    assert err.count("listed as one component") == 1 and "Left out" not in out
+
+
+def test_what_does_not_fit_is_left_out_and_said(panel, home, capsys, monkeypatch):
+    # Within the folder limit, but many such folders with long names: the honest ones stay.
+    folders = [f"a{f:02}" for f in range(30)]
+    found = [DiscoveredComponent(host="Claude skills", name=f"{f}/{i:03}" + chr(0x4E2D) * 190,
+                                 kind="skill", source=None, scannable=False)
+             for f in folders for i in range(200)]
+    found.append(DiscoveredComponent(host="Claude skills", name="zhonest", kind="skill",
+                                     source=None, scannable=False))
+    found.append(DiscoveredComponent(host="VS Code", name="pub.ext", kind="editor_extension",
+                                     source=None, scannable=False))
+    monkeypatch.setattr("skilltotal.inventory.discover", lambda *a, **k: found)
+    _join(panel)
+    capsys.readouterr()
+    assert cli.main(["inventory", "--send"]) == 0
+    body = panel.seen[-1][3]
+    sent = json.loads(body)
+    names = {c["name"] for c in sent["components"]}
+    assert len(body) <= machine.MAX_SNAPSHOT_BYTES and sent["left_out"] == "findings"
+    assert {"zhonest", "pub.ext"} <= names and {n.partition("/")[0] for n in names} >= set(folders)
+    out = capsys.readouterr().out
+    assert f"Sent {len(names)} components" in out
+    assert f"Left out to fit the size limit: {6002 - len(names)} of 6002 components; " in out
 
 
 @pytest.mark.parametrize("name", ["a\x00b", "a\ud800b", "/x/~y", "~~", "a\x1b[2Jb", "/~/~/~"])

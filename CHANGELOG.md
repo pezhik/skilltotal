@@ -32,7 +32,8 @@ All notable changes to the SkillTotal engine. Format loosely follows
 - `skilltotal machine join` connects a machine to its company's server: it sends the join code and
   the machine's name, and stores the key it gets back. Only `skilltotal inventory --send` sends the
   snapshot there, always without code lines. `skilltotal machine leave` deletes the key.
-- `skilltotal inventory --send` also says what it dropped to stay under 2 MiB (`left_out`). When the
+- `skilltotal inventory --send` also says what it dropped to stay under 2 MiB (`left_out`): the lists
+  of findings, then components, so a very large folder does not stop the report. When the
   server has too many requests, the command waits as long as the server asks, 65 seconds at most, and
   tries once more.
   [How to run it every day](docs/installed-components.md#reporting-every-day) with Task Scheduler,
@@ -47,7 +48,8 @@ All notable changes to the SkillTotal engine. Format loosely follows
 - Data and text files (JSON, YAML, TOML, XML, CSV, lockfiles, Markdown, plain text) are read up to
   5 MiB instead of 2 MiB. All files over 2 MiB of a component share 16 MiB, entry points apart.
 - When a folder holds several skills, `inventory`, `guard --installed` and `watch` list each one
-  (`synced/docx` in the folder Claude syncs account skills into). An accept file entry for the whole
+  (`synced/docx` in the folder Claude syncs account skills into). A folder with more than 200 skills,
+  or 5,000 files and folders, stays one component, and a line on stderr says so. An accept file entry for the whole
   folder no longer applies to the skills in it.
 
 ### Fixed

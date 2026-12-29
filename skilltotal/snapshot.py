@@ -19,6 +19,7 @@ from __future__ import annotations
 import hashlib
 import os
 import re
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -54,9 +55,10 @@ _UNSTORABLE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f\ud800-\udfff]")
 def build_snapshot(items: list[dict[str, Any]], reports: dict[int, dict[str, Any]],
                    *, code_lines: bool = True) -> dict[str, Any]:
     """The snapshot of an inventory. ``reports`` holds the scan report of ``items[i]`` under
-    ``i``; ``code_lines=False`` leaves the evidence's code lines out."""
-    components = [_component(item, reports.get(i), code_lines)
-                  for i, item in enumerate(items[:MAX_COMPONENTS])]
+    ``i``; ``code_lines=False`` leaves the evidence's code lines out. When there are too many
+    components the last ones are missing, so they are in the order of :func:`_fair_order`."""
+    components = [_component(items[i], reports.get(i), code_lines)
+                  for i in _fair_order(items)[:MAX_COMPONENTS]]
     return {
         "format": SNAPSHOT_FORMAT,
         "version": SNAPSHOT_VERSION,
@@ -65,6 +67,18 @@ def build_snapshot(items: list[dict[str, Any]], reports: dict[int, dict[str, Any
         "components_total": len(items),
         "components": components,
     }
+
+
+def _fair_order(items: list[dict[str, Any]]) -> list[int]:
+    """The places of ``items``: the first component of every folder, then the second of every
+    folder. One folder that holds very many skills (``folder/skill``) cannot push out the rest."""
+    seen: Counter[tuple] = Counter()
+    turns = []
+    for item in items:
+        folder = (item.get("host"), item.get("kind"), str(item.get("name")).partition("/")[0])
+        turns.append(seen[folder])
+        seen[folder] += 1
+    return sorted(range(len(items)), key=turns.__getitem__)
 
 
 def _component(item: dict[str, Any], report: dict[str, Any] | None,

@@ -475,6 +475,14 @@ def test_a_folder_without_any_skill_is_one_component(tmp_path):
     assert _skill_names(tmp_path) == ["empty", "odd"]
 
 
+@pytest.mark.parametrize("count, listed", [(200, 200), (201, 1)])
+def test_a_folder_of_very_many_skills_is_one_component(tmp_path, count, listed):
+    for i in range(count):
+        _put(tmp_path / ".claude" / "skills" / "many" / f"{i:03}" / "SKILL.md")
+    names = _skill_names(tmp_path)
+    assert len(names) == listed and (listed > 1 or names == ["many"])
+
+
 def test_a_folder_too_large_to_walk_is_one_component(tmp_path, monkeypatch):
     monkeypatch.setattr("skilltotal.inventory._NESTED_ENTRIES", 1)
     _put(tmp_path / ".claude" / "skills" / "synced" / "docx" / "SKILL.md")

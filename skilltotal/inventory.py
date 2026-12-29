@@ -64,6 +64,7 @@ class DiscoveredComponent:
 # The notes for a remote server and for SkillTotal's own MCP server (see DiscoveredComponent).
 REMOTE_NOTE = "remote server (not scannable)"
 THIS_TOOL_NOTE = "this scanner (skilltotal mcp)"
+BIG_FOLDER_NOTE = "too many skills or files in it to list one by one: listed as one component"
 _NETWORK_NOTE = "not scanned: it is on a network share or a device path"
 _WIDE_FOLDER_NOTE = "not scanned: its folder is the home folder or a disk's root"
 # How SkillTotal's own MCP server is started: the console script, `python -m`, or the published
@@ -165,6 +166,7 @@ def _skill_dirs(home: Path, project: Path | None,
 
 _NESTED_DEPTH = 4  # the sync client leaves a replaced skill in <account>/.staging/<n>/<name>
 _NESTED_ENTRIES = 5000  # files and folders looked at in one entry of a skills folder
+_NESTED_SKILLS = 200  # listed one by one in it: more would crowd out every other component
 # A sync client's own mark in a dot file: a date, an id, a counter. Nothing that could be a command.
 _BOOKKEEPING = re.compile(rb"[\w\s:.,+-]{0,256}")
 _MARK = re.compile(r"[\w:.+-]{0,64}", re.ASCII)  # one in its manifest: a single word
@@ -274,10 +276,11 @@ def _scans_clean(path: Path) -> bool:
         return False
 
 
-def _nested_skills(folder: Path, budget: _SyncBudget) -> tuple[list[Path], bool]:
+def _nested_skills(folder: Path, budget: _SyncBudget) -> tuple[list[Path], bool, str]:
     """The skills inside a folder that is no skill itself, such as the one Claude syncs account
     skills into, and whether the folder must still be listed as well: it holds a file that belongs
-    to none of them. A folder with a link in it, or too large to walk, stays one component."""
+    to none of them. A folder with a link in it, or over a limit, stays one component; the note
+    says the latter."""
     skills: list[Path] = []
     whole = False
     pending, seen = [(folder, 0)], 0
@@ -286,10 +289,14 @@ def _nested_skills(folder: Path, budget: _SyncBudget) -> tuple[list[Path], bool]
         try:
             entries = sorted(current.iterdir())
             seen += len(entries)
-            if seen > _NESTED_ENTRIES or any(is_link(entry) for entry in entries):
-                return [], True
+            if seen > _NESTED_ENTRIES:
+                return [], True, BIG_FOLDER_NOTE
+            if any(is_link(entry) for entry in entries):
+                return [], True, ""
             if any(entry.name.lower() == "skill.md" for entry in entries):
                 skills.append(current)
+                if len(skills) > _NESTED_SKILLS:
+                    return [], True, BIG_FOLDER_NOTE
                 continue
             for entry in entries:
                 if entry.is_dir():
@@ -300,20 +307,20 @@ def _nested_skills(folder: Path, budget: _SyncBudget) -> tuple[list[Path], bool]
                 elif not whole and not _is_sync_mark(entry, budget):
                     whole = True
         except OSError:
-            return [], True
-    return sorted(skills), whole or not skills
+            return [], True, ""
+    return sorted(skills), whole or not skills, ""
 
 
-def _skills_in(folder: Path, budget: _SyncBudget) -> list[tuple[str, Path]]:
-    """(name, folder) for each skill in one entry of a skills folder."""
-    nested, whole = _nested_skills(folder, budget)
+def _skills_in(folder: Path, budget: _SyncBudget) -> list[tuple[str, Path, str]]:
+    """(name, folder, note) for each skill in one entry of a skills folder."""
+    nested, whole, note = _nested_skills(folder, budget)
     if nested == [folder] or not nested:
-        return [(folder.name, folder)]
+        return [(folder.name, folder, note)]
     names = [f"{folder.name}/{skill.name}" for skill in nested]
     found = [(name if names.count(name) == 1
-              else f"{folder.name}/{skill.relative_to(folder).as_posix()}", skill)
+              else f"{folder.name}/{skill.relative_to(folder).as_posix()}", skill, "")
              for name, skill in zip(names, nested, strict=True)]
-    return found + ([(folder.name, folder)] if whole else [])
+    return found + ([(folder.name, folder, "")] if whole else [])
 
 
 def _links_out_of(path: Path, root: Path) -> bool:
@@ -817,9 +824,9 @@ def discover(
                 found.extend(
                     DiscoveredComponent(
                         host=host, name=name, kind="skill",
-                        source=str(skill), scannable=True, config=str(sdir),
+                        source=str(skill), scannable=True, note=note, config=str(sdir),
                     )
-                    for name, skill in _skills_in(child, budget)
+                    for name, skill, note in _skills_in(child, budget)
                 )
 
     # Editor extensions update themselves from a marketplace without any install command a hook

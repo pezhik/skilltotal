@@ -1969,14 +1969,18 @@ def _send_snapshot(joined, snapshot: dict) -> bool:
     from skilltotal.machine import MachineError, send_snapshot
 
     try:
-        left_out = send_snapshot(joined, snapshot, wait=_wait_for_server)
+        sent = send_snapshot(joined, snapshot, wait=_wait_for_server)
     except MachineError as exc:
         print(f"error: {_one_line(str(exc))}", file=sys.stderr)
         return False
-    print(_one_line(f"Sent {len(snapshot['components'])} components to {joined.server} "
+    print(_one_line(f"Sent {len(sent['components'])} components to {joined.server} "
                     f"as {joined.name}."))
+    missing = sent["components_total"] - len(sent["components"])
+    left_out = [f"{missing} of {sent['components_total']} components"] if missing else []
+    if sent.get("left_out"):
+        left_out.append("findings, except their number")
     if left_out:
-        print("Left out to fit the size limit: findings, except their number.")
+        print(f"Left out to fit the size limit: {'; '.join(left_out)}.")
     return True
 
 
@@ -2068,9 +2072,12 @@ def _malware_reason(item: dict) -> str:
 def _discovered(discover, args: argparse.Namespace) -> list:
     """What `inventory` and `guard --installed` check: everything discovered, less the editor
     extensions with --no-extensions."""
-    from skilltotal.inventory import EDITOR_EXTENSION
+    from skilltotal.inventory import BIG_FOLDER_NOTE, EDITOR_EXTENSION
 
     components = discover(project=Path(args.project).expanduser() if args.project else None)
+    if big := [c.name for c in components if c.note == BIG_FOLDER_NOTE]:
+        more = f" and {len(big) - 1} more" if len(big) > 1 else ""
+        print(f"note: {_one_line(big[0])}{more}: {BIG_FOLDER_NOTE}", file=sys.stderr)
     if args.no_extensions:
         components = [c for c in components if c.kind != EDITOR_EXTENSION]
     return components

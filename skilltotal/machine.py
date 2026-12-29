@@ -198,24 +198,34 @@ def join(home: Path, server: str, code: str, name: str, send: Send = http_send) 
     return joined
 
 
-def fitting(snapshot: dict[str, Any], limit: int = MAX_SNAPSHOT_BYTES) -> tuple[bytes, str]:
-    """The snapshot as the bytes to send and what had to be left out to fit: "" or ``findings``
-    (all but their number), which the snapshot then says itself in ``left_out``. A component with
-    very many findings must not keep the whole machine out of its company's sight."""
-    without = {**snapshot, "left_out": "findings",
-               "components": [{**c, "findings": []} for c in snapshot["components"]]}
-    for document, left_out in ((snapshot, ""), (without, "findings")):
-        body = json.dumps(document, ensure_ascii=False, separators=(",", ":")).encode()
-        if len(body) <= limit:
-            return body, left_out
+def _compact(document: dict[str, Any]) -> bytes:
+    return json.dumps(document, ensure_ascii=False, separators=(",", ":")).encode()
+
+
+def fitting(snapshot: dict[str, Any],
+            limit: int = MAX_SNAPSHOT_BYTES) -> tuple[bytes, dict[str, Any]]:
+    """The bytes to send, and the snapshot they hold. One that is too large loses its findings
+    (all but their number), which it then says itself in ``left_out``, and after that its last
+    components: ``components_total`` keeps counting them. No component, whatever is in it, may
+    keep the whole machine out of its company's sight."""
+    body = _compact(snapshot)
+    if len(body) > limit:
+        snapshot = {**snapshot, "left_out": "findings",
+                    "components": [{**c, "findings": []} for c in snapshot["components"]]}
+        body = _compact(snapshot)
+    while len(body) > limit and (kept := snapshot["components"]):
+        snapshot = {**snapshot, "components": kept[:len(kept) * limit // len(body)]}
+        body = _compact(snapshot)
+    if len(body) <= limit:
+        return body, snapshot
     raise MachineError("the snapshot is too large to send")
 
 
 def send_snapshot(joined: Joined, snapshot: dict[str, Any], send: Send = http_send, *,
-                  wait: Callable[[float], None] = time.sleep) -> str:
-    """Send the snapshot; returns what :func:`fitting` left out for its size. A server with too
+                  wait: Callable[[float], None] = time.sleep) -> dict[str, Any]:
+    """Send the snapshot; returns it as sent, see :func:`fitting`. A server with too
     many requests is asked once more, after ``wait``."""
-    body, left_out = fitting(snapshot)
+    body, sent = fitting(snapshot)
 
     def put() -> tuple[int, dict[str, Any]]:
         return _call(send, "PUT", f"{joined.server}/machines/snapshot", body,
@@ -232,4 +242,4 @@ def send_snapshot(joined: Joined, snapshot: dict[str, Any], send: Send = http_se
                            "company. Run `skilltotal machine leave`, then join with a new code")
     if status != 204:
         raise MachineError(f"the server did not take the snapshot: {_why(status, answer)}")
-    return left_out
+    return sent
