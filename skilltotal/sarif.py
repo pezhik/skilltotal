@@ -17,11 +17,9 @@ from urllib.parse import quote
 
 from skilltotal import __version__
 from skilltotal.models import (
-    ACTION_CODE_NOT_READ,
     ENTRY_POINT_TOO_LARGE,
     FILES_TOO_LARGE,
     UNANALYZED_INSTALL_SCRIPT,
-    UNANALYZED_LOADED_CODE,
     Report,
     Severity,
     ThreatClass,
@@ -116,9 +114,9 @@ def _sarif_doc(report: Report, uri_prefix: str = "", category: str = "") -> dict
     }
 
 
-# The needs_review notes that name the files over the size limit.
-_SIZE_NOTES = (UNANALYZED_INSTALL_SCRIPT, ACTION_CODE_NOT_READ, ENTRY_POINT_TOO_LARGE,
-               FILES_TOO_LARGE, UNANALYZED_LOADED_CODE)
+# The needs_review notes that name the files over the size limit. The one of an install script is
+# here whatever kept the script from being read.
+_SIZE_NOTES = (UNANALYZED_INSTALL_SCRIPT, ENTRY_POINT_TOO_LARGE, FILES_TOO_LARGE)
 
 
 def _file_location(relpath: str, uri_prefix: str) -> dict:
@@ -133,7 +131,7 @@ def _invocations(report: Report, uri_prefix: str) -> dict:
         {
             "level": "warning",
             "message": {"text": f"{n.title}: {n.reason}"},
-            **({"locations": [_file_location(n.file, uri_prefix)]} if n.file else {}),
+            "locations": [_file_location(n.file or "", uri_prefix)],
         }
         for n in report.needs_review if n.title in _SIZE_NOTES
     ]

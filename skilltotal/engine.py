@@ -476,11 +476,9 @@ def analyze_directory(
             title=ACTION_CODE_NOT_READ,
             reason=(
                 "action.yml names these files as what the runner starts, and they were not read: "
-                + "; ".join(
-                    f"{_with_size(index.root, path)} ({'too large' if why == 'large' else why})"
-                    for path, why in unread_actions[:MAX_LARGE_NAMED])
-                + (f"; and {len(unread_actions) - MAX_LARGE_NAMED} more"
-                   if len(unread_actions) > MAX_LARGE_NAMED else "")
+                + "; ".join(f"{path} ({'too large' if why == 'large' else why})"
+                            for path, why in unread_actions[:5])
+                + (f"; and {len(unread_actions) - 5} more" if len(unread_actions) > 5 else "")
                 + ". What the action does was not checked."
             ),
         ))
@@ -543,7 +541,7 @@ def analyze_directory(
         ))
     unloaded = sorted({*unloaded, *packages.unread})
     if unloaded:
-        needs_review.append(_unloaded_note(index.root, unloaded))
+        needs_review.append(_unloaded_note(unloaded))
     if packages.undeclared_unread:
         needs_review.append(aggregated_review(
             category="coverage",
@@ -620,8 +618,13 @@ def analyze_directory(
             advice="This is the code the component runs, and nothing in it was checked. Read it, "
                    "or treat the component as unverified.",
         ))
-    large = [p for p in index.large if p not in install_scripts and p not in entry_points]
-    large.sort(key=lambda p: not _is_code_file(index, p))  # code first: the list has a limit
+    # The others are in this note, with their size, also when a note above says what starts them;
+    # only an install script keeps to its own. A file in a skipped folder is not in index.large.
+    unread_code = {path for path, _why in unread_actions}.union(unloaded)
+    large = sorted(
+        {*index.large, *(p for p in unread_code - indexed if _is_large_text(index.root, p))}
+        - {*large_entries, *install_scripts},
+        key=lambda p: (not _is_code_file(index, p), p))  # code first: the list has a limit
     if large:
         needs_review.append(aggregated_review(
             category="coverage",
@@ -2033,6 +2036,10 @@ def _archive_gaps_note(gaps: dict[str, dict[str, int]]) -> NeedsReview:
 MAX_LARGE_NAMED = 100
 
 
+def _is_large_text(root: Path, relpath: str) -> bool:
+    return _with_size(root, relpath) != relpath and FileIndex._large_text(root / relpath)
+
+
 def _with_size(root: Path, relpath: str) -> str:
     """The file's name, with its size when it is over MAX_FILE_BYTES."""
     try:
@@ -2046,16 +2053,19 @@ def _with_size(root: Path, relpath: str) -> str:
 
 
 def _unanalyzed_install_script(root: Path, relpath: str, script: str) -> NeedsReview:
-    name = _with_size(root, relpath)
+    try:
+        too_large = (root / relpath).stat().st_size > MAX_FILE_BYTES
+    except OSError:
+        too_large = False
     why = (
-        f"it is larger than {MAX_FILE_BYTES // (1024 * 1024)} MiB" if name != relpath
+        f"it is larger than {MAX_FILE_BYTES // (1024 * 1024)} MiB" if too_large
         else "it is not text the scanner reads, or it was excluded from the scan"
     )
     return NeedsReview(
         category="coverage",
         title=UNANALYZED_INSTALL_SCRIPT,
         reason=(
-            f"package.json runs {name} at install time ({script}), and it was not analyzed: "
+            f"package.json runs {relpath} at install time ({script}), and it was not analyzed: "
             f"{why}. Nothing in it was checked, so read it before installing."
         ),
         file=relpath,
@@ -2376,11 +2386,10 @@ def _bundled_phrase(packages: BundledCode) -> str:
     )
 
 
-def _unloaded_note(root: Path, unloaded: list[str]) -> NeedsReview:
+def _unloaded_note(unloaded: list[str]) -> NeedsReview:
     """Code the component loads from a skipped folder that could not be read."""
-    shown = ", ".join(_with_size(root, p) for p in unloaded[:MAX_LARGE_NAMED])
-    rest = len(unloaded) - MAX_LARGE_NAMED
-    more = f", and {rest} more" if rest > 0 else ""
+    shown = ", ".join(unloaded[:5])
+    more = f", and {len(unloaded) - 5} more" if len(unloaded) > 5 else ""
     return NeedsReview(
         category="coverage",
         title=UNANALYZED_LOADED_CODE,

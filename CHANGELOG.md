@@ -29,7 +29,8 @@ All notable changes to the SkillTotal engine. Format loosely follows
 
 ### Changed
 - Files over the size limit, which are not read, are named with their size in the report, up to 100
-  in one note (before, five names without a size). SARIF has these notes too, as
+  in one note (before, five names without a size). An install script over the limit keeps its own
+  note, without the size. SARIF has these notes too, as
   `toolExecutionNotifications`. The score and the decisions of `guard` and the plugin are unchanged.
 
 ### Fixed

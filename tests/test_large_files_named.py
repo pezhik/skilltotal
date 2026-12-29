@@ -20,6 +20,7 @@ from skilltotal.models import (
     FILES_TOO_LARGE,
     NOTHING_READ,
     UNANALYZED_INSTALL_SCRIPT,
+    UNANALYZED_LOADED_CODE,
 )
 from skilltotal.report import render_json, render_text
 from skilltotal.sarif import render_sarif
@@ -54,20 +55,23 @@ ACTION = "name: a\ndescription: b\nruns:\n  using: node20\n  main: dist/index.js
     ({"package.json": _manifest(), "run.js": _over(3 * MIB) + DECODE},
      "run.js", ENTRY_POINT_TOO_LARGE, "3.01 MiB"),
     ({"package.json": _manifest(scripts={"postinstall": "node setup.js"}), "run.js": SMALL_JS,
-      "setup.js": _over(3 * MIB) + DECODE}, "setup.js", UNANALYZED_INSTALL_SCRIPT, "3.01 MiB"),
+      "setup.js": _over(3 * MIB) + DECODE}, "setup.js", UNANALYZED_INSTALL_SCRIPT, None),
     ({"action.yml": ACTION, "dist/index.js": _over(3 * MIB) + DECODE},
-     "dist/index.js", ACTION_CODE_NOT_READ, "3.01 MiB"),
-], ids=["any-file", "entry-point", "install-script", "action"])
+     "dist/index.js", FILES_TOO_LARGE, "3.01 MiB"),
+    ({"package.json": _manifest(), "run.js": "require('./vendor/x/a.js');\n",
+      "vendor/x/a.js": _over(2 * MIB) + DECODE}, "vendor/x/a.js", FILES_TOO_LARGE, "2.01 MiB"),
+], ids=["any-file", "entry-point", "install-script", "action", "loaded"])
 def test_a_large_file_is_named_with_its_size_in_every_format(tmp_path, files, name, title, size):
     report = analyze(_write(tmp_path, files))
     assert report.risk_score == 0
     assert not [f for f in report.findings if f.id != "ST-INSTALL-NPM"]  # the manifest's own
     note = next(n for n in report.needs_review if n.title == title)
-    assert f"{name} ({size})" in note.reason
+    named = f"{name} ({size})" if size else name  # the install script's own note has no size
+    assert named in note.reason and (size or "it is larger than 2 MiB" in note.reason)
     assert re.search("[Nn]othing in (it|them) was checked|was not checked", note.reason)
 
     text = " ".join(render_text(report).split())
-    assert title in text and f"{name} ({size})" in text
+    assert title in text and named in text
     assert note.to_dict() in json.loads(render_json(report))["needs_review"]
     run = json.loads(render_sarif(report))["runs"][0]
     assert len(run["results"]) == len(report.findings)
@@ -87,6 +91,28 @@ def test_the_note_names_a_hundred_files_and_counts_the_rest(tmp_path, monkeypatc
     assert note.reason.count(" MiB)") == 100
     assert "103 text file(s)" in note.reason and "and 3 more" in note.reason
     assert note.file == "zz/last.js"  # code comes first
+
+
+def test_the_other_notes_read_as_in_1_76(tmp_path):
+    """Only the note of the large files got sizes and a longer list."""
+    big = _over(3 * MIB)
+    report = analyze(_write(tmp_path, {
+        "package.json": _manifest(scripts={"postinstall": "node setup.js"}), "setup.js": big,
+        "run.js": "".join(f"require('./vendor/x/{i}.js');\n" for i in range(7)),
+        **{f"vendor/x/{i}.js": big for i in range(7)},
+        **{f"a{i}/action.yml": ACTION for i in range(7)},
+        **{f"a{i}/dist/index.js": big for i in range(7)}}))
+    reasons = {n.title: n.reason for n in report.needs_review}
+    assert reasons[UNANALYZED_INSTALL_SCRIPT] == (
+        "package.json runs setup.js at install time (postinstall), and it was not analyzed: it is "
+        "larger than 2 MiB. Nothing in it was checked, so read it before installing.")
+    assert reasons[ACTION_CODE_NOT_READ] == (
+        "action.yml names these files as what the runner starts, and they were not read: "
+        + "; ".join(f"a{i}/dist/index.js (too large)" for i in range(5))
+        + "; and 2 more. What the action does was not checked.")
+    shown = ", ".join(f"vendor/x/{i}.js" for i in range(5))
+    assert f": {shown}, and 2 more." in reasons[UNANALYZED_LOADED_CODE]
+    assert reasons[FILES_TOO_LARGE].count("(3.01 MiB)") == 14
 
 
 def test_no_large_file_leaves_no_trace(tmp_path):

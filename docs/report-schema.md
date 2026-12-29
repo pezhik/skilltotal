@@ -217,7 +217,8 @@ the repository root, for Code Scanning), and `--sarif-category NAME` sets
 `runs[0].properties.config_hidden` holds the same object as the JSON report's
 `metadata.config_hidden`; the hidden findings are not results, so they raise no alert.
 
-Files that were not checked because of their size are not results either. The notes that name
+Files that were not checked because of their size, and install scripts that could not be read, are
+not results either. The notes that name
 them are `warning` entries in `runs[0].invocations[0].toolExecutionNotifications`, with the location
 of the first file. The run has no `invocations` when there are none.
 

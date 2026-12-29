@@ -127,7 +127,8 @@ notes name the files and folders.
   `browser`, `bin`, `exports`). Entry points are read up to 3 MiB, those of a VS Code extension up
   to 8 MiB. Each text file over its limit is listed in `needs_review` with its size, as not
   checked (a note names up to 100 files and counts the rest), and in SARIF as a notification.
-  It does not change the score. A low
+  It does not change the score. An install script over the limit has a note of its own, which
+  says it is larger than 2 MiB. A low
   verdict over unread code reads "Partially analyzed", and the report counts the files in
   `verdict.unanalyzed_files`.
 - **Dependency and environment folders are skipped:** `node_modules/`, `vendor/` (and
