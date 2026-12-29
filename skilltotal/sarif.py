@@ -114,8 +114,8 @@ def _sarif_doc(report: Report, uri_prefix: str = "", category: str = "") -> dict
     }
 
 
-# The needs_review notes that name the files over the size limit. The one of an install script is
-# here whatever kept the script from being read.
+# The needs_review notes about files over the size limit, besides any that lists such files. The
+# one of an install script is here whatever kept the script from being read.
 _SIZE_NOTES = (UNANALYZED_INSTALL_SCRIPT, ENTRY_POINT_TOO_LARGE, FILES_TOO_LARGE)
 
 
@@ -127,14 +127,17 @@ def _file_location(relpath: str, uri_prefix: str) -> dict:
 def _invocations(report: Report, uri_prefix: str) -> dict:
     """The files that were not checked because of their size, as the scanner's own warnings: no
     rule matched, so they are no results. Absent when there are none."""
-    notes = [
-        {
-            "level": "warning",
-            "message": {"text": f"{n.title}: {n.reason}"},
-            "locations": [_file_location(n.file or "", uri_prefix)],
-        }
-        for n in report.needs_review if n.title in _SIZE_NOTES
-    ]
+    notes = []
+    for n in report.needs_review:
+        if n.title not in _SIZE_NOTES and not n.large_files:
+            continue
+        note: dict = {"level": "warning", "message": {"text": f"{n.title}: {n.reason}"}}
+        files = [f["file"] for f in n.large_files["files"]] if n.large_files else [n.file]
+        if places := [_file_location(p, uri_prefix) for p in files if p]:
+            note["locations"] = places
+        if n.large_files:
+            note["properties"] = {"large_files": n.large_files}
+        notes.append(note)
     if not notes:
         return {}
     return {"invocations": [{"executionSuccessful": True, "toolExecutionNotifications": notes}]}

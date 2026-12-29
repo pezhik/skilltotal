@@ -312,15 +312,22 @@ class NeedsReview:
     reason: str
     file: str | None = None
     line: int | None = None
+    # The files over the size limit this note is about: {"files": [{"file", "size_bytes"}],
+    # "more": how many are not listed}. Not part of what makes two notes the same: a size changes
+    # with every release of an honest component.
+    large_files: dict[str, Any] | None = field(default=None, compare=False)
 
     def to_dict(self) -> dict[str, Any]:
-        return {
+        out = {
             "category": self.category,
             "title": self.title,
             "reason": self.reason,
             "file": self.file,
             "line": self.line,
         }
+        if self.large_files is not None:
+            out["large_files"] = self.large_files
+        return out
 
 
 @dataclass

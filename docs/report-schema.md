@@ -24,7 +24,7 @@ It is the stable, machine-readable contract for any consumer: CI scripts, dashbo
 that imports the engine and returns `Report.to_dict()`.
 
 > **Formal contract:** [`report.schema.json`](report.schema.json) (JSON Schema, report
-> schema version **1.15**) is the machine-readable source of truth. Consumers should validate
+> schema version **1.16**) is the machine-readable source of truth. Consumers should validate
 > against it. `tests/test_report_schema.py` guards it: any change to the report shape that is
 > not reflected in the schema fails CI, forcing a deliberate `REPORT_SCHEMA_VERSION` bump.
 > See [releasing.md](releasing.md) for version-bump rules.
@@ -163,6 +163,7 @@ Low-confidence or un-evidenced signals. **Never affects the score.**
 | `reason` | string | Why it could not be confirmed as a finding |
 | `file` | string \| null | File if known, else `null` |
 | `line` | integer \| null | 1-based line when the heuristic knows it (added in 1.1) |
+| `large_files` | object | Present only when the note is about text files over the size limit, which were not read: `files` (`file` and `size_bytes` of each, code first, at most 100) and `more` (how many are not listed). `reason` names only the first five. `skilltotal diff` does not compare it, so a file that only grew is no new gap (added in 1.16) |
 
 ### `metadata`
 | Field | Type | Notes |
@@ -173,7 +174,7 @@ Low-confidence or un-evidenced signals. **Never affects the score.**
 | `generated_at` | string | ISO-8601 UTC timestamp |
 | `files_indexed` | integer | Files analyzed |
 | `files_skipped_binary` | integer | Binary files skipped |
-| `files_skipped_large` | integer | Files over the size cap skipped. The `needs_review` notes name the text files among them, with their size |
+| `files_skipped_large` | integer | Files over the size cap skipped. `large_files` in the `needs_review` notes lists the text files among them, with their size |
 | `scanners_run` | array | Scanner names that ran |
 | `findings_by_severity` | object | Counts per severity |
 | `mcp_tools` | array | One entry per MCP tool the files define (a JSON tool listing, a Python `.tool` decorator, a JS/TS `server.tool` / `registerTool` call): `name`, `file`, `description_sha256`, `schema_sha256` (first 16 hex characters). `skilltotal diff` compares the two sides' lists to report tool definitions that changed. At most 500 entries; empty when the component defines no tools (added in 1.12) |
@@ -218,9 +219,10 @@ the repository root, for Code Scanning), and `--sarif-category NAME` sets
 `metadata.config_hidden`; the hidden findings are not results, so they raise no alert.
 
 Files that were not checked because of their size, and install scripts that could not be read, are
-not results either. The notes that name
-them are `warning` entries in `runs[0].invocations[0].toolExecutionNotifications`, with the location
-of the first file. The run has no `invocations` when there are none.
+not results either. The notes about
+them are `warning` entries in `runs[0].invocations[0].toolExecutionNotifications`, with the files as
+`locations` and the note's `large_files` in `properties`. The run has no `invocations` when there
+are none.
 
 ## Diff (JSON)
 
@@ -236,7 +238,7 @@ of the first file. The run has no `invocations` when there are none.
 | `changed_findings` | array | Rules in both whose evidence changed: `id`, `severity`, `title`, `threat_class`, `added_evidence`, `removed_evidence` (evidence objects matched by the baseline fingerprint, so moved lines are not changes) |
 | `capabilities_added`, `capabilities_removed` | array of string | Capability names |
 | `ruleset_mismatch` | boolean | `true` when the two sides were scanned with different rulesets, so some changes may come from the rules rather than the component |
-| `coverage_gaps_added` | array | `needs_review` notes that say part of the new version was not analyzed, which the old version did not have. A file over the size limit that only changed its size is not new. A finding that disappeared with such a part may only be out of view |
+| `coverage_gaps_added` | array | `needs_review` notes that say part of the new version was not analyzed, which the old version did not have. A finding that disappeared with such a part may only be out of view |
 | `mcp_tools_changed` | array | MCP tools added, removed or changed between the two versions: `name`, `file`, `change` (`added`, `removed`, `changed`) and `changed` (`description`, `schema`). Compared from each side's `metadata.mcp_tools`; empty when a side was saved by an engine that did not record it. Not a finding and not counted by `--fail-on-new` |
 | `summary` | string | One line for a person |
 

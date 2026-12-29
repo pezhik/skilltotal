@@ -3,10 +3,7 @@
 from __future__ import annotations
 
 import json
-import re
 from pathlib import Path
-
-import pytest
 
 from skilltotal.cli import EXIT_ERROR, EXIT_FAIL_ON_HIGH, EXIT_OK, main
 from skilltotal.diff import diff_reports, max_new_severity
@@ -188,92 +185,21 @@ def test_exclude_and_config_narrow_a_diff(tmp_path: Path, capsys):
     capsys.readouterr()
 
 
-# ---------------------------------------------------------------- files over the size limit
-
-def _with_large(root: Path, sizes: dict[str, int]) -> dict:
-    """The report of a package with data files of these sizes, in bytes."""
-    _make_pkg(root.parent, root.name)
-    for name, size in sizes.items():
-        path = root / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("word\n" * (size // 5), encoding="utf-8")
-    return analyze(str(root)).to_dict()
-
-
-def _gaps(old: dict, new: dict) -> list[str]:
-    return [n["title"] for n in diff_reports(old, new).coverage_gaps_added]
-
-
-LARGE = "Files too large to analyze"
-MIB = 1024 * 1024
-
-
-def _as_saved_by_1_76(report: dict) -> dict:
-    """The same report with the note 1.76.0 wrote: in name order, no sizes, five names."""
-    saved = json.loads(json.dumps(report))
-    note = next(n for n in saved["needs_review"] if n["title"] == LARGE)
-    count, _, rest = note["reason"].partition(": ")
-    names = sorted(re.findall(r"(?:^|, )(.+?) \(\d+\.\d\d MiB\)", rest))
-    more = f", and {len(names) - 5} more" if len(names) > 5 else ""
-    tests = re.search(r"\. \d+ of the files are test code", rest)
-    note["file"] = names[0]
-    note["reason"] = (f"{count}: {', '.join(names[:5])}{more}{tests[0] if tests else ''}. "
-                      "Nothing in them was checked.")
-    return saved
-
-
-def test_a_large_file_that_grew_is_no_new_gap(tmp_path: Path, capsys):
-    old = _with_large(tmp_path / "a", {"words.txt": 3 * MIB})
-    new = _with_large(tmp_path / "b", {"words.txt": 3 * MIB + 100_000})
-    assert _gaps(old, new) == [] == _gaps(new, old)
-    args = ["diff", str(tmp_path / "a"), str(tmp_path / "b"), "--fail-on-unanalyzed"]
-    assert main(args) == EXIT_OK
-
-
-def test_an_entry_point_over_the_limit_that_grew_is_no_new_gap(tmp_path: Path):
-    reports = []
-    for name, size in (("a", 3 * MIB + 10), ("b", 3 * MIB + 100_000), ("c", 100)):
-        root = tmp_path / name
-        root.mkdir()
-        (root / "package.json").write_text(
-            json.dumps({"name": "x", "version": "1.0.0", "main": "run.js"}), encoding="utf-8")
-        (root / "run.js").write_text("// a line\n" * (size // 10 + 1), encoding="utf-8")
-        reports.append(analyze(str(root)).to_dict())
-    old, new, small = reports
-    assert _gaps(old, new) == []
-    assert "Entry point too large to analyze" in _gaps(small, new)
-
-
-@pytest.mark.parametrize("old, new", [
-    ({}, {"words.txt": 3 * MIB}),
-    ({"words.txt": MIB}, {"words.txt": 3 * MIB}),
-    ({"words.txt": 3 * MIB}, {"words.txt": 3 * MIB, "more.txt": 3 * MIB}),
-    ({"words.txt": 3 * MIB}, {"other.txt": 3 * MIB}),
-], ids=["added", "grew-over-the-limit", "one-more", "another"])
-def test_a_newly_large_file_is_a_new_gap(tmp_path: Path, old, new):
-    before, after = _with_large(tmp_path / "a", old), _with_large(tmp_path / "b", new)
-    assert _gaps(before, after) == [LARGE]
-    args = ["diff", str(tmp_path / "a"), str(tmp_path / "b"), "--fail-on-unanalyzed"]
-    assert main(args) == EXIT_FAIL_ON_HIGH
-
-
-@pytest.mark.parametrize("names", [
-    ["words.txt"], ["data/a.json", "lib/b.js", "tests/c.txt"],
-    ["a, b.txt", *(f"data/{i}.txt" for i in range(6)), "zz/last.js"],
-], ids=["one", "code-and-test", "more-than-five"])
-def test_a_report_saved_by_1_76_has_the_same_gap(tmp_path: Path, names):
-    new = _with_large(tmp_path / "a", dict.fromkeys(names, 2 * MIB + 50_000))
-    old = _as_saved_by_1_76(new)
-    assert "MiB)" not in str(old["needs_review"]) and old["needs_review"] != new["needs_review"]
-    assert _gaps(old, new) == []
-    more = _with_large(tmp_path / "b", dict.fromkeys([*names, "zzz.txt"], 2 * MIB + 50_000))
-    assert _gaps(old, more) == [LARGE]
-
-
-def test_a_file_name_cannot_hide_a_newly_large_file(tmp_path: Path):
-    """The names in the note are the component's own text."""
-    tail = "a. Nothing in them was checked."
-    old = _with_large(tmp_path / "a", {f"{tail}txt": 2 * MIB + 50_000})
-    new = _with_large(tmp_path / "b", {f"{tail}txt": 2 * MIB + 50_000, "b.txt": 3 * MIB})
-    other = _with_large(tmp_path / "c", {f"{tail}md": 3 * MIB})
-    assert _gaps(old, new) == [LARGE] == _gaps(old, other)
+def test_a_large_file_that_grew_or_a_report_of_1_76_is_no_new_gap(tmp_path: Path, capsys):
+    """The sizes are in `large_files`, which no comparison reads."""
+    for name, size in (("a", 3 * 1024 * 1024), ("b", 3 * 1024 * 1024 + 100_000)):
+        pkg = _make_pkg(tmp_path, name)
+        (pkg / "words.txt").write_text("word\n" * (size // 5), encoding="utf-8")
+    old, new = (analyze(str(tmp_path / n)).to_dict() for n in ("a", "b"))
+    [note] = [n for n in old["needs_review"] if n["title"] == "Files too large to analyze"]
+    assert note in old["needs_review"] and note not in new["needs_review"]  # the size differs
+    del note["large_files"]  # the note as 1.76.0 wrote it
+    assert note["reason"] == ("1 text file(s) larger than 2 MiB were not read: words.txt. "
+                              "Nothing in them was checked.")
+    saved = tmp_path / "old.json"
+    saved.write_text(json.dumps(old), encoding="utf-8")
+    capsys.readouterr()
+    for before in (tmp_path / "a", saved):
+        args = ["diff", str(before), str(tmp_path / "b"), "--fail-on-unanalyzed", "--json"]
+        assert main(args) == EXIT_OK
+        assert json.loads(capsys.readouterr().out)["coverage_gaps_added"] == []

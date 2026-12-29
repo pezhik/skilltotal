@@ -199,4 +199,5 @@ def test_a_large_file_is_named_and_not_scanned(tmp_path, monkeypatch):
         **small, "lib/a.js": _fill("// a line") + DECODE + "\n"}))
     assert [name for name, _ in scanned] == ["package.json", "run.js"]
     assert _files_by_rule(report) == before
-    assert any("lib/a.js (" in n.reason for n in report.needs_review)
+    [large] = [n.large_files for n in report.needs_review if n.large_files]
+    assert [f["file"] for f in large["files"]] == ["lib/a.js"]

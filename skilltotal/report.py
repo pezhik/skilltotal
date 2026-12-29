@@ -218,9 +218,23 @@ def render_text(report: Report, *, markers_apply: bool = True, gate_hint: str = 
             where = f" ({one_line(n.file)})" if n.file else ""
             lines.append(f"{_INDENT}- [{n.category}] {one_line(n.title)}{where}")
             lines.append(f"{_INDENT*2}{one_line(n.reason)}")
+            lines.extend(_large_file_lines(n.large_files))
         lines.append("")
 
     return _terminal_safe("\n".join(lines).rstrip() + "\n")
+
+
+def _large_file_lines(large: dict | None) -> list[str]:
+    """The files over the size limit a note is about, one a line with the size."""
+    if not large:
+        return []
+    # Rounded up, so that a file just over 2 MiB does not read as one of 2.00 MiB.
+    lines = [f"{_INDENT*3}- {one_line(f['file'])} "
+             f"({-(-f['size_bytes'] * 100 // (1024 * 1024)) / 100:.2f} MiB)"
+             for f in large["files"]]
+    if large["more"]:
+        lines.append(f"{_INDENT*3}... and {large['more']} more")
+    return lines
 
 
 def _config_hidden_lines(hidden: dict | None) -> list[str]:

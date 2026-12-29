@@ -13,6 +13,7 @@ import jsonschema  # a dev dependency: missing, the contract test fails rather t
 import pytest
 
 from skilltotal import REPORT_SCHEMA_VERSION, RULESET_VERSION
+from skilltotal.engine import analyze
 from tests.conftest import analyze_fixture
 
 SCHEMA_PATH = Path(__file__).resolve().parent.parent / "docs" / "report.schema.json"
@@ -73,6 +74,21 @@ def test_a_report_whose_baseline_hides_a_malicious_indicator_validates(tmp_path,
     main(["scan", str(root), "--json", "--baseline", str(baseline), "--no-config"])
     report = json.loads(capsys.readouterr().out)
     assert report["metadata"]["baseline_suppressed_malicious"]
+    jsonschema.validate(instance=report, schema=_schema())
+
+
+def test_a_report_with_large_files_and_one_of_1_76_validate(tmp_path):
+    # Schema 1.16: needs_review.large_files, absent in every older report.
+    (tmp_path / "index.js").write_text("module.exports = 1;\n", encoding="utf-8")
+    (tmp_path / "words.txt").write_text("word\n" * 500_000, encoding="utf-8")
+    report = analyze(str(tmp_path)).to_dict()
+    [note] = [n for n in report["needs_review"] if "large_files" in n]
+    assert note["large_files"] == {
+        "files": [{"file": "words.txt", "size_bytes": (tmp_path / "words.txt").stat().st_size}],
+        "more": 0}
+    jsonschema.validate(instance=report, schema=_schema())
+    del note["large_files"]
+    report["metadata"].update(schema_version="1.15", skilltotal_version="1.76.0")
     jsonschema.validate(instance=report, schema=_schema())
 
 

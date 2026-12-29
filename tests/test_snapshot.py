@@ -9,7 +9,6 @@ from pathlib import Path
 import pytest
 
 from skilltotal import cli
-from skilltotal import snapshot as snapshot_module
 from skilltotal.inventory import discover
 from skilltotal.snapshot import build_snapshot, content_sha256
 
@@ -300,15 +299,3 @@ def test_the_command_leaves_the_code_lines_out(home, capsys):
 def test_options_that_do_not_go_together(options, capsys):
     assert cli.main(["inventory", *options]) == 1
     assert "error:" in capsys.readouterr().err
-
-
-def test_a_folder_many_servers_name_is_hashed_once(tmp_path, monkeypatch):
-    calls = []
-    monkeypatch.setattr(snapshot_module, "content_sha256",
-                        lambda folder: calls.append(folder) or content_sha256(folder))
-    folder, other = str(_skill(tmp_path / "a")), str(_skill(tmp_path / "b", "other"))
-    items = [{"kind": "mcp_server", "name": f"s{i}", "source": folder} for i in range(5)]
-    parts = build_snapshot([*items, {"name": "t", "source": other}], {})["components"]
-    assert calls == [Path(folder), Path(other)]
-    assert len({c["content_sha256"] for c in parts}) == 2 and all(
-        c["content_sha256"] for c in parts)

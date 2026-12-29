@@ -28,12 +28,11 @@ All notable changes to the SkillTotal engine. Format loosely follows
   launchd or systemd.
 
 ### Changed
-- Files over the size limit, which are not read, are named with their size in the report, up to 100
-  in one note (before, five names without a size). An install script over the limit keeps its own
-  note, without the size. SARIF has these notes too, as
-  `toolExecutionNotifications`. The score and the decisions of `guard` and the plugin are unchanged.
-  `skilltotal diff` against a report saved by 1.76.0 can show this note as new once, when it now
-  names files that the old report listed only in another note.
+- Files over the size limit, which are not read, are listed with their size under the note that says
+  so, up to 100 a note (before, five names without a size). In the JSON report the list is the new
+  optional field `large_files` of a `needs_review` note (report schema 1.16); the note's text is
+  the same as before. SARIF has these notes too, as `toolExecutionNotifications`. The score and the
+  decisions of `guard`, `diff` and the plugin are unchanged.
 
 ### Fixed
 - `ST-SECRET-EXFIL`: a token sent to a host whose name only ends like its service's (`evilgithub.com`)

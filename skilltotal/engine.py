@@ -16,7 +16,6 @@ import re
 from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
-from functools import partial
 from pathlib import Path, PurePosixPath
 
 from skilltotal import (
@@ -471,7 +470,7 @@ def analyze_directory(
     findings: list[Finding] = []
     needs_review: list[NeedsReview] = []
     if unread_actions:
-        needs_review.append(NeedsReview(
+        needs_review.append(_with_large_files(index, [p for p, _why in unread_actions], NeedsReview(
             category="coverage",
             title=ACTION_CODE_NOT_READ,
             reason=(
@@ -481,12 +480,13 @@ def analyze_directory(
                 + (f"; and {len(unread_actions) - 5} more" if len(unread_actions) > 5 else "")
                 + ". What the action does was not checked."
             ),
-        ))
+        )))
     indexed = {f.relpath for f in index.files}
     for relpath, script in install_scripts.items():
         # An archive an install command unpacks was read member by member (or has a note below).
         if relpath not in indexed and relpath not in archives_read:
-            needs_review.append(_unanalyzed_install_script(Path(root), relpath, script))
+            needs_review.append(_with_large_files(
+                index, [relpath], _unanalyzed_install_script(Path(root), relpath, script)))
     if archive_gaps:
         needs_review.append(_archive_gaps_note(archive_gaps))
     if install_limits:
@@ -541,7 +541,7 @@ def analyze_directory(
         ))
     unloaded = sorted({*unloaded, *packages.unread})
     if unloaded:
-        needs_review.append(_unloaded_note(unloaded))
+        needs_review.append(_with_large_files(index, unloaded, _unloaded_note(unloaded)))
     if packages.undeclared_unread:
         needs_review.append(aggregated_review(
             category="coverage",
@@ -608,33 +608,23 @@ def analyze_directory(
     large_entries = [p for p in index.large if p in entry_points and p not in noted]
     if large_entries:
         cap = entry_cap // (1024 * 1024)
-        needs_review.append(aggregated_review(
+        needs_review.append(_with_large_files(index, large_entries, aggregated_review(
             category="coverage",
             title=ENTRY_POINT_TOO_LARGE,
             places=[(p, None) for p in large_entries],
             what=f"declared entry point(s) larger than {cap} MiB were not read",
-            shown_places=MAX_LARGE_NAMED,
-            label=partial(_with_size, index.root),
             advice="This is the code the component runs, and nothing in it was checked. Read it, "
                    "or treat the component as unverified.",
-        ))
-    # The others are in this note, with their size, also when a note above says what starts them;
-    # only an install script keeps to its own. A file in a skipped folder is not in index.large.
-    unread_code = {path for path, _why in unread_actions}.union(unloaded)
-    large = sorted(
-        {*index.large, *(p for p in unread_code - indexed if _is_large_text(index.root, p))}
-        - {*large_entries, *install_scripts},
-        key=lambda p: (not _is_code_file(index, p), p))  # code first: the list has a limit
+        )))
+    large = [p for p in index.large if p not in install_scripts and p not in entry_points]
     if large:
-        needs_review.append(aggregated_review(
+        needs_review.append(_with_large_files(index, large, aggregated_review(
             category="coverage",
             title=FILES_TOO_LARGE,
             places=[(p, None) for p in large],
             what=f"text file(s) larger than {MAX_FILE_BYTES // (1024 * 1024)} MiB were not read",
             advice="Nothing in them was checked.",
-            shown_places=MAX_LARGE_NAMED,
-            label=partial(_with_size, index.root),
-        ))
+        )))
     unanalyzed = _unanalyzed_code(index)
     prebuilt = prebuilt_artifacts(index)
     if unanalyzed:
@@ -2032,24 +2022,29 @@ def _archive_gaps_note(gaps: dict[str, dict[str, int]]) -> NeedsReview:
     )
 
 
-# How many files over the size limit one note names. The count in the note is of all of them.
-MAX_LARGE_NAMED = 100
+# How many files NeedsReview.large_files lists; the rest are counted.
+MAX_LARGE_LISTED = 100
 
 
-def _is_large_text(root: Path, relpath: str) -> bool:
-    return _with_size(root, relpath) != relpath and FileIndex._large_text(root / relpath)
-
-
-def _with_size(root: Path, relpath: str) -> str:
-    """The file's name, with its size when it is over MAX_FILE_BYTES."""
-    try:
-        size = (root / relpath).stat().st_size
-    except OSError:
-        return relpath
-    if size <= MAX_FILE_BYTES:
-        return relpath
-    # Rounded up, so that a file just over 2 MiB does not read as one of 2.00 MiB.
-    return f"{relpath} ({-(-size * 100 // (1024 * 1024)) / 100:.2f} MiB)"
+def _with_large_files(index: FileIndex, paths: Iterable[str], note: NeedsReview) -> NeedsReview:
+    """``note`` with those of ``paths`` that are text over the size limit, as data. Its text stays
+    as it is: ``diff`` compares it, and sizes change with every release."""
+    root = index.root.resolve()
+    found = []
+    for relpath in paths:
+        try:
+            path = (root / relpath).resolve()
+            size = path.stat().st_size if path.is_relative_to(root) else 0
+        except (OSError, ValueError, RuntimeError):
+            continue
+        if size > MAX_FILE_BYTES and FileIndex._large_text(path):
+            found.append({"file": relpath, "size_bytes": size})
+    if not found:
+        return note
+    # Code first: the list has a limit.
+    found.sort(key=lambda f: (not _is_code_file(index, f["file"]), f["file"]))
+    return replace(note, large_files={
+        "files": found[:MAX_LARGE_LISTED], "more": max(0, len(found) - MAX_LARGE_LISTED)})
 
 
 def _unanalyzed_install_script(root: Path, relpath: str, script: str) -> NeedsReview:

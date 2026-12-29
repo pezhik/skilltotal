@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://www.skilltotal.ai/schemas/report-1.15.json",
+  "$id": "https://www.skilltotal.ai/schemas/report-1.16.json",
   "title": "SkillTotal Report",
-  "description": "Machine-readable contract for skilltotal.models.Report.to_dict(). Report schema version 1.15 (1.14 + component.artifact_sha256; 1.14 = 1.13 + verdict.not_analyzed; 1.13 = 1.12 + metadata.config_hidden); each field notes the version that added it. Consumers (e.g. the web app) should validate against this; a breaking change here corresponds to a major engine version bump.",
+  "description": "Machine-readable contract for skilltotal.models.Report.to_dict(). Report schema version 1.16 (1.15 + needs_review.large_files; 1.15 = 1.14 + component.artifact_sha256; 1.14 = 1.13 + verdict.not_analyzed; 1.13 = 1.12 + metadata.config_hidden); each field notes the version that added it. Consumers (e.g. the web app) should validate against this; a breaking change here corresponds to a major engine version bump.",
   "type": "object",
   "required": [
     "component",
@@ -366,6 +366,29 @@
           "type": ["integer", "null"],
           "minimum": 1,
           "description": "1-based line when the heuristic knows it (added in 1.1); lets consumers deep-link."
+        },
+        "large_files": {
+          "type": "object",
+          "description": "Added in 1.16. Present only when the note is about text files over the size limit, which were not read: their paths and sizes, code first, at most 100, and how many more there are.",
+          "required": ["files", "more"],
+          "additionalProperties": false,
+          "properties": {
+            "files": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 100,
+              "items": {
+                "type": "object",
+                "required": ["file", "size_bytes"],
+                "additionalProperties": false,
+                "properties": {
+                  "file": { "type": "string" },
+                  "size_bytes": { "type": "integer", "minimum": 1 }
+                }
+              }
+            },
+            "more": { "type": "integer", "minimum": 0 }
+          }
         }
       }
     }

@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import re
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 
 from skilltotal.bounded_json import MAX_DEPTH
@@ -156,20 +156,16 @@ def aggregated_review(
     what: str,
     advice: str,
     capped: bool = False,
-    shown_places: int = REVIEW_PLACES_SHOWN,
-    label: Callable[[str], str] = str,
 ) -> NeedsReview:
     """One needs_review note for every place a review-only heuristic matched.
 
     These heuristics used to write one note per file or per line, so a single package could
     carry hundreds of identical rows (352 "Unparseable Python file" notes for one linter's test
     fixtures). The note now says how many places matched, names the first few as ``file:line``,
-    says how many are in test code, and points ``file``/``line`` at the first one. ``label``
-    gives the text that names a file.
+    says how many are in test code, and points ``file``/``line`` at the first one.
     """
-    shown = ", ".join(
-        f"{label(f)}:{ln}" if ln else label(f) for f, ln in places[:shown_places])
-    more = len(places) - shown_places
+    shown = ", ".join(f"{f}:{ln}" if ln else f for f, ln in places[:REVIEW_PLACES_SHOWN])
+    more = len(places) - REVIEW_PLACES_SHOWN
     if more > 0:
         shown += f", and {more}{'+' if capped else ''} more"
     count = f"{len(places)}{'+' if capped else ''}"
