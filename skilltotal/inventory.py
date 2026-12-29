@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 
-from skilltotal import jsonc
+from skilltotal import bounded_json, jsonc
 from skilltotal.file_index import is_link
 from skilltotal.untrusted_path import (
     inside_by_name,
@@ -169,10 +169,61 @@ _NESTED_FOLDERS = 2000
 _BOOKKEEPING = re.compile(rb"[\w\s:.,+-]{0,256}")
 
 
+_MANIFEST_BYTES = 1 << 20
+_WORD = re.compile(r"[^\W_]+")
+
+
+def _is_sync_manifest(path: Path) -> bool:
+    """The sync client's list of the skills beside it, and nothing more. Any other file of that
+    name is read by the scan of the folder: a nested skill can send the agent to it."""
+    try:
+        if path.stat().st_size > _MANIFEST_BYTES:
+            return False
+        data, cut = bounded_json.loads_cut(path.read_bytes(), object_pairs_hook=_no_key_twice)
+    except ValueError:
+        return False
+    if cut or not isinstance(data, dict) or not data.keys() <= {"lastUpdated", "skills"} \
+            or not isinstance(data.get("lastUpdated", 0), int) \
+            or not isinstance(data.get("skills"), list):
+        return False
+    try:
+        return all(_is_sync_entry(entry, path.parent) for entry in data["skills"])
+    except (OSError, UnicodeEncodeError):  # a skill it names is not there, or no text at all
+        return False
+
+
+def _no_key_twice(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    if len(dict(pairs)) != len(pairs):
+        raise ValueError("a key is given twice")  # only the last one would be seen here
+    return dict(pairs)
+
+
+def _is_sync_entry(entry: object, folder: Path) -> bool:
+    """One skill of the list: short marks, and a description its own SKILL.md also gives, where
+    it is scanned."""
+    if not isinstance(entry, dict) or not all(isinstance(v, str) for v in entry.values()) \
+            or not entry.keys() <= {"skillId", "name", "description", "source", "updatedAt"}:
+        return False
+    marks = (v for k, v in entry.items() if k != "description")
+    if not all(_BOOKKEEPING.fullmatch(mark.encode()) for mark in marks):
+        return False
+    words = _WORD.findall(entry.get("description", ""))
+    if not words:
+        return not entry.get("description")
+    name = entry.get("name", "")
+    if not re.fullmatch(r"[\w-][\w.-]*", name):
+        return False
+    skill = folder / name / "SKILL.md"
+    if is_link(skill) or is_link(skill.parent) or skill.stat().st_size > _MANIFEST_BYTES:
+        return False
+    text = _WORD.findall(skill.read_text(encoding="utf-8", errors="replace"))
+    return f" {' '.join(words)} " in f" {' '.join(text)} "
+
+
 def _is_sync_mark(path: Path) -> bool:
     """A file the sync client keeps for itself: its manifest, or a short mark in a dot file."""
     if path.name == "manifest.json":
-        return isinstance(_load(path), dict)
+        return _is_sync_manifest(path)
     return path.name.startswith(".") and path.stat().st_size <= 256 \
         and _BOOKKEEPING.fullmatch(path.read_bytes()) is not None
 
