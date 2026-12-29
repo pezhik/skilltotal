@@ -7,9 +7,11 @@ what is not written here does not leave. Never pass an inventory item or a repor
 
 What stays out on purpose: paths outside the component, project names, commands and environments of
 MCP servers, addresses beyond a host name, error texts, secrets in any form (a redacted one keeps
-its first characters). A code line is sent only when nothing in it looks like a secret.
+its first characters). A code line is left out when it holds a secret one of the rules knows, an
+address with a login or a long key; a plain password in a command cannot be told from other text.
+That is why ``inventory --send`` leaves out all code lines.
 
-Pure library: nothing is sent here; the CLI prints it.
+Pure library: nothing is sent here.
 """
 
 from __future__ import annotations

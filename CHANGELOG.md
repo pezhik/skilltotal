@@ -27,11 +27,11 @@ All notable changes to the SkillTotal engine. Format loosely follows
 - `skilltotal inventory --snapshot` prints, as JSON, what a machine can share with an IT team: the
   installed components, their versions, a hash of their content, and the findings with file and
   line. It leaves out paths on the machine, project names, server commands, secrets in configs, and
-  code lines that look as if they hold a credential. `--no-code-lines` leaves out all code lines.
-  The snapshot is printed, not sent.
+  code lines in which it recognizes a secret. It does not recognize every password in a command:
+  `--no-code-lines` leaves out all code lines. The snapshot is printed, not sent.
 - `skilltotal machine join` connects a machine to its company's server: it sends the join code and
   the machine's name, and stores the key it gets back. Only `skilltotal inventory --send` sends the
-  snapshot there. `skilltotal machine leave` deletes the key.
+  snapshot there, always without code lines. `skilltotal machine leave` deletes the key.
 - `skilltotal inventory --send` also says what it dropped to stay under 2 MiB (`left_out`). When the
   server has too many requests, the command waits as long as the server asks, 65 seconds at most, and
   tries once more.

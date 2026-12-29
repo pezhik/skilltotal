@@ -309,14 +309,17 @@ skilltotal inventory --snapshot --no-code-lines
 For each component it gives the name, version, package, content hash, risk and findings
 ([every field](report-schema.md#machine-snapshot-json)). It leaves out:
 
-- paths outside the component, project names and config files;
+- paths to the component, project names and config files;
 - the commands and environment of MCP servers, and everything in a remote address except the host
   name;
 - secrets in config entries, even redacted. The entry is only marked as holding one;
-- code lines that look as if they hold a credential.
+- code lines in which SkillTotal recognizes a secret: a key one of its rules knows, an address with a
+  login in it, or 32 or more letters and digits in a row.
 
-The remaining code lines are text from the component. Read the snapshot before you share it, or use
-`--no-code-lines`. `--snapshot` prints the snapshot and does not send it anywhere.
+The remaining code lines are text from the component. They can hold what SkillTotal does not
+recognize, such as a plain password in a command (`--password=...`) or a path on your machine. Read
+the snapshot before you share it, or use `--no-code-lines`. `--snapshot` prints the snapshot and does
+not send it anywhere.
 
 ## Reporting to your company
 
@@ -325,7 +328,7 @@ server's address and a code:
 
 ```bash
 skilltotal machine join --server https://panel.example.com
-skilltotal inventory --snapshot   # what will be sent
+skilltotal inventory --snapshot --no-code-lines   # what will be sent
 skilltotal inventory --send
 ```
 
@@ -337,10 +340,10 @@ your home folder.
 
 Only `inventory --send` sends a snapshot, and only to the server the machine joined. The address
 must be `https://` (`http://` works only for a server on the same machine), and redirects are not
-followed. If the snapshot is over 2 MiB, the code lines are left out. If it is still over, the lists
-of findings are left out too, and only their number is sent. The command says what it left out, and
-the snapshot says it in one more field, `left_out`. Otherwise what is sent is what `--snapshot`
-prints.
+followed. Code lines are never sent, because nobody reads a scheduled report before it leaves: a
+finding is sent with its rule, file and line. If the snapshot is over 2 MiB, the lists of findings
+are left out, and only their number is sent. The command then says so, and the snapshot says it in
+one more field, `left_out`. Otherwise what is sent is what `--snapshot --no-code-lines` prints.
 
 SkillTotal uses the key only to send this machine's snapshot. Whoever gets hold of the key can send
 one in this machine's name, so treat it as a password.

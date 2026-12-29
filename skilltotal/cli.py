@@ -406,14 +406,14 @@ def build_parser() -> argparse.ArgumentParser:
     inv.add_argument(
         "--no-code-lines",
         action="store_true",
-        help="With --snapshot or --send: leave out the code lines shown as evidence.",
+        help="With --snapshot: leave out the code lines shown as evidence. --send always does.",
     )
     inv.add_argument(
         "--send",
         action="store_true",
         help=(
             "Send that snapshot to the company this machine joined with `skilltotal machine "
-            "join`. See it first with --snapshot."
+            "join`, without code lines. See it first with --snapshot --no-code-lines."
         ),
     )
     inv.add_argument(
@@ -463,7 +463,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Let this machine report its AI components to your company, or stop.",
         description="Joining sends the code and this machine's name and stores the key it gets "
                     "back. Only `skilltotal inventory --send` sends a snapshot, the one that "
-                    "`skilltotal inventory --snapshot` prints.",
+                    "`skilltotal inventory --snapshot --no-code-lines` prints.",
     )
     machine_sub = machine.add_subparsers(dest="machine_command", required=True)
     joining = machine_sub.add_parser(
@@ -1873,7 +1873,9 @@ def _cmd_inventory(args: argparse.Namespace) -> int:
     if args.snapshot or args.send:
         from skilltotal.snapshot import build_snapshot
 
-        snapshot = build_snapshot(items, reports, code_lines=not args.no_code_lines)
+        # Nobody reads a scheduled report before it leaves, and a code line may hold a password.
+        snapshot = build_snapshot(items, reports,
+                                  code_lines=not (args.no_code_lines or args.send))
         if args.send:
             saved = _send_snapshot(joined, snapshot) and saved
         else:
@@ -1944,13 +1946,12 @@ def _write_inventory_html(args: argparse.Namespace, items: list[dict],
 def _joined_company():
     """The company this machine reports to; None, with the reason printed, when there is none."""
     from skilltotal.machine import MachineError, load
-    from skilltotal.report import _terminal_safe
 
     home = _home()
     try:
         joined = load(home) if home else None
     except MachineError as exc:
-        print(f"error: {_terminal_safe(str(exc))}", file=sys.stderr)
+        print(f"error: {_one_line(str(exc))}", file=sys.stderr)
         return None
     if joined is None:
         print("error: this machine has not joined a company; run `skilltotal machine join` first",
@@ -1966,25 +1967,21 @@ def _wait_for_server(seconds: float) -> None:
 
 def _send_snapshot(joined, snapshot: dict) -> bool:
     from skilltotal.machine import MachineError, send_snapshot
-    from skilltotal.report import _terminal_safe
 
     try:
         left_out = send_snapshot(joined, snapshot, wait=_wait_for_server)
     except MachineError as exc:
-        print(f"error: {_terminal_safe(str(exc))}", file=sys.stderr)
+        print(f"error: {_one_line(str(exc))}", file=sys.stderr)
         return False
-    print(_terminal_safe(f"Sent {len(snapshot['components'])} components to {joined.server} "
-                         f"as {joined.name}."))
+    print(_one_line(f"Sent {len(snapshot['components'])} components to {joined.server} "
+                    f"as {joined.name}."))
     if left_out:
-        dropped = {"code_lines": "code lines",
-                   "findings": "findings, except their number"}[left_out]
-        print(f"Left out to fit the size limit: {dropped}.")
+        print("Left out to fit the size limit: findings, except their number.")
     return True
 
 
 def _cmd_machine(args: argparse.Namespace) -> int:
     from skilltotal import machine
-    from skilltotal.report import _terminal_safe
 
     home = _home()
     if home is None:
@@ -2007,11 +2004,11 @@ def _cmd_machine(args: argparse.Namespace) -> int:
         joined = machine.join(home, args.server, code,
                               args.name or platform.node() or "unnamed machine")
     except machine.MachineError as exc:
-        print(f"error: {_terminal_safe(str(exc))}", file=sys.stderr)
+        print(f"error: {_one_line(str(exc))}", file=sys.stderr)
         return EXIT_ERROR
-    print(_terminal_safe(f"Joined {joined.server} as {joined.name}."))
+    print(_one_line(f"Joined {joined.server} as {joined.name}."))
     print("No snapshot has been sent yet.")
-    print("See what will be sent: skilltotal inventory --snapshot")
+    print("See what will be sent: skilltotal inventory --snapshot --no-code-lines")
     print("Send it:               skilltotal inventory --send")
     return EXIT_OK
 

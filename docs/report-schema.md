@@ -393,10 +393,11 @@ values are cut at 200 characters. Each component has these fields and no others:
 | `capabilities`, `not_analyzed` | array of string | Capability names; reasons why the scan is partial |
 | `findings_total`, `findings` | integer, array | The first 50 findings: `rule`, `severity`, `class`, and up to 3 pieces of `evidence` with `file`, `line` and `code` |
 
-`code` is null when the line may hold a secret, and absent with `--no-code-lines`.
+`code` is null when SkillTotal recognizes a secret in the line, and absent with `--no-code-lines` and
+in what `--send` sends.
 
 `inventory --send` sends this object with one more top-level field when it was too large:
 
 | Field | Type | Notes |
 |-------|------|-------|
-| `left_out` | string | What was dropped to stay under 2 MiB: `code_lines`, or `findings` (the lists of findings, with their number kept). Absent when nothing was dropped |
+| `left_out` | string | What was dropped to stay under 2 MiB: `findings` (the lists of findings, with their number kept). Absent when nothing was dropped |

@@ -2,7 +2,7 @@
 
 Nothing here runs by itself. ``skilltotal machine join`` is a person's or an IT team's decision,
 and only ``skilltotal inventory --send`` sends anything: the document ``inventory --snapshot``
-prints, with what was left out for size, to the one server the machine joined.
+prints without its code lines, to the one server the machine joined.
 
 The key the server gives is used for that alone. It is kept in the user's home folder, readable by
 that user only, and is never printed.
@@ -136,7 +136,10 @@ def http_send(method: str, url: str, body: bytes, headers: dict[str, str],
     request = urllib.request.Request(  # noqa: S310 - server_address allowed the scheme
         url, data=body, method=method,
         headers={"Content-Type": "application/json", "User-Agent": "skilltotal", **headers})
-    opener = urllib.request.build_opener(_NoRedirects)
+    handlers: list[Any] = [_NoRedirects]
+    if urlsplit(url).hostname in _LOOPBACK:  # maybe http://: a proxy would see the key
+        handlers.append(urllib.request.ProxyHandler({}))
+    opener = urllib.request.build_opener(*handlers)
 
     def exchange() -> tuple[int, bytes]:
         try:
@@ -180,8 +183,8 @@ def join(home: Path, server: str, code: str, name: str, send: Send = http_send) 
     status, answer = _call(send, "POST", f"{server}/machines/enroll",
                            json.dumps({"code": code.strip(), "name": name}).encode(), {})
     if status == 404:
-        raise MachineError("the server does not know this code: it may be used up, withdrawn "
-                           "or older than a week")
+        raise MachineError("the server does not know this code, or the address is wrong. A code "
+                           "may be used up, withdrawn or older than a week")
     key, known_as = answer.get("key"), answer.get("name")
     if status != 201:
         raise MachineError(f"the server refused: {_why(status, answer)}")
@@ -196,23 +199,12 @@ def join(home: Path, server: str, code: str, name: str, send: Send = http_send) 
 
 
 def fitting(snapshot: dict[str, Any], limit: int = MAX_SNAPSHOT_BYTES) -> tuple[bytes, str]:
-    """The snapshot as the bytes to send and what had to be left out to fit: "", ``code_lines``
-    or ``findings`` (all but their number), which the snapshot then says itself in ``left_out``.
-    A component with very many findings must not keep the whole machine out of its company's
-    sight."""
-    def with_findings(change: Callable[[list], list]) -> dict[str, Any]:
-        return {**snapshot, "components": [{**c, "findings": change(c["findings"])}
-                                           for c in snapshot["components"]]}
-
-    steps: list[tuple[str, Callable[[], dict[str, Any]]]] = [
-        ("", lambda: snapshot),
-        ("code_lines", lambda: with_findings(lambda found: [
-            {**f, "evidence": [{"file": e["file"], "line": e["line"]} for e in f["evidence"]]}
-            for f in found])),
-        ("findings", lambda: with_findings(lambda found: [])),
-    ]
-    for left_out, build in steps:
-        document = {**build(), "left_out": left_out} if left_out else build()
+    """The snapshot as the bytes to send and what had to be left out to fit: "" or ``findings``
+    (all but their number), which the snapshot then says itself in ``left_out``. A component with
+    very many findings must not keep the whole machine out of its company's sight."""
+    without = {**snapshot, "left_out": "findings",
+               "components": [{**c, "findings": []} for c in snapshot["components"]]}
+    for document, left_out in ((snapshot, ""), (without, "findings")):
         body = json.dumps(document, ensure_ascii=False, separators=(",", ":")).encode()
         if len(body) <= limit:
             return body, left_out
