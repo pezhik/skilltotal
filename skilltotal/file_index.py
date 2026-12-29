@@ -3266,9 +3266,14 @@ class FileIndex:
         compiled: list[str] | None = None,
         partial: dict[str, Cut] | None = None,
         limits: ReadLimits = DEFAULT_LIMITS,
+        read_last: Iterable[str] = (),
     ):
         self.root = root
-        self.files = files
+        # Relative paths of the large files (over MAX_FILE_BYTES and no entry point read in full,
+        # or cut). They come after all others in ``files``: a rule stops at MAX_EVIDENCE_SCANNED
+        # matches, and a large file of comments took every place before the file with the payload.
+        self.read_last = sorted(read_last)
+        self.files = self._in_order(files) if self.read_last else files
         self.stats = stats
         # Relative paths of bytecode files (BYTECODE_SUFFIXES) the walk found; binary, so not read.
         self.compiled = compiled or []
@@ -3309,6 +3314,10 @@ class FileIndex:
         self.registry_release: tuple[str, str] | None = None
         # Whether ``root`` is the top of the downloaded archive (see Component.archive_top).
         self.archive_top = False
+
+    def _in_order(self, files: Iterable[IndexedFile]) -> list[IndexedFile]:
+        last = frozenset(self.read_last)
+        return sorted(files, key=lambda f: (f.relpath in last, f.relpath))
 
     def registry_release_of(self, f: IndexedFile) -> tuple[str, str] | None:
         """The registry's (name, version) of the package whose manifest is ``f``: for the root
@@ -3374,6 +3383,7 @@ class FileIndex:
         own_outputs: list[str] = []
         compiled: list[str] = []
         oversized: dict[str, tuple[Path, int]] = {}  # to read at both ends
+        read_last: set[str] = set()
         # Many files just under a limit cost what one far over it does. Declared entry points are
         # apart: they are read to their own limit whatever else there is.
         large_left = limits.large_total
@@ -3398,6 +3408,7 @@ class FileIndex:
                 if whole and size > MAX_FILE_BYTES and not (rel in keep and size <= entry_free):
                     whole = size <= large_left
                     large_left -= size if whole else 0
+                    read_last.add(rel)
                 if not whole:
                     stats["skipped_large"] += 1
                     if not cls._large_text(path):
@@ -3486,6 +3497,8 @@ class FileIndex:
             text = _sniffed_text(path.name, raw)
             if text is None:
                 continue
+            if size > MAX_FILE_BYTES:
+                read_last.add(relpath)
             text = text.removeprefix("\ufeff")
             files.append(IndexedFile(path=path, relpath=relpath, text=text,
                                      _line_starts=cls._compute_line_starts(text)))
@@ -3501,18 +3514,20 @@ class FileIndex:
                    skipped_dirs=sorted(skipped), skip_build_output=skip_build_output,
                    large=sorted(large), install_scripts=always,
                    own_outputs=sorted(own_outputs), exclude=excludes,
-                   compiled=sorted(compiled), partial=partial, limits=limits)
+                   compiled=sorted(compiled), partial=partial, limits=limits,
+                   read_last=read_last | partial.keys())
 
     def with_files(
         self,
         extra: list[IndexedFile],
         minified: list[str] | None = None,
         install_scripts: Iterable[str] = (),
+        partial: dict[str, Cut] | None = None,
     ) -> FileIndex:
         """A copy of this index with ``extra`` files added (read outside the walk, e.g. code the
         component loads from a folder the walk skipped) and ``minified`` bundles noted. Those of
         them named in ``install_scripts`` run at install time like the walk's own (a script in an
-        archive an install command unpacks)."""
+        archive an install command unpacks). ``partial`` says where those read in part were cut."""
         files = sorted([*self.files, *extra], key=lambda f: f.relpath)
         stats = dict(self.stats)
         stats["indexed"] = stats.get("indexed", 0) + len(extra)
@@ -3525,8 +3540,9 @@ class FileIndex:
             large=[p for p in self.large if p not in read],
             install_scripts=self.install_scripts | frozenset(install_scripts),
             own_outputs=self.own_outputs,
-            exclude=self.exclude, compiled=self.compiled, partial=self.partial,
-            limits=ReadLimits(**self.limits),
+            exclude=self.exclude, compiled=self.compiled,
+            partial={**self.partial, **(partial or {})},
+            limits=ReadLimits(**self.limits), read_last={*self.read_last, *(partial or {})},
         )
         index.registry_release = self.registry_release
         index.archive_top = self.archive_top
@@ -3693,9 +3709,7 @@ class FileIndex:
         if not oversized:
             return self
         parts, partial, _left = _parts_of(oversized, frozenset(oversized), frozenset())
-        index = self.with_files(parts)
-        index.partial = {**self.partial, **partial}
-        return index
+        return self.with_files(parts, partial=partial)
 
     def cut_down(self, relpaths: Collection[str], cap: int) -> FileIndex:
         """A copy of this index in which each file of ``relpaths`` over ``cap`` bytes is read at
@@ -3720,7 +3734,8 @@ class FileIndex:
         cut = [replace(f, run_as=whole[f.relpath].run_as, agent_read=whole[f.relpath].agent_read)
                for f in parts]
         others = [f for f in self.files if f.relpath not in oversized]
-        index = self._with_same_walk(sorted([*others, *cut], key=lambda f: f.relpath))
+        index = self._with_same_walk(
+            sorted([*others, *cut], key=lambda f: f.relpath), {*self.read_last, *partial})
         index.partial = {**self.partial, **partial}
         index.large = sorted({*self.large, *left})
         index.stats["indexed"] -= len(left)
@@ -3737,7 +3752,9 @@ class FileIndex:
         index.compiled = compiled
         return index
 
-    def _with_same_walk(self, files: list[IndexedFile]) -> FileIndex:
+    def _with_same_walk(
+        self, files: list[IndexedFile], read_last: Iterable[str] | None = None
+    ) -> FileIndex:
         index = FileIndex(
             self.root, files, dict(self.stats), list(self.minified), self.git_config,
             links=self.links, unreadable=self.unreadable, skipped_dirs=self.skipped_dirs,
@@ -3745,6 +3762,7 @@ class FileIndex:
             install_scripts=self.install_scripts, own_outputs=self.own_outputs,
             exclude=self.exclude, compiled=self.compiled, partial=self.partial,
             limits=ReadLimits(**self.limits),
+            read_last=self.read_last if read_last is None else read_last,
         )
         index.registry_release = self.registry_release
         index.archive_top = self.archive_top
