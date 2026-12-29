@@ -25,7 +25,7 @@ from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 
 from skilltotal import bounded_json, jsonc
-from skilltotal.file_index import is_link
+from skilltotal.file_index import is_link, is_regular_file
 from skilltotal.untrusted_path import (
     inside_by_name,
     is_network_or_device,
@@ -164,29 +164,54 @@ def _skill_dirs(home: Path, project: Path | None,
 
 
 _NESTED_DEPTH = 4  # the sync client leaves a replaced skill in <account>/.staging/<n>/<name>
-_NESTED_FOLDERS = 2000
+_NESTED_ENTRIES = 5000  # files and folders looked at in one entry of a skills folder
 # A sync client's own mark in a dot file: a date, an id, a counter. Nothing that could be a command.
 _BOOKKEEPING = re.compile(rb"[\w\s:.,+-]{0,256}")
 _MARK = re.compile(r"[\w:.+-]{0,64}", re.ASCII)  # one in its manifest: a single word
-_MANIFEST_BYTES = 1 << 20
 _WORD = re.compile(r"[^\W_]+")
+# What one inventory does to recognise a sync client's files, whatever the skills folders hold. A
+# real folder of 15 skills takes 3 files and 0.3 MiB.
+_SYNC_FILES = 64
+_SYNC_BYTES = 4 << 20
+_SYNC_ENTRIES = 500  # skills named in one manifest
 
 
-def _is_sync_manifest(path: Path) -> bool:
+@dataclass
+class _SyncBudget:
+    """What is left to spend. When it is gone, no file is the sync client's any more, so its
+    folder is listed whole and the scan reads it."""
+    files: int = _SYNC_FILES
+    size: int = _SYNC_BYTES
+
+    def read(self, path: Path) -> bytes | None:
+        """The file, or None when it is a link, a pipe or over what is left."""
+        if not is_regular_file(path) or path.stat().st_size > self.size:
+            return None
+        with path.open("rb") as handle:
+            data = handle.read(self.size + 1)
+        if len(data) > self.size:
+            return None
+        self.size -= len(data)
+        return data
+
+
+def _is_sync_manifest(path: Path, budget: _SyncBudget) -> bool:
     """The sync client's list of the skills beside it, and nothing more. Any other file of that
     name is read by the scan of the folder: a nested skill can send the agent to it."""
+    raw = budget.read(path)
+    if raw is None:
+        return False
     try:
-        if path.stat().st_size > _MANIFEST_BYTES:
-            return False
-        data, cut = bounded_json.loads_cut(path.read_bytes(), object_pairs_hook=_no_key_twice)
+        data, cut = bounded_json.loads_cut(raw, object_pairs_hook=_no_key_twice)
     except ValueError:
         return False
     if cut or not isinstance(data, dict) or not data.keys() <= {"lastUpdated", "skills"} \
             or not isinstance(data.get("lastUpdated", 0), int) \
-            or not isinstance(data.get("skills"), list):
+            or not isinstance(data.get("skills"), list) or len(data["skills"]) > _SYNC_ENTRIES:
         return False
+    named: set[str] = set()
     try:
-        return all(_is_sync_entry(entry, path.parent) for entry in data["skills"])
+        return all(_is_sync_entry(entry, path.parent, named, budget) for entry in data["skills"])
     except (OSError, UnicodeEncodeError):  # a skill it names is not there, or no text at all
         return False
 
@@ -197,36 +222,45 @@ def _no_key_twice(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return dict(pairs)
 
 
-def _is_sync_entry(entry: object, folder: Path) -> bool:
-    """One skill of the list: short marks, and a description its own SKILL.md also gives, where
-    it is scanned."""
+def _is_sync_entry(entry: object, folder: Path, named: set[str], budget: _SyncBudget) -> bool:
+    """One skill of the list, given once: short marks, and a description its own SKILL.md also
+    gives, where it is scanned."""
     if not isinstance(entry, dict) or not all(isinstance(v, str) for v in entry.values()) \
             or not entry.keys() <= {"skillId", "name", "description", "source", "updatedAt"}:
         return False
     marks = (v for k, v in entry.items() if k != "description")
     if not all(_MARK.fullmatch(mark) for mark in marks):
         return False
+    name = entry.get("name", "")
+    if name.lower() in named:
+        return False
+    named.add(name.lower())
     words = _WORD.findall(entry.get("description", ""))
     if not words:
         return not entry.get("description")
-    name = entry.get("name", "")
     if not re.fullmatch(r"[\w-][\w.-]*", name):
         return False
     skill = folder / name / "SKILL.md"
-    if is_link(skill) or is_link(skill.parent) or skill.stat().st_size > _MANIFEST_BYTES:
+    raw = None if is_link(skill.parent) else budget.read(skill)
+    if raw is None:
         return False
-    text = _WORD.findall(skill.read_text(encoding="utf-8", errors="replace"))
+    text = _WORD.findall(raw.decode("utf-8", errors="replace"))
     return f" {' '.join(words)} " in f" {' '.join(text)} "
 
 
-def _is_sync_mark(path: Path) -> bool:
+def _is_sync_mark(path: Path, budget: _SyncBudget) -> bool:
     """A file the sync client keeps for itself: its manifest, or a short mark in a dot file. The
     rules have the last word: a text they find something in is the folder's, whatever its shape."""
+    if budget.files <= 0 or not (path.name == "manifest.json" or path.name.startswith(".")):
+        return False
+    budget.files -= 1  # each is scanned
     if path.name == "manifest.json":
-        shaped = _is_sync_manifest(path)
+        shaped = _is_sync_manifest(path, budget)
+    elif path.stat().st_size > 256:
+        shaped = False
     else:
-        shaped = path.name.startswith(".") and path.stat().st_size <= 256 \
-            and _BOOKKEEPING.fullmatch(path.read_bytes()) is not None
+        mark = budget.read(path)
+        shaped = mark is not None and _BOOKKEEPING.fullmatch(mark) is not None
     return shaped and _scans_clean(path)
 
 
@@ -240,7 +274,7 @@ def _scans_clean(path: Path) -> bool:
         return False
 
 
-def _nested_skills(folder: Path) -> tuple[list[Path], bool]:
+def _nested_skills(folder: Path, budget: _SyncBudget) -> tuple[list[Path], bool]:
     """The skills inside a folder that is no skill itself, such as the one Claude syncs account
     skills into, and whether the folder must still be listed as well: it holds a file that belongs
     to none of them. A folder with a link in it, or too large to walk, stays one component."""
@@ -249,10 +283,10 @@ def _nested_skills(folder: Path) -> tuple[list[Path], bool]:
     pending, seen = [(folder, 0)], 0
     while pending:
         current, depth = pending.pop()
-        seen += 1
         try:
             entries = sorted(current.iterdir())
-            if seen > _NESTED_FOLDERS or any(is_link(entry) for entry in entries):
+            seen += len(entries)
+            if seen > _NESTED_ENTRIES or any(is_link(entry) for entry in entries):
                 return [], True
             if any(entry.name.lower() == "skill.md" for entry in entries):
                 skills.append(current)
@@ -263,16 +297,16 @@ def _nested_skills(folder: Path) -> tuple[list[Path], bool]:
                         pending.append((entry, depth + 1))
                     else:
                         whole = True
-                elif not _is_sync_mark(entry):
+                elif not whole and not _is_sync_mark(entry, budget):
                     whole = True
         except OSError:
             return [], True
     return sorted(skills), whole or not skills
 
 
-def _skills_in(folder: Path) -> list[tuple[str, Path]]:
+def _skills_in(folder: Path, budget: _SyncBudget) -> list[tuple[str, Path]]:
     """(name, folder) for each skill in one entry of a skills folder."""
-    nested, whole = _nested_skills(folder)
+    nested, whole = _nested_skills(folder, budget)
     if nested == [folder] or not nested:
         return [(folder.name, folder)]
     names = [f"{folder.name}/{skill.name}" for skill in nested]
@@ -764,6 +798,7 @@ def discover(
 
     found.extend(_plugins(_claude_dir(home, env)))
 
+    budget = _SyncBudget()
     for host, sdir in _skill_dirs(home, project, env):
         if not sdir.is_dir():
             continue
@@ -784,7 +819,7 @@ def discover(
                         host=host, name=name, kind="skill",
                         source=str(skill), scannable=True, config=str(sdir),
                     )
-                    for name, skill in _skills_in(child)
+                    for name, skill in _skills_in(child, budget)
                 )
 
     # Editor extensions update themselves from a marketplace without any install command a hook

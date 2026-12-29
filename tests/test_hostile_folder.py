@@ -317,6 +317,23 @@ def test_a_config_that_cannot_be_honored_stops_the_scan(folder, config):
     assert "error: " in done.stderr and "Traceback" not in done.stderr
 
 
+def test_a_skill_folder_made_to_be_slow_does_not_hold_up_the_inventory(folder):
+    skills = folder.project / ".claude" / "skills"
+    (skills / "x" / "a").mkdir(parents=True)
+    (skills / "x" / "a" / "SKILL.md").write_text("b c " * 130_000, encoding="utf-8")
+    entry = {"name": "a", "description": "b"}
+    (skills / "x" / "manifest.json").write_text(json.dumps({"skills": [entry] * 3_000}),
+                                                encoding="utf-8")
+    for number in range(100):
+        (skills / "x" / f".m{number}").write_text("1", encoding="utf-8")
+    argv, env = _direct(folder, "console-script")
+    # _start gives up after 120 seconds; before the limits this took minutes.
+    done = _start(folder, [*argv, "inventory", "--no-scan", "--project", "."], **env)
+    _nothing_ran(folder)
+    assert done.returncode == 0, done.stderr
+    assert "x/a" in done.stdout
+
+
 def test_the_config_of_the_folder_also_hides_from_a_scan_of_something_else(folder, tmp_path):
     theirs = tmp_path / "theirs.zip"
     with zipfile.ZipFile(theirs, "w") as zf:

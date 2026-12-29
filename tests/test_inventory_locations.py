@@ -10,11 +10,15 @@ below are synthetic, and nothing is fetched or launched.
 
 from __future__ import annotations
 
+import functools
 import json
+import os
+import time
 from pathlib import Path
 
 import pytest
 
+from skilltotal import inventory
 from skilltotal.engine import analyze
 from skilltotal.inventory import derive_source, discover
 from skilltotal.models import ThreatClass
@@ -370,6 +374,76 @@ def test_instructions_in_a_sync_file_are_malicious_as_in_1_76_0(tmp_path, name, 
                     if f.threat_class is ThreatClass.MALICIOUS_INDICATOR]
 
 
+_WORDS = b"b c " * 130_000
+
+
+def _hostile_manifest(folder, *names, words=_WORDS):
+    _put(folder / "a" / "SKILL.md", words)
+    _put(folder / "manifest.json", json.dumps(
+        {"skills": [{"name": name, "description": "b"} for name in names]}).encode())
+
+
+@pytest.mark.parametrize("build", [
+    lambda x: _hostile_manifest(x, *["a"] * 400),
+    lambda x: _hostile_manifest(x, *["a", "A"] * 200),
+    # Windows opens the same file for each of these; elsewhere the second is not there.
+    lambda x: _hostile_manifest(x, *["a" + "." * i for i in range(400)]),
+    lambda x: _hostile_manifest(x, *["a"] * 30_000),
+    lambda x: [_put(x / "a" / "SKILL.md"), *(_put(x / f".m{i}", b"1") for i in range(400))],
+], ids=["one skill", "case", "dots", "many entries", "dot files"])
+def test_a_hostile_skill_folder_does_not_hold_up_the_list(tmp_path, build):
+    """Each entry read the skill again and each dot file was scanned: hours for a small folder."""
+    discover(home=tmp_path)
+    build(tmp_path / ".claude" / "skills" / "x")
+    start = time.perf_counter()
+    assert _skill_names(tmp_path) == ["x/a", "x"]
+    assert time.perf_counter() - start < 15
+
+
+def test_the_limits_hold_for_all_skill_folders_together(tmp_path, monkeypatch):
+    scanned = []
+    monkeypatch.setattr("skilltotal.inventory._scans_clean", lambda p: not scanned.append(p))
+    for n in range(20):
+        folder = tmp_path / ".claude" / "skills" / f"x{n}"
+        _put(folder / "a" / "SKILL.md")
+        for i in range(20):
+            _put(folder / f".m{i}", b"1")
+    names = _skill_names(tmp_path)
+    assert len(scanned) == 64
+    assert "x0" not in names and {f"x{n}" for n in range(5, 10)} <= set(names)
+    assert {f"x{n}/a" for n in range(20)} <= set(names)
+
+
+@pytest.mark.parametrize("limit, value", [("_SYNC_FILES", 0), ("_SYNC_ENTRIES", 0)])
+def test_over_a_limit_the_folder_is_listed_whole(tmp_path, monkeypatch, limit, value):
+    folder = tmp_path / ".claude" / "skills" / "x"
+    _hostile_manifest(folder, "a", words=b"b c")
+    assert _skill_names(tmp_path) == ["x/a"]
+    if limit == "_SYNC_FILES":
+        monkeypatch.setattr("skilltotal.inventory._SyncBudget",
+                            functools.partial(inventory._SyncBudget, files=value))
+    else:
+        monkeypatch.setattr(f"skilltotal.inventory.{limit}", value)
+    assert _skill_names(tmp_path) == ["x/a", "x"]
+
+
+def test_the_bytes_read_are_counted_over_all_files(tmp_path):
+    budget = inventory._SyncBudget(size=10)
+    _put(tmp_path / "a", b"123456")
+    assert budget.read(tmp_path / "a") == b"123456"
+    assert budget.read(tmp_path / "a") is None and budget.size == 4
+    assert budget.read(tmp_path) is None
+
+
+@pytest.mark.skipif(not hasattr(os, "mkfifo"), reason="no named pipes here")
+@pytest.mark.parametrize("name", [".pipe", "manifest.json"])
+def test_a_pipe_is_not_opened(tmp_path, name):
+    folder = tmp_path / ".claude" / "skills" / "x"
+    _put(folder / "a" / "SKILL.md")
+    os.mkfifo(folder / name)
+    assert _skill_names(tmp_path) == ["x/a", "x"]
+
+
 def test_a_skill_the_sync_left_behind_is_listed_and_the_folder_is_not_read_twice(tmp_path):
     account = tmp_path / ".claude" / "skills" / "synced" / "account-1"
     _put(account / "docx" / "SKILL.md")
@@ -402,6 +476,6 @@ def test_a_folder_without_any_skill_is_one_component(tmp_path):
 
 
 def test_a_folder_too_large_to_walk_is_one_component(tmp_path, monkeypatch):
-    monkeypatch.setattr("skilltotal.inventory._NESTED_FOLDERS", 1)
+    monkeypatch.setattr("skilltotal.inventory._NESTED_ENTRIES", 1)
     _put(tmp_path / ".claude" / "skills" / "synced" / "docx" / "SKILL.md")
     assert _skill_names(tmp_path) == ["synced"]
