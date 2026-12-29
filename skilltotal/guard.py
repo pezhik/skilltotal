@@ -23,7 +23,7 @@ from typing import Any
 
 from skilltotal.drift import Drift
 from skilltotal.inventory import EDITOR_EXTENSION
-from skilltotal.models import NOTHING_READ, ONLY_LARGE_FILES_READ, UNANALYZED_INSTALL_SCRIPT
+from skilltotal.models import NOTHING_READ, UNANALYZED_INSTALL_SCRIPT
 from skilltotal.release_age import ReleaseAge
 from skilltotal.typosquatting import TYPOSQUAT_FINDING_ID
 
@@ -76,10 +76,7 @@ def with_release_age(decision: GuardDecision, age: ReleaseAge) -> GuardDecision:
 def evaluate(report: dict[str, Any], block_on: str = DEFAULT_BLOCK_LEVEL, *,
              check_name: bool = True) -> GuardDecision:
     """Decide allow/block for a serialized report (``Report.to_dict()`` shape). ``check_name``
-    False skips the typosquatting check, for a component not installed by its package name.
-
-    A file over the size limit is no reason by itself: honest packages ship such files
-    (``typescript``). The report names it, and so do the guard and the hook."""
+    False skips the typosquatting check, for a component not installed by its package name."""
     if block_on not in _BLOCKED_BANDS:
         raise ValueError(f"unknown block level: {block_on!r}")
     reasons: list[str] = []
@@ -95,26 +92,20 @@ def evaluate(report: dict[str, Any], block_on: str = DEFAULT_BLOCK_LEVEL, *,
             f"'{block_on}' block level"
         )
 
-    # A script npm runs on install that the scanner could not read, or not in full, is not "clean":
-    # it runs before anyone looks.
+    # A script npm runs on install that the scanner could not read is not "clean": nothing in it
+    # was checked, and it runs before anyone looks.
     unread = unanalyzed_install_scripts(report)
     if unread:
         shown = [f"`{p}`" for p in unread if PLAIN_PATH.fullmatch(p)]
-        part = read_in_part(report, unread)
         reasons.append(
-            f"install script not {'fully read' if part else 'analyzed'}: {', '.join(shown)}"
-            if shown else "a script it runs at install time could not be "
-                          f"{'read in full' if part else 'analyzed'}"
+            f"install script not analyzed: {', '.join(shown)}" if shown
+            else "a script it runs at install time could not be analyzed"
         )
 
     # Nothing in the component could be read at all: a scan that saw none of it vouches for none
     # of it, whatever its score.
     if nothing_read(report):
         reasons.append("not analyzed: nothing in it could be read")
-
-    elif only_large_files_read(report):
-        reasons.append("not analyzed in full: only very large files in it could be read, and "
-                       "those are checked for malicious indicators only")
 
     # A name a letter or two from a popular package: the hook asks about it, and only the person
     # can say which name was meant. Its score says nothing; an impostor often copies the code.
@@ -137,9 +128,8 @@ def install_action(report: dict[str, Any], *, extension: bool | None = None) -> 
 
     * ``block``: the hook denies. Malicious indicators were found.
     * ``review``: the hook asks the person. The scored risk is high or critical, a script the
-      package runs at install time was not read or not in full, nothing in the component could
-      be read, or nothing but very large files, or its name is a letter or
-      two from a popular package's. An agent with nobody to ask does not install.
+      package runs at install time or the whole component could not be read, or its name is a
+      letter or two from a popular package's. An agent with nobody to ask does not install.
     * ``allow``: the hook lets it through. A statement about the files that were read, with the
       limits every report names (dependencies, known vulnerabilities, runtime behaviour).
 
@@ -208,24 +198,9 @@ def looks_typosquatted(report: dict[str, Any]) -> bool:
                for f in report.get("findings") or [])
 
 
-def read_in_part(report: dict[str, Any], paths: list[str]) -> bool:
-    """Whether every one of ``paths`` was read, but only at its start and end."""
-    files = (report.get("metadata") or {}).get("files_not_fully_read") or []
-    cut = {f.get("file") for f in files if isinstance(f, dict) and f.get("lines_read")}
-    return bool(paths) and cut.issuperset(paths)
-
-
 def nothing_read(report: dict[str, Any]) -> bool:
     """True when no file of the component could be analyzed (see the engine's note)."""
-    return _has_note(report, NOTHING_READ)
-
-
-def only_large_files_read(report: dict[str, Any]) -> bool:
-    """True when every file that could be read was very large, and something was not read or only
-    in part (see the engine's note)."""
-    return _has_note(report, ONLY_LARGE_FILES_READ)
-
-
-def _has_note(report: dict[str, Any], title: str) -> bool:
-    return any(isinstance(note, dict) and note.get("title") == title
-               for note in report.get("needs_review") or [])
+    return any(
+        isinstance(note, dict) and note.get("title") == NOTHING_READ
+        for note in report.get("needs_review") or []
+    )

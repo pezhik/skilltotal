@@ -94,7 +94,6 @@ if TYPE_CHECKING:
     from skilltotal.collector import Release
     from skilltotal.config import Config
     from skilltotal.hook_scan import Marker, Pending, ScanContinues
-    from skilltotal.read_limits import ReadLimits
     from skilltotal.release_age import ReleaseAge
 
 EXIT_OK = 0
@@ -253,7 +252,6 @@ def build_parser() -> argparse.ArgumentParser:
             "working tree (untracked and ignored files are left out). For pre-commit."
         ),
     )
-    _size_argument(scan)
     _config_arguments(scan)
     scan.add_argument(
         "--provenance",  # deprecated
@@ -309,7 +307,6 @@ def build_parser() -> argparse.ArgumentParser:
         default=[],
         help="Skip files matching GLOB on both sides (repeatable).",
     )
-    _size_argument(diff)
     _config_arguments(diff)
 
     guard = sub.add_parser(
@@ -350,9 +347,8 @@ def build_parser() -> argparse.ArgumentParser:
         help=(
             "What blocks (exit 2): 'malicious' = malicious indicators; "
             "'high' (default) = also risk level high/critical; 'medium' = also medium. "
-            "At every level an install script that was not read in full, a component with nothing "
-            "readable (or nothing but files over 2 MiB) and a name a letter or "
-            "two from a popular package also block. "
+            "At every level an install script that could not be read, a component with nothing "
+            "readable and a name a letter or two from a popular package also block. "
             "Capabilities alone never block. With --installed, editor extensions default to "
             "'malicious'."
         ),
@@ -370,7 +366,6 @@ def build_parser() -> argparse.ArgumentParser:
             "~/.skilltotal.toml; 0d turns that off for this run. Off by default."
         ),
     )
-    _size_argument(guard)
     _accept_arguments(guard, "blocks")
     guard.add_argument("--json", action="store_true", help="Emit JSON to stdout.")
 
@@ -599,58 +594,6 @@ def _accept_arguments(sub: argparse.ArgumentParser, flagged: str = "") -> None:
 def _warn_deprecated(item: str) -> None:
     """One stderr line. Never for a hook, whose output an agent reads."""
     print(f"warning: {notice(item)}", file=sys.stderr)
-
-
-def _size_argument(sub: argparse.ArgumentParser) -> None:
-    """--max-file-size, which `scan`, `diff` and `guard` share."""
-    sub.add_argument(
-        "--max-file-size",
-        metavar="MIB",
-        type=_mib_arg,
-        default=None,
-        help=(
-            "Read files up to MIB in full, a whole number from 2 to 16. By default code is read "
-            "up to 2 MiB and data up to 5 MiB; of larger code only the start and the end are "
-            "read, and the report says so. A file over 2 MiB is checked on its own, for malicious "
-            "indicators only. An entry point is read up to 3 MiB (8 in an editor extension) at "
-            "any setting. Scan time grows with it. Overrides max_file_size in your own "
-            "~/.skilltotal.toml; a config in the scanned folder cannot set it."
-        ),
-    )
-
-
-def _read_limits(args: argparse.Namespace, *sources: str) -> dict[str, ReadLimits]:
-    """``{"limits": ...}`` for ``analyze`` from --max-file-size or the person's own config, {} when
-    neither sets one. A home config that is part of what is being scanned is that component's.
-    Raises ConfigError."""
-    from skilltotal.config import user_config_path, user_max_file_size
-    from skilltotal.read_limits import ReadLimits
-
-    size = args.max_file_size
-    if size is None:
-        notes: list[str] = []
-        size = user_max_file_size(notes)
-        home = user_config_path()
-        if size is not None and home is not None and any(_holds(s, home) for s in sources):
-            notes.append(f"{home}: max_file_size is not used, since the file is inside what is "
-                         "being scanned; use --max-file-size")
-            size = None
-        for note in notes:
-            print(f"note: {_diagnostic(note)}", file=sys.stderr)
-    return {} if size is None else {"limits": ReadLimits.of_mib(size)}
-
-
-def _holds(source: str, path: Path) -> bool:
-    """Whether the local folder ``source`` holds ``path``, or the file it links to."""
-    try:
-        root = Path(source).expanduser()
-        if not root.is_dir():
-            return False
-        root = root.resolve()
-        return any(p.is_relative_to(root) for p in (path.parent.resolve() / path.name,
-                                                    path.resolve()))
-    except (OSError, RuntimeError, ValueError):
-        return False
 
 
 def _config_arguments(sub: argparse.ArgumentParser) -> None:
@@ -1019,7 +962,6 @@ def _cmd_scan(args: argparse.Namespace) -> int:
 
     try:
         config = _load_config(args)
-        limits = _read_limits(args, args.source)
     except ConfigError as exc:  # a gate that would silently be off
         print(f"error: {_diagnostic(str(exc))}", file=sys.stderr)
         return EXIT_ERROR
@@ -1076,7 +1018,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
             hidden = find_hidden(
                 root, report, hiding, first, exclude=args.exclude,
                 suppress=suppress if args.baseline else None,
-                inline_ignores=markers_apply, progress=progress, **limits,
+                inline_ignores=markers_apply, progress=progress,
             )
             if hidden:
                 add_to_report(report, hidden)
@@ -1092,7 +1034,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
             report = analyze(
                 target, suppress=suppress, ignore_rules=config.ignored_rules(), exclude=exclude,
                 inline_ignores=markers_apply, progress=progress,
-                scan_cache=first, then=add_hidden, **limits,
+                scan_cache=first, then=add_hidden,
             )
             add_lost_files(report, lost)
             report.component.source = args.source  # not the snapshot's temporary path
@@ -1331,7 +1273,6 @@ def _cmd_diff(args: argparse.Namespace) -> int:
 
     try:
         config = _load_config(args)
-        limits = _read_limits(args, args.old, args.new)
     except ConfigError as exc:  # a gate that would silently be off
         print(f"error: {_diagnostic(str(exc))}", file=sys.stderr)
         return EXIT_ERROR
@@ -1342,8 +1283,8 @@ def _cmd_diff(args: argparse.Namespace) -> int:
         return EXIT_ERROR
 
     try:
-        old_report, old_saved = _resolve_diff_side(args.old, config, args, limits)
-        new_report, new_saved = _resolve_diff_side(args.new, config, args, limits)
+        old_report, old_saved = _resolve_diff_side(args.old, config, args)
+        new_report, new_saved = _resolve_diff_side(args.new, config, args)
     except CollectionError as exc:
         print(f"error: {_fetch_error(exc, f'{args.old} or {args.new}')}", file=sys.stderr)
         return EXIT_ERROR
@@ -1415,8 +1356,7 @@ def _new_risk(diff, level: str) -> list[dict]:
     return tripping
 
 
-def _resolve_diff_side(source: str, config: Config, args: argparse.Namespace,
-                       limits: dict[str, ReadLimits]) -> tuple[dict, bool]:
+def _resolve_diff_side(source: str, config: Config, args: argparse.Namespace) -> tuple[dict, bool]:
     """Resolve one diff side: a saved JSON report is loaded, anything else is scanned. Returns
     the report and whether it was a saved one."""
     from skilltotal.config_hides import FirstScan, add_to_report, find_hidden, hiding_of
@@ -1437,13 +1377,12 @@ def _resolve_diff_side(source: str, config: Config, args: argparse.Namespace,
 
     def add_hidden(root: Path, report) -> None:
         if hiding and first:
-            hidden = find_hidden(root, report, hiding, first, exclude=args.exclude, **limits)
+            hidden = find_hidden(root, report, hiding, first, exclude=args.exclude)
             if hidden:
                 add_to_report(report, hidden)
 
     report = analyze(source, ignore_rules=config.ignored_rules(),
-                     exclude=[*config.exclude, *args.exclude], scan_cache=first, then=add_hidden,
-                     **limits)
+                     exclude=[*config.exclude, *args.exclude], scan_cache=first, then=add_hidden)
     return report.to_dict(), False
 
 
@@ -1542,14 +1481,13 @@ def _cmd_guard(args: argparse.Namespace) -> int:
     notes: list[str] = []
     try:
         limit = (user_min_age(notes) if args.min_age is None else args.min_age) or None
-        limits = _read_limits(args, args.source or "")
     except ConfigError as exc:
         print(f"error: {_diagnostic(str(exc))}", file=sys.stderr)
         return EXIT_ERROR
     for note in notes:
         print(f"note: {_diagnostic(note)}", file=sys.stderr)
     if args.installed:
-        return _guard_installed(args, limit, limits)
+        return _guard_installed(args, limit)
     if args.state or args.no_extensions or args.known_malware:
         print("error: --state, --no-extensions and --known-malware go with --installed",
               file=sys.stderr)
@@ -1561,7 +1499,7 @@ def _cmd_guard(args: argparse.Namespace) -> int:
     from skilltotal.accept import source_key
 
     key = source_key(args.source)
-    analyze, seen = _with_dates(functools.partial(analyze, **limits) if limits else analyze, limit)
+    analyze, seen = _with_dates(analyze, limit)
     try:
         report, version, accepted = _scan_accepting(analyze, args.source, acc.entries, key)
     except CollectionError as exc:
@@ -1592,8 +1530,7 @@ def _cmd_guard(args: argparse.Namespace) -> int:
     return EXIT_OK if decision.allow else EXIT_FAIL_ON_HIGH
 
 
-def _guard_installed(args: argparse.Namespace, limit: timedelta | None = None,
-                     limits: dict[str, ReadLimits] | None = None) -> int:
+def _guard_installed(args: argparse.Namespace, limit: timedelta | None = None) -> int:
     """Guard every installed AI component: exit 2 if any of them blocks, else 1 if any could not
     be checked or none was found (unless --allow-unchecked), else 0. What was not checked is never
     reported as passed: a sweep where every scan failed used to say "ALLOW".
@@ -1642,8 +1579,7 @@ def _guard_installed(args: argparse.Namespace, limit: timedelta | None = None,
             items.append(item)
             continue
         key = component_key(c.host, c.kind, c.name, c.version)
-        analyze, seen = _with_dates(
-            functools.partial(engine.analyze, **limits) if limits else engine.analyze, limit)
+        analyze, seen = _with_dates(engine.analyze, limit)
         try:
             report, version, accepted = _scan_accepting(analyze, c.source, acc.entries,
                                                         key, c.version)
@@ -3392,18 +3328,6 @@ def _age_arg(text: str) -> timedelta:
         raise argparse.ArgumentTypeError(str(exc)) from None
 
 
-def _mib_arg(text: str) -> int:
-    """A file size limit in whole MiB."""
-    from skilltotal.read_limits import MAX_FILE_MIB, MIN_FILE_MIB
-
-    if text.isascii() and text.isdigit() and len(text) < 9:
-        value = int(text)
-        if MIN_FILE_MIB <= value <= MAX_FILE_MIB:
-            return value
-    raise argparse.ArgumentTypeError(
-        f"expected a whole number of MiB from {MIN_FILE_MIB} to {MAX_FILE_MIB}")
-
-
 def _score_arg(text: str) -> int:
     """A risk score threshold: a whole number from 0 to 100 (200 would never trip, -5 always)."""
     try:
@@ -3591,13 +3515,7 @@ def _gate_failures(
     aggregate `fail_on_score` gate is unaffected — warn findings still count toward the
     risk score.
     """
-    from skilltotal.models import (
-        NOTHING_READ,
-        ONLY_LARGE_FILES_READ,
-        UNANALYZED_INSTALL_SCRIPT,
-        Severity,
-        ThreatClass,
-    )
+    from skilltotal.models import NOTHING_READ, UNANALYZED_INSTALL_SCRIPT, Severity, ThreatClass
 
     policy = policy or {}
     failures: list[str] = []
@@ -3607,7 +3525,7 @@ def _gate_failures(
     if level:
         label = level_label or f"--fail-on {level}"
         for n in report.needs_review:
-            if n.title in (UNANALYZED_INSTALL_SCRIPT, NOTHING_READ, ONLY_LARGE_FILES_READ):
+            if n.title in (UNANALYZED_INSTALL_SCRIPT, NOTHING_READ):
                 failures.append(f"{label} fails closed: {_one_line(n.title)}"
                                 + (f" ({_one_line(n.file)})" if n.file else ""))
                 break

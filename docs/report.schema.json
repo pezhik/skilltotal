@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://www.skilltotal.ai/schemas/report-1.16.json",
+  "$id": "https://www.skilltotal.ai/schemas/report-1.15.json",
   "title": "SkillTotal Report",
-  "description": "Machine-readable contract for skilltotal.models.Report.to_dict(). Report schema version 1.16 (1.15 + metadata.file_limits and metadata.files_not_fully_read; 1.15 = 1.14 + component.artifact_sha256; 1.14 = 1.13 + verdict.not_analyzed; 1.13 = 1.12 + metadata.config_hidden); each field notes the version that added it. Consumers (e.g. the web app) should validate against this; a breaking change here corresponds to a major engine version bump.",
+  "description": "Machine-readable contract for skilltotal.models.Report.to_dict(). Report schema version 1.15 (1.14 + component.artifact_sha256; 1.14 = 1.13 + verdict.not_analyzed; 1.13 = 1.12 + metadata.config_hidden); each field notes the version that added it. Consumers (e.g. the web app) should validate against this; a breaking change here corresponds to a major engine version bump.",
   "type": "object",
   "required": [
     "component",
@@ -139,46 +139,6 @@
         "files_indexed": { "type": "integer" },
         "files_skipped_binary": { "type": "integer" },
         "files_skipped_large": { "type": "integer" },
-        "file_limits": {
-          "type": "object",
-          "description": "Added in 1.16. The size limits of this scan in bytes: a file up to its limit is read in full. entry_point_bytes is for the entry points a package.json names, extension_entry_point_bytes for those of an editor extension.",
-          "required": ["code_bytes", "data_bytes", "entry_point_bytes", "extension_entry_point_bytes"],
-          "properties": {
-            "code_bytes": { "type": "integer", "minimum": 1 },
-            "data_bytes": { "type": "integer", "minimum": 1 },
-            "entry_point_bytes": { "type": "integer", "minimum": 1 },
-            "extension_entry_point_bytes": { "type": "integer", "minimum": 1 }
-          }
-        },
-        "files_not_fully_read_count": {
-          "type": "integer",
-          "minimum": 1,
-          "description": "Added in 1.16. Present with files_not_fully_read: how many files were over their size limit, listed or not."
-        },
-        "files_not_fully_read": {
-          "type": "array",
-          "minItems": 1,
-          "description": "Added in 1.16. Present only when a file was over its size limit: which files, and what was read of each. Install scripts come first, then what the component runs, then the rest; at most 50 entries, files_not_fully_read_count has their number.",
-          "items": {
-            "type": "object",
-            "required": ["file", "size", "lines_read", "bytes_read"],
-            "properties": {
-              "file": { "type": "string" },
-              "size": { "type": "integer", "minimum": 0, "description": "Bytes." },
-              "minified": { "const": true, "description": "Present when the file looks like a minified bundle, which is skipped at any size limit." },
-              "lines_read": {
-                "type": "array",
-                "description": "First and last line (1-based, inclusive) of each part read; empty when nothing was read.",
-                "items": { "type": "array", "items": { "type": "integer", "minimum": 1 }, "minItems": 2, "maxItems": 2 }
-              },
-              "bytes_read": {
-                "type": "array",
-                "description": "The same parts as byte offsets: start, and end not included.",
-                "items": { "type": "array", "items": { "type": "integer", "minimum": 0 }, "minItems": 2, "maxItems": 2 }
-              }
-            }
-          }
-        },
         "scanners_run": { "type": "array", "items": { "type": "string" } },
         "findings_by_severity": { "type": "object" },
         "mcp_tools": {

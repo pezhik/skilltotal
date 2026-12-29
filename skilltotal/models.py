@@ -202,10 +202,6 @@ UNANALYZED_INSTALL_SCRIPT = "Install script not analyzed"
 # guard keys on it too: a scan that read nothing vouches for nothing.
 NOTHING_READ = "Nothing in this component could be read"
 
-# The needs_review title for a component where every file that could be read is over 2 MiB. Those
-# are checked for malicious indicators only, so next to nothing in it was checked.
-ONLY_LARGE_FILES_READ = "Only very large files could be read, not checked in full"
-
 # The needs_review title for code the component loads from a folder the walk
 # skips (`require("./vendor/x.js")`) that could not be read (too large, unreadable): it runs, and
 # nothing in it was checked.
@@ -259,6 +255,7 @@ LFS_NOT_FETCHED = "Git LFS files not analyzed"
 ENTRY_POINT_TOO_LARGE = "Entry point too large to analyze"
 COMMAND_FILES_NOT_ALL_READ = "Files named by commands not all read"
 ACTION_CODE_NOT_READ = "A GitHub Action's own code was not read"
+FILES_TOO_LARGE = "Files too large to analyze"
 UNPARSEABLE_MANIFEST = "Unparseable manifest or agent settings"
 
 # The needs_review titles that say a file, or a part of one, was not analyzed: what
@@ -266,7 +263,6 @@ UNPARSEABLE_MANIFEST = "Unparseable manifest or agent settings"
 UNANALYZED_TITLES = frozenset({
     UNANALYZED_INSTALL_SCRIPT,
     NOTHING_READ,
-    ONLY_LARGE_FILES_READ,
     COMPILED_WITHOUT_SOURCE,
     BYTECODE_NOT_COMPARED,
     UNANALYZED_ARCHIVE,
@@ -278,7 +274,7 @@ UNANALYZED_TITLES = frozenset({
     ACTION_CODE_NOT_READ,
     UNPARSEABLE_MANIFEST,
     "Files could not be read",
-    "Files too large to analyze",
+    FILES_TOO_LARGE,
     "Links not followed",
     "Archive entries not extracted",
     "Minified bundle not analyzed",

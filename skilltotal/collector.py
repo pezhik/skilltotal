@@ -130,8 +130,8 @@ _MAX_CLONE_MB = _env_int("SKILLTOTAL_MAX_CLONE_MB", 200)
 # deployment that kills a scan at a wall clock sets it to whatever fits inside that wall; without
 # it, such a host accepts a repository it cannot finish and times out instead of saying no.
 _MAX_READABLE_MB = _env_int("SKILLTOTAL_MAX_READABLE_MB", _MAX_CLONE_MB)
-# The estimate leaves out any single file bigger than this. Of those the index reads a little (the
-# two ends of code, data files up to a total): counting that would refuse repositories that fit.
+# The index refuses any single file this big, whatever it holds, so a pre-clone estimate of the
+# work ahead must not count those bytes either. Imported rather than repeated: one number.
 _MAX_INDEXED_FILE_BYTES = MAX_FILE_BYTES
 _CLONE_POLL_SECONDS = 1.5
 # Web hosts whose browser URLs we understand (branch / subfolder / file / commit links).
@@ -708,10 +708,10 @@ class TreeSize(NamedTuple):
 
 
 def _readable_bytes(entry_path: str, size: int) -> int:
-    """``size`` if the estimate counts this file, else 0.
+    """``size`` if an index would read this file, else 0.
 
-    Two reasons it does not: a suffix that is never text, and a file over ``MAX_FILE_BYTES``,
-    of which the index reads little or nothing.
+    Two reasons it would not: a suffix that is never text, and a file over ``MAX_FILE_BYTES``,
+    which the index skips whatever it contains.
     """
     name = entry_path.rsplit("/", 1)[-1].lower()
     suffix = name[name.rfind(".") :] if "." in name else ""

@@ -16,8 +16,17 @@ import json
 from urllib.parse import quote
 
 from skilltotal import __version__
-from skilltotal.models import Report, Severity, ThreatClass, writable
-from skilltotal.not_analyzed import not_fully_read, size_note
+from skilltotal.models import (
+    ACTION_CODE_NOT_READ,
+    ENTRY_POINT_TOO_LARGE,
+    FILES_TOO_LARGE,
+    UNANALYZED_INSTALL_SCRIPT,
+    UNANALYZED_LOADED_CODE,
+    Report,
+    Severity,
+    ThreatClass,
+    writable,
+)
 from skilltotal.owasp import OWASP_TAXONOMY, owasp_for
 from skilltotal.rules import get_rules
 
@@ -107,24 +116,29 @@ def _sarif_doc(report: Report, uri_prefix: str = "", category: str = "") -> dict
     }
 
 
+# The needs_review notes that name the files over the size limit.
+_SIZE_NOTES = (UNANALYZED_INSTALL_SCRIPT, ACTION_CODE_NOT_READ, ENTRY_POINT_TOO_LARGE,
+               FILES_TOO_LARGE, UNANALYZED_LOADED_CODE)
+
+
+def _file_location(relpath: str, uri_prefix: str) -> dict:
+    return {"physicalLocation": {
+        "artifactLocation": {"uri": artifact_uri(relpath, uri_prefix)}}}
+
+
 def _invocations(report: Report, uri_prefix: str) -> dict:
-    """The files over the size limit, as the scanner's own warnings: no rule matched, but what was
-    not read may matter to whoever reads the alerts. Absent when every file was read in full."""
-    files, count = not_fully_read(report.metadata)
-    if not files:
-        return {}
+    """The files that were not checked because of their size, as the scanner's own warnings: no
+    rule matched, so they are no results. Absent when there are none."""
     notes = [
         {
             "level": "warning",
-            "message": {"text": size_note(f)},
-            "locations": [{"physicalLocation": {
-                "artifactLocation": {"uri": artifact_uri(f["file"], uri_prefix)}}}],
+            "message": {"text": f"{n.title}: {n.reason}"},
+            **({"locations": [_file_location(n.file, uri_prefix)]} if n.file else {}),
         }
-        for f in files
+        for n in report.needs_review if n.title in _SIZE_NOTES
     ]
-    if count > len(files):
-        notes.append({"level": "warning", "message": {
-            "text": f"{count - len(files)} more file(s) over the size limit are not listed here."}})
+    if not notes:
+        return {}
     return {"invocations": [{"executionSuccessful": True, "toolExecutionNotifications": notes}]}
 
 

@@ -77,8 +77,7 @@ reported, redacted.
 A component blocks when any of these holds, at every `--block-on` level:
 
 - it has a malicious indicator;
-- a script it runs at install time could not be read in full, or nothing in it could be read, or
-  only files over 2 MiB, which are checked for malicious indicators only;
+- a script it runs at install time could not be read, or nothing in it could be read;
 - its name is a letter or two away from a popular npm or PyPI package (not checked for editor
   extensions, which an editor installs by marketplace id, not by the name in their `package.json`);
 - with `--state`, it was updated and the update added a malicious indicator or a high or critical
@@ -131,7 +130,7 @@ from that manifest. Folders the editor marked for deletion in `.obsolete`, dot f
 folder outside the extensions folder is listed and not scanned.
 
 An extension is scanned as a `vscode_extension` component: the entry points its `package.json`
-names (`main`, `browser` and the others) are read in full up to 8 MiB even when minified, which is where
+names (`main`, `browser` and the others) are read up to 8 MiB even when minified, which is where
 a loader added to a bundle sits. Scanning takes time: a machine with a few large extensions (language servers that
 ship thousands of type-stub files) can take 15 minutes or more. Run the check daily rather than at
 every login. `--no-extensions` leaves extensions out of both commands.

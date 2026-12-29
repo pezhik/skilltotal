@@ -25,10 +25,10 @@ from skilltotal.models import (
     COMMAND_FILES_NOT_ALL_READ,
     COMPILED_WITHOUT_SOURCE,
     ENTRY_POINT_TOO_LARGE,
+    FILES_TOO_LARGE,
     LFS_NOT_FETCHED,
     LOST_FILES,
     NOTHING_READ,
-    ONLY_LARGE_FILES_READ,
     SUBMODULES_NOT_FETCHED,
     UNANALYZED_ARCHIVE,
     UNANALYZED_INSTALL_SCRIPT,
@@ -165,14 +165,12 @@ def test_every_title_in_the_set_is_one_the_engine_writes():
                  COMPILED_WITHOUT_SOURCE, UNANALYZED_ARCHIVE, LOST_FILES,
                  SUBMODULES_NOT_FETCHED, LFS_NOT_FETCHED, UNFOLLOWED_CODE, UNREAD_PACKAGES,
                  ENTRY_POINT_TOO_LARGE, COMMAND_FILES_NOT_ALL_READ, ACTION_CODE_NOT_READ,
-                 BYTECODE_NOT_COMPARED, UNPARSEABLE_MANIFEST,
-                 ONLY_LARGE_FILES_READ}
+                 BYTECODE_NOT_COMPARED, UNPARSEABLE_MANIFEST, FILES_TOO_LARGE}
     for title in UNANALYZED_TITLES - constants:
         assert title in written, title
     users = [p for p in package.rglob("*.py") if p.name != "models.py"]
     for name in ("UNANALYZED_LOADED_CODE", "UNFOLLOWED_CODE", "UNREAD_PACKAGES",
-                 "ACTION_CODE_NOT_READ", "UNPARSEABLE_MANIFEST",
-                 "ONLY_LARGE_FILES_READ"):
+                 "ACTION_CODE_NOT_READ", "UNPARSEABLE_MANIFEST"):
         assert any(f"title={name}" in p.read_text(encoding="utf-8") for p in users), name
 
 

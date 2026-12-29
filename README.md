@@ -382,14 +382,11 @@ npx -y --package=skilltotal@1.76.0 -- skilltotal scan https://github.com/owner/r
 
 ## Limitations
 
-- **Files over 2 MiB are checked for malicious indicators only.** Each is checked on its own, so what
-  it does together with other files is not seen. Of code over 2 MiB only the start and the end are
-  read, and of data over 5 MiB nothing. Every report names these files. `--max-file-size` raises both
-  limits
-  ([Size limits](https://github.com/pezhik/skilltotal/blob/main/docs/detection.md#size-limits)).
-- **Minified JavaScript/TypeScript bundles** are listed but not analyzed, except the scripts npm
-  runs at install and the entry points a `package.json` names. When part of the component was not
-  read, a low verdict says "Partially analyzed" and lists what was not read and why.
+- **Files over 2 MiB are not read.** The report lists them, with their size, as not checked.
+  Minified JavaScript/TypeScript bundles are listed but not analyzed, except the scripts npm runs at
+  install and the entry points a `package.json` names. Entry points are read up to 3 MiB, those of a
+  VS Code extension up to 8 MiB. When part of the component was not read, a low verdict says
+  "Partially analyzed" and lists what was not read and why.
 - **Dependencies are read only in part.** What a component installs from a registry is not scanned.
   `vendor/` and virtual environments inside it are skipped, except code it loads from them by a
   path. In its own `node_modules/`, the JavaScript and TypeScript of the packages its scripts load is
@@ -404,7 +401,7 @@ npx -y --package=skilltotal@1.76.0 -- skilltotal scan https://github.com/owner/r
   prompt-injection phrasing.
 - **The default gate does not count unread code**, and unread code never passes in silence: the
   log names it (`Not everything was analyzed: ...`), the verdict reads "Partially analyzed", and
-  `--fail-on-unanalyzed` fails on it. That covers files too large to read in full, minified bundles, code in
+  `--fail-on-unanalyzed` fails on it. That covers files too large to read, minified bundles, code in
   languages not analyzed for behavior, and compiled code shipped without its source (a `.pyc`,
   `.pyo` or `.class` with no `.py` or `.java` of the same name beside it).
 - **Detection is at the call/import level.** A capability shows the code is there, not that it is

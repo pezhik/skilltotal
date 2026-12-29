@@ -261,7 +261,7 @@ def _env_injection(name: str, value: str) -> tuple[str, tuple[str, ...]] | None:
     return None
 
 
-def component_paths(words: tuple[str, ...], near: str) -> tuple[str, ...]:
+def _component_paths(words: tuple[str, ...], near: str) -> tuple[str, ...]:
     """Relative paths inside the component that ``words`` may name: from the component root and
     from each folder above ``near`` (the file that holds them). A word that leaves the component,
     or is absolute, names nothing here."""
@@ -499,7 +499,7 @@ class _Collector:
             piece = anchors.piece(value, name)
             self.env_injections.append(EnvInjection(
                 name=name.upper(), origin=origin, file=f, value=piece, language=language,
-                paths=component_paths(words, f.relpath),
+                paths=_component_paths(words, f.relpath),
             ))
             self.commands.append(AutorunCommand(
                 kind=KIND_ENV, origin=ORIGIN_ENV, file=f, pieces=(piece,), container="env",

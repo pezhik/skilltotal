@@ -361,6 +361,14 @@ def test_bounded_review_pattern_grows_linearly(name):
     assert large < max(small, 0.005) * 25, f"{name}: {small:.4f}s -> {large:.4f}s"
 
 
+@pytest.mark.parametrize("text", ["(/[", "=/[(", "/[/"])
+def test_a_file_of_regex_openers_is_read_in_linear_time(text):
+    """Each `/` was followed to the end of its line, which took minutes for this size."""
+    started = time.process_time()
+    file_index._c_code_spans(text * 100_000, ".js")
+    assert time.process_time() - started < 20
+
+
 def test_many_iex_variables_are_looked_up_in_linear_time(tmp_path: Path):
     # Thousands of `iex $name` lines, each name different: the assignment of each was searched
     # for over the whole file.

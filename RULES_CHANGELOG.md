@@ -57,26 +57,6 @@ re-scan to pick up newer findings. See `docs/contributing-rules.md` for the proc
   `github.com`) is no longer taken for the provider's own host. The same goes for a host with a
   backslash inside (`a.example\.github.com`), where a browser goes to the first name. How the rule
   finds the host in an address is otherwise unchanged for the tokens it knew before.
-- No rule is new for large files, but some rules now see them. A code file or agent instruction file
-  (`SKILL.md`, `AGENTS.md`, a rule file) over 2 MiB was skipped whole, so padding a file past the limit
-  hid everything in it. Now its first and last 256 KiB are read, and evidence has the line numbers of
-  the file itself. A component with more than four such files gets less of each, at least 64 KiB at each
-  end, for up to 16 files. Data and text files (JSON, YAML, TOML, XML, CSV, INI, lockfiles, Markdown,
-  plain text, logs) over 2 MiB are read in full up to 5 MiB. `--max-file-size` reads files up to 16 MiB
-  in full. All files over 2 MiB of one component share 16 MiB, entry points apart.
-- A file over 2 MiB is checked on its own, and only for malicious indicators. Risky constructs, secrets
-  and capabilities in it are not reported, and what it does together with other files is not seen: a
-  credential read in one and sent by the other gives no finding. Rules about text, such as prompt
-  injection, look at it only when it is an instruction file or the instructions send the agent to it.
-- The scan of the other files is as it was: the large files take nothing from its limits and cannot
-  change its findings.
-- Also not covered is the middle of a larger code file: code placed there is not found. Nothing is read of
-  code files past the sixteenth, of a larger file of any other kind, or of a large file that reads like a
-  minified bundle, which padding with very long lines does too, unless a `package.json` names it as an
-  entry point or npm runs it at install. A cut in the middle of a string or comment can hide what
-  follows it. Every such file is named in the report.
-- A component with large files may show a malicious indicator it did not have before. Its code may be
-  the same as at the last scan.
 
 ## ruleset 168 (engine 1.76.0)
 

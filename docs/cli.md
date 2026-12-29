@@ -175,10 +175,9 @@ skilltotal scan ./services/agent --sarif --output agent.sarif --sarif-uri-prefix
 | `--fail-on LEVEL` | Exit 2 on a risk finding at or above `low`, `medium`, `high` or `critical` ([gate semantics](#gates)). `none` turns off every gate the config sets |
 | `--fail-on-high` | Deprecated: use `--fail-on high`. Used alone, it does the same; when `--fail-on` is given twice, the last one wins |
 | `--fail-on-score N` | Exit 2 when the risk score is `N` (0-100) or more |
-| `--fail-on-unanalyzed` | Exit 2 when part of the component could not be analyzed: a file too large to read in full, minified, unreadable or unparseable, code in a language whose behavior is not analyzed, a file missing from the scanned copy, a submodule or Git LFS file that was not fetched. Binaries and skipped folders (dependencies, vendored code, build output) do not count |
+| `--fail-on-unanalyzed` | Exit 2 when part of the component could not be analyzed: a file too large, minified, unreadable or unparseable, code in a language whose behavior is not analyzed, a file missing from the scanned copy, a submodule or Git LFS file that was not fetched. Binaries and skipped folders (dependencies, vendored code, build output) do not count |
 | `--fail-on-default LEVEL` | The `--fail-on` level to use only when no gate flag is given and the config sets no `fail_on` or `fail_on_score`; for wrappers such as the GitHub Action |
 | `--exclude GLOB` | Skip matching paths (repeatable; added to the config's `exclude`) |
-| `--max-file-size MIB` | Read files up to `MIB` in full, a whole number from 2 to 16. By default code is read up to 2 MiB and data up to 5 MiB. It never lowers a limit. A file over 2 MiB is checked for malicious indicators only, at any limit. A raised limit costs time ([Size limits](detection.md#size-limits)). Overrides `max_file_size` in your own `~/.skilltotal.toml` |
 | `--staged` | Scan what the next commit will contain (git's index), not the working tree; untracked and ignored files are left out. The pre-commit hook uses it |
 | `--config FILE` | Read this `.skilltotal.toml` instead of the one in the current directory |
 | `--no-config` | Ignore any `.skilltotal.toml`. Use it to scan somebody else's repository from its own folder |
@@ -221,7 +220,6 @@ skilltotal diff npm:some-lib@1.2.3 npm:some-lib@1.2.4 --fail-on-new high --fail-
 | `--fail-on-new LEVEL` | Exit 2 when the new version adds a risk finding, or new evidence of one, at or above `LEVEL`. Counted like `scan --fail-on`: a malicious indicator at any severity, never a capability on its own |
 | `--fail-on-unanalyzed` | Exit 2 when the new version has a part the scan could not analyze and the old version did not |
 | `--exclude GLOB` | Skip matching paths on both sides (repeatable) |
-| `--max-file-size MIB` | As for `scan`, for both sides |
 | `--config FILE` / `--no-config` | As for `scan`; `diff` uses only the config's `exclude` and `ignore` (and `[policy]` `ignore` entries) |
 
 The diff lists new, resolved and changed findings, evidence added and removed (matched by the
@@ -269,9 +267,8 @@ A component blocks (exit 2) when any of these holds, at every `--block-on` level
 
 - it has a malicious indicator;
 - its risk level is at or above the block level (not at `malicious`);
-- a script it runs at install time could not be read in full;
-- nothing in it could be read, or only files over 2 MiB, which are checked for malicious
-  indicators only;
+- a script it runs at install time could not be read;
+- nothing in it could be read;
 - its name is a letter or two away from a popular npm or PyPI package (possible typosquatting;
   not checked for editor extensions, installed or named by `vscode:` or `openvsx:`);
 - you set a [minimum release age](#minimum-release-age) and the release is younger, or its age is
@@ -280,10 +277,6 @@ A component blocks (exit 2) when any of these holds, at every `--block-on` level
 With `--installed --state`, an update that added a malicious indicator or a high or critical
 risky construct also blocks. Each reason is printed under `Decision  : BLOCK` and listed in the
 JSON `reasons`.
-
-Any other file over the [size limit](detection.md#size-limits) does not block. It is named on a
-`Warning` line and in the JSON `files_not_fully_read`. The line also gives the `--max-file-size` that
-reads it in full, when one does: a minified bundle that is no entry point is skipped at any limit.
 
 Capabilities alone never block: a legitimate MCP server with shell or network access passes, so
 the guard is quiet enough to leave on everywhere. Unlike `--fail-on`, it weighs the risk level
@@ -296,7 +289,6 @@ the publisher at risk, not the person installing it.
 | `--installed` | Check every installed MCP server, plugin, skill and editor extension |
 | `--block-on LEVEL` | `malicious`: only the reasons that always block. `high` (the default): also high or critical risk. `medium`: also medium risk. Editor extensions, with `--installed` or as a `vscode:` or `openvsx:` source, default to `malicious` |
 | `--min-age AGE` | Also block a release published less than `AGE` ago: `48h`, `7d` or `2w` ([minimum release age](#minimum-release-age)). Overrides `min_age` in your own `~/.skilltotal.toml`; `0d` turns that off for one run |
-| `--max-file-size MIB` | As for `scan`. Use it when the `Warning` line names a file that was not read in full |
 | `--json` | Print JSON ([format](report-schema.md#guard-json)) |
 | `--accept FILE` | Accept the reviewed findings this accept file lists ([accept file](accepting-findings.md#accept-file)) |
 | `--write-accept FILE` | Add an entry to `FILE` for each component that blocks, with an empty `reason` to fill in, and exit 0 |
@@ -307,8 +299,8 @@ the publisher at risk, not the person installing it.
 | `--state FILE` | With `--installed`: record versions and risk fingerprints in `FILE` and report [drift](installed-components.md#catching-a-malicious-update) |
 
 `guard` reads no baseline, inline marker or `.skilltotal.toml` of a project or a component: it
-judges the component as published. From your own `~/.skilltotal.toml` it reads `min_age` and
-`max_file_size`, and nothing else.
+judges the component as published. From your own `~/.skilltotal.toml` it reads `min_age` and nothing
+else.
 
 ### Minimum release age
 

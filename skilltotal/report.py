@@ -267,21 +267,6 @@ def render_summary_text(report: Report, output: str) -> str:
     return _terminal_safe("\n".join(lines).rstrip() + "\n")
 
 
-# Files over the size limit named under the verdict; the JSON report lists more.
-_MAX_NAMED_FILES = 5
-
-
-def _not_fully_read_lines(metadata: dict) -> list[str]:
-    files, count = not_analyzed.not_fully_read(metadata)
-    lines = [f"{_INDENT}- {one_line(f['file'])}: {not_analyzed.size_note(f)}"
-             for f in files[:_MAX_NAMED_FILES]]
-    if count > _MAX_NAMED_FILES:
-        lines.append(f"{_INDENT}- and {count - _MAX_NAMED_FILES} more file(s) over the size "
-                     f"limit; --json lists {'them' if count == len(files) else len(files)}")
-    how = not_analyzed.how_to_read(files, metadata)
-    return [*lines, f"{_INDENT}- {how}"] if how else lines
-
-
 def _header_lines(report: Report) -> list[str]:
     """Title, component, config, verdict, baseline, risk and the summary line."""
     c = report.component
@@ -327,7 +312,6 @@ def _header_lines(report: Report) -> list[str]:
                else "")
         )
         lines.extend(f"{_INDENT}- {one_line(why)}" for why in not_analyzed.lines(verdict))
-        lines.extend(_not_fully_read_lines(report.metadata))
     hidden = report.metadata.get("baseline_suppressed_count")
     if hidden is not None:
         # Next to the verdict: a clean verdict after a baseline is clean of what it did not hide.
@@ -476,7 +460,6 @@ def _diff_side(side: dict) -> str:
 
 def render_guard_json(source: str, report: dict, decision: GuardDecision,
                       accepted: dict | None = None, age: ReleaseAge | None = None) -> str:
-    unread, _ = not_analyzed.not_fully_read(report.get("metadata"))
     return json.dumps(
         {
             "source": source,
@@ -485,7 +468,6 @@ def render_guard_json(source: str, report: dict, decision: GuardDecision,
             "risk_level": report.get("risk_level", ""),
             "verdict": report.get("verdict", {}),
             "capabilities": sorted(report.get("capabilities", {})),
-            **({"files_not_fully_read": unread} if unread else {}),
             **({"accepted": accepted} if accepted else {}),
             **({"release_age": age.to_dict()} if age else {}),
         },
@@ -528,9 +510,6 @@ def render_guard_text(source: str, report: dict, decision: GuardDecision,
     if verdict.get("headline"):
         lines.append(f"Verdict   : {one_line(str(verdict['headline']))}")
         lines.extend(f"{_INDENT}- {one_line(why)}" for why in not_analyzed.lines(verdict))
-    warning = not_analyzed.size_warning(report, one_line)
-    if warning:
-        lines.append(f"Warning   : {warning}")
     caps = sorted(report.get("capabilities", {}))
     if caps:
         lines.append(f"Capabilities: {', '.join(one_line(str(cap)) for cap in caps)}")

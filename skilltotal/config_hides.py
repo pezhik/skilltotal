@@ -32,16 +32,14 @@ from typing import TYPE_CHECKING, Any
 
 from skilltotal.baseline import fingerprint
 from skilltotal.file_index import (
+    MAX_FILE_BYTES,
     FileIndex,
     IndexedFile,
     _matches_any,
     is_instruction_file,
     is_instruction_path,
 )
-from skilltotal.file_parts import MAX_PART_BYTES
-from skilltotal.large_files import size_limit
 from skilltotal.models import Evidence, Finding, Report, Severity, ThreatClass
-from skilltotal.read_limits import DEFAULT_LIMITS, PARTS_SUFFIXES, ReadLimits
 
 if TYPE_CHECKING:
     from skilltotal.config import Config
@@ -238,7 +236,7 @@ def _merged(part: ScanResult, first: ScanResult) -> ScanResult:
 
 
 def _left_out(root: Path, report: Report, hiding: Hiding,
-              exclude: Sequence[str], limits: ReadLimits) -> tuple[int, frozenset[str]]:
+              exclude: Sequence[str]) -> tuple[int, frozenset[str]]:
     """How many files the config's globs take out of the scan, and those of them past the bound,
     which stay unread."""
     from skilltotal import engine
@@ -254,11 +252,8 @@ def _left_out(root: Path, report: Report, hiding: Hiding,
                 size = path.stat().st_size
             except OSError:
                 size = 0
-            if size > size_limit(rel, limits):
-                # Of larger code and instructions the two ends are read; other data is only named.
-                parts = path.suffix.lower() in PARTS_SUFFIXES or is_instruction_path(rel)
-                size = 2 * MAX_PART_BYTES if parts else 0
-            sizes[rel] = size
+            # A larger file is never read, only named.
+            sizes[rel] = size if size <= MAX_FILE_BYTES else 0
     if len(sizes) <= MAX_FILES and sum(sizes.values()) <= MAX_BYTES:
         return len(sizes), frozenset()
     declared = {*engine._install_script_files(root), *engine._entry_point_files(root),
@@ -282,12 +277,11 @@ def _left_out(root: Path, report: Report, hiding: Hiding,
 def find_hidden(
     root: Path, report: Report, hiding: Hiding, first: FirstScan, *,
     exclude: Sequence[str] = (), suppress: set[str] | None = None, inline_ignores: bool = False,
-    progress: Callable[[str], None] | None = None, limits: ReadLimits = DEFAULT_LIMITS,
+    progress: Callable[[str], None] | None = None,
 ) -> dict[str, Any] | None:
     """What ``hiding`` keeps out of ``report``, the analysis of the folder ``root`` that filled
     ``first``; None when nothing. ``exclude`` and ``suppress`` are the person's own (flags), which
-    stay applied, as are the ``limits`` of the first analysis. The result is the report's
-    ``metadata.config_hidden``."""
+    stay applied. The result is the report's ``metadata.config_hidden``."""
     from skilltotal.engine import analyze_directory
 
     root = Path(root).expanduser().resolve()
@@ -295,11 +289,10 @@ def find_hidden(
     failed = False
     full: Report | None = None
     try:
-        excluded, unread = _left_out(root, report, hiding, exclude, limits)
+        excluded, unread = _left_out(root, report, hiding, exclude)
         full = analyze_directory(
             root, copy.copy(report.component), suppress=suppress, exclude=exclude,
             inline_ignores=inline_ignores, progress=progress, scan_cache=first, unread=unread,
-            limits=limits,
         )
     except Exception:  # noqa: BLE001 - a file the config excludes must not fail the scan it is out of
         failed = True

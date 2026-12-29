@@ -33,7 +33,7 @@ from skilltotal.agent_hook import (
     parse_installs,
 )
 from skilltotal.engine import analyze_directory
-from skilltotal.models import ENTRY_POINT_TOO_LARGE, UNANALYZED_INSTALL_SCRIPT, Component
+from skilltotal.models import Component
 
 NAMES_ONLY = "and SkillTotal checks only the packages a command names."
 URL = "https://get.example.invalid/install.sh"
@@ -519,30 +519,6 @@ def test_with_strict_partial_ci_denies_a_partly_analyzed_package_unless_partial_
                             deny_partial=True, allow_unchecked=frozenset({"partial"}))
     assert "permissionDecision" not in allowed["hookSpecificOutput"]
     assert f"partly analyzed ({GAP}; Unparseable Python file)" in allowed["systemMessage"]
-
-
-def _cut(title=ENTRY_POINT_TOO_LARGE, **report):
-    found = _report(**report)
-    found["needs_review"] = [{"category": "coverage", "title": title, "file": "lib/index.js"}]
-    return found
-
-
-def test_in_ci_an_entry_point_not_fully_read_is_denied_only_with_strict_partial():
-    """Size alone stops no install: the TypeScript compiler is over the limit too."""
-    out = hook_response(_bash("npm install big"), scan=lambda s, t: _cut(), strict=True)
-    assert "permissionDecision" not in out["hookSpecificOutput"]
-    denied = hook_response(_bash("npm install big"), scan=lambda s, t: _cut(), strict=True,
-                           deny_partial=True)
-    assert denied["hookSpecificOutput"]["permissionDecision"] == "deny"
-    assert f"{ALLOW_UNCHECKED_ENV}=partial" in denied["systemMessage"]
-
-
-@pytest.mark.parametrize("report", [
-    _cut(UNANALYZED_INSTALL_SCRIPT), _cut(level="high", score=60)])
-def test_allowing_partial_in_ci_lets_nothing_else_through(report):
-    out = hook_response(_bash("npm install big"), scan=lambda s, t: report, strict=True,
-                        allow_unchecked=frozenset({"partial"}))
-    assert out["hookSpecificOutput"]["permissionDecision"] == "deny"
 
 
 def test_in_ci_partial_is_named_with_the_other_kinds():

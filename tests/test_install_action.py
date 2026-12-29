@@ -12,12 +12,7 @@ from skilltotal.agent_hook import hook_response
 from skilltotal.cli import main
 from skilltotal.guard import install_action
 from skilltotal.mcp_server import summarize_report
-from skilltotal.models import (
-    ENTRY_POINT_TOO_LARGE,
-    NOTHING_READ,
-    ONLY_LARGE_FILES_READ,
-    UNANALYZED_INSTALL_SCRIPT,
-)
+from skilltotal.models import NOTHING_READ, UNANALYZED_INSTALL_SCRIPT
 from skilltotal.typosquatting import TYPOSQUAT_FINDING_ID
 
 
@@ -64,11 +59,6 @@ SITUATIONS = {
     "partly analyzed": (
         _report(headline=_PARTIAL,
                 notes=[("Code in languages not analyzed for behavior", None)]), "allow"),
-    "an entry point not fully read": (
-        _report(headline="Partially analyzed - 1 code file not fully read (1 too large)",
-                notes=[(ENTRY_POINT_TOO_LARGE, "lib/index.js")]), "allow"),
-    "only very large files read": (
-        _report(notes=[(ONLY_LARGE_FILES_READ, None)]), "review"),
     "capabilities only": (
         _report(findings=[{"id": "ST-SHELL-NODE", "threat_class": "capability"}]), "allow"),
     "nothing found": (_report(), "allow"),
@@ -96,7 +86,6 @@ def test_the_action_is_what_the_hook_does(name):
     ("high risk", "allow"),             # a large, long-lived program: only malice stops it
     ("a name close to a popular package", "allow"),   # installed by marketplace id, not by name
     ("nothing found", "allow"),
-    ("an entry point not fully read", "allow"),
 ])
 def test_an_editor_extension_is_judged_as_the_hook_judges_it(name, expected):
     report = json.loads(json.dumps(SITUATIONS[name][0]))

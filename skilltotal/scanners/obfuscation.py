@@ -20,9 +20,9 @@ from skilltotal.file_index import (
     FileIndex,
     IndexedFile,
     _c_code_spans,
+    _js_opens_statement_header,
     _js_regex_end,
     _offset_in_spans,
-    js_opens_statement_header,
 )
 from skilltotal.models import Capability, Evidence, Finding, NeedsReview, Severity, ThreatClass
 from skilltotal.name_patterns import any_of as _names
@@ -3392,7 +3392,7 @@ def _balanced_end(
     values: list[int] = []  # the depth outside each open `${`, innermost last
     parens: list[bool] = []  # per open `(`: does it open an if/while/for/with header
     header_closes: set[int] = set()  # the `)` of such headers: a `/` after one opens a regex
-    dead: set[int] = set()  # see file_index.js_regex_literal
+    dead: set[int] = set()  # see file_index._js_regex_end
     i = start
     while i < stop:
         ch = text[i]
@@ -3435,7 +3435,7 @@ def _balanced_end(
             in_template = True
         elif ch in "([{":
             if ch == "(":
-                parens.append(js_opens_statement_header(text, i))
+                parens.append(_js_opens_statement_header(text, i))
             depth += 1
         elif ch in ")]}":
             if ch == ")" and parens and parens.pop():

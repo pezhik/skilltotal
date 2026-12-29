@@ -43,33 +43,15 @@ Which commands read it:
 
 | Command | Reads |
 |---|---|
-| `scan` | Every key but `min_age` |
+| `scan` | Every key |
 | `diff` | `exclude`, `ignore` and `[policy]` `ignore` entries. Not the gates (`fail_on`, `fail_on_score`, `fail_on_unanalyzed`, `block`), `warn` or `baseline`: `diff` gates with `--fail-on-new` |
 | `guard`, `hook` | `[policy]` `min_age`, and only from your own `~/.skilltotal.toml` ([Minimum release age](cli.md#minimum-release-age)). Nothing from a project's or a component's file |
-| `scan`, `diff`, `guard` | `max_file_size`, and only from your own `~/.skilltotal.toml` ([Your own settings](#your-own-settings)) |
 | `inventory`, `mcp` | Nothing. They judge a component as it is published, and the MCP server runs outside any one project |
 
 The GitHub Action and the pre-commit hook run `scan`, so they read every key.
 
-`min_age` and `max_file_size` are an error in any config that is not `~/.skilltotal.toml`: a
-project's file must not look as if it set the limit, or be able to change it.
-
-### Your own settings
-
-Two keys count only in `.skilltotal.toml` in your home folder:
-
-```toml
-max_file_size = 8          # MiB of one file read in full, a whole number from 2 to 16
-
-[policy]
-min_age = "7d"             # guard and the plugin: hold releases younger than this
-```
-
-`max_file_size` is the same as [`--max-file-size`](detection.md#size-limits), which overrides it. It
-is read whatever folder you are in and whatever config is applied, `--no-config` included. It
-never lowers a limit. The plugin, `inventory` and the MCP server keep the default
-limits. When your home
-folder is itself inside what you scan, the key is not used and a note on stderr says so: use the flag.
+`min_age` is an error in any config that is not `~/.skilltotal.toml`: a project's file must not look
+as if it set the limit, or be able to lower it.
 
 > **Protect the config in CI.** The GitHub Action and the pre-commit hook run from the root of the
 > repository they scan, so that repository's own `.skilltotal.toml` is applied, and a pull request
