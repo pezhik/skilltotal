@@ -13,6 +13,7 @@ Pure library: no printing. Every failure is a :class:`MachineError` with a line 
 from __future__ import annotations
 
 import contextlib
+import http.client
 import json
 import os
 import re
@@ -27,12 +28,13 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from skilltotal.deadline import within
 from skilltotal.osv_lookup import _NoRedirects
 
 CODE_ENV = "SKILLTOTAL_JOIN_CODE"
 MAX_SNAPSHOT_BYTES = 2 * 1024 * 1024  # the server takes no more
-_MAX_ANSWER = 64 * 1024
-_TIMEOUT_S = 60.0
+_MAX_ANSWER = 64 * 1024  # what is read of an answer
+_TIMEOUT_S = 60.0  # for a whole request
 _LONGEST_WAIT_S = 60  # the server counts requests by the minute; its word cannot hold a job up
 _KEY = re.compile(r"[A-Za-z0-9_-]{16,200}")
 _LOOPBACK = {"localhost", "127.0.0.1", "::1"}
@@ -95,7 +97,8 @@ def load(home: Path) -> Joined | None:
         return Joined(server_address(server), name, key)
     except FileNotFoundError:
         return None
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, MachineError) as exc:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError,
+            MachineError) as exc:
         raise MachineError(f"{path} cannot be used; run `skilltotal machine leave` and join "
                            "again") from exc
 
@@ -126,21 +129,26 @@ def leave(home: Path) -> bool:
         raise MachineError(f"cannot delete {machine_file(home)}: {exc.strerror}") from exc
 
 
-def http_send(method: str, url: str, body: bytes, headers: dict[str, str]) -> tuple[int, bytes]:
-    """One request. A redirect is an answer, never followed: the key goes to one server.
-    :class:`Busy` when the server has too many requests."""
+def http_send(method: str, url: str, body: bytes, headers: dict[str, str],
+              timeout: float = _TIMEOUT_S) -> tuple[int, bytes]:
+    """One request, for ``timeout`` seconds in all. A redirect is an answer, never followed: the
+    key goes to one server. :class:`Busy` when the server has too many requests."""
     request = urllib.request.Request(  # noqa: S310 - server_address allowed the scheme
         url, data=body, method=method,
         headers={"Content-Type": "application/json", "User-Agent": "skilltotal", **headers})
     opener = urllib.request.build_opener(_NoRedirects)
-    try:
-        with opener.open(request, timeout=_TIMEOUT_S) as answer:  # nosec B310 - see above
-            return answer.status, answer.read(_MAX_ANSWER)
-    except urllib.error.HTTPError as exc:
-        with exc:
-            if exc.code == 429:
-                raise Busy(exc.headers.get("Retry-After")) from None
-            return exc.code, exc.read(_MAX_ANSWER)
+
+    def exchange() -> tuple[int, bytes]:
+        try:
+            with opener.open(request, timeout=timeout) as answer:  # nosec B310 - see above
+                return answer.status, answer.read(_MAX_ANSWER)
+        except urllib.error.HTTPError as exc:
+            with exc:
+                if exc.code == 429:
+                    raise Busy(exc.headers.get("Retry-After")) from None
+                return exc.code, exc.read(_MAX_ANSWER)
+
+    return within(timeout, exchange)
 
 
 def _call(send: Send, method: str, url: str, body: bytes, headers: dict[str, str],
@@ -148,7 +156,8 @@ def _call(send: Send, method: str, url: str, body: bytes, headers: dict[str, str
     host = urlsplit(url).netloc
     try:
         status, raw = send(method, url, body, headers)
-    except (OSError, ValueError) as exc:  # URLError and timeouts are OSError
+    # URLError and timeouts are OSError; HTTPException is an answer that is not HTTP.
+    except (OSError, ValueError, http.client.HTTPException) as exc:
         reason = getattr(exc, "reason", None) or exc
         raise MachineError(f"no answer from {host}: {str(reason)[:200]}") from exc
     try:

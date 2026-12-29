@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import io
 import json
 import os
@@ -101,6 +102,23 @@ def test_send_sends_what_the_snapshot_prints(panel, home, capsys):
     assert json.loads(body) == json.loads(printed[printed.index("{"):])
     out = capsys.readouterr()
     assert "Sent" in out.out and KEY not in out.out + out.err
+
+
+@pytest.mark.parametrize("failure", [
+    http.client.BadStatusLine("garbage"), http.client.IncompleteRead(b""),
+    TimeoutError("timed out"),
+])
+def test_an_unusable_answer_is_one_plain_error(panel, home, capsys, monkeypatch, failure):
+    _join(panel)
+
+    def broken(*_args, **_kwargs):
+        raise failure
+
+    monkeypatch.setattr("skilltotal.machine.urllib.request.OpenerDirector.open", broken)
+    capsys.readouterr()
+    assert cli.main(["inventory", "--send"]) == 1
+    err = capsys.readouterr().err
+    assert "error: no answer from 127.0.0.1" in err and "Traceback" not in err
 
 
 @pytest.mark.parametrize("asked, least", [
