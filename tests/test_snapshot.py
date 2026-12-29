@@ -248,6 +248,20 @@ def test_the_command_prints_a_snapshot_without_private_data(home, capsys):
     assert by_name["fetcher"]["findings"] and len(by_name["fetcher"]["content_sha256"]) == 64
 
 
+def test_the_command_leaves_the_code_lines_out(home, capsys):
+    def evidence(*options):
+        assert cli.main(["inventory", "--snapshot", "--no-extensions", *options]) == 0
+        text = capsys.readouterr().out
+        return text, [e for c in json.loads(text)["components"] for f in c["findings"]
+                      for e in f["evidence"]]
+
+    text, with_code = evidence()
+    assert "tools.invalid" in text and any(e.get("code") for e in with_code)
+    text, without = evidence("--no-code-lines")
+    assert "tools.invalid" not in text and not any(e.get("code") for e in without)
+    assert [(e["file"], e["line"]) for e in without] == [(e["file"], e["line"]) for e in with_code]
+
+
 @pytest.mark.parametrize("options", [["--snapshot", "--sbom"], ["--no-code-lines"]])
 def test_options_that_do_not_go_together(options, capsys):
     assert cli.main(["inventory", *options]) == 1
