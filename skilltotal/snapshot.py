@@ -16,10 +16,12 @@ Pure library: nothing is sent here.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import os
 import re
 from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -57,7 +59,8 @@ def build_snapshot(items: list[dict[str, Any]], reports: dict[int, dict[str, Any
     """The snapshot of an inventory. ``reports`` holds the scan report of ``items[i]`` under
     ``i``; ``code_lines=False`` leaves the evidence's code lines out. When there are too many
     components the last ones are missing, so they are in the order of :func:`_by_risk`."""
-    components = [_component(items[i], reports.get(i), code_lines)
+    hashed = functools.cache(content_sha256)  # many servers may name one folder
+    components = [_component(items[i], reports.get(i), code_lines, hashed)
                   for i in _by_risk(items, reports)[:MAX_COMPONENTS]]
     return {
         "format": SNAPSHOT_FORMAT,
@@ -100,7 +103,7 @@ def _malicious(item: dict[str, Any], report: dict[str, Any]) -> bool:
 
 
 def _component(item: dict[str, Any], report: dict[str, Any] | None,
-               code_lines: bool) -> dict[str, Any]:
+               code_lines: bool, hashed: Callable[[Path], str | None]) -> dict[str, Any]:
     source = item.get("source")
     report = report or {}
     verdict = report.get("verdict") or {}
@@ -114,7 +117,7 @@ def _component(item: dict[str, Any], report: dict[str, Any] | None,
         "package": _package(source),
         "origin": _origin(item),
         "remote_host": _host(item.get("remote_host")),
-        "content_sha256": _content(source, report),
+        "content_sha256": _content(source, report, hashed),
         "status": _status(item, report),
         "risk_level": report.get("risk_level"),
         "malicious": _malicious(item, report),
@@ -222,7 +225,8 @@ def _status(item: dict[str, Any], report: dict[str, Any]) -> str:
     return "scan_failed" if item.get("error") else "not_scanned"
 
 
-def _content(source: object, report: dict[str, Any]) -> str | None:
+def _content(source: object, report: dict[str, Any],
+             hashed: Callable[[Path], str | None]) -> str | None:
     """What names the exact content: the scanned archive's hash, else the folder's."""
     archive = (report.get("component") or {}).get("artifact_sha256")
     if archive:
@@ -230,7 +234,7 @@ def _content(source: object, report: dict[str, Any]) -> str | None:
     if not isinstance(source, str) or "://" in source or \
             source.lower().startswith(("npm:", "pypi:", "git@")):
         return None
-    return content_sha256(Path(source))
+    return hashed(Path(source))
 
 
 def content_sha256(folder: Path) -> str | None:

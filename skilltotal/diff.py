@@ -13,13 +13,19 @@ gating live in :mod:`skilltotal.cli`.
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any
 
 from skilltotal.baseline import evidence_fingerprint
 from skilltotal.mcp_tools import tool_changes
-from skilltotal.models import UNANALYZED_TITLES, Severity
+from skilltotal.models import (
+    ENTRY_POINT_TOO_LARGE,
+    FILES_TOO_LARGE,
+    UNANALYZED_TITLES,
+    Severity,
+)
 
 _SEVERITY_ORDER = ("critical", "high", "medium", "low")
 
@@ -170,14 +176,54 @@ def _fp(rule_id: str, evidence: dict[str, Any]) -> str:
 
 def _coverage_gaps_added(old: dict[str, Any], new: dict[str, Any]) -> list[dict[str, Any]]:
     """The new report's not-analyzed notes that the old report has no copy of (the same title,
-    file and reason)."""
+    file and reason; for a note about large files, the same files)."""
 
     def gaps(report: dict[str, Any]) -> list[dict[str, Any]]:
         return [n for n in report.get("needs_review") or []
                 if isinstance(n, dict) and n.get("title") in UNANALYZED_TITLES]
 
-    seen = {(n.get("title"), n.get("file"), n.get("reason")) for n in gaps(old)}
-    return [n for n in gaps(new) if (n.get("title"), n.get("file"), n.get("reason")) not in seen]
+    before = gaps(old)
+    seen = {(n.get("title"), n.get("file"), n.get("reason")) for n in before}
+    large = [(n.get("title"), _large_files(n)) for n in before]
+
+    def is_new(note: dict[str, Any]) -> bool:
+        if (note.get("title"), note.get("file"), note.get("reason")) in seen:
+            return False
+        named = _large_files(note)
+        return named is None or not any(
+            title == note.get("title") and files is not None and _same_files(files, named)
+            for title, files in large)
+
+    return [n for n in gaps(new) if is_new(n)]
+
+
+# The reason of a note about large files, as engine.py writes it (scanners/base.aggregated_review).
+_LARGE_REASON = re.compile(
+    r"((\d+) [^:]* were not read): (.*)\. "
+    r"(?:Nothing in them was checked\.|This is the code [^\n]*)",
+    re.DOTALL)
+_LARGE_REST = re.compile(r"(?:, and \d+ more)?(?:\. \d+ of the files are test code)?\Z")
+_SIZE = re.compile(r" \(\d+\.\d\d MiB\)\Z")
+
+
+def _large_files(note: dict[str, Any]) -> tuple[str, int, list[str]] | None:
+    """What a note about large files says apart from their sizes, which change with every release:
+    the limit they are over, how many they are, and the names it shows. None for another note."""
+    if note.get("title") not in (FILES_TOO_LARGE, ENTRY_POINT_TOO_LARGE):
+        return None
+    match = _LARGE_REASON.fullmatch(str(note.get("reason")))
+    if match is None:
+        return None
+    names = match[3][:_LARGE_REST.search(match[3]).start()].split(", ")
+    return match[1], int(match[2]), sorted(_SIZE.sub("", name) for name in names)
+
+
+def _same_files(old: tuple[str, int, list[str]], new: tuple[str, int, list[str]]) -> bool:
+    """An old note that names only some of its files (five, before sizes were given) is compared by
+    those and by the count."""
+    if old[:2] != new[:2]:
+        return False
+    return old[2] == new[2] or (old[1] > len(old[2]) and set(old[2]) <= set(new[2]))
 
 
 def _mcp_tools_changed(old: dict[str, Any], new: dict[str, Any]) -> list[dict[str, Any]]:

@@ -1179,8 +1179,8 @@ def _cmd_scan(args: argparse.Namespace) -> int:
     said = gaps + ([SKIPPED_FOLDERS] if folders_skipped(report.verdict) else [])
     if said:
         # Always said in the log, whether or not a gate counts it: with --json or --sarif the
-        # report is all stdout carries (SARIF has no needs_review), and a file the scan did not
-        # read must never pass in silence. Only failing on it is opt-in.
+        # report is all stdout carries, and a file the scan did not read must never pass in
+        # silence. Only failing on it is opt-in.
         print(f"Not everything was analyzed: {'; '.join(said)}.", file=sys.stderr)
     failures = _gate_failures(report, gate.level, gate.score, gate.policy,
                               level_label=gate.level_label, score_label=gate.score_label)

@@ -32,6 +32,8 @@ All notable changes to the SkillTotal engine. Format loosely follows
   in one note (before, five names without a size). An install script over the limit keeps its own
   note, without the size. SARIF has these notes too, as
   `toolExecutionNotifications`. The score and the decisions of `guard` and the plugin are unchanged.
+  `skilltotal diff` against a report saved by 1.76.0 can show this note as new once, when it now
+  names files that the old report listed only in another note.
 
 ### Fixed
 - `ST-SECRET-EXFIL`: a token sent to a host whose name only ends like its service's (`evilgithub.com`)

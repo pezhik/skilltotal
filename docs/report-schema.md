@@ -236,7 +236,7 @@ of the first file. The run has no `invocations` when there are none.
 | `changed_findings` | array | Rules in both whose evidence changed: `id`, `severity`, `title`, `threat_class`, `added_evidence`, `removed_evidence` (evidence objects matched by the baseline fingerprint, so moved lines are not changes) |
 | `capabilities_added`, `capabilities_removed` | array of string | Capability names |
 | `ruleset_mismatch` | boolean | `true` when the two sides were scanned with different rulesets, so some changes may come from the rules rather than the component |
-| `coverage_gaps_added` | array | `needs_review` notes that say part of the new version was not analyzed, which the old version did not have. A finding that disappeared with such a part may only be out of view |
+| `coverage_gaps_added` | array | `needs_review` notes that say part of the new version was not analyzed, which the old version did not have. A file over the size limit that only changed its size is not new. A finding that disappeared with such a part may only be out of view |
 | `mcp_tools_changed` | array | MCP tools added, removed or changed between the two versions: `name`, `file`, `change` (`added`, `removed`, `changed`) and `changed` (`description`, `schema`). Compared from each side's `metadata.mcp_tools`; empty when a side was saved by an engine that did not record it. Not a finding and not counted by `--fail-on-new` |
 | `summary` | string | One line for a person |
 
