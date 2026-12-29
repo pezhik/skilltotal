@@ -340,13 +340,13 @@ def test_a_snapshot_over_the_limit_drops_detail_not_components():
         machine.fitting(snapshot, 100)
 
 
-@pytest.mark.parametrize("count, skills", [(1, 2499), (3, 2499), (30, 200)])
-def test_what_does_not_fit_is_left_out_and_said(panel, home, capsys, monkeypatch, count, skills):
-    # Folders of very many skills with long names: the honest components stay.
-    folders = [f"a{f:02}" for f in range(count)]
-    found = [DiscoveredComponent(host="Claude skills", name=f"{f}/{i:03}" + chr(0x4E2D) * 190,
-                                 kind="skill", source=None, scannable=False)
-             for f in folders for i in range(skills)]
+@pytest.mark.parametrize("count, servers", [(1, 2499), (3, 2499), (30, 200)])
+def test_what_does_not_fit_is_left_out_and_said(panel, home, capsys, monkeypatch, count, servers):
+    # Config files with very many long server names: the honest components stay.
+    plugins = [f"plugin a{f:02}" for f in range(count)]
+    found = [DiscoveredComponent(host=p, name=f"{i:04}" + chr(0x4E2D) * 190, config=p,
+                                 kind="mcp_server", source=None, scannable=False)
+             for p in plugins for i in range(servers)]
     found.append(DiscoveredComponent(host="Claude skills", name="zhonest", kind="skill",
                                      source=None, scannable=False))
     found.append(DiscoveredComponent(host="VS Code", name="pub.ext", kind="editor_extension",
@@ -358,17 +358,19 @@ def test_what_does_not_fit_is_left_out_and_said(panel, home, capsys, monkeypatch
     body = panel.seen[-1][3]
     sent = json.loads(body)
     names = {c["name"] for c in sent["components"]}
+    count_sent = len(sent["components"])
     assert len(body) <= machine.MAX_SNAPSHOT_BYTES and sent["left_out"] == "findings"
-    assert {"zhonest", "pub.ext"} <= names and {n.partition("/")[0] for n in names} >= set(folders)
+    assert {"zhonest", "pub.ext"} <= names
+    assert {c["agent"] for c in sent["components"]} >= set(plugins)
     out = capsys.readouterr().out
-    assert f"Sent {len(names)} components" in out
-    total = count * skills + 2
-    assert f"Left out to fit the size limit: {total - len(names)} of {total} components; " in out
+    assert f"Sent {count_sent} components" in out
+    total = count * servers + 2
+    assert f"Left out to fit the size limit: {total - count_sent} of {total} components; " in out
 
 
 def test_a_malicious_component_is_the_last_to_be_left_out():
-    items = [{"host": "Claude skills", "name": f"a{f:02}/{i:03}" + chr(0x4E2D) * 190,
-              "kind": "skill", "source": None, "config": "skills"}
+    items = [{"host": "Claude Code", "name": f"{i:03}" + chr(0x4E2D) * 190,
+              "kind": "mcp_server", "source": None, "config": f"a{f:02}"}
              for f in range(30) for i in range(200)]
     bad = {i: {**_report(50), "verdict": {"has_malicious_indicators": True}}
            for i in range(199, 6000, 200)}

@@ -2072,12 +2072,9 @@ def _malware_reason(item: dict) -> str:
 def _discovered(discover, args: argparse.Namespace) -> list:
     """What `inventory` and `guard --installed` check: everything discovered, less the editor
     extensions with --no-extensions."""
-    from skilltotal.inventory import BIG_FOLDER_NOTE, EDITOR_EXTENSION
+    from skilltotal.inventory import EDITOR_EXTENSION
 
     components = discover(project=Path(args.project).expanduser() if args.project else None)
-    if big := [c.name for c in components if c.note == BIG_FOLDER_NOTE]:
-        more = f" and {len(big) - 1} more" if len(big) > 1 else ""
-        print(f"note: {_one_line(big[0])}{more}: {BIG_FOLDER_NOTE}", file=sys.stderr)
     if args.no_extensions:
         components = [c for c in components if c.kind != EDITOR_EXTENSION]
     return components

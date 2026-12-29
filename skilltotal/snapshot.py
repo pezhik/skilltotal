@@ -71,14 +71,14 @@ def build_snapshot(items: list[dict[str, Any]], reports: dict[int, dict[str, Any
 
 def _by_risk(items: list[dict[str, Any]], reports: dict[int, dict[str, Any]]) -> list[int]:
     """The places of ``items``, those that need attention first, the worst before the others.
-    Among equals the first component of every source comes before the second of any: one config
-    file with very many servers, or one folder with very many skills, cannot push out the rest."""
+    Among equals the first server of every config file comes before the second of any: one file
+    with very many servers cannot push out the rest."""
     seen: Counter[tuple] = Counter()
     order = []
     for i, item in enumerate(items):
         risk = _attention(item, reports.get(i) or {})
-        folder = "" if item.get("kind") == "mcp_server" else str(item.get("name")).partition("/")[0]
-        source = (risk, item.get("config"), folder)
+        # A skill, a plugin or an extension is a folder of its own.
+        source = (risk, item.get("config"), -1 if item.get("kind") == "mcp_server" else i)
         order.append((risk, seen[source]))
         seen[source] += 1
     return sorted(range(len(items)), key=order.__getitem__)

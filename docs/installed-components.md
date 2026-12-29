@@ -45,7 +45,7 @@ are in the [CLI reference](cli.md#inventory); the JSON they print is in
 | MCP server | VS Code | The user `mcp.json` and `settings.json` (`mcp.servers`) of VS Code and VS Code Insiders |
 | MCP server | Gemini CLI | `~/.gemini/settings.json` |
 | Plugin | Claude Code plugins | The plugins Claude Code installed (`~/.claude/plugins`). A plugin is scanned as one component (its hooks, skills, commands and server code), and the MCP servers it starts are listed too |
-| Skill | Claude skills | Each folder in `~/.claude/skills` (or `$CLAUDE_CONFIG_DIR/skills`). If a folder holds several skills, as `synced` does, each one is listed (`synced/docx`). A folder with more than 5,000 files and folders is listed and scanned as one component, and a line says so |
+| Skill | Claude skills | Each folder in `~/.claude/skills` (or `$CLAUDE_CONFIG_DIR/skills`) |
 | Editor extension | VS Code, VS Code Insiders, Cursor, Windsurf, VSCodium | `~/.vscode/extensions`, `~/.vscode-insiders/extensions`, `~/.cursor/extensions`, `~/.windsurf/extensions`, `~/.vscode-oss/extensions`, and the folder `VSCODE_EXTENSIONS` names |
 | Editor extension | VS Code Server, VSCodium Server, Cursor Server | `~/.vscode-server/extensions`, `~/.vscodium-server/extensions`, `~/.cursor-server/extensions` (remote development hosts) |
 
@@ -347,8 +347,8 @@ well. The command then says so, and the snapshot has one more field, `left_out`;
 counts all components. Otherwise what is sent is what `--snapshot --no-code-lines` prints.
 
 Components are listed, and kept when not all fit, in this order: malicious ones, then critical and
-high risk, then others that need attention, then the rest, and within each group the first component
-of every config file or skill folder comes before the second of any.
+high risk, then others that need attention, then the rest, and within each group the first MCP
+server of every config file comes before the second of any.
 
 SkillTotal uses the key only to send this machine's snapshot. Whoever gets hold of the key can send
 one in this machine's name, so treat it as a password.

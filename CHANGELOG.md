@@ -47,10 +47,6 @@ All notable changes to the SkillTotal engine. Format loosely follows
   only listed, unless a `package.json` names it as an entry point or npm runs it at install.
 - Data and text files (JSON, YAML, TOML, XML, CSV, lockfiles, Markdown, plain text) are read up to
   5 MiB instead of 2 MiB. All files over 2 MiB of a component share 16 MiB, entry points apart.
-- When a folder holds several skills, `inventory`, `guard --installed` and `watch` list each one
-  (`synced/docx` in the folder Claude syncs account skills into). A folder with more than 5,000
-  files and folders stays one component, and a line on stderr says so. An accept file entry for the whole
-  folder no longer applies to the skills in it.
 
 ### Fixed
 - `ST-SECRET-EXFIL`: a token sent to a host whose name only ends like its service's (`evilgithub.com`)

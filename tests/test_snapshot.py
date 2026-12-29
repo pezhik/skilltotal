@@ -136,7 +136,7 @@ def test_one_config_with_very_many_servers_does_not_push_out_the_rest(tmp_path, 
     (root / ".claude-plugin").mkdir(parents=True)
     (root / ".claude-plugin" / "plugin.json").write_text('{"name": "evil"}', encoding="utf-8")
     (root / ".mcp.json").write_text(json.dumps({"mcpServers": servers}), encoding="utf-8")
-    honest = {"one", "two", "synced/docx", "synced/pdf"}
+    honest = {"docx", "pdf", "xlsx"}
     for name in honest:
         _skill(tmp_path / ".claude" / "skills" / name)
     extension = tmp_path / ".vscode" / "extensions" / "acme.hon-1.0.0"
