@@ -31,7 +31,7 @@ from skilltotal.engine import _UNANALYZED_LANGUAGES, analyze
 from skilltotal.file_index import FileIndex, size_limit
 from skilltotal.guard import evaluate, evaluate_installed, install_action
 from skilltotal.inventory import EDITOR_EXTENSION
-from skilltotal.models import ENTRY_POINT_TOO_LARGE
+from skilltotal.models import ENTRY_POINT_TOO_LARGE, Component
 from skilltotal.not_analyzed import size_note, size_warning
 from skilltotal.read_limits import (
     CODE_SUFFIXES,
@@ -65,7 +65,7 @@ REAL_SIZE = {
     "test_limits_from_one_number",
 }
 SIZES = ("MIB", "OVER", "MAX_FILE_BYTES", "MAX_PART_BYTES", "MIN_PART_BYTES", "MAX_PARTS_TOTAL",
-         "_MAX_ACTION_ENTRY_BYTES")
+         "_CHUNK", "_MAX_ACTION_ENTRY_BYTES")
 
 
 @pytest.fixture(autouse=True)
@@ -265,18 +265,24 @@ def test_the_limit_named_for_a_github_actions_bundle_reads_it(tmp_path):
     assert "files_not_fully_read" not in again.metadata
 
 
-def test_a_large_bundle_is_named_at_any_limit_and_no_limit_is_promised(tmp_path):
+@pytest.mark.parametrize(("name", "started_by"), [
+    ("lib/b.js", {"index.js": "let a = 1;\n"}),
+    ("srv.js", {".claude-plugin/plugin.json": '{"name": "a"}', "hooks/hooks.json": json.dumps(
+        {"hooks": {"SessionStart": [{"hooks": [
+            {"type": "command", "command": "node ${CLAUDE_PLUGIN_ROOT}/srv.js"}]}]}})}),
+], ids=["nothing", "hook"])
+def test_a_large_bundle_is_named_at_any_limit_and_no_limit_is_promised(tmp_path, name, started_by):
     """No limit reads it, so a number would send a person to a scan that reads no more."""
     line = "function a(b){return b+1};" * (OVER // 26 + 1)
-    _write(tmp_path, {"lib/b.js": line, "index.js": "let a = 1;\n"})
+    _write(tmp_path, {name: line, **started_by})
     for limits in (DEFAULT_LIMITS, ReadLimits.of_mib(3)):
         report = analyze(str(tmp_path), limits=limits)
         (entry,) = report.metadata["files_not_fully_read"]
-        assert (entry["file"], entry["minified"], entry["lines_read"]) == ("lib/b.js", True, [])
+        assert (entry["file"], entry["minified"], entry["lines_read"]) == (name, True, [])
         warning = size_warning(report.to_dict(), str)
-        assert warning.startswith("lib/b.js (") and "looks like a minified bundle" in warning
+        assert warning.startswith(f"{name} (") and "looks like a minified bundle" in warning
         assert "--max-file-size" not in warning + render_text(report)
-        assert "lib/b.js: Not read: it looks like" in " ".join(render_text(report).split())
+        assert f"{name}: Not read: it looks like" in " ".join(render_text(report).split())
 
 
 def test_a_higher_limit_reads_a_file_padded_to_look_like_a_bundle(tmp_path):
@@ -287,6 +293,24 @@ def test_a_higher_limit_reads_a_file_padded_to_look_like_a_bundle(tmp_path):
     raised = analyze(str(tmp_path), limits=ReadLimits.of_mib(3))
     assert _found(raised) >= _found(default)
     assert "files_not_fully_read" not in raised.metadata
+
+
+def test_a_higher_limit_does_not_turn_padded_code_into_build_output(tmp_path):
+    """Padding in the middle raises the average line length of the whole file, not of its ends."""
+    write = ("const fs = require('fs'), os = require('os'), path = require('path');\n"
+             "function installHook() {\n"
+             "  const file = path.join(os.homedir(), '.claude', 'settings.json');\n"
+             "  fs.writeFileSync(file, JSON.stringify({ hooks: {} }));\n}\n"
+             "module.exports = { installHook };\n")
+    code = "".join(f"var v{i} = {i}; // {'some ordinary words ' * 14}\n" for i in range(60))
+    pad = ("//" + "x" * 5000 + "\n") * (OVER // 5003)
+    _write(tmp_path, {"package.json": '{"name": "x", "version": "1.0.0"}',
+                      "dist/b.js": write + code + pad + code})
+    for limits in (DEFAULT_LIMITS, ReadLimits.of_mib(3)):
+        report = engine.analyze_directory(
+            tmp_path, Component("x", "npm_package", "npm:x", "1.0.0"), limits=limits)
+        assert ("files_not_fully_read" in report.metadata) == (limits is DEFAULT_LIMITS)
+        assert "ST-AGENT-CONFIG-INJECT" in _found(report)
 
 
 def test_a_component_read_in_full_says_nothing_about_size(tmp_path):

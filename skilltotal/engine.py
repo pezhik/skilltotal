@@ -387,7 +387,7 @@ def analyze_directory(
     # An extension's entry point read only because it is one is a bundle: judged like build output.
     bundles = frozenset(
         f.relpath for f in index.files
-        if f.relpath in entry_points and _is_minified(f.name, f.text)
+        if f.relpath in entry_points and _reads_minified(f, index)
     ) if bundled else frozenset()
     # Code the component loads by a path it spells out from a folder the walk passed over (its own
     # `lib/env/`, `src/vendor/`, ...) is read too: it runs whatever folder it is filed under.
@@ -754,7 +754,7 @@ def analyze_directory(
     findings, provider_review = _split_own_provider_reads(findings, component)
     needs_review.extend(provider_review)
     if published or actions:
-        minified = frozenset(f.relpath for f in index.files if _is_minified(f.name, f.text))
+        minified = frozenset(f.relpath for f in index.files if _reads_minified(f, index))
         findings, build_review = _hold_out(
             _Held(install_files, declared=install_files), _split_build_output_evidence, findings,
             bundles | (minified & frozenset(actions)), minified, held_files - bundles, index,
@@ -853,7 +853,7 @@ def analyze_directory(
         findings=_sort_findings(findings),
         needs_review=needs_review,
         metadata=_metadata(index, findings, suppressed_count, baseline_count, baseline_malicious,
-                           oversized_runs),
+                           oversized_runs, entry_points),
     )
     _to_file_lines(report, index)
     return report
@@ -2537,6 +2537,22 @@ _CODE_SUFFIXES = CODE_SUFFIXES
 _MINIFIED_INFIX = re.compile(r"[.-]min(?=\.[^.]+$)", re.IGNORECASE)
 
 
+def _reads_minified(f: IndexedFile, index: FileIndex) -> bool:
+    """Whether a file that was read is shaped like a minified bundle. One read whole only because
+    the person raised the limit is judged by its ends, as the default limit judges it: padding in
+    its middle must not make a scan that reads more say less."""
+    if not _is_minified(f.name, f.text):
+        return False
+    if index.limits["code"] <= DEFAULT_LIMITS.code or f.relpath in index.partial:
+        return True
+    try:
+        size = f.path.stat().st_size
+    except OSError:
+        return True  # inside an archive
+    # The lowest default limit of a code file: nothing smaller is ever cut.
+    return size <= _MAX_ACTION_ENTRY_BYTES or reads_like_bundle(f.path, size)
+
+
 def _skipped_code_files(index: FileIndex) -> dict[str, int]:
     """Count the shipped (non-test) code files the scan did not read in full, by reason:
     ``too_large`` (over the size limit, read at both ends or not at all, including a script npm
@@ -3816,7 +3832,9 @@ def _summary(level, score, findings, capabilities, needs_review) -> str:
 MAX_FILES_NOT_FULLY_READ = 50
 
 
-def _files_not_fully_read(index: FileIndex, running: Collection[str]) -> dict:
+def _files_not_fully_read(
+    index: FileIndex, running: Collection[str], entry_points: Collection[str]
+) -> dict:
     """The files over the size limit with their size and what was read of each, as lines and as
     byte offsets: install scripts first, then what else the component runs (``running``), then
     those read in part. And how many there are. A bundle over the default limit stays among them
@@ -3838,9 +3856,11 @@ def _files_not_fully_read(index: FileIndex, running: Collection[str]) -> dict:
         if cut is None:
             size = size_of(relpath)
             entry = {"file": relpath, "size": size, "lines_read": [], "bytes_read": []}
-            # What the component runs is no bundle to the walk: a higher limit does read it.
-            if relpath in bundles or (relpath not in running and reads_like_bundle(
-                    index.root / relpath, size)):
+            # The walk reads an entry point or install script whatever its shape, up to a higher
+            # limit. A bundle that only a hook or an editor task starts is skipped at any limit.
+            if relpath in bundles or (
+                    relpath not in entry_points and relpath not in index.install_scripts
+                    and reads_like_bundle(index.root / relpath, size)):
                 entry["minified"] = True
             listed.append(entry)
             continue
@@ -3859,6 +3879,7 @@ def _metadata(
     baseline_count: int | None = None,
     baseline_malicious: list[str] | None = None,
     running: Collection[str] = (),
+    entry_points: Collection[str] = (),
 ) -> dict:
     by_severity = {s.value: 0 for s in Severity}
     for f in findings:
@@ -3887,7 +3908,7 @@ def _metadata(
             "entry_point_bytes": index.limits["entry"],
             "extension_entry_point_bytes": index.limits["extension_entry"],
         },
-        **_files_not_fully_read(index, running),
+        **_files_not_fully_read(index, running, entry_points),
         # Per MCP tool, a hash of its description and of its schema: what `skilltotal diff`
         # compares to show a tool definition that changed between two versions.
         "mcp_tools": tool_definitions(index),
