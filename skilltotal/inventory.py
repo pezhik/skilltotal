@@ -64,7 +64,7 @@ class DiscoveredComponent:
 # The notes for a remote server and for SkillTotal's own MCP server (see DiscoveredComponent).
 REMOTE_NOTE = "remote server (not scannable)"
 THIS_TOOL_NOTE = "this scanner (skilltotal mcp)"
-BIG_FOLDER_NOTE = "too many skills or files in it to list one by one: listed as one component"
+BIG_FOLDER_NOTE = "too many files in it to list its skills one by one: listed as one component"
 _NETWORK_NOTE = "not scanned: it is on a network share or a device path"
 _WIDE_FOLDER_NOTE = "not scanned: its folder is the home folder or a disk's root"
 # How SkillTotal's own MCP server is started: the console script, `python -m`, or the published
@@ -166,7 +166,6 @@ def _skill_dirs(home: Path, project: Path | None,
 
 _NESTED_DEPTH = 4  # the sync client leaves a replaced skill in <account>/.staging/<n>/<name>
 _NESTED_ENTRIES = 5000  # files and folders looked at in one entry of a skills folder
-_NESTED_SKILLS = 200  # listed one by one in it: more would crowd out every other component
 # A sync client's own mark in a dot file: a date, an id, a counter. Nothing that could be a command.
 _BOOKKEEPING = re.compile(rb"[\w\s:.,+-]{0,256}")
 _MARK = re.compile(r"[\w:.+-]{0,64}", re.ASCII)  # one in its manifest: a single word
@@ -279,8 +278,8 @@ def _scans_clean(path: Path) -> bool:
 def _nested_skills(folder: Path, budget: _SyncBudget) -> tuple[list[Path], bool, str]:
     """The skills inside a folder that is no skill itself, such as the one Claude syncs account
     skills into, and whether the folder must still be listed as well: it holds a file that belongs
-    to none of them. A folder with a link in it, or over a limit, stays one component; the note
-    says the latter."""
+    to none of them. A folder with a link in it, or too large to walk, stays one component; the
+    note says the latter."""
     skills: list[Path] = []
     whole = False
     pending, seen = [(folder, 0)], 0
@@ -295,8 +294,6 @@ def _nested_skills(folder: Path, budget: _SyncBudget) -> tuple[list[Path], bool,
                 return [], True, ""
             if any(entry.name.lower() == "skill.md" for entry in entries):
                 skills.append(current)
-                if len(skills) > _NESTED_SKILLS:
-                    return [], True, BIG_FOLDER_NOTE
                 continue
             for entry in entries:
                 if entry.is_dir():

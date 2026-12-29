@@ -56,9 +56,9 @@ def build_snapshot(items: list[dict[str, Any]], reports: dict[int, dict[str, Any
                    *, code_lines: bool = True) -> dict[str, Any]:
     """The snapshot of an inventory. ``reports`` holds the scan report of ``items[i]`` under
     ``i``; ``code_lines=False`` leaves the evidence's code lines out. When there are too many
-    components the last ones are missing, so they are in the order of :func:`_fair_order`."""
+    components the last ones are missing, so they are in the order of :func:`_by_risk`."""
     components = [_component(items[i], reports.get(i), code_lines)
-                  for i in _fair_order(items)[:MAX_COMPONENTS]]
+                  for i in _by_risk(items, reports)[:MAX_COMPONENTS]]
     return {
         "format": SNAPSHOT_FORMAT,
         "version": SNAPSHOT_VERSION,
@@ -69,16 +69,34 @@ def build_snapshot(items: list[dict[str, Any]], reports: dict[int, dict[str, Any
     }
 
 
-def _fair_order(items: list[dict[str, Any]]) -> list[int]:
-    """The places of ``items``: the first component of every folder, then the second of every
-    folder. One folder that holds very many skills (``folder/skill``) cannot push out the rest."""
+def _by_risk(items: list[dict[str, Any]], reports: dict[int, dict[str, Any]]) -> list[int]:
+    """The places of ``items``, those that need attention first, the worst before the others.
+    Among equals the first component of every source comes before the second of any: one config
+    file with very many servers, or one folder with very many skills, cannot push out the rest."""
     seen: Counter[tuple] = Counter()
-    turns = []
-    for item in items:
-        folder = (item.get("host"), item.get("kind"), str(item.get("name")).partition("/")[0])
-        turns.append(seen[folder])
-        seen[folder] += 1
-    return sorted(range(len(items)), key=turns.__getitem__)
+    order = []
+    for i, item in enumerate(items):
+        risk = _attention(item, reports.get(i) or {})
+        folder = "" if item.get("kind") == "mcp_server" else str(item.get("name")).partition("/")[0]
+        source = (risk, item.get("config"), folder)
+        order.append((risk, seen[source]))
+        seen[source] += 1
+    return sorted(range(len(items)), key=order.__getitem__)
+
+
+def _attention(item: dict[str, Any], report: dict[str, Any]) -> int:
+    """0 for a malicious component, 4 for one that `inventory` does not flag."""
+    if _malicious(item, report):
+        return 0
+    level = report.get("risk_level")
+    if level in ("critical", "high"):
+        return 1 if level == "critical" else 2
+    return 3 if item.get("guard") == "block" or item.get("risky") or item.get("drift") else 4
+
+
+def _malicious(item: dict[str, Any], report: dict[str, Any]) -> bool:
+    verdict = report.get("verdict") or {}
+    return bool(verdict.get("has_malicious_indicators") or item.get("known_malware"))
 
 
 def _component(item: dict[str, Any], report: dict[str, Any] | None,
@@ -99,7 +117,7 @@ def _component(item: dict[str, Any], report: dict[str, Any] | None,
         "content_sha256": _content(source, report),
         "status": _status(item, report),
         "risk_level": report.get("risk_level"),
-        "malicious": bool(verdict.get("has_malicious_indicators") or item.get("known_malware")),
+        "malicious": _malicious(item, report),
         "known_malware": [_text(i) for i in item.get("known_malware") or []][:MAX_FINDINGS],
         "decision": item.get("guard"),
         "risky_launch": bool(item.get("risky")),

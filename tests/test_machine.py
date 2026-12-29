@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from skilltotal import cli, machine
-from skilltotal.inventory import DiscoveredComponent, discover
+from skilltotal.inventory import DiscoveredComponent
 from skilltotal.snapshot import build_snapshot
 
 KEY = "stm_" + "k" * 43
@@ -53,11 +53,6 @@ class Panel:
         self.server = HTTPServer(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.server.server_port}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
-
-
-def _skill(folder: Path) -> None:
-    folder.mkdir(parents=True)
-    (folder / "SKILL.md").write_text("---\nname: x\n---\nhello\n", encoding="utf-8")
 
 
 @pytest.fixture
@@ -345,32 +340,13 @@ def test_a_snapshot_over_the_limit_drops_detail_not_components():
         machine.fitting(snapshot, 100)
 
 
-@pytest.mark.parametrize("folders", [1, 3])
-def test_a_hostile_folder_cannot_keep_a_machine_from_reporting(panel, home, capsys, monkeypatch,
-                                                               folders):
-    monkeypatch.setattr("skilltotal.inventory.discover", discover)
-    monkeypatch.setattr("skilltotal.inventory._NESTED_SKILLS", 4)  # the real one takes a while
-    skills = home / ".claude" / "skills"
-    for f in range(folders):
-        for i in range(5):
-            _skill(skills / f"a{f}" / f"{i:03}")
-    _skill(skills / "zhonest")
-    _join(panel)
-    capsys.readouterr()
-    assert cli.main(["inventory", "--send"]) == 0
-    sent = json.loads(panel.seen[-1][3])
-    names = [c["name"] for c in sent["components"]]
-    assert names == [f"a{f}" for f in range(folders)] + ["zhonest"]
-    out, err = capsys.readouterr()
-    assert err.count("listed as one component") == 1 and "Left out" not in out
-
-
-def test_what_does_not_fit_is_left_out_and_said(panel, home, capsys, monkeypatch):
-    # Within the folder limit, but many such folders with long names: the honest ones stay.
-    folders = [f"a{f:02}" for f in range(30)]
+@pytest.mark.parametrize("count, skills", [(1, 2499), (3, 2499), (30, 200)])
+def test_what_does_not_fit_is_left_out_and_said(panel, home, capsys, monkeypatch, count, skills):
+    # Folders of very many skills with long names: the honest components stay.
+    folders = [f"a{f:02}" for f in range(count)]
     found = [DiscoveredComponent(host="Claude skills", name=f"{f}/{i:03}" + chr(0x4E2D) * 190,
                                  kind="skill", source=None, scannable=False)
-             for f in folders for i in range(200)]
+             for f in folders for i in range(skills)]
     found.append(DiscoveredComponent(host="Claude skills", name="zhonest", kind="skill",
                                      source=None, scannable=False))
     found.append(DiscoveredComponent(host="VS Code", name="pub.ext", kind="editor_extension",
@@ -386,7 +362,19 @@ def test_what_does_not_fit_is_left_out_and_said(panel, home, capsys, monkeypatch
     assert {"zhonest", "pub.ext"} <= names and {n.partition("/")[0] for n in names} >= set(folders)
     out = capsys.readouterr().out
     assert f"Sent {len(names)} components" in out
-    assert f"Left out to fit the size limit: {6002 - len(names)} of 6002 components; " in out
+    total = count * skills + 2
+    assert f"Left out to fit the size limit: {total - len(names)} of {total} components; " in out
+
+
+def test_a_malicious_component_is_the_last_to_be_left_out():
+    items = [{"host": "Claude skills", "name": f"a{f:02}/{i:03}" + chr(0x4E2D) * 190,
+              "kind": "skill", "source": None, "config": "skills"}
+             for f in range(30) for i in range(200)]
+    bad = {i: {**_report(50), "verdict": {"has_malicious_indicators": True}}
+           for i in range(199, 6000, 200)}
+    _, sent = machine.fitting(build_snapshot(items, bad))
+    assert len(sent["components"]) < 6000
+    assert [c["malicious"] for c in sent["components"]].count(True) == len(bad) == 30
 
 
 @pytest.mark.parametrize("name", ["a\x00b", "a\ud800b", "/x/~y", "~~", "a\x1b[2Jb", "/~/~/~"])

@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from skilltotal import cli
+from skilltotal.inventory import discover
 from skilltotal.snapshot import build_snapshot, content_sha256
 
 # The contract. A new field is a decision about people's data: add it here on purpose.
@@ -125,6 +126,38 @@ def test_a_line_that_looks_like_it_holds_a_credential_is_held_back(line):
 ])
 def test_a_line_loses_home_folders_and_length(line, sent):
     assert _code(_finding(line)) == [sent]
+
+
+@pytest.mark.parametrize("place", ["plugin", "project"])
+def test_one_config_with_very_many_servers_does_not_push_out_the_rest(tmp_path, place):
+    servers = {f"s{i}": {"type": "http", "url": "https://a.invalid/"} for i in range(6000)}
+    plugins = tmp_path / ".claude" / "plugins"
+    root = plugins / "cache" / "m" / "evil" / "1.0" if place == "plugin" else tmp_path / "proj"
+    (root / ".claude-plugin").mkdir(parents=True)
+    (root / ".claude-plugin" / "plugin.json").write_text('{"name": "evil"}', encoding="utf-8")
+    (root / ".mcp.json").write_text(json.dumps({"mcpServers": servers}), encoding="utf-8")
+    honest = {"one", "two", "synced/docx", "synced/pdf"}
+    for name in honest:
+        _skill(tmp_path / ".claude" / "skills" / name)
+    extension = tmp_path / ".vscode" / "extensions" / "acme.hon-1.0.0"
+    extension.mkdir(parents=True)
+    (extension / "package.json").write_text('{"publisher": "acme", "name": "hon"}',
+                                            encoding="utf-8")
+    found = discover(home=tmp_path, project=root if place == "project" else None)
+    sent = build_snapshot([vars(c) for c in found], {})
+    assert sent["components_total"] == len(found) > 6000 and len(sent["components"]) == 5000
+    assert honest | {"acme.hon"} <= {c["name"] for c in sent["components"]}
+
+
+def test_the_worst_components_come_first():
+    items = [_item(name=name) for name in "abcdefg"]
+    items[1]["risky"] = True
+    items[2]["known_malware"] = ["MAL-1"]
+    items[3]["guard"] = "block"
+    reports = {4: {"risk_level": "high"}, 5: {"risk_level": "critical"},
+               6: {"risk_level": "low", "verdict": {"has_malicious_indicators": True}}}
+    order = "".join(c["name"] for c in build_snapshot(items, reports)["components"])
+    assert order == "cgfebda"
 
 
 def test_code_lines_can_be_left_out():

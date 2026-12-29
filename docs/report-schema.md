@@ -377,8 +377,9 @@ The accept file is meant to be reviewed and edited; its format is in
 
 `inventory --snapshot` prints one object: `format` (`skilltotal-machine-snapshot`), `version`,
 `engine_version`, `ruleset_version`, `components_total` and `components` (5,000 at most). When
-there are more, `components_total` is higher than the number listed. The first skill of every folder
-comes before the second of any, so a folder with many skills does not push out other components. Text
+there are more, `components_total` is higher than the number listed. Components that need
+attention come first, the worst before the others; after them, the first component of every config file
+or skill folder comes before the second of any. Text
 values are cut at 200 characters. Each component has these fields and no others:
 
 | Field | Type | Notes |
