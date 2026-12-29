@@ -391,9 +391,9 @@ npx -y --package=skilltotal@1.76.0 -- skilltotal scan https://github.com/owner/r
   read, a low verdict says "Partially analyzed" and lists what was not read and why.
 - **Dependencies are read only in part.** What a component installs from a registry is not scanned.
   `vendor/` and virtual environments inside it are skipped, except code it loads from them by a
-  path. In its own `node_modules/`, the packages its scripts load are checked, for malicious
-  indicators only. In a skill, a plugin or an MCP server so are the other packages committed there,
-  up to 300 files or 4 MiB
+  path. In its own `node_modules/`, the JavaScript and TypeScript of the packages its scripts load is
+  checked, for malicious indicators only. In a skill, a plugin or an MCP server so are the other
+  packages committed there. Up to 300 files or 4 MiB are read
   ([Limitations](https://github.com/pezhik/skilltotal/blob/main/docs/detection.md#limitations)).
 - **Code fetched or generated at run time is not analyzed**, nor are binaries and compiled artifacts.
 - **Languages.** Shell execution, network access, file access and dynamic code are analyzed in
