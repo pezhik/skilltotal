@@ -309,12 +309,12 @@ def test_cli_replaces_an_earlier_page_and_works_with_no_scan_state_and_accept(in
         == EXIT_ERROR
 
 
-@pytest.mark.parametrize("other", ["--json", "--sbom"])
+@pytest.mark.parametrize("other", ["--json", "--sbom", "--snapshot"])
 def test_cli_refuses_a_second_format(installed, capsys, other):
     target = installed / "i.html"
     assert main(["inventory", "--html", str(target), other]) == EXIT_ERROR
     out, err = capsys.readouterr()
-    assert out == "" and "--json and --sbom" in err and not target.exists()
+    assert out == "" and "drop --json, --sbom and --snapshot" in err and not target.exists()
 
 
 def test_cli_refuses_a_folder_a_missing_folder_and_a_file_another_option_uses(installed, capsys):
