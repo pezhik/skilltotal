@@ -208,7 +208,8 @@ CPU time for each extra MiB of code, the most for dense code. The time stays bou
   `Code not followed to the end` note, and a low verdict reads `Partially analyzed`.
 - **Unpacked data is followed through a limited number of functions.** Past that the value is
   dropped, and the report does not say so.
-- **Dependencies are not scanned.** A scan covers the component's own files, not what it installs.
+- **What a component installs is not scanned.** A scan covers the files inside the component and does
+  not fetch its dependencies.
 - **Code that is not in the files is not analyzed:** code fetched or generated at run time, and
   binaries or compiled artifacts (counted in `metadata.files_skipped_binary`).
 - **Container images are not pulled or inspected.** The scan lists the prebuilt images the
