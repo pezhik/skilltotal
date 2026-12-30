@@ -40,6 +40,8 @@ _TIMEOUT_S = 60.0  # for a whole request
 _LONGEST_WAIT_S = 20
 _REPEATS = 3
 _TOTAL_S = 120.0  # for all requests and waits of one snapshot
+# No repeat begins with less time than this: a busy server may hold a request before it answers.
+_LEAST_SEND_S = _TIMEOUT_S / 2 + 5
 _KEY = re.compile(r"[A-Za-z0-9_-]{16,200}")
 _LOOPBACK = {"localhost", "127.0.0.1", "::1"}
 
@@ -236,7 +238,11 @@ def send_snapshot(joined: Joined, snapshot: dict[str, Any], send: Send = http_se
     end = time.monotonic() + _TOTAL_S
 
     def in_time(*request: Any) -> tuple[int, bytes]:
-        return within(end - time.monotonic(), lambda: send(*request))
+        try:
+            return within(end - time.monotonic(), lambda: send(*request))
+        except TimeoutError:
+            raise MachineError(f"no answer from {urlsplit(joined.server).netloc} in time; the "
+                               "report may have arrived all the same") from None
 
     for repeats_left in range(_REPEATS, -1, -1):
         try:
@@ -245,10 +251,12 @@ def send_snapshot(joined: Joined, snapshot: dict[str, Any], send: Send = http_se
             break
         except Busy as busy:
             # The random part keeps machines that were refused together from returning together.
-            pause = busy.wait + 1 + secrets.randbelow(10_000) / 1000
-            if not repeats_left or time.monotonic() + pause >= end:
+            pause = busy.wait + 1 + secrets.randbelow(7_000) / 1000
+            if not repeats_left or end - time.monotonic() < pause + _LEAST_SEND_S:
                 raise
             wait(pause)
+            if end - time.monotonic() < _LEAST_SEND_S:  # the computer slept meanwhile
+                raise
     if status == 401:
         raise MachineError("the server no longer knows this machine: it was removed from the "
                            "company. Run `skilltotal machine leave`, then join with a new code")

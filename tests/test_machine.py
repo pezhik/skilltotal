@@ -11,6 +11,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -143,7 +144,7 @@ def test_the_servers_wait_is_limited(asked, least):
     joined = machine.Joined("https://panel.example.com", "PC-1", KEY)
     snapshot = build_snapshot([], {})
     assert machine.send_snapshot(joined, snapshot, send, wait=waits.append) == snapshot
-    assert len(waits) == 1 and least + 1 <= waits[0] < least + 11
+    assert len(waits) == 1 and least + 1 <= waits[0] < least + 8
     assert answers == []
 
 
@@ -158,7 +159,7 @@ def test_a_busy_server_is_asked_again_three_times(panel, home, capsys, monkeypat
     assert cli.main(["inventory", "--send"]) == cli.EXIT_ERROR
     assert [method for method, *_ in panel.seen[before:]] == ["PUT"] * 4
     # Past the minute the server counts by, within the limit for all, and not all alike.
-    assert len(waits) == 3 and all(21 <= w < 31 for w in waits) and len(set(waits)) > 1
+    assert len(waits) == 3 and all(21 <= w < 28 for w in waits) and len(set(waits)) > 1
     err = capsys.readouterr().err
     assert err.count("Trying again") == 3 and f"({status})" in err and "Traceback" not in err
 
@@ -188,18 +189,45 @@ def test_any_other_answer_is_not_asked_for_again(panel, home, monkeypatch, statu
         ("PUT", "/machines/snapshot")]
 
 
-def test_no_wait_begins_that_would_pass_the_limit_for_all(panel, monkeypatch):
-    monkeypatch.setattr(machine, "_TOTAL_S", 15.0)
-    panel.answers["PUT"], panel.retry_after = (429, None), "3600"
-    joined = machine.Joined(panel.url, "PC-1", KEY)
-    with pytest.raises(machine.Busy):
-        machine.send_snapshot(joined, build_snapshot([], {}),
-                              wait=lambda s: pytest.fail("waited"))
-    assert len(panel.seen) == 1
+def _send_by_a_clock(monkeypatch, refused_after, slept=0.0):
+    """Send to a server that refuses every request after ``refused_after`` seconds, on a machine
+    whose every wait takes ``slept`` seconds more. When each request began, and the error."""
+    now, began = [0.0], []
+    monkeypatch.setattr(machine, "time", SimpleNamespace(monotonic=lambda: now[0]))
+
+    def send(*_args):
+        began.append(now[0])
+        now[0] += refused_after
+        raise machine.Busy("60")
+
+    def wait(seconds):
+        now[0] += seconds + slept
+
+    joined = machine.Joined("https://panel.example.com", "PC-1", KEY)
+    with pytest.raises(machine.MachineError) as error:
+        machine.send_snapshot(joined, build_snapshot([], {}), send, wait=wait)
+    return began, error.value
+
+
+@pytest.mark.parametrize("drawn", [0, -1])  # the least and the most of the random part
+def test_every_repeat_has_time_for_an_answer(monkeypatch, drawn):
+    monkeypatch.setattr(machine.secrets, "randbelow", lambda n: drawn % n)
+    began, error = _send_by_a_clock(monkeypatch, refused_after=0.1)
+    assert len(began) == 4 and 60 <= began[-1] <= 120 - 35 and isinstance(error, machine.Busy)
+    # A server that holds each request before it refuses it: fewer repeats, none cut short.
+    began, error = _send_by_a_clock(monkeypatch, refused_after=30)
+    assert len(began) == 2 and began[-1] <= 120 - 35 and isinstance(error, machine.Busy)
+
+
+@pytest.mark.parametrize("slept", [70, 3600])
+def test_nothing_is_sent_when_the_machine_slept_through_the_time(monkeypatch, slept):
+    began, error = _send_by_a_clock(monkeypatch, refused_after=0.1, slept=slept)
+    assert began == [0.0] and isinstance(error, machine.Busy) and "429" in str(error)
 
 
 def test_a_server_that_refuses_and_then_stalls_is_left_at_the_limit_for_all(monkeypatch):
     monkeypatch.setattr(machine, "_TOTAL_S", 2.0)
+    monkeypatch.setattr(machine, "_LEAST_SEND_S", 0.5)
     monkeypatch.setattr(machine.secrets, "randbelow", lambda n: 0)
     stalled, calls = threading.Event(), []
 
@@ -213,7 +241,7 @@ def test_a_server_that_refuses_and_then_stalls_is_left_at_the_limit_for_all(monk
     joined = machine.Joined("https://panel.example.com", "PC-1", KEY)
     began = time.monotonic()
     try:
-        with pytest.raises(machine.MachineError, match="no answer"):
+        with pytest.raises(machine.MachineError, match="no answer.*may have arrived"):
             machine.send_snapshot(joined, build_snapshot([], {}), send, wait=lambda s: None)
     finally:
         stalled.set()
