@@ -35,7 +35,11 @@ CODE_ENV = "SKILLTOTAL_JOIN_CODE"
 MAX_SNAPSHOT_BYTES = 2 * 1024 * 1024  # the server takes no more
 _MAX_ANSWER = 64 * 1024  # what is read of an answer
 _TIMEOUT_S = 60.0  # for a whole request
-_LONGEST_WAIT_S = 60  # the server counts requests by the minute; its word cannot hold a job up
+# A busy server is asked again. Its word on when cannot hold a job up, so each wait has a limit.
+# The server counts requests by the minute: three waits of this length reach past one.
+_LONGEST_WAIT_S = 20
+_REPEATS = 3
+_TOTAL_S = 120.0  # for all requests and waits of one snapshot
 _KEY = re.compile(r"[A-Za-z0-9_-]{16,200}")
 _LOOPBACK = {"localhost", "127.0.0.1", "::1"}
 
@@ -47,10 +51,12 @@ class MachineError(Exception):
 
 
 class Busy(MachineError):
-    """The server answered 429; ``wait`` is how many seconds it asks for, within our limit."""
+    """The server answered 429, or 503 with a time to come back; ``wait`` is how many seconds it
+    asks for, within our limit."""
 
-    def __init__(self, retry_after: str | None) -> None:
-        super().__init__("the server has too many requests at the moment (429); try again later")
+    def __init__(self, retry_after: str | None, status: int = 429) -> None:
+        why = "has too many requests" if status == 429 else "is not available"
+        super().__init__(f"the server {why} at the moment ({status}); try again later")
         # Digits only: a date, a negative number or anything else is no number of seconds.
         asked = re.fullmatch(r"0*([0-9]{1,9})", (retry_after or "").strip(), re.ASCII)
         self.wait = min(int(asked[1]), _LONGEST_WAIT_S) if asked else _LONGEST_WAIT_S
@@ -132,7 +138,7 @@ def leave(home: Path) -> bool:
 def http_send(method: str, url: str, body: bytes, headers: dict[str, str],
               timeout: float = _TIMEOUT_S) -> tuple[int, bytes]:
     """One request, for ``timeout`` seconds in all. A redirect is an answer, never followed: the
-    key goes to one server. :class:`Busy` when the server has too many requests."""
+    key goes to one server. :class:`Busy` when the server asks to come back later."""
     request = urllib.request.Request(  # noqa: S310 - server_address allowed the scheme
         url, data=body, method=method,
         headers={"Content-Type": "application/json", "User-Agent": "skilltotal", **headers})
@@ -147,8 +153,9 @@ def http_send(method: str, url: str, body: bytes, headers: dict[str, str],
                 return answer.status, answer.read(_MAX_ANSWER)
         except urllib.error.HTTPError as exc:
             with exc:
-                if exc.code == 429:
-                    raise Busy(exc.headers.get("Retry-After")) from None
+                retry_after = exc.headers.get("Retry-After")
+                if exc.code == 429 or (exc.code == 503 and retry_after is not None):
+                    raise Busy(retry_after, exc.code) from None
                 return exc.code, exc.read(_MAX_ANSWER)
 
     return within(timeout, exchange)
@@ -223,20 +230,25 @@ def fitting(snapshot: dict[str, Any],
 
 def send_snapshot(joined: Joined, snapshot: dict[str, Any], send: Send = http_send, *,
                   wait: Callable[[float], None] = time.sleep) -> dict[str, Any]:
-    """Send the snapshot; returns it as sent, see :func:`fitting`. A server with too
-    many requests is asked once more, after ``wait``."""
+    """Send the snapshot; returns it as sent, see :func:`fitting`. A busy
+    server is asked again after ``wait``, ``_REPEATS`` times at most and ``_TOTAL_S`` in all."""
     body, sent = fitting(snapshot)
+    end = time.monotonic() + _TOTAL_S
 
-    def put() -> tuple[int, dict[str, Any]]:
-        return _call(send, "PUT", f"{joined.server}/machines/snapshot", body,
-                     {"Authorization": f"Bearer {joined.key}"})
+    def in_time(*request: Any) -> tuple[int, bytes]:
+        return within(end - time.monotonic(), lambda: send(*request))
 
-    try:
-        status, answer = put()
-    except Busy as busy:
-        # The random part keeps machines that were refused together from returning together.
-        wait(busy.wait + 1 + secrets.randbelow(5))
-        status, answer = put()
+    for repeats_left in range(_REPEATS, -1, -1):
+        try:
+            status, answer = _call(in_time, "PUT", f"{joined.server}/machines/snapshot", body,
+                                   {"Authorization": f"Bearer {joined.key}"})
+            break
+        except Busy as busy:
+            # The random part keeps machines that were refused together from returning together.
+            pause = busy.wait + 1 + secrets.randbelow(10_000) / 1000
+            if not repeats_left or time.monotonic() + pause >= end:
+                raise
+            wait(pause)
     if status == 401:
         raise MachineError("the server no longer knows this machine: it was removed from the "
                            "company. Run `skilltotal machine leave`, then join with a new code")

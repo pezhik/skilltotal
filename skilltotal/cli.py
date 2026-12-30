@@ -1897,8 +1897,8 @@ def _joined_company():
 
 
 def _wait_for_server(seconds: float) -> None:
-    print(f"The server has too many requests at the moment. Trying once more in {seconds:.0f} "
-          "seconds.", file=sys.stderr, flush=True)
+    print(f"The server is busy at the moment. Trying again in {seconds:.0f} seconds.",
+          file=sys.stderr, flush=True)
     time.sleep(seconds)
 
 

@@ -8,6 +8,7 @@ import json
 import os
 import stat
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -39,7 +40,7 @@ class Panel:
                 self.send_response(status)
                 if panel.location:
                     self.send_header("Location", panel.location)
-                if status == 429 and panel.retry_after is not None:
+                if status >= 300 and panel.retry_after is not None:
                     self.send_header("Retry-After", panel.retry_after)
                 self.send_header("Content-Length", str(len(raw)))
                 self.end_headers()
@@ -125,9 +126,9 @@ def test_an_unusable_answer_is_one_plain_error(panel, home, capsys, monkeypatch,
 @pytest.mark.parametrize("asked, least", [
     ("7", 7), ("0", 0), ("007", 7), (" 9 ", 9),
     # No number of seconds, or too many: the longest wait, never more.
-    (None, 60), ("", 60), ("-5", 60), ("soon", 60), ("1e9", 60), ("1.5", 60), ("+3", 60),
-    ("nan", 60), ("inf", 60), ("Wed, 21 Oct 2026 07:28:00 GMT", 60), ("3600", 60),
-    ("9" * 5000, 60), ("\u0667", 60),
+    (None, 20), ("", 20), ("-5", 20), ("soon", 20), ("1e9", 20), ("1.5", 20), ("+3", 20),
+    ("nan", 20), ("inf", 20), ("Wed, 21 Oct 2026 07:28:00 GMT", 20), ("60", 20), ("3600", 20),
+    ("9" * 5000, 20), ("\u0667", 20),
 ])
 def test_the_servers_wait_is_limited(asked, least):
     waits = []
@@ -142,29 +143,81 @@ def test_the_servers_wait_is_limited(asked, least):
     joined = machine.Joined("https://panel.example.com", "PC-1", KEY)
     snapshot = build_snapshot([], {})
     assert machine.send_snapshot(joined, snapshot, send, wait=waits.append) == snapshot
-    assert len(waits) == 1 and least + 1 <= waits[0] <= least + 5
+    assert len(waits) == 1 and least + 1 <= waits[0] < least + 11
     assert answers == []
 
 
-def test_a_busy_server_is_asked_once_more(panel, home, capsys, monkeypatch):
+@pytest.mark.parametrize("status", [429, 503])
+def test_a_busy_server_is_asked_again_three_times(panel, home, capsys, monkeypatch, status):
     waits = []
     _join(panel)
     before = len(panel.seen)
-    panel.answers["PUT"] = (429, {"detail": "x"})
+    panel.answers["PUT"] = (status, {"detail": "x"})
     panel.retry_after = "9" * 400
     monkeypatch.setattr("skilltotal.cli.time.sleep", waits.append)
     assert cli.main(["inventory", "--send"]) == cli.EXIT_ERROR
-    assert [method for method, *_ in panel.seen[before:]] == ["PUT", "PUT"]
-    assert len(waits) == 1 and 61 <= waits[0] <= 65
+    assert [method for method, *_ in panel.seen[before:]] == ["PUT"] * 4
+    # Past the minute the server counts by, within the limit for all, and not all alike.
+    assert len(waits) == 3 and all(21 <= w < 31 for w in waits) and len(set(waits)) > 1
     err = capsys.readouterr().err
-    assert "Trying once more" in err and "429" in err
+    assert err.count("Trying again") == 3 and f"({status})" in err and "Traceback" not in err
+
+    refusals = [None, None]
 
     def server_recovers(seconds):
-        panel.answers["PUT"] = (204, None)
+        refusals.pop()
+        if not refusals:
+            panel.answers["PUT"] = (204, None)
 
     monkeypatch.setattr("skilltotal.cli.time.sleep", server_recovers)
     assert cli.main(["inventory", "--send"]) == 0
-    assert "Sent" in capsys.readouterr().out
+    assert "Sent" in capsys.readouterr().out and refusals == []
+
+
+@pytest.mark.parametrize("status, retry_after", [
+    (503, None), (500, "1"), (302, "1"), (307, "1"), (401, "1"), (413, "1"),
+])
+def test_any_other_answer_is_not_asked_for_again(panel, home, monkeypatch, status, retry_after):
+    monkeypatch.setattr("time.sleep", lambda s: pytest.fail("waited"))
+    _join(panel)
+    before = len(panel.seen)
+    panel.answers["PUT"], panel.retry_after = (status, None), retry_after
+    panel.location = f"{panel.url}/elsewhere"
+    assert cli.main(["inventory", "--send"]) == cli.EXIT_ERROR
+    assert [(method, path) for method, path, *_ in panel.seen[before:]] == [
+        ("PUT", "/machines/snapshot")]
+
+
+def test_no_wait_begins_that_would_pass_the_limit_for_all(panel, monkeypatch):
+    monkeypatch.setattr(machine, "_TOTAL_S", 15.0)
+    panel.answers["PUT"], panel.retry_after = (429, None), "3600"
+    joined = machine.Joined(panel.url, "PC-1", KEY)
+    with pytest.raises(machine.Busy):
+        machine.send_snapshot(joined, build_snapshot([], {}),
+                              wait=lambda s: pytest.fail("waited"))
+    assert len(panel.seen) == 1
+
+
+def test_a_server_that_refuses_and_then_stalls_is_left_at_the_limit_for_all(monkeypatch):
+    monkeypatch.setattr(machine, "_TOTAL_S", 2.0)
+    monkeypatch.setattr(machine.secrets, "randbelow", lambda n: 0)
+    stalled, calls = threading.Event(), []
+
+    def send(*_args):
+        calls.append(1)
+        if len(calls) == 1:
+            raise machine.Busy("0")
+        stalled.wait(60)
+        return 204, b""
+
+    joined = machine.Joined("https://panel.example.com", "PC-1", KEY)
+    began = time.monotonic()
+    try:
+        with pytest.raises(machine.MachineError, match="no answer"):
+            machine.send_snapshot(joined, build_snapshot([], {}), send, wait=lambda s: None)
+    finally:
+        stalled.set()
+    assert len(calls) == 2 and time.monotonic() - began < 20
 
 
 def test_a_password_in_a_code_line_is_not_sent(panel, home, capsys, monkeypatch):
