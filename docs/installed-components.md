@@ -339,15 +339,17 @@ your home folder.
 
 Only `inventory --send` sends a snapshot, and only to the server the machine joined. The address
 must be `https://` (`http://` works only for a server on the same machine), and redirects are not
-followed. Code lines are never sent, because nobody reads a scheduled report before it leaves: a
-finding is sent with its rule, file and line. If the snapshot is over 2 MiB, the lists of findings
-are left out, and only their number is sent; if it is still too large, components are left out as
-well. The command then says so, and the snapshot has one more field, `left_out`; `components_total`
-counts all components. Otherwise what is sent is what `--snapshot --no-code-lines` prints.
+followed. Code lines are never sent, because nobody reads a scheduled report before it leaves. A
+finding is sent with its rule, file and line.
 
-Components are listed, and kept when not all fit, in this order: malicious ones, then critical and
-high risk, then others that need attention, then the rest, and within each group the first MCP
-server of every config file comes before the second of any.
+If the snapshot is over 2 MiB, the lists of findings are left out and only their number is sent. If
+it is still too large, components are left out as well. The command then says so, and the snapshot
+has one more field, `left_out`. `components_total` still counts all components. Otherwise the command
+sends what `--snapshot --no-code-lines` prints.
+
+Components are listed in this order: malicious ones, critical risk, high risk, others that need
+attention, and the rest. When not all fit, the last ones are left out. Within each group, the first
+MCP server of every config file comes before the second server of any file.
 
 SkillTotal uses the key only to send this machine's snapshot. Whoever gets hold of the key can send
 one in this machine's name, so treat it as a password.
@@ -361,14 +363,14 @@ SkillTotal has no background service. To keep the company's list current, let th
 scheduler run `skilltotal inventory --send` once a day.
 
 - **Run it as the user who joined.** The key is in that user's home folder, and the command reads
-  that user's components. A job of root or SYSTEM finds neither.
+  that user's components. A job that runs as root or SYSTEM finds neither.
 - **Use the full path of the program.** A scheduler's `PATH` is short. `which skilltotal` prints the
   path, in PowerShell `(Get-Command skilltotal).Source`. The path must keep working after the terminal
   closes, so do not use one from a temporary environment.
 - **Run it by hand once first.** Exit code 0 means the report was sent, 1 that it was not. The
   output says why.
 - **Spread the start** when many machines report. A server that gets too many requests at once
-  refuses some of them. The command then waits as long as the server asks, 65 seconds at most, and
+  refuses some of them. The command then waits as long as the server asks, about a minute at most, and
   tries once more. If that fails too, it exits with 1, and the next run sends the report.
 
 **Windows**, with Task Scheduler. Run this in PowerShell as the user who joined:
@@ -387,7 +389,7 @@ console window is open while it runs. `Get-ScheduledTaskInfo "SkillTotal report"
 the last run.
 
 **macOS**, with launchd. Save this LaunchAgent as
-`~/Library/LaunchAgents/ai.skilltotal.report.plist`, with your path of the program, and load it with
+`~/Library/LaunchAgents/ai.skilltotal.report.plist`, with your path to the program, and load it with
 `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/ai.skilltotal.report.plist`:
 
 ```xml
@@ -403,11 +405,11 @@ the last run.
 </dict></plist>
 ```
 
-A start missed while the Mac slept runs when it wakes. One missed while it was off does not run
-until the next day.
+If the Mac was asleep at the start time, the job runs when it wakes. If it was off, the job does not
+run until the next day.
 
 **Linux**, with a systemd user timer, which also makes up for a missed start (cron does not). Save the
-first part as `~/.config/systemd/user/skilltotal-report.service`, with your path of the program, and
+first part as `~/.config/systemd/user/skilltotal-report.service`, with your path to the program, and
 the second as `~/.config/systemd/user/skilltotal-report.timer`:
 
 ```ini

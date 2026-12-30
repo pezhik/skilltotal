@@ -4,59 +4,63 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
-## Unreleased
+## ruleset 169 (engine 1.77.0)
+
+Released 2026-12-30.
 
 - `ST-SECRET-EXFIL` treats the API secrets of ten crypto exchanges as credentials: the environment
   names their documentation and the CCXT command line use (`BYBIT_API_SECRET`, `OKX_PASSPHRASE`,
   `CDP_API_KEY_SECRET`, `KUCOIN_PASSWORD`), and the key files their tools write
   (`~/.bybit/oauth_token.json`, `~/.okx/config.toml`, `~/.config/kraken/config.toml`,
   `~/.gate-cli/config.yaml` and others).
-- Covered are commands (`curl`, `wget` and the like) in skills, hooks, install scripts and command
+- The rule covers commands (`curl`, `wget` and the like) in skills, hooks, install scripts and command
   strings, and a file or archive collected on one line and sent on a later one. In a JavaScript or
   Python file that runs at install, a request with one of the named variables in it is covered in the
   same way as one with `NPM_TOKEN`.
-- Not covered is an instruction text: a `SKILL.md` or a tool description that asks the agent, in words,
-  to read an exchange's key file or secret and send it somewhere has no finding from this rule or the
-  rules for instruction texts. Only a command written out in such a file is read.
-- Not covered either is what a component's JavaScript or Python code does with the secret in its own
-  calls when it runs, and an exchange's key file that such code reads and posts. A bot that sends the
-  secret to its own backend from its code looks the same as a theft there, and has no finding.
+- The rule does not cover instruction texts. A `SKILL.md` or a tool description that asks the agent, in
+  words, to read an exchange's key file or secret and send it somewhere has no finding from this rule
+  or from the rules for instruction texts. Only a command written out in such a file is read.
+- The rule does not cover what a component's JavaScript or Python code does with the secret in its own
+  calls when it runs, or an exchange's key file that such code reads and posts. In such code, a bot
+  that sends the secret to its own backend looks the same as a theft, and neither has a finding.
 - The rule stays silent when the command goes to the exchange, when it sends only a signature made with
   the secret, and when the address is known only at run time. The hosts are the ones each exchange
-  names in its own documentation or repositories. Others are nobody's: a command that sends the key to
-  `binance.tr`, `binance.me`, `okex.com` or `bybit.nl` is a finding.
-- For an exchange's secret the host that counts is the one the client connects to. An address whose
-  host is not certain (a backslash, a user name before `@`, an encoded character) is not the exchange's,
-  and neither is a command with an option that takes the request elsewhere (`--resolve`,
+  names in its own documentation or repositories. Any other host counts as foreign, so a command that
+  sends the key to `binance.tr`, `binance.me`, `okex.com` or `bybit.nl` is a finding.
+- For an exchange's secret, the host that counts is the one the client connects to. An address whose
+  host is not certain (a backslash, a user name before `@`, an encoded character) does not count as the
+  exchange's. The same goes for a command with an option that takes the request elsewhere (`--resolve`,
   `--connect-to`, `--proxy`, a `Host` header). An address in a parameter (`?redirect_uri=`) or in
   another header (`Referer`) is not a destination.
-- `curl` goes through a list or a range in an address (`{https://a.example,https://b.example}`,
-  `https://a.exampl[a-e]/`), so an address with `{`, `}`, `[` or `]` in it is not the exchange's, and
-  neither is any address of a `curl` or `wget` command in which the rule sees more than one, two of the
-  same exchange included. `${NAME}` is the shell's and is no list. One name in the path
-  (`https://www.okx.com/order/{orderId}`: letters, digits and underscores) is a place left to fill in and
-  is allowed. In the host or the parameters, with a comma, dots or a second pair of braces, or inside
-  `bash -c '...'` or a here-document, it is not.
-- Known limit: beside the exchange's own address, a second one is seen when it begins with `https://` or
-  `http://` or is a plain domain name (`a.example/x`). It is not seen when it is written without
-  `https://` as an IP address, a name without a dot or in another unusual form, when it is a plain
-  domain name right after an option the rule does not know (`--no-buffer`), or when the command is
-  inside `bash -c '...'` or `$(...)`, there not even with `https://`. Such a command has no finding.
+- `curl` requests every address in a list or a range (`{https://a.example,https://b.example}`,
+  `https://a.exampl[a-e]/`), so an address with `{`, `}`, `[` or `]` in it does not count as the
+  exchange's. When the rule sees more than one address in a `curl` or `wget` command, none of them
+  counts as the exchange's, even if they all belong to the same exchange. `${NAME}` is shell syntax and
+  is not read as a list. One name in braces in the path (`https://www.okx.com/order/{orderId}`:
+  letters, digits and underscores) is a placeholder and is allowed. It is not allowed in the host or
+  the parameters, with a comma, dots or a second pair of braces, or inside `bash -c '...'` or a
+  here-document.
+- Known limit: beside the exchange's own address, the rule sees a second one when it begins with
+  `https://` or `http://` or is a plain domain name (`a.example/x`). It does not see one written
+  without `https://` as an IP address, as a name without a dot or in another unusual form. It also
+  misses a plain domain name right after an option the rule does not know (`--no-buffer`). In a command
+  inside `bash -c '...'` or `$(...)` it does not see a second address even with `https://`. A command
+  with an address missed in one of these ways has no finding.
 - `KRAKEN_API_SECRET` and the other names that begin with `KRAKEN_` may also go to `kraken.io`, an image
   service that uses the same name. Another exchange's secret, or Kraken's key file, sent there is a
   finding.
-- Leave to send to the exchange is given to the exchange's own secret only. Every other credential in the
-  same command, file or variable is judged as before.
-- A local address, a private network or a container's name is treated as it is for `NPM_TOKEN`: a
-  request to this machine has no finding, one to another machine or container has.
+- Only the exchange's own secret may go to the exchange. Every other credential in the same command,
+  file or variable is judged as before.
+- A local address, a private network or a container's name is treated as it is for `NPM_TOKEN`. A
+  request to the same machine has no finding, and a request to another machine or container has one.
 - An exchange's key file may go to its exchange only when nothing else is sent with it. An archive that
   also holds SSH or cloud keys is a finding whatever the host.
-- The rules that know credential files in credential helpers, dynamic skill commands and DNS lookups
-  know the exchanges' key files too.
+- The rules that look for credential files in credential helpers, dynamic skill commands and DNS lookups
+  now know the exchanges' key files too.
 - A provider's token sent to a host whose name only ends like the provider's (`evilgithub.com` for
   `github.com`) is no longer taken for the provider's own host. The same goes for a host with a
-  backslash inside (`a.example\.github.com`), where a browser goes to the first name. How the rule
-  finds the host in an address is otherwise unchanged for the tokens it knew before.
+  backslash inside (`a.example\.github.com`), because a browser connects to the first name. For the
+  tokens the rule knew before, the way it finds the host in an address is otherwise unchanged.
 
 ## ruleset 168 (engine 1.76.0)
 

@@ -4,44 +4,48 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
-## [Unreleased]
+## [1.77.0]
 
 ### Added
 - `ST-SECRET-EXFIL` knows the API secrets of crypto exchanges (Bybit, Binance, OKX, Coinbase, Kraken,
   KuCoin, Bitget, Gate, HTX, Hyperliquid) and the files their own command-line tools keep keys in,
-  such as `BYBIT_API_SECRET` and `~/.bybit/oauth_token.json`. A command in a skill, hook or install
-  script that sends one to a host that is not the exchange's is reported. The same command to the
-  exchange itself is not. A text that asks the agent to send such a file is not covered.
+  such as `BYBIT_API_SECRET` and `~/.bybit/oauth_token.json`. The rule reports a command in a skill,
+  hook or install script that sends one of them to a host that does not belong to the exchange. The
+  same command sent to the exchange itself has no finding. The rule does not cover text that asks the
+  agent to send such a file.
 - `skilltotal inventory --snapshot` prints, as JSON, what a machine can share with an IT team: the
   installed components, their versions, a hash of their content, and the findings with file and
-  line. It leaves out paths on the machine, project names, server commands, secrets in configs, and
-  code lines in which it recognizes a secret. It does not recognize every password in a command:
-  `--no-code-lines` leaves out all code lines. The snapshot is printed, not sent.
-- `skilltotal machine join` connects a machine to its company's server: it sends the join code and
+  line. It leaves out the paths to the components, project names, server commands, secrets in configs, and
+  code lines in which it recognizes a secret. It does not recognize every password in a command. Use
+  `--no-code-lines` to leave out all code lines. The command only prints the snapshot.
+- `skilltotal machine join` connects a machine to its company's server. It sends the join code and
   the machine's name, and stores the key it gets back. Only `skilltotal inventory --send` sends the
   snapshot there, always without code lines. `skilltotal machine leave` deletes the key.
-- `skilltotal inventory --send` also says what it dropped to stay under 2 MiB (`left_out`): the lists
-  of findings, then components, the least risky ones first. When the
-  server has too many requests, the command waits as long as the server asks, 65 seconds at most, and
-  tries once more.
-  [How to run it every day](docs/installed-components.md#reporting-every-day) with Task Scheduler,
+- `skilltotal inventory --send` shortens a snapshot over 2 MiB before sending it. It drops the lists
+  of findings first and then, if needed, components, starting with the least risky. The command says
+  so, and the snapshot says it in `left_out`. When the server has too many requests, the command
+  waits as long as the server asks, about a minute at most, and tries once more. The docs show
+  [how to run it every day](docs/installed-components.md#reporting-every-day) with Task Scheduler,
   launchd or systemd.
+- Two corpus samples for exchange secrets: one is sent to a foreign host, the other to the exchange.
 
 ### Changed
-- Files over the size limit, which are not read, are listed with their size under the note that says
-  so, up to 100 a note (before, five names without a size). In the JSON report the list is the new
-  optional field `large_files` of a `needs_review` note (report schema 1.16); the note's text is
-  the same as before. SARIF has these notes too, as `toolExecutionNotifications`. The score and the
-  decisions of `guard`, `diff` and the plugin are unchanged.
+- Files over the size limit (2 MiB for most files) are not scanned. The report names them as not
+  checked and lists them with their size, up to 100 per note. Before, it gave five names without a
+  size. In the JSON report the list is the new optional field `large_files` of a `needs_review` note
+  (report schema 1.16), and the note's text is the same as before. SARIF has these notes too, as
+  `toolExecutionNotifications`. The score and the decisions of `guard`, `diff` and the plugin are
+  unchanged.
 
 ### Fixed
-- `ST-SECRET-EXFIL`: a token sent to a host whose name only ends like its service's (`evilgithub.com`)
-  is reported, and so is one sent to an address with a backslash inside the host
-  (`https://a.example\.github.com`), which some clients take to the first name.
+- `ST-SECRET-EXFIL` reports a token sent to a host whose name only ends like the name of the token's
+  service (`evilgithub.com`). It also reports one sent to an address with a backslash inside the host
+  (`https://a.example\.github.com`), because some clients connect to the first name in it.
 
 ### Security
-- A JavaScript file with many `/` and `[` characters could make a scan take very long: the time to
-  read a regular expression literal grew with the square of the file. It now grows with its size.
+- A JavaScript file with many `/` and `[` characters could make a scan take very long, because the
+  time to read a regular expression literal grew with the square of the file's size. It now grows in
+  proportion to the size.
 
 ## [1.76.0]
 

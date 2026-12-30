@@ -77,7 +77,7 @@ With pipx or uv the command is plain `skilltotal`; see [Install](#install).
 ([full example with permissions](https://github.com/pezhik/skilltotal/blob/main/docs/ci.md)):
 
 ```yaml
-      - uses: pezhik/skilltotal@v1.76.0
+      - uses: pezhik/skilltotal@v1.77.0
         with: { source: ., fail-on: high }
 ```
 
@@ -278,7 +278,7 @@ Jenkins and rolling out on an existing repository. Anywhere else Python 3.10+ ru
 on the exit code (0 passed, 2 a gate tripped, 1 the scan could not run):
 
 ```bash
-pip install skilltotal==1.76.0      # in a virtual environment outside the checkout
+pip install skilltotal==1.77.0      # in a virtual environment outside the checkout
 skilltotal scan . --fail-on high
 ```
 
@@ -359,14 +359,14 @@ a folder you trust, not from inside the project you want to check: npm reads set
 from the current folder before the scanner starts.
 
 ```bash
-npx -y --package=skilltotal@1.76.0 -- skilltotal scan https://github.com/owner/repo
+npx -y --package=skilltotal@1.77.0 -- skilltotal scan https://github.com/owner/repo
 ```
 
 ## Measured, not asserted
 
 - **[Detection efficacy](https://github.com/pezhik/skilltotal/blob/main/docs/efficacy-report.md)**:
-  recall and precision on a labeled corpus we built and publish (592 malicious and
-  519 benign samples), regenerated every release and enforced by CI as a floor. A perfect score on
+  recall and precision on a labeled corpus we built and publish (593 malicious and
+  520 benign samples), regenerated every release and enforced by CI as a floor. A perfect score on
   our own corpus guards against regressions; it is not a claim about every attack in the wild.
   Each rule behind the survey's OWASP class counts also has labeled samples of its own, listed in
   the report's rule coverage table.
@@ -390,8 +390,8 @@ npx -y --package=skilltotal@1.76.0 -- skilltotal scan https://github.com/owner/r
 - **Dependencies are read only in part.** What a component installs from a registry is not scanned.
   `vendor/` and virtual environments inside it are skipped, except code it loads from them by a
   path. In its own `node_modules/`, the JavaScript and TypeScript of the packages its scripts load is
-  checked, for malicious indicators only. In a skill, a plugin or an MCP server so are the other
-  packages committed there. Up to 300 files or 4 MiB are read
+  checked for malicious indicators only. In a skill, a plugin or an MCP server, the other packages
+  committed there are checked in the same way. Up to 300 files or 4 MiB are read
   ([Limitations](https://github.com/pezhik/skilltotal/blob/main/docs/detection.md#limitations)).
 - **Code fetched or generated at run time is not analyzed**, nor are binaries and compiled artifacts.
 - **Languages.** Shell execution, network access, file access and dynamic code are analyzed in
@@ -441,7 +441,7 @@ A scan of a local folder, archive or file makes no network request. SkillTotal g
 - **`inventory`, `guard --installed`, `watch`, the agent hooks and the MCP server:** the same registries and git hosts, for the packages they check
 - **The agent hook's lockfile lookup:** for an install that names no package (`npm ci`, `uv sync`), or names one in a project that lists others (`npm install x`), the hook sends the names and exact versions of public-registry packages to [OSV](https://osv.dev) (`api.osv.dev`, operated by Google) and nothing else. A package is sent only when the install would fetch it from the public registry: with a custom registry configured, an entry with no public URL in the lockfile is not sent. A clean result means OSV lists no known-malicious version, not that the package is safe. Set `SKILLTOTAL_OSV=0` to turn it off. [What is sent, and its limits](https://github.com/pezhik/skilltotal/blob/main/docs/agent-hooks.md#what-goes-over-the-network)
 - **`--known-malware`:** with this option, `guard --installed` and `inventory` send OSV the names and exact versions of installed npm and PyPI components, and nothing else. Names that may be private, because a custom registry is configured, are not sent. [What is sent, and its limits](https://github.com/pezhik/skilltotal/blob/main/docs/installed-components.md#known-malicious-releases)
-- **`machine join` and `inventory --send`:** for companies that collect reports. Both send data only to the server you name. `machine join` sends the join code and the machine's name; `--send` sends the snapshot that `inventory --snapshot --no-code-lines` prints and says if findings were left out of it for size, with the key from joining. [What is sent](https://github.com/pezhik/skilltotal/blob/main/docs/installed-components.md#reporting-to-your-company)
+- **`machine join` and `inventory --send`:** for companies that collect reports. Both send data only to the server you name. `machine join` sends the join code and the machine's name; `inventory --send` uses the key from joining and sends the snapshot that `inventory --snapshot --no-code-lines` prints. If findings were left out for size, the snapshot says so. [What is sent](https://github.com/pezhik/skilltotal/blob/main/docs/installed-components.md#reporting-to-your-company)
 
 Nothing else in SkillTotal contacts OSV. Scanning sends nothing about your code anywhere. SkillTotal sends no telemetry, needs no account and makes no LLM call.
 

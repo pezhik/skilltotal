@@ -1,9 +1,9 @@
 # SkillTotal detection-efficacy report
 
-Engine 1.76.0 · ruleset 168 · Python 3.14 · offline corpus.
+Engine 1.77.0 · ruleset 169 · Python 3.14 · offline corpus.
 
-- **recall: 100.0%** (592/592 malicious samples flagged)
-- **precision: 100.0%** · false-positive rate 0.0% (0/519 benign samples wrongly flagged)
+- **recall: 100.0%** (593/593 malicious samples flagged)
+- **precision: 100.0%** · false-positive rate 0.0% (0/520 benign samples wrongly flagged)
 
 ## Recall by OWASP class
 
@@ -216,7 +216,7 @@ Engine 1.76.0 · ruleset 168 · Python 3.14 · offline corpus.
 
 | class | manifest/text | node | python | ruby | shell |
 |---|---|---|---|---|---|
-| AST01 | 74 | 129 | 110 | 1 | 34 |
+| AST01 | 75 | 129 | 110 | 1 | 34 |
 | AST02 | 51 | 53 | 27 | 2 | 8 |
 | AST03 | 1 | 2 | 0 | 0 | 0 |
 | AST04 | 70 | 8 | 22 | 0 | 0 |
@@ -281,7 +281,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-PY-SOCKET-SHELL` | AST01 | 3 | 0 | 1/1 | 1/1 |
 | `ST-PY-STDLIB-SHADOW` | AST01 | 1 | 0 | 1/1 | 1/1 |
 | `ST-PY-TELEGRAM-SESSION-UPLOAD` | AST01 | 1 | 0 | - | - |
-| `ST-SECRET-EXFIL` | AST01 | 80 | 0 | 4/4 | 4/4 |
+| `ST-SECRET-EXFIL` | AST01 | 81 | 0 | 4/4 | 4/4 |
 | `ST-SHELL-EVASION` | AST01 | 4 | 1 | 2/2 | 1/1 |
 | `ST-SHELL-HIDDEN-COMMAND` | AST01 | 3 | 0 | - | - |
 | `ST-SKILL-DYNAMIC-EXEC` | AST01 | 5 | 0 | - | - |

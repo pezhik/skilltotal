@@ -433,7 +433,7 @@ CI.
 - **Minified bundles and files over 2 MiB.** They are listed in the report but not analyzed, and a
   low verdict then reads "Partially analyzed". The scripts npm runs at install and the entry points
   a `package.json` names (`main`, `bin`, `exports`, ...) are the exception: they are analyzed even
-  when minified. A VS Code extension's entry points are read up to 8 MiB.
+  when minified. Entry points are read up to 3 MiB, those of a VS Code extension up to 8 MiB.
 - **Editor extension updates, and servers that update themselves.** An editor extension updates
   from its marketplace, and an MCP server started with `npx -y some-server` runs the latest
   release each time. No install command runs, so the hook sees nothing. The plugin's
@@ -462,7 +462,7 @@ Templates for other agents, and `allowManagedHooksOnly`, are in
 [docs/agent-hooks.md](agent-hooks.md#rolling-out-to-a-fleet).
 
 1. **Install the CLI at a pinned version** on each machine, for example
-   `pipx install skilltotal==1.76.0`, with the same version as the plugin.
+   `pipx install skilltotal==1.77.0`, with the same version as the plugin.
 2. **Enable the plugin for everyone** with Claude Code's managed settings file,
    `managed-settings.json` in `/Library/Application Support/ClaudeCode/` (macOS),
    `/etc/claude-code/` (Linux and WSL) or `C:\Program Files\ClaudeCode\` (Windows). Register the
@@ -499,7 +499,7 @@ Templates for other agents, and `allowManagedHooksOnly`, are in
            "source": "git-subdir",
            "url": "https://github.com/pezhik/skilltotal.git",
            "path": "plugin",
-           "ref": "v1.76.0"
+           "ref": "v1.77.0"
          }
        }
      ]

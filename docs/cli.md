@@ -71,7 +71,7 @@ folders above it, and it does so before the scanner starts. To scan from inside 
 don't trust, use the installed CLI.
 
 ```bash
-npx -y --package=skilltotal@1.76.0 -- skilltotal scan https://github.com/owner/repo
+npx -y --package=skilltotal@1.77.0 -- skilltotal scan https://github.com/owner/repo
 ```
 
 From source (development):
@@ -87,7 +87,7 @@ would run instead of the standard library or the engine.
 
 **Offline.** A local folder, archive or file is scanned without any network request, so the CLI
 works air-gapped: download a pinned wheel on a connected machine
-(`pip download skilltotal==1.76.0 --no-deps`), copy it over and `pip install` the file. `npm:`,
+(`pip download skilltotal==1.77.0 --no-deps`), copy it over and `pip install` the file. `npm:`,
 `pypi:` and git sources need the network, or a [registry mirror](configuration.md#scanning-through-a-registry-mirror).
 `vscode:` and `openvsx:` sources need the network too.
 
@@ -419,7 +419,7 @@ skilltotal machine leave
 
 For companies that collect reports. `join` asks for the code an administrator gave you and stores the
 key the server answers with; `--name NAME` sets what the company calls this machine. `leave` deletes
-the key. Exit code 1 when the command could not do it. A snapshot is sent only by `inventory --send`.
+the key. The exit code is 1 when the command fails. Only `inventory --send` sends a snapshot.
 See [reporting to your company](installed-components.md#reporting-to-your-company).
 
 ## rules list

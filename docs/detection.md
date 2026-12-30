@@ -125,11 +125,10 @@ notes name the files and folders.
   analyzed. Two kinds of file are read even when minified: the scripts npm runs at install (also
   when filed in a skipped folder) and the entry points a `package.json` names (`main`, `module`,
   `browser`, `bin`, `exports`). Entry points are read up to 3 MiB, those of a VS Code extension up
-  to 8 MiB. Each text file over its limit is listed with its size under a `needs_review` note, as
-  not checked (up to 100 files a note, the rest counted), and in SARIF as a notification.
-  It does not change the score. A low
-  verdict over unread code reads "Partially analyzed", and the report counts the files in
-  `verdict.unanalyzed_files`.
+  to 8 MiB. A `needs_review` note lists each text file over its limit as not checked, with its size
+  (up to 100 files per note, the rest counted). In SARIF the note is a notification. It does not
+  change the score. A low verdict over unread code reads "Partially analyzed", and the report counts
+  the files in `verdict.unanalyzed_files`.
 - **Dependency and environment folders are skipped:** `node_modules/`, `vendor/` (and
   `vendored-*`), Python virtual environments and installed `site-packages`, and in a repository
   (not a published package) the build output in `dist/` and `build/`. Code the component loads

@@ -163,7 +163,7 @@ Low-confidence or un-evidenced signals. **Never affects the score.**
 | `reason` | string | Why it could not be confirmed as a finding |
 | `file` | string \| null | File if known, else `null` |
 | `line` | integer \| null | 1-based line when the heuristic knows it (added in 1.1) |
-| `large_files` | object | Present only when the note is about text files over the size limit, which were not read: `files` (`file` and `size_bytes` of each, code first, at most 100) and `more` (how many are not listed). `reason` names only the first five. `skilltotal diff` does not compare it, so a file that only grew is no new gap (added in 1.16) |
+| `large_files` | object | Present only when the note is about text files over the size limit, which were not read: `files` (`file` and `size_bytes` of each, code first, at most 100) and `more` (how many are not listed). `reason` names only the first five. `skilltotal diff` does not compare it, so a file that only grew is not reported as a new gap (added in 1.16) |
 
 ### `metadata`
 | Field | Type | Notes |
@@ -219,10 +219,9 @@ the repository root, for Code Scanning), and `--sarif-category NAME` sets
 `metadata.config_hidden`; the hidden findings are not results, so they raise no alert.
 
 Files that were not checked because of their size, and install scripts that could not be read, are
-not results either. The notes about
-them are `warning` entries in `runs[0].invocations[0].toolExecutionNotifications`, with the files as
-`locations` and the note's `large_files` in `properties`. The run has no `invocations` when there
-are none.
+not results either. The notes about them are `warning` entries in
+`runs[0].invocations[0].toolExecutionNotifications`, with the files as `locations` and the note's
+`large_files` in `properties`. The run has no `invocations` when there are no such notes.
 
 ## Diff (JSON)
 
@@ -376,10 +375,10 @@ The accept file is meant to be reviewed and edited; its format is in
 
 `inventory --snapshot` prints one object: `format` (`skilltotal-machine-snapshot`), `version`,
 `engine_version`, `ruleset_version`, `components_total` and `components` (5,000 at most). When
-there are more, `components_total` is higher than the number listed. Components that need
-attention come first, the worst before the others; after them, the first MCP server of every config
-file comes before the second of any. Text
-values are cut at 200 characters. Each component has these fields and no others:
+there are more, `components_total` is higher than the number listed. Components that need attention
+come first, the worst before the others. Within each risk group, the first MCP server of every
+config file comes before the second server of any file. Text values are cut at 200 characters. Each
+component has these fields and no others:
 
 | Field | Type | Notes |
 |-------|------|-------|

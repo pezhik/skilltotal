@@ -43,13 +43,13 @@ SkillTotal is built to be pointed at code you do not trust. What it does and doe
   turns it off. `guard --installed` and `inventory` send OSV the names and exact versions of
   installed npm and PyPI components only with `--known-malware`.
   `machine join` sends the join code and the machine's name to the server you name.
-  `inventory --send` sends that server the snapshot that `inventory --snapshot --no-code-lines`
-  prints, with no code lines from findings, and says if findings were left out of it for size, with
-  the key from joining.
+  `inventory --send` uses the key from joining and sends that server the snapshot that
+  `inventory --snapshot --no-code-lines` prints, which has no code lines from findings. If findings
+  were left out for size, the snapshot says so.
   Scanning sends none of your code anywhere. There is no telemetry.
 - **Limits.** Each file over 2 MiB is not read (the verdict says "Partially analyzed" and the
-  report names the file with its size), except a
-  VS Code extension's entry points, which are read up to 8 MiB. Archives,
+  report names the file with its size), except the entry points a `package.json` names, which are
+  read up to 3 MiB, and those of a VS Code extension, up to 8 MiB. Archives,
   clones and the total text read are capped by environment variables, and a source over a limit
   is refused with the variable to raise: `SKILLTOTAL_MAX_ARCHIVE_MB` (150), `SKILLTOTAL_MAX_EXTRACT_MB`
   (400), `SKILLTOTAL_MAX_ARCHIVE_MEMBERS` (30000), `SKILLTOTAL_MAX_CLONE_MB` (200),
