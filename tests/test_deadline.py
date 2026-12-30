@@ -81,11 +81,14 @@ def _send(url, home):
 
 
 @pytest.mark.parametrize("slow", SLOW)
-@pytest.mark.parametrize("command", [_join, _send])
-def test_a_server_that_trickles_is_given_up_at_the_limit(server, tmp_path, command, slow):
+@pytest.mark.parametrize("command, says", [
+    (_join, "no answer from .*timed out"),
+    (_send, "no answer from .* in time; the report may have arrived all the same$"),
+])
+def test_a_server_that_trickles_is_given_up_at_the_limit(server, tmp_path, command, says, slow):
     url = server(*SLOW[slow])
     started = time.monotonic()
-    with pytest.raises(machine.MachineError, match="no answer from .*timed out"):
+    with pytest.raises(machine.MachineError, match=says):
         command(url, tmp_path)
     assert time.monotonic() - started < LIMIT_S + 2
 
