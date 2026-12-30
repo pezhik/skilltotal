@@ -77,7 +77,7 @@ With pipx or uv the command is plain `skilltotal`; see [Install](#install).
 ([full example with permissions](https://github.com/pezhik/skilltotal/blob/main/docs/ci.md)):
 
 ```yaml
-      - uses: pezhik/skilltotal@v1.77.0
+      - uses: pezhik/skilltotal@v1.77.1
         with: { source: ., fail-on: high }
 ```
 
@@ -278,7 +278,7 @@ Jenkins and rolling out on an existing repository. Anywhere else Python 3.10+ ru
 on the exit code (0 passed, 2 a gate tripped, 1 the scan could not run):
 
 ```bash
-pip install skilltotal==1.77.0      # in a virtual environment outside the checkout
+pip install skilltotal==1.77.1      # in a virtual environment outside the checkout
 skilltotal scan . --fail-on high
 ```
 
@@ -359,7 +359,7 @@ a folder you trust, not from inside the project you want to check: npm reads set
 from the current folder before the scanner starts.
 
 ```bash
-npx -y --package=skilltotal@1.77.0 -- skilltotal scan https://github.com/owner/repo
+npx -y --package=skilltotal@1.77.1 -- skilltotal scan https://github.com/owner/repo
 ```
 
 ## Measured, not asserted

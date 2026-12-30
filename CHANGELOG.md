@@ -4,6 +4,14 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.77.1]
+
+### Fixed
+- `skilltotal inventory --send` asks a busy server again up to three times. Before, it asked again
+  only once. It now also does so after a 503 answer that has a `Retry-After` header. Each wait is
+  about half a minute at most, and the command stops after two and a half minutes in all. If no
+  answer comes in time, the message says that the report may have arrived all the same.
+
 ## [1.77.0]
 
 ### Added
