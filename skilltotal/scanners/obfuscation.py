@@ -75,10 +75,12 @@ _JS_CHAR_DECODER = (
     # The same array one code at a time: `codes.map((n) => String.fromCharCode(n)).join("")`.
     r"|(?:[\w$]{1,60}|\[[\dxXa-fA-F,\s]+\])\s{0,3}\.\s{0,3}map\s{0,3}\(\s{0,3}(?:\(?\s{0,3}[\w$]{1,40}\s{0,3}\)?\s{0,3}=>\s{0,3})?"
     r"String\s{0,3}\.\s{0,3}fromCharCode\b"
+    # Bytes turned back into text: `new TextDecoder().decode(bytes)`.
+    r"|new\s{1,5}TextDecoder\s{0,3}\([^()\n]{0,40}\)\s{0,3}\.\s{0,3}decode\s{0,3}\("
 )
 _JS_DECODE_CALL = (
     r"atob\s*\(|Buffer\.from\s*\([^)]*['\"](?i:base64(?:url)?|hex)['\"]|" + _HEX_DECODER
-    + r"|['\"`](?:\\x[0-9A-Fa-f]{2}|\\u00[0-9A-Fa-f]{2}){8}|" + _JS_CHAR_DECODER
+    + r"|['\"`](?:\\x[0-9A-Fa-f]{2}|\\u00[0-9A-Fa-f]{2}|\\u\{[0-9A-Fa-f]{1,6}\}){8}|" + _JS_CHAR_DECODER  # noqa: E501
 )
 # A template literal with the decode in one of its values runs it as surely as the bare call does:
 # `setTimeout(`${atob(blob)}`, 0)`, tagged or not (`eval(String.raw`${atob(blob)}`)`), after
@@ -112,7 +114,7 @@ _DECODE_EXEC_ALTERNATIVES = (
     rf"eval\s*(?:\?\s*\.\s*)?\(\s*(?:compile\s*\(\s*)?(?:{_PY_DECODE_CALL}"
     rf"|{_JS_TEMPLATE_WRAP}(?:{_JS_DECODE_CALL}))",
     # Indirect eval to dodge a literal ``eval(`` token: ``(0, eval)(atob(...))``.
-    r"\(\s*0\s*,\s*eval\s*\)\s*\(\s*(?:atob|Buffer\.from)\s*\(",
+    r"\(\s*[\w$.]{1,30}\s*,\s*eval\s*\)\s*\(\s*(?:atob|Buffer\.from)\s*\(",
     rf"Function\s*(?:\?\s*\.\s*)?\(\s*{_JS_TEMPLATE_WRAP}(?:{_JS_DECODE_CALL})",
     # A string handed to a timer is evaluated like eval's: `setTimeout(atob(blob), 0)`.
     rf"set(?:Timeout|Interval)\s*\(\s*{_JS_TEMPLATE_WRAP}(?:{_JS_DECODE_CALL})",
@@ -180,7 +182,7 @@ _JS_DECODED_VARIABLE = re.compile(
     r"|(?:window\.|globalThis\.)?atob\s*\("
     r"|(?:globalThis|global|window|self)\s*\[\s*(?:'atob'|\"atob\"|`atob`)\s*\]\s*\("
     r"|" + _HEX_DECODER
-    + r"|['\"`](?:\\x[0-9A-Fa-f]{2}|\\u00[0-9A-Fa-f]{2}){8}"
+    + r"|['\"`](?:\\x[0-9A-Fa-f]{2}|\\u00[0-9A-Fa-f]{2}|\\u\{[0-9A-Fa-f]{1,6}\}){8}"
     r"|" + _JS_CHAR_DECODER
     + r")"
 )
@@ -210,7 +212,7 @@ _PY_DECODED_VARIABLE = re.compile(
     r"(?m)^[ \t]*([A-Za-z_]\w{0,60})\s*=\s*(?:"
     r"bytes\.fromhex\s*\(|(?:binascii\.)?(?:unhexlify|a2b_hex)\s*\("
     r"|codecs\.decode\s*\([^)\n]{0,200}['\"]hex['\"]|(?:\w+\.)?b64decode\s*\("
-    r"|[bru]{0,2}['\"](?:\\x[0-9A-Fa-f]{2}){8}"
+    r"|[bru]{0,2}['\"](?:\\x[0-9A-Fa-f]{2}|\\u[0-9A-Fa-f]{4}|\\N\{[^}\n]{1,40}\}){8}"
     r"|" + _PY_CODEPOINTS
     # Decompressed or deserialized into a name, then run: `code = marshal.loads(blob); exec(code)`
     # is `exec(marshal.loads(blob))` split over two statements.
@@ -235,10 +237,12 @@ _JS_SINK_TOKENS = (
 )
 _PY_SINK_TOKENS = ("exec", "eval", "compile")
 _JS_SOURCE_TOKENS = (
-    "Buffer.from", "atob", "hex", "Hex", "HEX", "\\x", "\\u00", "fromCharCode", "escape",
+    "Buffer.from", "atob", "hex", "Hex", "HEX", "\\x", "\\u00", "\\u{", "fromCharCode", "escape",
+    "TextDecoder",
 )
 _PY_SOURCE_TOKENS = (
-    "fromhex", "unhexlify", "a2b_hex", "codecs", "b64decode", "\\x", "chr", "bytes(", "bytearray(",
+    "fromhex", "unhexlify", "a2b_hex", "codecs", "b64decode", "\\x", "\\u", "\\N", "chr", "bytes(",
+    "bytearray(",
     "decompress", "loads", "jsonpickle",
 )
 # Names bound once to a code sink, so that a call through the name is that sink: `_run = exec`,
@@ -249,7 +253,7 @@ _PY_SINK_BINDING = re.compile(
     r"[ \t]*(?:#.*)?$"
 )
 _JS_SINK_HANDLE = "|".join((
-    r"eval", r"Function", r"\(\s*0\s*,\s*eval\s*\)",
+    r"eval", r"Function", r"\(\s*[\w$.]{1,30}\s*,\s*eval\s*\)",
     r"vm\s*\.\s*(?:runInThisContext|runInNewContext|runInContext|compileFunction)",
     *_JS_INDIRECT_SINKS[2:],
 ))
@@ -300,7 +304,7 @@ def _starts_a_word(text: str, start: int, word_chars: str) -> bool:
 # A decoded value copied or lightly reshaped into a second name (`const stage = raw.replace(
 # /\s+$/, "")`): the sink then runs the second name, so the decode and the run share no name.
 _JS_COPY_TAIL = (
-    r"\s*(?:\.\s*(?:replace|replaceAll|trim|trimEnd|trimStart|slice|substring|toString)"
+    r"\s*(?:\.\s*(?:replace|replaceAll|trim|trimEnd|trimStart|slice|substring|toString|split|reverse|join|concat|map)"
     r"\s*\([^;\n]{0,200}\)\s*){0,4}(?=[;\n\r])"
 )
 
@@ -321,7 +325,7 @@ def _decoded_copies(text: str, decoded: list[re.Match[str]]) -> list[re.Match[st
     return [m for m in copies if m.group(1) in once]
 
 
-_PY_COPY_METHODS = r"(?:decode|strip|lstrip|rstrip|replace|splitlines|split|encode)"
+_PY_COPY_METHODS = r"(?:decode|strip|lstrip|rstrip|replace|splitlines|split|encode|translate)"
 
 
 def _py_decoded_copies(text: str, decoded: list[re.Match[str]]) -> list[re.Match[str]]:
@@ -481,7 +485,8 @@ def _skip_to(nxt: list[int], k: int) -> int:
 _JS_FLOW_SINK = re.compile(
     # `.call` / `.apply` / `.bind` run the same function with the code in a later argument:
     # `setTimeout.call(null, stage, 0)`.
-    r"(?:eval|Function|setTimeout|setInterval)\s*(?:\.\s*(?:call|apply|bind)\s*)?"
+    r"\(\s*[\w$.]{1,30}\s*,\s*eval\s*\)\s*\("
+    r"|(?:eval|Function|setTimeout|setInterval)\s*(?:\.\s*(?:call|apply|bind)\s*)?"
     r"(?:\?\s*\.\s*)?\("
     r"|Reflect\s*\.\s*(?:apply|construct)\s*\("
     # Looked up on the global object by a quoted name: `globalThis["setTimeout"](stage, 0)`.
@@ -2560,7 +2565,11 @@ _EXEC_SINK = re.compile(
 _JS_DECODE_SOURCE = re.compile(
     r"\b(?:gunzipSync|gunzip|inflateSync|inflate|brotliDecompressSync|unzipSync)\s*\(|"
     r"\bBuffer\.from\s*\(|"
-    r"(?:window\.|globalThis\.)?\batob\s*\("
+    r"(?:window\.|globalThis\.)?\batob\s*\(|"
+    # Text rebuilt from character codes or bytes.
+    r"\bString\.fromCharCode\s*\(|[\w$]{1,60}\s{0,3}\.\s{0,3}map\s{0,3}\(\s{0,3}"
+    r"(?:\(?\s{0,3}[\w$]{1,40}\s{0,3}\)?\s{0,3}=>\s{0,3})?String\s{0,3}\.\s{0,3}fromCharCode\b|"
+    r"\bnew\s{1,5}TextDecoder\s{0,3}\([^()\n]{0,40}\)\s{0,3}\.\s{0,3}decode\s{0,3}\("
 )
 # atob reached another way, read only in a file that names it: looked up on the global object by
 # a quoted name (`globalThis["atob"](blob)`), or handed to a promise or an array as the callback
@@ -2581,21 +2590,22 @@ _JS_DECODE_ENCODING = re.compile(r"['\"](?i:base64(?:url)?|hex)['\"]\s*,?\s*$")
 # token and runs git is not a dropper. Shell pipelines of decoded text are ST-OBF-DECODE-EXEC-SH.
 _JS_INTERPRETER = (
     r"(?:process\.execPath|process\.argv\[0\]|"
-    r"['\"`](?:[\w.:/\\-]*[/\\])?(?:node|nodejs|python[\d.]*|pwsh|powershell)(?:\.exe)?['\"`])"
+    r"['\"`](?:[\w.:/\\-]*[/\\])?(?:node|nodejs|deno|bun|python[\d.]*|pwsh|powershell)(?:\.exe)?['\"`])"
 )
 # A name bound once to a code interpreter is accepted where decode-and-spawn wants the
 # interpreter (`const bin = process.execPath; spawnSync(bin, ["-e", stage])`).
 _JS_INTERPRETER_BINDING = re.compile(
     r"(?:const|let|var)\s+([A-Za-z_$][\w$]{0,60})\s*=\s*" + _JS_INTERPRETER + r"\s*(?=[;\n\r])"
 )
-_JS_INLINE_CODE_FLAG = r"['\"](?:-e|--eval|-c|-p|--print|-Command|-EncodedCommand|-enc)['\"]"
+# `deno eval` / `bun eval` take the code as a subcommand, not a flag.
+_JS_INLINE_CODE_FLAG = r"['\"](?:-e|--eval|eval|-c|-p|--print|-Command|-EncodedCommand|-enc)['\"]"
 _JS_SPAWN_EVAL = re.compile(
     r"\b(?:spawn|spawnSync|execFile|execFileSync)\s*\(\s*" + _JS_INTERPRETER
     + r"[^;]{0,200}?" + _JS_INLINE_CODE_FLAG
     # The one-string form: exec(`node -e ${stage}`), execSync("python -c " + stage).
     + r"|\b(?:exec|execSync)\s*\(\s*['\"`](?:[\w.:/\\-]*[/\\])?"
-    r"(?:node|nodejs|python[\d.]*|pwsh|powershell)(?:\.exe)?\s+"
-    r"(?:-e|--eval|-c|-p|--print|-Command|-EncodedCommand|-enc)\b"
+    r"(?:node|nodejs|deno|bun|python[\d.]*|pwsh|powershell)(?:\.exe)?\s+"
+    r"(?:-e|--eval|eval|-c|-p|--print|-Command|-EncodedCommand|-enc)\b"
 )
 # How a decoded value travels to a launch: an assignment or `+=`, also to a member (`this.stage`),
 # to a name in parentheses (`(stage) = ...`) and with a TypeScript annotation. Block comments may

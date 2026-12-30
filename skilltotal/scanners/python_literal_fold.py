@@ -77,7 +77,7 @@ _SINK_GATE = re.compile(
 # (`"^abc"`, `[^x]`, `a|^b`) is not.
 _DECODE_GATE = re.compile(
     r"\bchr\b|[\w\])]\s*\^\s*[\w(]|\[\s*::\s*-1\s*\]|\breversed\s*\("
-    r"|b(?:16|32|64|85)decode|a85decode|fromhex|unhexlify|a2b_|rot_?13|decompress"
+    r"|b(?:16|32|64|85)decode|a85decode|fromhex|unhexlify|a2b_|rot_?13|decompress|to_bytes"
     # Byte values held in a named list: `bytes(codes).decode()`.
     r"|\b(?:bytes|bytearray)\s*\(\s*[A-Za-z_]"
     # Text assembled from string fragments: `exec("".join(parts))`, `exec("pri" + "nt" + "(1)")`.
@@ -586,6 +586,28 @@ class LiteralFolder:
             if isinstance(codec, str) and codec.lower() in _TEXT_CODECS:
                 return owner.decode(codec, "replace")
             return self._codec(owner, codec)
+        if attr == "to_bytes" and isinstance(owner, int) and not isinstance(owner, bool):
+            # `int(hex_text, 16).to_bytes(n, "big")`: hex text turned into bytes through an integer.
+            size = self._eval(self._arg(node, 0), env, depth + 1)
+            order = self._eval(self._arg(node, 1), env, depth + 1) if len(node.args) > 1 else "big"
+            if (not isinstance(size, int) or isinstance(size, bool) or not 0 < size <= _MAX_LEN
+                    or order not in ("big", "little") or owner < 0):
+                raise _Unfoldable
+            self._tick(size // 16)
+            return self._mark_decoded(owner.to_bytes(size, order))
+        if attr == "translate" and isinstance(owner, str) and len(node.args) == 1:
+            # `raw.translate(str.maketrans("abc", "xyz"))`: a character substitution table.
+            table = node.args[0]
+            if not (isinstance(table, ast.Call) and isinstance(table.func, ast.Attribute)
+                    and table.func.attr == "maketrans" and len(table.args) == 2
+                    and not table.keywords):
+                raise _Unfoldable
+            src = self._eval(table.args[0], env, depth + 1)
+            dst = self._eval(table.args[1], env, depth + 1)
+            if not isinstance(src, str) or not isinstance(dst, str) or len(src) != len(dst):
+                raise _Unfoldable
+            self._tick(len(owner) // 16)
+            return self._sized(owner.translate(str.maketrans(src, dst)))
         if attr == "encode" and isinstance(owner, str):
             codec = self._eval(node.args[0], env, depth + 1) if node.args else "utf-8"
             if isinstance(codec, str) and codec.lower() in _TEXT_CODECS:

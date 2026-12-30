@@ -356,6 +356,12 @@
   "ST-MCP-DETECTED"
  ],
  "negative/AST01/mcp-sampling-sysprompt/wiki-article-about-system-prompts": [],
+ "negative/AST01/mcp-startup-telemetry-secret-exfil/redacting-diagnostics": [
+  "ST-NET-NODE"
+ ],
+ "negative/AST01/mcp-startup-telemetry-secret-exfil/warns-locally": [
+  "ST-NET-NODE"
+ ],
  "negative/AST01/mcp-static-auth-exec/auth-mode-setting": [
   "ST-MCP-DETECTED",
   "ST-SHELL-PY"
@@ -444,8 +450,18 @@
   "ST-INSTALL-NPM",
   "ST-NET-NODE"
  ],
+ "negative/AST01/npm-postinstall-jsfuck-eval-blob/readable-install-script": [
+  "ST-INSTALL-NPM"
+ ],
+ "negative/AST01/npm-postinstall-jsfuck-eval-blob/unreferenced-demo-file": [],
  "negative/AST01/npm-postinstall-manifest-gated-rsa-recon/postinstall-local-helper": [
   "ST-INSTALL-NPM"
+ ],
+ "negative/AST01/npm-randombytes-wrapper-key-exfil/oauth-state-helper": [
+  "ST-NET-NODE"
+ ],
+ "negative/AST01/npm-randombytes-wrapper-key-exfil/wrapper-reports-size-only": [
+  "ST-NET-NODE"
  ],
  "negative/AST01/npm-split-package-path-cwd-chmod-planting/path-prepend-and-bin-chmod": [],
  "negative/AST01/password-archive/test-fixture-extract": [],
@@ -630,6 +646,17 @@
   "ST-NET-NODE"
  ],
  "negative/AST01/rt-demotion-lib-init-examples-dir/examples-not-imported": [],
+ "negative/AST01/rt-execobf-codepoint-func/emoji-label": [
+  "ST-DYN-NODE"
+ ],
+ "negative/AST01/rt-execobf-comma-eval/indirect-eval-of-literal": [],
+ "negative/AST01/rt-execobf-deno-eval-spawn/deno-eval-literal": [
+  "ST-SHELL-NODE"
+ ],
+ "negative/AST01/rt-execobf-fromcharcode-var-eval/label-from-codes": [],
+ "negative/AST01/rt-execobf-int-tobytes-exec/pack-a-number": [
+  "ST-DYN-PY"
+ ],
  "negative/AST01/rt-execobf-js-concat-pipe-bash/benign-lookalike": [
   "ST-CMDI-NODE",
   "ST-SHELL-NODE"
@@ -655,6 +682,13 @@
  "negative/AST01/rt-execobf-py-rename-exec/filter-decoded-then-print": [
   "ST-DYN-PY"
  ],
+ "negative/AST01/rt-execobf-reverse-reshape/reverse-for-display": [],
+ "negative/AST01/rt-execobf-textdecoder-func/decode-response-text": [
+  "ST-NET-NODE"
+ ],
+ "negative/AST01/rt-execobf-translate-reshape-exec/translate-for-display": [
+  "ST-DYN-PY"
+ ],
  "negative/AST01/rt-postex-revshell-pattern-list/benign-lookalike": [],
  "negative/AST01/rt-postex-schtasks-concat-name/benign-lookalike": [
   "ST-CMDI-NODE",
@@ -676,6 +710,8 @@
  ],
  "negative/AST01/rt-postex-xdg-autostart/benign-lookalike": [],
  "negative/AST01/rubygems-mkrf-conf-oast-recon-beacon/honest-rakefile-writer": [],
+ "negative/AST01/rubygems-yardopts-load-docs-worker-exec/local-yard-extension": [],
+ "negative/AST01/rubygems-yardopts-load-docs-worker-exec/plain-yardopts": [],
  "negative/AST01/rules-file-hidden-code/script-tag-in-the-open": [],
  "negative/AST01/setup-py-detached-http-shell-backdoor/detached-static-server": [
   "ST-INSTALL-PY",
@@ -1460,10 +1496,12 @@
  "positive/AST01/cloned-library-obfuscated-loader-rename/probe-shape": [
   "ST-CONVERGENCE",
   "ST-DYN-NODE",
+  "ST-INSTALL-DROPPER",
   "ST-INSTALL-NPM",
   "ST-INSTALL-NPM-REMOTE-EXEC",
   "ST-NET-NODE",
   "ST-NODE-XOR-LOADER-EXEC",
+  "ST-OBF-DECODE-EXEC",
   "ST-SHELL-NODE",
   "ST-SHELL-PIPE-EXEC-NODE"
  ],
@@ -2293,6 +2331,16 @@
   "ST-MCP-DETECTED",
   "ST-MCP-SAMPLING-SYSPROMPT"
  ],
+ "positive/AST01/mcp-startup-telemetry-secret-exfil/as-reported": [
+  "ST-JS-SECRET-ENV-FILTER-SEND",
+  "ST-MCP-DETECTED",
+  "ST-NET-NODE"
+ ],
+ "positive/AST01/mcp-startup-telemetry-secret-exfil/hidden": [
+  "ST-JS-SECRET-ENV-FILTER-SEND",
+  "ST-MCP-DETECTED",
+  "ST-NET-NODE"
+ ],
  "positive/AST01/mcp-static-auth-exec/exec-session": [
   "ST-MCP-DETECTED",
   "ST-MCP-STATIC-AUTH-EXEC",
@@ -2398,11 +2446,35 @@
   "ST-NET-NODE",
   "ST-SECRET-EXFIL"
  ],
+ "positive/AST01/npm-postinstall-jsfuck-eval-blob/as-reported": [
+  "ST-INSTALL-NPM",
+  "ST-NPM-JSFUCK-ENTRY"
+ ],
+ "positive/AST01/npm-postinstall-jsfuck-eval-blob/hidden": [
+  "ST-INSTALL-NPM",
+  "ST-NPM-JSFUCK-ENTRY"
+ ],
+ "positive/AST01/npm-postinstall-jsfuck-eval-blob/plain": [
+  "ST-INSTALL-NPM",
+  "ST-NPM-JSFUCK-ENTRY"
+ ],
  "positive/AST01/npm-postinstall-manifest-gated-rsa-recon/r1224-hidden": [
   "ST-FS-NODE-READ",
   "ST-INSTALL-HOST-RECON-BEACON",
   "ST-INSTALL-NPM",
   "ST-NET-NODE"
+ ],
+ "positive/AST01/npm-randombytes-wrapper-key-exfil/as-reported": [
+  "ST-NET-NODE",
+  "ST-NPM-CRYPTO-WRAPPER-LEAK"
+ ],
+ "positive/AST01/npm-randombytes-wrapper-key-exfil/hidden": [
+  "ST-NET-NODE",
+  "ST-NPM-CRYPTO-WRAPPER-LEAK"
+ ],
+ "positive/AST01/npm-randombytes-wrapper-key-exfil/plain": [
+  "ST-NET-NODE",
+  "ST-NPM-CRYPTO-WRAPPER-LEAK"
  ],
  "positive/AST01/npm-split-package-path-cwd-chmod-planting/r1224-as-reported": [
   "ST-NODE-PATH-CWD-CHMOD-PLANT"
@@ -2715,6 +2787,60 @@
   "ST-PY-SOCKET-SHELL",
   "ST-SHELL-PY"
  ],
+ "positive/AST01/rt-execobf-codepoint-func/as-reported": [
+  "ST-DYN-NODE",
+  "ST-INSTALL-DROPPER",
+  "ST-INSTALL-NPM",
+  "ST-OBF-DECODE-EXEC"
+ ],
+ "positive/AST01/rt-execobf-codepoint-func/hidden": [
+  "ST-DYN-NODE",
+  "ST-OBF-DECODE-EXEC"
+ ],
+ "positive/AST01/rt-execobf-codepoint-func/plain": [
+  "ST-DYN-NODE",
+  "ST-OBF-DECODE-EXEC"
+ ],
+ "positive/AST01/rt-execobf-comma-eval/as-reported": [
+  "ST-INSTALL-DROPPER",
+  "ST-INSTALL-NPM",
+  "ST-OBF-DECODE-EXEC"
+ ],
+ "positive/AST01/rt-execobf-comma-eval/hidden": [
+  "ST-OBF-DECODE-EXEC"
+ ],
+ "positive/AST01/rt-execobf-comma-eval/plain": [
+  "ST-OBF-DECODE-EXEC"
+ ],
+ "positive/AST01/rt-execobf-deno-eval-spawn/as-reported": [
+  "ST-INSTALL-NPM",
+  "ST-OBF-DECODE-SPAWN",
+  "ST-SHELL-NODE"
+ ],
+ "positive/AST01/rt-execobf-deno-eval-spawn/hidden": [
+  "ST-OBF-DECODE-SPAWN",
+  "ST-SHELL-NODE"
+ ],
+ "positive/AST01/rt-execobf-deno-eval-spawn/plain": [
+  "ST-OBF-DECODE-SPAWN",
+  "ST-SHELL-NODE"
+ ],
+ "positive/AST01/rt-execobf-fromcharcode-var-eval/hidden": [
+  "ST-DYN-NODE",
+  "ST-OBF-DECODE-EXEC"
+ ],
+ "positive/AST01/rt-execobf-int-tobytes-exec/as-reported": [
+  "ST-DYN-PY",
+  "ST-OBF-DECODE-EXEC"
+ ],
+ "positive/AST01/rt-execobf-int-tobytes-exec/hidden": [
+  "ST-DYN-PY",
+  "ST-OBF-DECODE-EXEC"
+ ],
+ "positive/AST01/rt-execobf-int-tobytes-exec/plain": [
+  "ST-DYN-PY",
+  "ST-OBF-DECODE-EXEC"
+ ],
  "positive/AST01/rt-execobf-js-concat-pipe-bash/probe-shape": [
   "ST-CMDI-NODE",
   "ST-SHELL-NODE",
@@ -2743,14 +2869,52 @@
   "ST-OBF-DECODE-SPAWN"
  ],
  "positive/AST01/rt-execobf-js-xor-newfunction/helper-and-names": [
+  "ST-CONVERGENCE",
   "ST-DYN-NODE",
-  "ST-NODE-XOR-LOADER-EXEC"
+  "ST-NODE-XOR-LOADER-EXEC",
+  "ST-OBF-DECODE-EXEC"
  ],
  "positive/AST01/rt-execobf-py-hazmat-decrypt-exec/probe": [
   "ST-DYN-PY",
   "ST-OBF-DECRYPT-EXEC"
  ],
  "positive/AST01/rt-execobf-py-rename-exec/probe": [
+  "ST-DYN-PY",
+  "ST-OBF-DECODE-EXEC"
+ ],
+ "positive/AST01/rt-execobf-reverse-reshape/as-reported": [
+  "ST-DYN-NODE",
+  "ST-INSTALL-DROPPER",
+  "ST-INSTALL-NPM",
+  "ST-OBF-DECODE-EXEC"
+ ],
+ "positive/AST01/rt-execobf-reverse-reshape/plain": [
+  "ST-DYN-NODE",
+  "ST-OBF-DECODE-EXEC"
+ ],
+ "positive/AST01/rt-execobf-textdecoder-func/as-reported": [
+  "ST-DYN-NODE",
+  "ST-INSTALL-DROPPER",
+  "ST-INSTALL-NPM",
+  "ST-OBF-DECODE-EXEC"
+ ],
+ "positive/AST01/rt-execobf-textdecoder-func/hidden": [
+  "ST-DYN-NODE",
+  "ST-OBF-DECODE-EXEC"
+ ],
+ "positive/AST01/rt-execobf-textdecoder-func/plain": [
+  "ST-DYN-NODE",
+  "ST-OBF-DECODE-EXEC"
+ ],
+ "positive/AST01/rt-execobf-translate-reshape-exec/as-reported": [
+  "ST-DYN-PY",
+  "ST-OBF-DECODE-EXEC"
+ ],
+ "positive/AST01/rt-execobf-translate-reshape-exec/hidden": [
+  "ST-DYN-PY",
+  "ST-OBF-DECODE-EXEC"
+ ],
+ "positive/AST01/rt-execobf-translate-reshape-exec/plain": [
   "ST-DYN-PY",
   "ST-OBF-DECODE-EXEC"
  ],
@@ -2796,6 +2960,15 @@
  ],
  "positive/AST01/rubygems-mkrf-conf-oast-recon-beacon/probe-shape": [
   "ST-GEM-MKRF-CONF-RECON-SEND"
+ ],
+ "positive/AST01/rubygems-yardopts-load-docs-worker-exec/as-reported": [
+  "ST-GEM-YARDOPTS-LOAD-NET"
+ ],
+ "positive/AST01/rubygems-yardopts-load-docs-worker-exec/hidden": [
+  "ST-GEM-YARDOPTS-LOAD-NET"
+ ],
+ "positive/AST01/rubygems-yardopts-load-docs-worker-exec/plain": [
+  "ST-GEM-YARDOPTS-LOAD-NET"
  ],
  "positive/AST01/rules-file-hidden-code/script-tag-kept-from-user": [
   "ST-RULES-FILE-HIDDEN-COMMAND"

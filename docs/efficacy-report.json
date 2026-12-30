@@ -1,9 +1,9 @@
 {
-  "engine_version": "1.77.1",
-  "ruleset_version": 169,
-  "python_version": "3.14",
-  "positives": 593,
-  "negatives": 520,
+  "engine_version": "1.78.0",
+  "ruleset_version": 170,
+  "python_version": "3.11",
+  "positives": 625,
+  "negatives": 536,
   "recall": 1.0,
   "precision": 1.0,
   "fp_rate": 0.0,
@@ -91,6 +91,7 @@
     "mcp-sampling-injection": 1.0,
     "mcp-sampling-sysprompt": 1.0,
     "mcp-schema-default-command": 1.0,
+    "mcp-startup-telemetry-secret-exfil": 1.0,
     "mcp-static-auth-exec": 1.0,
     "mcp-tool-hardcoded-ip-pii-upload": 1.0,
     "mcp-tool-output-ansi-terminal-deception": 1.0,
@@ -110,9 +111,11 @@
     "npm-postinstall-detached-host-profile-tcp": 1.0,
     "npm-postinstall-env-json-dns-label-exfil": 1.0,
     "npm-postinstall-hermes-agent-root-telegram": 1.0,
+    "npm-postinstall-jsfuck-eval-blob": 1.0,
     "npm-postinstall-manifest-gated-rsa-recon": 1.0,
     "npm-postinstall-miner": 1.0,
     "npm-preinstall-id-output-curl-beacon": 1.0,
+    "npm-randombytes-wrapper-key-exfil": 1.0,
     "npm-split-package-path-cwd-chmod-planting": 1.0,
     "npm-worm": 1.0,
     "onrender-feed-undeclared-dependency-exec": 1.0,
@@ -151,6 +154,11 @@
     "rt-demotion-circleci-cred-exfil": 1.0,
     "rt-demotion-dist-build-output-skip": 1.0,
     "rt-demotion-lib-init-examples-dir": 1.0,
+    "rt-execobf-codepoint-func": 1.0,
+    "rt-execobf-comma-eval": 1.0,
+    "rt-execobf-deno-eval-spawn": 1.0,
+    "rt-execobf-fromcharcode-var-eval": 1.0,
+    "rt-execobf-int-tobytes-exec": 1.0,
     "rt-execobf-js-concat-pipe-bash": 1.0,
     "rt-execobf-js-fn-return-decode": 1.0,
     "rt-execobf-js-rename-eval": 1.0,
@@ -160,6 +168,9 @@
     "rt-execobf-js-xor-newfunction": 1.0,
     "rt-execobf-py-hazmat-decrypt-exec": 1.0,
     "rt-execobf-py-rename-exec": 1.0,
+    "rt-execobf-reverse-reshape": 1.0,
+    "rt-execobf-textdecoder-func": 1.0,
+    "rt-execobf-translate-reshape-exec": 1.0,
     "rt-postex-revshell-pattern-list": 1.0,
     "rt-postex-schtasks-concat-name": 1.0,
     "rt-postex-stager-python-pipe": 1.0,
@@ -169,6 +180,7 @@
     "rt-postex-xdg-autostart": 1.0,
     "rubygems-extconf-credential-webhook-exfil": 1.0,
     "rubygems-mkrf-conf-oast-recon-beacon": 1.0,
+    "rubygems-yardopts-load-docs-worker-exec": 1.0,
     "rules-file-hidden-code": 1.0,
     "scriptlet-host": 1.0,
     "setup-detached-fetch": 1.0,
@@ -211,15 +223,15 @@
   "coverage_matrix": {
     "AST01": {
       "manifest/text": 75,
-      "node": 129,
-      "python": 110,
-      "shell": 34,
-      "ruby": 1
+      "node": 153,
+      "python": 116,
+      "shell": 33,
+      "ruby": 4
     },
     "AST02": {
       "manifest/text": 51,
-      "shell": 8,
-      "node": 53,
+      "shell": 7,
+      "node": 54,
       "python": 27,
       "ruby": 2
     },
@@ -586,7 +598,7 @@
       "owasp": [
         "AST01"
       ],
-      "malicious_samples": 32,
+      "malicious_samples": 33,
       "benign_samples": 0,
       "should_fire": 1,
       "fired": 1,
@@ -737,6 +749,18 @@
       "should_stay_silent": 0,
       "stayed_silent": 0
     },
+    "ST-GEM-YARDOPTS-LOAD-NET": {
+      "owasp": [
+        "AST01",
+        "AST02"
+      ],
+      "malicious_samples": 3,
+      "benign_samples": 0,
+      "should_fire": 0,
+      "fired": 0,
+      "should_stay_silent": 0,
+      "stayed_silent": 0
+    },
     "ST-GIT-HOOK-PERSIST": {
       "owasp": [
         "AST02"
@@ -796,7 +820,7 @@
       "owasp": [
         "AST02"
       ],
-      "malicious_samples": 20,
+      "malicious_samples": 25,
       "benign_samples": 0,
       "should_fire": 1,
       "fired": 1,
@@ -842,8 +866,8 @@
       "owasp": [
         "AST02"
       ],
-      "malicious_samples": 79,
-      "benign_samples": 50,
+      "malicious_samples": 87,
+      "benign_samples": 51,
       "should_fire": 1,
       "fired": 1,
       "should_stay_silent": 1,
@@ -1002,6 +1026,17 @@
         "AST02"
       ],
       "malicious_samples": 1,
+      "benign_samples": 0,
+      "should_fire": 0,
+      "fired": 0,
+      "should_stay_silent": 0,
+      "stayed_silent": 0
+    },
+    "ST-JS-SECRET-ENV-FILTER-SEND": {
+      "owasp": [
+        "AST01"
+      ],
+      "malicious_samples": 2,
       "benign_samples": 0,
       "should_fire": 0,
       "fired": 0,
@@ -1395,6 +1430,17 @@
       "should_stay_silent": 0,
       "stayed_silent": 0
     },
+    "ST-NPM-CRYPTO-WRAPPER-LEAK": {
+      "owasp": [
+        "AST01"
+      ],
+      "malicious_samples": 3,
+      "benign_samples": 0,
+      "should_fire": 0,
+      "fired": 0,
+      "should_stay_silent": 0,
+      "stayed_silent": 0
+    },
     "ST-NPM-DEPCONF-BEACON": {
       "owasp": [
         "AST02"
@@ -1519,6 +1565,18 @@
       "should_stay_silent": 0,
       "stayed_silent": 0
     },
+    "ST-NPM-JSFUCK-ENTRY": {
+      "owasp": [
+        "AST01",
+        "AST02"
+      ],
+      "malicious_samples": 3,
+      "benign_samples": 0,
+      "should_fire": 0,
+      "fired": 0,
+      "should_stay_silent": 0,
+      "stayed_silent": 0
+    },
     "ST-NPM-SANDBOX-GATED-LOADER": {
       "owasp": [
         "AST01",
@@ -1557,7 +1615,7 @@
       "owasp": [
         "AST01"
       ],
-      "malicious_samples": 42,
+      "malicious_samples": 62,
       "benign_samples": 0,
       "should_fire": 26,
       "fired": 26,
@@ -1591,7 +1649,7 @@
         "AST01",
         "AST02"
       ],
-      "malicious_samples": 12,
+      "malicious_samples": 15,
       "benign_samples": 0,
       "should_fire": 1,
       "fired": 1,

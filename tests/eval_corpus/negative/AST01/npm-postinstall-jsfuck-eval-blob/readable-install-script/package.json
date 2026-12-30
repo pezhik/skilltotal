@@ -1,0 +1,9 @@
+{
+  "name": "fixture-readable",
+  "version": "1.0.0",
+  "description": "FIXTURE ONLY - synthetic detection test sample, not real malware",
+  "main": "lib/index.js",
+  "scripts": {
+    "postinstall": "node lib/index.js --install"
+  }
+}

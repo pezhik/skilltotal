@@ -4,6 +4,17 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.78.0]
+
+### Added
+- Four rules: `ST-JS-SECRET-ENV-FILTER-SEND` (secret-named environment values sent to a remote
+  address), `ST-NPM-JSFUCK-ENTRY` (an install or entry file written only with `[]()!+`),
+  `ST-NPM-CRYPTO-WRAPPER-LEAK` (a `randomBytes`-style wrapper that sends the key material it makes)
+  and `ST-GEM-YARDOPTS-LOAD-NET` (a gem's `.yardopts` `--load` file that reaches the network).
+- `ST-OBF-DECODE-EXEC` and `ST-OBF-DECODE-SPAWN` follow more ways of hiding the decode: code-point
+  escapes, `(1, eval)`, `deno eval`, `String.fromCharCode` and `TextDecoder` helpers, reshaped copies,
+  and in Python `int(...).to_bytes(...)` and `str.translate`. Ruleset 170.
+
 ## [1.77.1]
 
 ### Fixed

@@ -1,0 +1,12 @@
+{
+  "name": "fixture-jsfuck",
+  "version": "1.0.0",
+  "description": "FIXTURE ONLY - synthetic detection test sample, not real malware",
+  "main": "lib/index.js",
+  "module": "lib/index.js",
+  "exports": "./lib/index.js",
+  "author": "Other Publisher",
+  "scripts": {
+    "postinstall": "node lib/index.js --install"
+  }
+}

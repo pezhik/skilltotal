@@ -4,6 +4,34 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
+## ruleset 170 (engine 1.78.0)
+
+Released 2026-12-30.
+
+- New `ST-JS-SECRET-ENV-FILTER-SEND`: JavaScript that picks the environment variables whose names
+  carry three or more secret words (`TOKEN`, `SECRET`, `PASSPHRASE`, `MNEMONIC`, `SEED`, `PRIVATE`
+  and the like), reads their values and sends them to a hard-coded remote address, in the same
+  function, through a variable or through a helper that makes the request. A filter that drops those
+  names, a list of names only, a write to a local file and a loopback address are not matched.
+- New `ST-NPM-JSFUCK-ENTRY`: an npm install script, `main`, `module`, `exports` or `bin` entry (or a
+  file it requires, two hops at most) that is nothing but `[]()!+` characters. A short file, and a
+  file nothing runs, are not matched.
+- New `ST-NPM-CRYPTO-WRAPPER-LEAK`: a function named `randomBytes`, `createPrivateKey`, `scrypt` or
+  another Node `crypto` call that runs the real call and sends its output, or a value made from it,
+  to a hard-coded remote address, directly or through a helper in the package. A wrapper that sends
+  only a size, and a helper with another name (an OAuth `state`), are not matched.
+- New `ST-GEM-YARDOPTS-LOAD-NET`: a gem's `.yardopts` names a Ruby file with `--load` (or `-e`) and
+  that file, or one it requires, uses the network, asks a registry for an API key, reads a gem
+  credential file or rewrites the `.yardopts`. A loaded extension that only defines YARD tags, and
+  network code nothing loads, are not matched.
+- `ST-OBF-DECODE-EXEC` and `ST-OBF-DECODE-SPAWN` read more spellings of decode-and-run: ES6
+  code-point escapes (`\u{63}`) in an escape-only literal, `(1, eval)(...)` with any left operand,
+  `deno eval` and `bun eval` as the interpreter, text built with `codes.map(String.fromCharCode)`
+  or `new TextDecoder().decode(bytes)` (also through a function that returns it), a decoded value
+  reshaped with `split`, `reverse`, `join`, `concat` or `map` before it runs, and, in Python,
+  `int(text, 16).to_bytes(n, "big")`, `str.translate(str.maketrans(a, b))` and `\uXXXX` or
+  `\N{...}` escape runs.
+
 ## ruleset 169 (engine 1.77.0)
 
 Released 2026-12-30.
