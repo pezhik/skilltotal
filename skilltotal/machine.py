@@ -39,7 +39,7 @@ _TIMEOUT_S = 60.0  # for a whole request
 # The server counts requests by the minute: three waits of this length reach past one.
 _LONGEST_WAIT_S = 20
 _REPEATS = 3
-_TOTAL_S = 120.0  # for all requests and waits of one snapshot
+_TOTAL_S = 150.0  # for all requests and waits of one snapshot
 # No repeat begins with less time than this: a busy server may hold a request before it answers.
 _LEAST_SEND_S = _TIMEOUT_S / 2 + 5
 _KEY = re.compile(r"[A-Za-z0-9_-]{16,200}")

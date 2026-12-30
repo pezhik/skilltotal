@@ -371,8 +371,8 @@ scheduler run `skilltotal inventory --send` once a day.
   output says why.
 - **Spread the start** when many machines report. A server that gets too many requests at once
   refuses some of them. The command then waits as long as the server asks, about half a minute at most,
-  and tries again, up to three times and for two minutes in all. If that fails too, it exits with 1, and
-  the next run sends the report.
+  and tries again, up to three times and for two and a half minutes in all. If that fails too, it exits
+  with 1, and the next run sends the report.
 
 **Windows**, with Task Scheduler. Run this in PowerShell as the user who joined:
 

@@ -209,17 +209,19 @@ def _send_by_a_clock(monkeypatch, refused_after, slept=0.0):
     return began, error.value
 
 
-@pytest.mark.parametrize("drawn", [0, -1])  # the least and the most of the random part
-def test_every_repeat_has_time_for_an_answer(monkeypatch, drawn):
+# The least and the most of the random part.
+@pytest.mark.parametrize("drawn, sent_when_held", [(0, 3), (-1, 2)])
+def test_every_repeat_has_time_for_an_answer(monkeypatch, drawn, sent_when_held):
     monkeypatch.setattr(machine.secrets, "randbelow", lambda n: drawn % n)
     began, error = _send_by_a_clock(monkeypatch, refused_after=0.1)
-    assert len(began) == 4 and 60 <= began[-1] <= 120 - 35 and isinstance(error, machine.Busy)
+    assert len(began) == 4 and 60 <= began[-1] <= 150 - 35 and isinstance(error, machine.Busy)
     # A server that holds each request before it refuses it: fewer repeats, none cut short.
     began, error = _send_by_a_clock(monkeypatch, refused_after=30)
-    assert len(began) == 2 and began[-1] <= 120 - 35 and isinstance(error, machine.Busy)
+    assert len(began) == sent_when_held and began[-1] <= 150 - 35
+    assert isinstance(error, machine.Busy)
 
 
-@pytest.mark.parametrize("slept", [70, 3600])
+@pytest.mark.parametrize("slept", [100, 3600])
 def test_nothing_is_sent_when_the_machine_slept_through_the_time(monkeypatch, slept):
     began, error = _send_by_a_clock(monkeypatch, refused_after=0.1, slept=slept)
     assert began == [0.0] and isinstance(error, machine.Busy) and "429" in str(error)
