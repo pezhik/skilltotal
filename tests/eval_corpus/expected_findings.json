@@ -870,6 +870,9 @@
  "negative/AST02/decode-spawn/encode-test-data-driver": [
   "ST-SHELL-NODE"
  ],
+ "negative/AST02/decode-spawn/escape-parser-single-charcode": [
+  "ST-SHELL-NODE"
+ ],
  "negative/AST02/decode-spawn/execpath-name-runs-worker": [
   "ST-SHELL-NODE"
  ],

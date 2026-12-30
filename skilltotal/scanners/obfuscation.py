@@ -4538,6 +4538,9 @@ def _after_open_value(text: str, at: int) -> bool:
     return opened >= 0 and "}" not in text[opened:at]
 
 
+_JS_LONE_NAME = re.compile(r"[A-Za-z_$][\w$]{0,40}")
+
+
 def _decode_in_code(f: IndexedFile, text: str, m: re.Match[str]) -> bool:
     """True if the decode call ``m`` (of ``_JS_DECODE_SOURCE``) is code, not in a comment or a
     string, and a `Buffer.from` there names a decoding encoding. A decode in what the lexer took
@@ -4553,6 +4556,12 @@ def _decode_in_code(f: IndexedFile, text: str, m: re.Match[str]) -> bool:
     if m.group().startswith("Buffer"):
         args = text[m.end() : _balanced_end(text, m.end())]
         return _JS_DECODE_ENCODING.search(args) is not None
+    if m.group().startswith("String.fromCharCode"):
+        # One code point from a lone name (`String.fromCharCode(c)`) is the escape handling of a
+        # parser or lexer, not a decoded blob: a blob arrives as a spread, an apply, a map, or
+        # an expression over the code (`c ^ key`).
+        args = text[m.end() : _balanced_end(text, m.end())]
+        return _JS_LONE_NAME.fullmatch(args.strip()) is None
     return True
 
 
