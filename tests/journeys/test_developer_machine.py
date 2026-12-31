@@ -341,7 +341,7 @@ def test_the_network_guard_loads_behind_a_launcher_that_ignores_the_environment(
     (tmp_path / "exposed").symlink_to(launcher)
     monkeypatch.setenv("SKILLTOTAL_JOURNEY_CLI", str(tmp_path / "exposed"))
     assert machine.run("scan", "npm:left-pad", **network_guard.env).code == 1
-    assert any("registry.npmjs.org" in line for line in network_guard.attempts)
+    assert "socket.getaddrinfo 'registry.npmjs.org'" in network_guard.attempts
 
 
 @pytest.mark.parametrize("start", ["spawnv", "spawnve"])

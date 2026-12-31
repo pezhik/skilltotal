@@ -867,7 +867,7 @@ def test_the_image_service_of_the_same_name(tmp_path, command, found):
 
 
 def test_the_hosts_are_the_ones_with_a_source():
-    both = {n for n, own in names.EXCHANGE_TOKEN_HOSTS.items() if "kraken.io" in own}
+    both = {n for n, own in names.EXCHANGE_TOKEN_HOSTS.items() if {"kraken.io"} <= set(own)}
     assert both == {n for n in names.EXCHANGE_TOKEN_HOSTS if n.startswith("KRAKEN_")}
     assert names.file_hosts("~/.config/kraken/config.toml") == ("kraken.com",)
     # Names that no official page gives any more.
