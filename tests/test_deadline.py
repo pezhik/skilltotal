@@ -4,6 +4,7 @@ answer that is no HTTP, or that never ends, is one plain error."""
 from __future__ import annotations
 
 import contextlib
+import http.client
 import socket
 import threading
 import time
@@ -44,7 +45,12 @@ def server():
         def talk(conn: socket.socket) -> None:
             with contextlib.suppress(OSError), conn:
                 conn.settimeout(5)
-                conn.recv(65536)
+                # The whole request, which the client sends in two parts: a socket closed with
+                # unread data in it resets the connection, and the answer may be lost with it.
+                with conn.makefile("rb") as request:
+                    request.readline()
+                    headers = http.client.parse_headers(request)
+                    request.read(int(headers["Content-Length"]))
                 conn.sendall(first)
                 for i in range(len(rest)):
                     if stop.wait(0.1):
