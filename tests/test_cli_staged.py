@@ -127,6 +127,13 @@ def planted(tmp_path, monkeypatch):
     return mark, script
 
 
+def _this_git_is_old() -> bool:
+    """Whether `--staged` takes the installed git for one that cannot be told not to fetch. Ubuntu
+    24.04 has 2.43.0: there the same refusal is right for this git as for the older one below."""
+    said = subprocess.run(["git", "version"], check=True, capture_output=True, text=True)  # nosec
+    return not _honors_no_lazy_fetch(said.stdout.strip())
+
+
 def _ran(mark: Path) -> set[str]:
     """The planted scripts that ran since the last call."""
     names = set(mark.read_text(encoding="utf-8").split()) if mark.exists() else set()
@@ -264,16 +271,18 @@ def test_a_missing_object_is_not_fetched_by_a_command_of_the_repository(
         "bundle": (("remote.o.url", "."), ("fetch.bundleURI", asks_for_a_password),
                    ("credential.helper", ""), ("credential.helper", "!" + command)),
     }[way])
-    # The plant works: a git that may fetch runs the command.
+    # The plant works: a git that may fetch runs the command. Git 2.43.0 does not run the one of
+    # the bundle; that it refuses such a repository and runs nothing is still checked below.
+    this_is_old = _this_git_is_old()
     allowed = {} if way in ("uploadpack", "ssh") else {"GIT_ALLOW_PROTOCOL": "none"}
     subprocess.run(["git", "-C", str(repo), "cat-file", "-p", sha],  # nosec
                    check=False, capture_output=True, timeout=60,
                    env={**os.environ, "GIT_TERMINAL_PROMPT": "0", **allowed})
-    assert _ran(mark) == {"fetch.sh"}
+    assert _ran(mark) == {"fetch.sh"} or (way == "bundle" and this_is_old)
 
     started = _watch_git(monkeypatch, old)
     missing: list[str] = []
-    if old:
+    if old or this_is_old:
         with pytest.raises(StagedError, match="Update git"), _staged_snapshot(str(repo)):
             pass
         assert not any("ls-files" in argv or "cat-file" in argv for argv in started)
@@ -322,7 +331,7 @@ def test_an_older_git_refuses_a_config_that_includes_another(
         _git(repo, "config", "extensions.worktreeConfig", "true")
     _git(repo, "config", "--file", str(repo / ".git" / where), key, "more")
     (repo / ".git" / "more").write_text("[user]\n\tname = t\n", encoding="utf-8")
-    assert _scan(repo, tmp_path)[0] == 0
+    assert _scan(repo, tmp_path)[0] == (1 if _this_git_is_old() else 0)
     _watch_git(monkeypatch, old=True)
     capsys.readouterr()
     assert main(["scan", str(repo), "--staged"]) == 1
@@ -338,13 +347,15 @@ def test_an_honest_partial_clone(tmp_path, planted, monkeypatch, capsys, old):
     _git(clone, "read-tree", "HEAD")
     (clone / "new.py").write_text("x = 1\n", encoding="utf-8")
     _git(clone, "add", "new.py")
+    this_is_old = _this_git_is_old()
     _watch_git(monkeypatch, old)
     capsys.readouterr()
     code, report = _scan(clone, tmp_path)
-    if old:  # 1, "could not scan": a commit hook stops and says what to do
+    if old or this_is_old:  # 1, "could not scan": a commit hook stops and says what to do
         err = capsys.readouterr().err
         assert code == 1 and report == {}
-        assert "nothing was scanned: git version 2.34.1 could run a command" in err
+        assert "nothing was scanned: git version 2." in err and "could run a command" in err
+        assert ("git version 2.34.1" in err) is old
         assert "partial clone" in err and "Update git to 2.45.1 or later" in err
     else:
         assert code == 0

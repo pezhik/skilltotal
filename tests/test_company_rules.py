@@ -556,6 +556,19 @@ def test_the_key_is_in_no_message(joined, home, capsys):  # noqa: F811
     assert rules is None and "no answer" in note and KEY not in note and "\x1b" not in note
 
 
+def test_a_person_asks_the_company_for_a_release(joined, capsys):
+    joined.answers["POST"] = (204, None)
+    asks = ["machine", "request", "pypi:Some_Tool==1.0", "--reason", "for the build"]
+    assert cli.main(asks) == 0
+    [(method, path, headers, body)] = joined.seen
+    assert (method, path) == ("POST", "/machines/requests")
+    assert headers["Authorization"] == f"Bearer {KEY}"
+    assert json.loads(body) == {"package": "pkg:pypi/some-tool@1.0", "reason": "for the build"}
+    assert "Sent." in capsys.readouterr().out
+    assert cli.main([*asks[:2], "npm:a", *asks[3:]]) == 1  # no exact release: nothing is sent
+    assert len(joined.seen) == 1 and "exact release" in capsys.readouterr().err
+
+
 def test_leaving_removes_the_list(joined, home):  # noqa: F811
     company_rules.current(home)
     assert rules_file(home).exists()
