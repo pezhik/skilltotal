@@ -428,7 +428,9 @@ configuration: it does not see a server added with `claude mcp add`.
 
 **Not covered.** A block does not cover these ways to get the same code:
 
-- a git or GitHub source (`npm i github:acme/foo`, `pip install git+https://...`)
+- a git or GitHub source (`npm i github:acme/foo`, `npm i foo@acme/foo`, `pip install git+https://...`)
+- an address whose path does not name the release, or that programs read differently in a way that
+  hides the path (`https:host/...`, a `?` before the path): the hook asks about it
 - a file or folder on disk
 - packages listed in a file: a requirements file, a lockfile or `package.json` (`pip install -r`,
   `npm ci`, `npm install` with no name)

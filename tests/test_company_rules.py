@@ -1061,3 +1061,35 @@ def test_a_new_block_arrives_after_ten_minutes(joined, home):  # noqa: F811
         return company_rules.current(home)[0].number
 
     assert at(590) == 1 and at(601) == 2
+
+
+# --- An address that programs read differently (skilltotal.addresses) -----------------------------
+
+
+@pytest.mark.parametrize("command", [
+    "npm i 'https://h.invalid\\@registry.npmjs.org/left-tool/-/left-tool-1.0.0.tgz'",
+    "npm i 'x@https://a@b@registry.npmjs.org/left-tool/-/left-tool-1.0.0.tgz'",
+    "pip install 'https://h.invalid\\@files.pythonhosted.org/p/left_tool-1.0.0.tar.gz'",
+    "yarn add x@npm:left-tool", "npm i x@npm:left-tool@1.0.0",
+])
+def test_a_block_still_denies_where_the_host_is_in_doubt(command):
+    assert _hook_says(command, NPM_BLOCK, PYPI_BLOCK) == "deny"
+    allowed = [{**rule, "verdict": "allow"} for rule in (NPM_BLOCK, PYPI_BLOCK)]
+    if "left-tool@1.0.0" not in command:  # only that one says what installs
+        assert _hook_says(command, *allowed) == "ask"
+
+
+@pytest.mark.parametrize("command", [
+    "npm i 'https://h.invalid?@registry.npmjs.org/left-tool/-/left-tool-1.0.0.tgz'",
+    "npm i https:h.invalid/left-tool/-/left-tool-1.0.0.tgz",
+    "npm i left-tool@acme/left-tool", "npm i left-tool@github:acme/left-tool",
+])
+def test_an_address_that_cannot_be_mapped_to_a_package_is_asked_about(command):
+    assert _hook_says(command, NPM_BLOCK, PYPI_BLOCK) == "ask"
+
+
+def test_a_blocked_server_is_denied_by_the_host_it_contacts():
+    for url in ("https://evil.example\\@good.example/mcp", "https://evil.example?@good.example/mcp",
+                "https://a@b@evil.example/mcp"):
+        assert _hook_says(f"claude mcp add --transport http n '{url}'", HOST_BLOCK) == "deny", url
+        assert _hook_says(f"npx -y mcp-remote '{url}'", HOST_BLOCK) == "deny", url
