@@ -52,6 +52,7 @@ from pathlib import Path
 from typing import Any
 
 from skilltotal import bounded_json
+from skilltotal.addresses import disputed
 from skilltotal.guard import (
     EDITOR_EXTENSION_BLOCK_LEVEL,
     PLAIN_PATH,
@@ -334,9 +335,13 @@ _NPM_RELEASE = re.compile(r"\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?")
 _PY_EXACT = re.compile(r"\s*==\s*([0-9][0-9A-Za-z.+!-]*)\s*$")
 _NPM_NAME = re.compile(r"^(?:@[a-z0-9][\w.-]*/)?[a-z0-9][\w.-]*$", re.IGNORECASE)
 # `alias@npm:real@1.2.3` installs `real` under the name `alias`.
-_NPM_ALIAS = re.compile(r"^(?:@[^/@\s]+/)?[^@\s]+@npm:(\S+)$")
+_NPM_ALIAS = re.compile(r"^(?:@[^/@\s]+/)?[^@\s]+@npm:(\S+)$", re.IGNORECASE)
 # npm's shorthands for repositories on other git hosts, which the hook does not fetch.
 _NPM_OTHER_HOSTS = ("gist:", "bitbucket:", "gitlab:")
+# A word that starts with a scheme (`jsr:x`, `npm:x`); two letters or more, so not a drive.
+_WITH_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]+:")
+# `x@catalog:`, `x@workspace:*`: a version the project's own files hold.
+_PROJECT_VERSION = re.compile(r"(?:catalog|workspace):", re.IGNORECASE)
 _GH_SHORTHAND = re.compile(
     r"^(?:github:)?([A-Za-z0-9][\w.-]*)/([A-Za-z0-9][\w.-]*?)(?P<tail>#.*)?$")
 _GH_URL = re.compile(r"^(?:git\+)?(?:https?|ssh|git)://(?:[^@/]+@)?github\.com[/:]"
@@ -837,11 +842,7 @@ def _is_mirror(value: str, kind: str, environ: Mapping[str, str]) -> bool:
         mirror = registry_mirror(kind, environ)
         if not mirror:
             return False
-        text = value.strip().strip("\"'")
-        scheme, sep, rest = text.partition("://")
-        authority, slash, path = rest.partition("/")
-        if sep and "@" in authority:
-            text = f"{scheme}://{authority.rsplit('@', 1)[1]}{slash}{path}"
+        text = _without_login(value.strip().strip("\"'"))
         normalized = normalize_registry_url(text, "the installer's registry")
     except CollectionError:
         return False
@@ -3546,9 +3547,15 @@ def _remote_server(url: str) -> Install:
 def _shown_host(url: str) -> str:
     """``https://user:token@mcp.example.com/path?key=...`` -> ``https://mcp.example.com``: only the
     scheme and host, so no credential or token in the URL reaches the console or the agent."""
-    match = re.match(r"([A-Za-z][A-Za-z0-9+.-]{0,20})://(?:[^/@\s]*@)?([A-Za-z0-9.-]{1,200})"
-                     r"(?::\d{1,5})?(?:[/?#]|$)", url.strip())
+    match = re.match(r"([A-Za-z][A-Za-z0-9+.-]{0,20})://([A-Za-z0-9.-]{1,200})"
+                     r"(?::\d{1,5})?(?:[/?#]|$)", _without_login(url.strip()))
     return f"{match.group(1).lower()}://{match.group(2).lower()}" if match else ""
+
+
+def _without_login(url: str) -> str:
+    """The web address of a registry or a server less the ``user:token@`` in front of its host. A
+    backslash, ``?`` or ``#`` before the ``@`` ends the host: that is no login, and it stays."""
+    return re.sub(r"^([A-Za-z][A-Za-z0-9+.-]*://)[^/\\?#@\s]*@", r"\1", url)
 
 
 # Container engines whose `run` starts a server from an image, with their options that take a
@@ -3897,7 +3904,7 @@ def _registry_host(url: str) -> str:
     """The host of a configured registry, as ``host_of`` gives the host of an address there."""
     from skilltotal.project_installs import host_of
 
-    return host_of(re.sub(r"(?<=://)[^/@]*@", "", url.strip().strip("\"'")))
+    return host_of(_without_login(url.strip().strip("\"'")))
 
 
 def _tool_hosts(folder: Path, environ: Mapping[str, str] | None,
@@ -4154,12 +4161,17 @@ def _initializer_package(spec: str) -> str:
             return f"@{scope}/create{at}{version}"
         name, at, version = rest.partition("@")
         return f"{scope}/create-{name}{at}{version}"
-    if "://" in spec or spec.startswith((".", "~", "file:", "git+", "git:")):
-        return spec
     gh = _GH_SHORTHAND.match(spec)
     if gh:
         return f"{gh.group(1)}/create-{gh.group(2)}{gh.group('tail') or ''}"
+    gh = None if disputed(spec) else _GH_URL.match(spec)
+    if gh:  # npm renames the repository in an address too
+        return f"{spec[:gh.start(2)]}create-{spec[gh.start(2):]}"
+    if "://" in spec or spec.startswith((".", "~")) or _WITH_SCHEME.match(spec) or disputed(spec):
+        return spec
     name, at, version = spec.partition("@")
+    if _GH_SHORTHAND.match(version):  # `x@owner/repo`
+        return f"{name}@{_initializer_package(version)}"
     return f"create-{name}{at}{version}"
 
 
@@ -4289,11 +4301,22 @@ def _npm_spec(spec: str, registry: str | None) -> list[Install]:
     alias = _NPM_ALIAS.match(spec)
     if alias:
         spec = alias.group(1)  # what npm fetches; the alias is only the folder it lands in
+    if spec.startswith("git@github.com:"):
+        spec = f"git+ssh://{spec}"  # as npm reads it
     gh = _github(spec)
     if gh:
         return [gh]
     if "://" in spec or spec.startswith(("git+", "git:", *_NPM_OTHER_HOSTS)):
         return [Install(None, f"{spec} (a remote archive or repository)")]
+    if _WITH_SCHEME.match(spec):
+        return [Install(None, f"{spec} (not a package name)")]
+    # `name@<address, repository or path>` installs that one, not the registry's package `name`.
+    called, _, place = spec[1:].partition("@")
+    if (re.search(r"[:/\\]", place) and _NPM_NAME.match(spec[:1] + called)
+            and not _PROJECT_VERSION.match(place)):
+        if place.startswith((".", "/", "~", "file:", "link:", "portal:")) or _DRIVE.match(place):
+            return _local(place)
+        return [_github(place) or Install(None, f"{spec} (a remote archive or repository)")]
     versioned = spec.count("@") > (1 if spec.startswith("@") else 0)
     name, version = spec.rsplit("@", 1) if versioned else (spec, "")
     if any(c in name for c in "*?[]"):
@@ -4307,6 +4330,10 @@ def _npm_spec(spec: str, registry: str | None) -> list[Install]:
     return [Install(f"npm:{name}@{version}" if _NPM_EXACT.fullmatch(version) else f"npm:{name}")]
 
 
+def _disputed(spec: str) -> Install:
+    return Install(None, f"{spec} (programs read different hosts in this address)")
+
+
 def _github(spec: str, *, pip: bool = False) -> Install | None:
     """``github:o/r#v1``, ``o/r``, ``git+https://github.com/o/r.git@main`` -> the repository at
     the ref the installer checks out, or None when the spec is not a GitHub source.
@@ -4315,8 +4342,11 @@ def _github(spec: str, *, pip: bool = False) -> Install | None:
     installer fetched a branch the author kept for the purpose. The two installers spell it
     differently: pip takes ``@ref`` and keeps ``#egg=...&subdirectory=...`` for metadata, npm takes
     everything after ``#`` as the ref. A ref the scan cannot reproduce exactly (a branch with a
-    slash, an npm ``#semver:`` range) is not guessed at: the person is asked.
+    slash, an npm ``#semver:`` range) is not guessed at: the person is asked. So is an address in
+    which programs read different hosts (``addresses.disputed``).
     """
+    if disputed(spec):
+        return _disputed(spec)
     m = _GH_URL.match(spec)
     if m:
         tail = m.group("tail") or ""
@@ -4487,6 +4517,8 @@ def _py_spec(spec: str, index: str | None) -> list[Install]:
         return []
     if spec.startswith((".", "/", "~")) or _DRIVE.match(spec):
         return _local(spec)
+    if disputed(spec):
+        return [_disputed(spec)]
     gh = _github(spec, pip=True) if ("://" in spec or spec.startswith("git+")) else None
     if gh:
         # `#subdirectory=X` is not narrowed: the build runs in the full clone, and setup.py can
@@ -4843,6 +4875,8 @@ def _deno(args: list[str]) -> list[Install]:
 def _deno_spec(spec: str, bare_is_jsr: bool) -> list[Install]:
     if _COMPUTED.search(spec):
         return _computed(spec)
+    if disputed(spec):
+        return [_disputed(spec)]
     if spec.startswith("npm:"):
         return _npm_spec(spec[4:], None)
     if bare_is_jsr and spec.startswith("@") and ":" not in spec:
@@ -5010,7 +5044,7 @@ def _skills_add(args: list[str]) -> list[Install]:
         return []
     found: list[Install] = []
     for spec in specs:
-        source, wanted = _skills_source(spec)
+        source, wanted = (spec, None) if disputed(spec) else _skills_source(spec)
         installs = _repository_source(source)
         names = [*values.get("skill", []), *([wanted] if wanted else [])]
         narrow = (clean and len(specs) == 1 and names and "all" not in switches

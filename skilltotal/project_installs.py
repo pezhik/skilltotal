@@ -32,6 +32,7 @@ from typing import Any
 from urllib.parse import unquote, urlsplit
 
 from skilltotal import bounded_json
+from skilltotal.addresses import disputed
 from skilltotal.agent_hook import (
     _NPM_PROJECT_LEVELS,
     _PROJECT_FILE_MAX_BYTES,
@@ -499,7 +500,7 @@ class Locked:
 def host_of(address: str) -> str:
     """The host of a lockfile's address, or a phrase for one that has none (``file:``), or that
     two programs may read differently (a backslash, a user name in front of the host)."""
-    if re.search(r"[\\\s\x00-\x1f]", address):
+    if re.search(r"[\\\s\x00-\x1f]", address) or disputed(address):
         return UNREAD_ADDRESS
     try:
         parts = urlsplit(address)

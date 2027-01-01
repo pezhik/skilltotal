@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 from skilltotal import bounded_json
+from skilltotal.addresses import disputed
 from skilltotal.agent_hook import (
     _NPM_NAME,
     Install,
@@ -123,6 +124,8 @@ def _ref(source: dict[str, Any]) -> str:
 def _repository(spec: str, url: object, ref: str, subdir: object = None) -> list[Install]:
     if not isinstance(url, str) or not url:
         return [_ask(spec, "its marketplace names no repository")]
+    if disputed(url):
+        return [_ask(spec, "programs read different hosts in its repository's address")]
     found = _github(f"{url}#{ref}" if ref else url)
     if found is None:
         host = _shown_host(url)
