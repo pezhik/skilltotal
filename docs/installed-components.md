@@ -406,6 +406,9 @@ package `foo` 1.0.0 therefore also denies `npm i https://example.com/foo-1.0.0.t
 package `foo` does not: the hook asks about that install, and `guard` decides by its scan alone. The same
 goes for any archive not recognized, such as a `.tar.xz` or a file under another name.
 
+The hook compares the path even when programs read different hosts in the address. If the path names a
+blocked release, the install is refused.
+
 **Programs that connect to a remote server** (`mcp-remote`, `supergateway`, `mcp-proxy`). The hook
 compares the host in two cases:
 
