@@ -5,12 +5,14 @@ from __future__ import annotations
 import http.client
 import json
 import time
+from pathlib import Path
 
 import pytest
 
 from skilltotal import cli, company_rules
 from skilltotal.agent_hook import CheckInBackground, hook_response
 from skilltotal.inventory import DiscoveredComponent
+from skilltotal.inventory import discover as _discover
 from skilltotal.machine import Joined, MachineError, _save, rules_file
 from skilltotal.models import UNANALYZED_TITLES
 from skilltotal.snapshot import content_sha256
@@ -879,3 +881,183 @@ def test_a_list_of_hosts_that_take_long_to_encode_is_read_at_once(host):
     start = time.monotonic()
     assert _parsed(*[_rule(host=host)] * 2000).unread == 2000
     assert time.monotonic() - start < 2
+
+
+# --- The table "What a block compares" in docs/installed-components.md, cell by cell --------------
+
+EVIL = "https://evil.example/mcp"
+NPM_BLOCK = _rule(package="pkg:npm/left-tool@1.0.0")
+PYPI_BLOCK = _rule(package="pkg:pypi/left-tool@1.0.0")
+HOST_BLOCK = _rule(host="evil.example")
+# A row's first words: what the docs say of the hook, guard and guard --installed.
+TABLE = {
+    "An npm or PyPI package": ("yes", "yes", "yes"),
+    "An npm archive": ("yes", "yes", "no"),
+    "A wheel or source archive": ("only with", "only with", "no"),
+    "A remote MCP server": ("when it is added", "no", "yes"),
+    "The host given to": ("in part", "no", "yes"),
+    "A plugin, skill": ("no", "no", "yes"),
+}
+
+
+def test_the_docs_have_the_rows_that_are_tested_here():
+    text = (Path(__file__).parents[1] / "docs" / "installed-components.md").read_text("utf-8")
+    table = text.split("#### What a block compares", 1)[1].split("\n\n")[1].splitlines()[2:]
+    rows = [[cell.strip() for cell in line.strip("|").split(" | ")] for line in table]
+    assert len(rows) == len(TABLE)
+    for (what, *cells), (starts, expected) in zip(rows, TABLE.items(), strict=True):
+        assert what.startswith(starts)
+        assert all(c.startswith(e) for c, e in zip(cells, expected, strict=True)), what
+
+
+def _hook_says(command: str, *rules: dict, cwd=None) -> str:
+    """"deny", "ask", or "" when the hook does not stop the command."""
+    out = hook_response({**_bash(command), "cwd": cwd}, scan=lambda *_a, **_k: _resolved("3.0.0"),
+                        company=lambda: (_parsed(*rules), ""))
+    return (_said(out)[0] or "") if out else ""
+
+
+def _guard_says(joined, monkeypatch, source: str, *rules: dict) -> int:
+    _scan(monkeypatch, {**_report(), "component": {"name": "x", "version": "3.0.0"}})
+    _serve(joined, *rules)
+    _stale(monkeypatch)
+    return cli.main(["guard", source])
+
+
+def _installed_says(joined, home, monkeypatch, server: dict, *rules: dict) -> str:  # noqa: F811
+    """What ``guard --installed`` decides on a server of Claude Code's own config."""
+    (home / ".claude.json").write_text(json.dumps({"mcpServers": {"notes": server}}), "utf-8")
+    _scan(monkeypatch, {**_report(), "component": {"name": "x", "version": "3.0.0"}})
+    _installed(monkeypatch, *[c for c in _discover() if c.name == "notes"])
+    _serve(joined, *rules)
+    _stale(monkeypatch)
+    return "block" if cli.main(["guard", "--installed"]) == 2 else ""
+
+
+@pytest.mark.parametrize(("command", "source", "launch"), [
+    ("npm i left-tool@1.0.0", "npm:left-tool@1.0.0", ["npx", "-y", "left-tool@1.0.0"]),
+    ("pip install left-tool==1.0.0", "pypi:left-tool==1.0.0", ["uvx", "left-tool==1.0.0"]),
+])
+def test_row_a_named_package(joined, home, monkeypatch, command, source, launch):  # noqa: F811
+    both = NPM_BLOCK, PYPI_BLOCK
+    assert _hook_says(command, *both) == "deny"
+    assert _guard_says(joined, monkeypatch, source, *both) == 2
+    server = {"command": launch[0], "args": launch[1:]}
+    assert _installed_says(joined, home, monkeypatch, server, *both) == "block"
+
+
+@pytest.mark.parametrize("host", ["registry.npmjs.org", "h.invalid"])
+def test_row_an_npm_archive_at_a_registry_address(joined, home, monkeypatch, host):  # noqa: F811
+    url = f"https://{host}/left-tool/-/left-tool-1.0.0.tgz"
+    assert _hook_says(f"npm i {url}", NPM_BLOCK) == "deny"
+    assert _hook_says(f"npm i {url}", PYPI_BLOCK) == "ask"
+    assert _guard_says(joined, monkeypatch, url, NPM_BLOCK) == 2
+    server = {"command": "npx", "args": ["-y", url]}
+    assert _installed_says(joined, home, monkeypatch, server, NPM_BLOCK) == ""
+
+
+@pytest.mark.parametrize("url", [
+    "https://files.pythonhosted.org/packages/a/b/left_tool-1.0.0-py3-none-any.whl",
+    *(f"https://h.invalid/left-tool-1.0.0.{end}" for end in ("tar.gz", "tgz", "tar.bz2", "zip"))])
+def test_row_a_wheel_or_source_archive(joined, home, monkeypatch, url):  # noqa: F811
+    for install in ("pip install", "npm i"):  # also an npm install: the name alone is compared
+        assert _hook_says(f"{install} {url}", PYPI_BLOCK) == "deny"
+        assert _hook_says(f"{install} {url}", NPM_BLOCK) == "ask"  # not denied
+    assert _guard_says(joined, monkeypatch, url, PYPI_BLOCK) == 2
+    assert _guard_says(joined, monkeypatch, url, NPM_BLOCK) == 0
+    server = {"command": "uvx", "args": ["--from", url, "run"]}
+    assert _installed_says(joined, home, monkeypatch, server, PYPI_BLOCK) == ""
+
+
+@pytest.mark.parametrize("url", [
+    "https://files.pythonhosted.org/packages/a/b/left_tool-1.0.0.tar.xz",
+    "https://h.invalid/release.tar.gz"])
+def test_an_archive_the_docs_say_is_not_recognized(joined, monkeypatch, url):
+    assert _hook_says(f"pip install {url}", NPM_BLOCK, PYPI_BLOCK) == "ask"
+    assert _guard_says(joined, monkeypatch, url, NPM_BLOCK, PYPI_BLOCK) == 0
+
+
+def test_row_a_remote_server(joined, home, monkeypatch):  # noqa: F811
+    # Its calls in Cursor and Windsurf: test_a_block_holds_at_the_next_call_of_a_server_that_passed.
+    assert _hook_says(f"claude mcp add --transport http notes {EVIL}", HOST_BLOCK) == "deny"
+    assert _guard_says(joined, monkeypatch, EVIL, HOST_BLOCK) == 0
+    server = {"type": "http", "url": EVIL}
+    assert _installed_says(joined, home, monkeypatch, server, HOST_BLOCK) == "block"
+
+
+@pytest.mark.parametrize("bridge", ["mcp-remote", "supergateway", "mcp-proxy"])
+def test_row_a_bridge_where_the_hook_compares_it(bridge):
+    for command in (f"{bridge} {EVIL}", f"npx -y {bridge} {EVIL}",
+                    f"cd x && npx -y {bridge} {EVIL}",
+                    f"claude mcp add notes -- npx -y {bridge} {EVIL}",
+                    f"npm i other@1.0.0 && {bridge} {EVIL}"):
+        assert _hook_says(command, HOST_BLOCK) == "deny", command
+
+
+@pytest.mark.parametrize("bridge", ["mcp-remote", "mcp-proxy"])
+def test_row_a_bridge_where_the_hook_does_not_compare_it(bridge, tmp_path):
+    added = json.dumps({"command": bridge, "args": [EVIL]})
+    for command in (f"claude mcp add notes -- {bridge} {EVIL}",
+                    f"codex mcp add notes -- {bridge} {EVIL}",
+                    f"gemini mcp add notes {bridge} {EVIL}",
+                    f"claude mcp add-json notes '{added}'", f"cd x && {bridge} {EVIL}"):
+        assert _hook_says(command, HOST_BLOCK) == "", command
+    (tmp_path / "package.json").write_text("{}", encoding="utf-8")
+    (tmp_path / "node_modules" / ".bin").mkdir(parents=True)
+    (tmp_path / "node_modules" / ".bin" / bridge).write_text("", encoding="utf-8")
+    assert _hook_says(f"npx {bridge} {EVIL}", HOST_BLOCK, cwd=str(tmp_path)) == ""
+
+
+@pytest.mark.parametrize("launch", [["mcp-remote"], ["npx", "-y", "mcp-remote"], ["mcp-proxy"]])
+def test_row_a_bridge_once_it_is_registered(joined, home, monkeypatch, launch):  # noqa: F811
+    server = {"command": launch[0], "args": [*launch[1:], EVIL]}  # as `claude mcp add` writes it
+    assert _installed_says(joined, home, monkeypatch, server, HOST_BLOCK) == "block"
+    assert _guard_says(joined, monkeypatch, "npm:mcp-remote@1.0.0", HOST_BLOCK) == 0
+
+
+@pytest.mark.parametrize(("config", "decision"), [("codex", ""), ("gemini", "block")])
+def test_a_bridge_registered_in_another_agent(
+        joined, home, monkeypatch, config, decision):  # noqa: F811
+    (home / f".{config}").mkdir()
+    if config == "codex":
+        (home / ".codex" / "config.toml").write_text(
+            f'[mcp_servers.notes]\ncommand = "mcp-remote"\nargs = ["{EVIL}"]\n', encoding="utf-8")
+    else:
+        (home / ".gemini" / "settings.json").write_text(json.dumps(
+            {"mcpServers": {"notes": {"command": "mcp-remote", "args": [EVIL]}}}), encoding="utf-8")
+    other = {"command": "other"}
+    assert _installed_says(joined, home, monkeypatch, other, HOST_BLOCK) == decision
+
+
+def test_row_a_plugin_skill_or_extension(joined, monkeypatch, tmp_path):
+    # guard --installed compares it: test_the_sweep_knows_a_skill_by_its_files.
+    rules = [{**_rule(every=True), "kind": kind, "name": "left-tool", "origin": origin}
+             for kind in ("plugin", "skill", "editor_extension") for origin in ("local", "git")]
+    for command in ("claude plugin install left-tool@market",
+                    "npx -y skills@1.0.0 add acme/left-tool",
+                    "code --install-extension acme.left-tool"):
+        assert _hook_says(command, *rules) == _hook_says(command) != "deny", command
+    skill = tmp_path / "left-tool"
+    skill.mkdir()
+    assert _guard_says(joined, monkeypatch, str(skill), *rules) == 0
+
+
+@pytest.mark.parametrize("command", [
+    "npm i github:acme/left-tool", "pip install git+https://h.invalid/acme/left-tool",
+    "npm i ./left-tool", "npm i ./left-tool-1.0.0.tgz", "pip install -r requirements.txt", "npm ci",
+    "npm install", "npm i other@1.0.0", "curl -O https://h.invalid/left-tool-1.0.0.tgz"])
+def test_what_the_docs_say_a_block_does_not_cover(command):
+    assert _hook_says(command, NPM_BLOCK, PYPI_BLOCK) == _hook_says(command) != "deny"
+
+
+def test_a_new_block_arrives_after_ten_minutes(joined, home):  # noqa: F811
+    company_rules.current(home)
+    _serve(joined, NPM_BLOCK, number=2)
+
+    def at(seconds):
+        kept = json.loads(rules_file(home).read_text(encoding="utf-8"))
+        kept["fetched_at"] = time.time() - seconds
+        rules_file(home).write_text(json.dumps(kept), encoding="utf-8")
+        return company_rules.current(home)[0].number
+
+    assert at(590) == 1 and at(601) == 2

@@ -27,7 +27,8 @@ skilltotal inventory --html inventory.html    # one page to send to someone else
 Use `inventory` to see the stack and to export it. Use `guard --installed` as the check that fails:
 in a scheduled job, a login script or a fleet tool. Both apply the same decision to each
 component, so `inventory` shows a component as blocked exactly when `guard --installed` would
-block it at its default level.
+block it at its default level. [A company's rules](#the-companys-rules) are the exception: only
+`guard --installed` applies them.
 
 Both read configuration files and folders and never start a server or an editor. Flags for both
 are in the [CLI reference](cli.md#inventory); the JSON they print is in
@@ -375,8 +376,9 @@ does not stop an employee who is determined to get around it.
   `--known-malware` hit or an update that gained risk (`--state`).
 
 The rules are fetched from the server the machine joined, and from no other, when one of these
-commands checks something and the stored list is over 10 minutes old. The request carries the key and
-says nothing about the install. The list is stored in `.skilltotal/company-rules.json` in your home
+commands checks something and the stored list is over 10 minutes old. So a new block can take up to 10
+minutes to reach a machine, and longer while the server cannot be reached. The request carries the key
+and says nothing about the install. The list is stored in `.skilltotal/company-rules.json` in your home
 folder; no file in a project can set the server or the rules.
 
 If the server does not answer within 5 seconds or its answer cannot be used, the last stored list
@@ -392,20 +394,48 @@ again for a day, unless the machine gets a new list from the company: then the n
 | What | Hook | `guard <source>` | `guard --installed` |
 |---|---|---|---|
 | An npm or PyPI package named in the command | yes | yes | yes, for MCP servers |
-| The address of a release's archive, such as `https://registry.npmjs.org/foo/-/foo-1.0.0.tgz` or a wheel | yes, by the file's name | yes, by the file's name | no |
+| An npm archive at a registry's address, `https://<any host>/foo/-/foo-1.0.0.tgz` | yes | yes | no |
+| A wheel or source archive at any other address, such as `https://<any host>/foo-1.0.0.tar.gz` | only with blocked PyPI packages | only with blocked PyPI packages | no |
 | A remote MCP server, by host | when it is added; in Cursor and Windsurf also when it is called | no | yes |
-| The host given to `mcp-remote`, `supergateway` or `mcp-proxy` | yes | no | yes |
+| The host given to `mcp-remote`, `supergateway` or `mcp-proxy` | in part, see below | no | yes |
 | A plugin, skill or editor extension | no | no | yes, by name, origin, version and files |
 
-A block does not cover these ways to get the same code:
+**Archives.** Outside an npm registry's address, an archive is read as a PyPI release by its file name:
+`foo-1.0.0` with the ending `.tar.gz`, `.tgz`, `.tar.bz2` or `.zip`, or a wheel. A block of the PyPI
+package `foo` 1.0.0 therefore also denies `npm i https://example.com/foo-1.0.0.tgz`. A block of the npm
+package `foo` does not: the hook asks about that install, and `guard` decides by its scan alone. The same
+goes for any archive not recognized, such as a `.tar.xz` or a file under another name.
+
+**Programs that connect to a remote server** (`mcp-remote`, `supergateway`, `mcp-proxy`). The hook
+compares the host in two cases:
+
+- The command starts with the program: `mcp-remote https://...`.
+- The hook finds a package to install in the same command: `npx -y mcp-remote https://...`, also after
+  `claude mcp add notes --`.
+
+The hook does not compare it in these cases:
+
+- An installed program is registered as a server: `claude mcp add notes -- mcp-remote https://...`, the
+  same with `add-json`, and in Codex and Gemini.
+- The program comes later in a command that installs nothing: `cd x && mcp-remote https://...`.
+- `npx` runs a copy from the project's `node_modules/.bin`.
+
+Once the server is registered, `guard --installed` compares its host in all these forms, in the
+configuration files it reads ([the list](#where-they-look)). Codex's `config.toml` is not one of them, so a
+server added with `codex mcp add` is not compared later either. The check of
+calls in Cursor and Windsurf follows the two lists above, and only for servers in that editor's own
+configuration: it does not see a server added with `claude mcp add`.
+
+**Not covered.** A block does not cover these ways to get the same code:
 
 - a git or GitHub source (`npm i github:acme/foo`, `pip install git+https://...`)
-- a file or folder on disk, and an archive under another file name
+- a file or folder on disk
 - packages listed in a file: a requirements file, a lockfile or `package.json` (`pip install -r`,
   `npm ci`, `npm install` with no name)
 - the dependencies of a package that is not blocked itself
 - commands and tools the hook does not watch: a terminal outside the agent, an agent without the hook,
-  a program that downloads by itself (`curl`), and a plugin or server added in an app's own settings
+  a program that downloads by itself (`curl`), and a plugin or server added in an app's own settings,
+  until `guard --installed` runs
 
 The hook may still check these in its usual way, ask about them or say that it did not check them. They
 are not compared with the company's list.
