@@ -84,7 +84,6 @@ def test_a_blocked_host_is_blocked_however_it_is_written(url):
 
 
 @pytest.mark.parametrize("rule, host, same", [
-    ("b\u00fccher.example", "xn--bcher-kva.example", True),
     ("xn--bcher-kva.example", "B\u00dcCHER.example", True),
     ("evil.example.", "evil.example", True), ("evil.example", "not-evil.example", False),
     ("evil.example", "evil.example.good.example", False), ("evil.example", "", False),
@@ -376,12 +375,12 @@ def test_the_list_is_fetched_kept_and_used_without_the_server(tmp_path, monkeypa
     assert "k" * 40 not in company_rules.rules_file(tmp_path).read_text(encoding="utf-8")
     assert company_rules.current(tmp_path, _server())[0].number == 5  # fresh: nothing is asked
 
-    monkeypatch.setattr(company_rules, "FRESH_S", 0.0)
+    _stale(monkeypatch)
     for answer in (OSError("down"), _doc(number=4), {"format": "x"},
                    http.client.BadStatusLine("garbage"), http.client.IncompleteRead(b""),
                    RuntimeError("anything else")):
         rules, note = company_rules.current(tmp_path, _server(answer))
-        assert rules.number == 5 and "stored earlier" in note
+        assert rules.number == 5 and "stored less than a minute ago" in note
     assert company_rules.current(tmp_path, _server(_doc(number=6)))[0].number == 6
 
 
@@ -416,7 +415,8 @@ def test_a_damaged_file_is_as_good_as_none(tmp_path, kept):
     assert company_rules.current(tmp_path, _server(_doc(number=2)))[0].number == 2
 
 
-def test_a_list_of_another_company_is_not_used(tmp_path):
+def test_a_list_of_another_company_is_not_used(tmp_path, monkeypatch):
+    monkeypatch.setattr(company_rules, "RETRY_S", 0.0)
     _save(tmp_path, JOINED)
     company_rules.fetch(tmp_path, JOINED, _server(_doc(number=9)))
     # Another server, or another company on the same one that calls the machine the same.
@@ -473,6 +473,7 @@ def joined(panel, home):  # noqa: F811
 
 def _stale(monkeypatch):
     monkeypatch.setattr(company_rules, "FRESH_S", 0.0)
+    monkeypatch.setattr(company_rules, "RETRY_S", 0.0)
 
 
 def _asked(panel) -> list[str]:  # noqa: F811
@@ -504,7 +505,7 @@ def test_a_server_that_refuses_leaves_the_stored_list(joined, home, monkeypatch,
     _stale(monkeypatch)
     _serve(joined, number=4, status=status)
     rules, note = company_rules.current(home)
-    assert rules.number == 3 and str(status) in note and "stored earlier" in note
+    assert rules.number == 3 and str(status) in note and "stored less than" in note
 
 
 def test_an_answer_over_the_limit_is_not_used(joined, home, monkeypatch):  # noqa: F811
@@ -714,3 +715,167 @@ def test_a_machine_that_joined_nothing_asks_nobody(panel, home, monkeypatch, cap
 def test_guard_on_a_folder_asks_nobody(joined, monkeypatch, tmp_path):
     _scan(monkeypatch, {**_report(), "component": {"name": "x", "version": ""}})
     assert cli.main(["guard", str(tmp_path)]) == 0 and joined.seen == []
+
+
+# --- Ways around a block that the hook closes -----------------------------------------------------
+
+
+@pytest.mark.parametrize("command", [
+    "npm i https://registry.npmjs.org/left-tool/-/left-tool-1.0.0.tgz",
+    "npm i x@https://registry.npmjs.org//Left%2Dtool/-/left-tool-1.0.0.tgz?a=b",
+    "yarn add https://registry.yarnpkg.com/left-tool/-/left-tool-1.0.0.tgz",
+    "npx -y https://npm.corp.example/api/npm/left-tool/-/left-tool-1.0.0.tgz",
+    "npm i https://registry.npmjs.org/@acme/tool/-/tool-1.0.0.tgz",
+    "pip install https://files.pythonhosted.org/packages/a/b/left_tool-1.0-py3-none-any.whl",
+    "pip install 'left-tool @ https://files.pythonhosted.org/packages/a/b/left_tool-1.0.tar.gz'",
+    "pipx install https://pypi.corp.example/packages/left-tool-1.0.0.tar.gz",
+    "uvx --from https://files.pythonhosted.org/packages/a/b/left_tool-1.0.tar.gz run",
+])
+def test_an_archive_of_a_blocked_release_is_denied(command):
+    rules = (_rule(package="pkg:npm/left-tool@1.0.0"), _rule(package="pkg:npm/%40acme/tool@1.0.0"),
+             _rule(package="pkg:pypi/left-tool@1.0"))
+    assert _said(_hook(command, *rules)[0])[0] == "deny"
+    other = command.replace("1.0", "2.0")
+    assert _said(_hook(other, *rules)[0])[0] == "ask"
+    approved = [{**rule, "verdict": "allow"} for rule in rules]
+    assert _said(_hook(command, *approved)[0])[0] == "ask"  # any host can use the name
+
+
+def test_guard_blocks_an_archive_and_approves_none():
+    url = "https://evil.invalid/left-tool/-/left-tool-1.0.0.tgz"
+    rule = _rule(package="pkg:npm/left-tool@1.0.0")
+    assert company_rules.names_package(url)
+    assert _parsed(rule).of_package(url, "1.0.0").blocked == "Not approved"
+    assert not _parsed({**rule, "verdict": "allow"}).of_package(url, "1.0.0").allowed
+
+
+BRIDGED = [
+    "npx -y mcp-remote https://evil.example/mcp", "mcp-remote https://EVIL.example./mcp",
+    "'mcp-remote' 'https://evil.example/mcp'", "/usr/local/bin/mcp-remote https://evil.example/",
+    "bunx mcp-remote@latest https://evil.example/mcp --header a:b",
+    "claude mcp add x -- npx -y mcp-remote https://evil.example/mcp",
+    "claude mcp add-json x '{\"command\":\"npx\",\"args\":[\"mcp-remote\","
+    "\"https:\\/\\/evil.example\\/mcp\"]}'",
+    "npx -y supergateway --sse https://evil.example/sse", "uvx mcp-proxy https://evil.example/sse",
+]
+
+
+@pytest.mark.parametrize("command", BRIDGED)
+def test_a_program_that_connects_to_a_blocked_host_is_denied(command):
+    verdict, reason = _said(_hook(command, _rule(host="evil.example"))[0])
+    assert verdict == "deny" and "evil.example" in reason.lower()
+    out, _ = _hook(command, _rule(host="other.example"))
+    assert out is None or _said(out)[0] is None
+
+
+@pytest.mark.parametrize("command", [
+    "curl https://evil.example/mcp-remote-notes", "echo mcp-remote https://evil.example",
+    "git commit -m 'mcp-remote https://evil.example'",
+])
+def test_a_command_that_only_mentions_it_is_left_alone(command):
+    assert _hook(command, _rule(host="evil.example"))[0] is None
+
+
+def test_the_sweep_compares_where_a_bridge_connects_to(joined, monkeypatch, capsys):
+    from skilltotal.inventory import _servers
+
+    [server] = _servers("Claude Code", {"notes": {
+        "command": "npx", "args": ["-y", "mcp-remote@1.0.0", "https://evil.example/mcp"]}},
+        rules_file(cli._home()))
+    assert server.source == "npm:mcp-remote@1.0.0" and server.remote_host == ""
+    _scan(monkeypatch, {**_report(), "component": {"name": "mcp-remote", "version": "1.0.0"}})
+    _installed(monkeypatch, server)
+    assert _sweep(capsys)[0] == 0
+    _serve(joined, _rule(host="evil.example"), number=2)
+    _stale(monkeypatch)
+    assert _sweep(capsys)[0] == 2
+
+
+# --- A server that passed before the block --------------------------------------------------------
+
+
+def _call(monkeypatch, capsys, agent, event) -> bool:
+    """Whether the agent's hook refuses this call."""
+    monkeypatch.setattr(cli, "_hook_stdin", lambda: json.dumps(event))
+    for name in ("SKILLTOTAL_STRICT", "CI"):
+        monkeypatch.setenv(name, "0")
+    code = cli.main(["hook", agent])
+    out = capsys.readouterr()
+    return "does not allow" in out.out + out.err and (code == 2 or '"deny"' in out.out)
+
+
+@pytest.mark.parametrize(("agent", "how"), [
+    ("cursor", "url"), ("cursor", "command"), ("cursor", "bridge"),
+    ("windsurf", "url"), ("windsurf", "command"), ("windsurf", "bridge")])
+def test_a_block_holds_at_the_next_call_of_a_server_that_passed(
+        joined, home, monkeypatch, capsys, agent, how):  # noqa: F811
+    monkeypatch.setenv("SKILLTOTAL_CACHE_DIR", str(home / "cache"))
+    monkeypatch.setattr(cli, "_hook_scan_aged", lambda *a, **k: _report())
+    words = {"command": ["npx", "-y", "left-tool@1.0.0"],
+             "bridge": ["npx", "-y", "mcp-remote@1.0.0", "https://evil.example/mcp"]}.get(how)
+    if agent == "cursor":
+        event = {"hook_event_name": "beforeMCPExecution", "mcp_server_name": "notes",
+                 **({"command": " ".join(words)} if words else
+                    {"url": "https://evil.example/mcp"})}
+    else:
+        event = {"agent_action_name": "pre_mcp_tool_use",
+                 "tool_info": {"mcp_server_name": "notes"}}
+        config = home / ".codeium" / "windsurf"
+        config.mkdir(parents=True)
+        (config / "mcp_config.json").write_text(json.dumps({"mcpServers": {"notes": {
+            "command": words[0], "args": words[1:]} if words else {
+            "serverUrl": "https://evil.example/mcp"}}}), encoding="utf-8")
+    assert not _call(monkeypatch, capsys, agent, event)
+    assert not _call(monkeypatch, capsys, agent, event)
+    _serve(joined, _rule(host="evil.example"), _rule(package="pkg:npm/left-tool@1.0.0"), number=2)
+    _stale(monkeypatch)
+    assert _call(monkeypatch, capsys, agent, event)
+    assert _call(monkeypatch, capsys, agent, event)
+
+
+# --- What the person is told ----------------------------------------------------------------------
+
+
+def test_a_server_that_is_down_is_not_asked_at_every_call(joined, home, monkeypatch):  # noqa: F811
+    _serve(joined, status=500)
+    for _ in range(3):
+        rules, note = company_rules.current(home)
+        assert rules is None and "status 500" in note
+    assert len(joined.seen) == 1
+    monkeypatch.setattr(company_rules, "RETRY_S", 0.0)
+    _serve(joined)
+    assert company_rules.current(home)[1] == "" and len(joined.seen) == 2
+
+
+@pytest.mark.parametrize(("age", "says", "warns"), [
+    (700, "stored 11 minutes ago", False), (3 * 3600 + 5, "stored 3 hours ago", False),
+    (6 * 86400, "stored 6 days ago", False), (8 * 86400, "are 8 days old", True),
+])
+def test_the_note_gives_the_age_of_the_stored_list(
+        joined, home, age, says, warns):  # noqa: F811
+    company_rules.current(home)
+    kept = json.loads(rules_file(home).read_text(encoding="utf-8"))
+    kept["fetched_at"] -= age
+    rules_file(home).write_text(json.dumps(kept), encoding="utf-8")
+    _serve(joined, status=500)
+    rules, note = company_rules.current(home)
+    assert rules is not None and says in note and note.startswith("WARNING") is warns
+
+
+@pytest.mark.parametrize("rule", [
+    {**_rule(), "name": ""}, _rule(host="."), _rule(host="h" * 254),
+    _rule(host="b\u00fccher.example"),
+])
+def test_a_block_that_names_nothing_is_said_and_the_rest_applies(joined, home, rule):  # noqa: F811
+    _serve(joined, rule, _rule(package="pkg:npm/left-tool@1.0.0"))
+    for _ in range(2):  # fetched, and from the stored list
+        rules, note = company_rules.current(home)
+        assert "1 block(s) not applied" in note
+        assert rules.blocks("npm:left-tool@1.0.0") is not None
+
+
+@pytest.mark.parametrize("host", ["\u4e2d" * 300, ".".join(["\u4e2d\u4e8c" * 10] * 12)])
+def test_a_list_of_hosts_that_take_long_to_encode_is_read_at_once(host):
+    start = time.monotonic()
+    assert _parsed(*[_rule(host=host)] * 2000).unread == 2000
+    assert time.monotonic() - start < 2

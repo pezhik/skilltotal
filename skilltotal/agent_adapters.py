@@ -335,8 +335,22 @@ def windsurf_server_command(name: str, home: Path | None) -> str:
     return " ".join(_quote(word) for word in words)
 
 
-def _mcp_identity(agent: str, request: Request) -> str:
-    text = "\0".join((agent, request.server, request.command, request.url))
+def windsurf_server_url(name: str, home: Path | None) -> str:
+    """The address of Windsurf's remote server ``name``, "" for one that is a command."""
+    from skilltotal.inventory import _load
+
+    data = _load(home / ".codeium" / "windsurf" / "mcp_config.json") if home else None
+    servers = data.get("mcpServers") if isinstance(data, dict) else None
+    server = servers.get(name) if isinstance(servers, dict) else None
+    if not isinstance(server, dict):
+        return ""
+    return next((url for key in ("serverUrl", "url", "httpUrl")
+                 if isinstance(url := server.get(key), str) and url), "")
+
+
+def _mcp_identity(agent: str, request: Request, rules: str) -> str:
+    text = "\0".join((agent, request.server, request.command, request.url,
+                      *([rules] if rules else [])))
     return hashlib.sha256(text.encode("utf-8", "replace")).hexdigest()
 
 
@@ -364,17 +378,18 @@ def _remember_seen(path: Path, identity: str, now: float) -> None:
 
 def first_call(agent: str, request: Request, seen_path: Path,
                decide: Callable[[Mapping[str, Any]], dict[str, Any] | None],
-               now: float | None = None) -> dict[str, Any] | None:
+               now: float | None = None, rules: str = "") -> dict[str, Any] | None:
     """The answer for a call to an MCP server: None for a server already checked, else the
     decision on what starts it, as if the agent had typed that command.
 
     Only a server that passed is remembered: one that was denied or asked about stays so on every
-    call, since the hook cannot tell what the person answered.
+    call, since the hook cannot tell what the person answered. ``rules`` names the company's list
+    that holds now: with another list a server is checked again.
     """
     from skilltotal.inventory import _quote
 
     now = time.time() if now is None else now
-    identity = _mcp_identity(agent, request)
+    identity = _mcp_identity(agent, request, rules)
     at = _read_seen(seen_path).get(identity)
     if isinstance(at, (int, float)) and not isinstance(at, bool) and 0 <= now - at < MCP_SEEN_TTL_S:
         return None

@@ -95,6 +95,11 @@ def rules_file(home: Path) -> Path:
     return home / ".skilltotal" / "company-rules.json"
 
 
+def rules_failure_file(home: Path) -> Path:
+    """When the server last failed to give the rules, and why (``company_rules``)."""
+    return home / ".skilltotal" / "company-rules-failed.json"
+
+
 def server_address(raw: str) -> str:
     """The server's base address. HTTPS only, except for a server on this very machine."""
     try:
@@ -147,6 +152,7 @@ def leave(home: Path) -> bool:
     """Forget the key and the company's rules. False when the machine had not joined."""
     joined = _delete(machine_file(home))  # first: without the key the rules do not apply
     _delete(rules_file(home))
+    _delete(rules_failure_file(home))
     return joined
 
 

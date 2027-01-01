@@ -1571,6 +1571,9 @@ def _company_ruling(rules, c, version: str = "", report: dict | None = None):
     who = identity({"kind": c.kind, "name": c.name, "version": version or c.version,
                     "source": c.source, "remote": c.remote, "this_tool": c.this_tool,
                     "remote_host": c.remote_host})
+    for host in c.reaches:
+        if rules.blocks_host(host) is not None:
+            return Ruling(rules.blocks_host(host))
     if c.source and c.source.lower().startswith(("npm:", "pypi:")):
         ruling = rules.of_package(c.source, version, each_start=True)
         if who["package"] or ruling.blocked is not None:
@@ -2798,7 +2801,8 @@ def _cmd_hook_agent(agent: str, fail_closed: bool = False) -> int:
             elif request.kind == MCP:
                 answer = first_call(agent, _with_server_command(agent, request),
                                     _hook_cache_path().parent / "hook-mcp-seen.json",
-                                    lambda shell_event: _hook_decide(shell_event, strict_by))
+                                    lambda shell_event: _hook_decide(shell_event, strict_by),
+                                    rules=_hook_company_state())
             else:
                 answer = None
     except Exception:  # noqa: BLE001 - a failure of ours never passes silently
@@ -2819,10 +2823,17 @@ def _with_server_command(agent: str, request):
     """Windsurf's event names only the server: its command comes from the config."""
     from dataclasses import replace
 
-    from skilltotal.agent_adapters import windsurf_server_command
+    from skilltotal.agent_adapters import windsurf_server_command, windsurf_server_url
+    from skilltotal.agent_hook import _url_host
 
     if agent == "windsurf" and not request.command:
-        return replace(request, command=windsurf_server_command(request.server, _home()))
+        command = windsurf_server_command(request.server, _home())
+        url = "" if command else windsurf_server_url(request.server, _home())
+        # A remote server here is not remarked on, unless the person's company blocked it.
+        rules = _hook_company()[0] if url else None
+        if rules is None or rules.blocks_host(_url_host(url)) is None:
+            url = ""
+        return replace(request, command=command, url=url)
     return request
 
 
@@ -2896,13 +2907,34 @@ def _block_unscanned(item: dict, ruling, blocked: list[str]) -> None:
         blocked.append(item["name"])
 
 
+def _joined_any() -> bool:
+    """Whether this machine joined a company. Most did not, and importing the rules takes time."""
+    from skilltotal.machine import machine_file
+
+    home = _home()
+    return home is not None and os.path.lexists(machine_file(home))
+
+
 def _hook_company():
+    if not _joined_any():
+        return None, ""
     from skilltotal.company_rules import current
 
     try:
         return current(_home())
     except Exception:  # noqa: BLE001 - without the rules the install is still scanned
         return None, "Company rules not applied: they could not be read."
+
+
+def _hook_company_state() -> str:
+    if not _joined_any():
+        return ""
+    from skilltotal.company_rules import state
+
+    try:
+        return state(_home())
+    except Exception:  # noqa: BLE001 - as without rules; the check itself says what is wrong
+        return ""
 
 
 def _home() -> Path | None:

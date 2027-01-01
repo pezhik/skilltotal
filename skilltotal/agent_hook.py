@@ -50,7 +50,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 from skilltotal import bounded_json
 from skilltotal.guard import (
@@ -132,7 +132,8 @@ class Install:
     # The command asks for a range (`foo@^1`, `foo>=2`): the installer picks the release, and it
     # need not be the one that is checked.
     ranged: bool = False
-    named: str = ""  # the npm:/pypi: name when a configured registry leaves no ``source``
+    # The npm:/pypi: name when there is no ``source``: a configured registry, a release's address.
+    named: str = ""
 
     def __post_init__(self) -> None:
         # Both are only ever shown (the hook's answer, a CI log, `inventory`), and quote addresses
@@ -3543,6 +3544,49 @@ def _mcp_remote_url(args: list[str]) -> str | None:
     return url if remote else None
 
 
+# Programs that connect a local agent to the remote MCP server whose address they are given.
+_BRIDGE = r"(?:mcp-remote|supergateway|mcp-proxy)"
+_BRIDGE_WORD = re.compile(rf"(?<![\w.-]){_BRIDGE}(?![\w.-])", re.IGNORECASE)
+_BRIDGE_COMMAND = re.compile(rf"\s*[\"']?(?:[^\s\"']*[\\/])?{_BRIDGE}(?:\.cmd|\.exe)?[\"']?\s",
+                             re.IGNORECASE)
+_ADDRESS = re.compile(r"(?:https?|wss?)://[^\s\"'<>,;|]+", re.IGNORECASE)
+_MAX_BRIDGED = 100
+
+
+def bridged_hosts(command: str) -> list[str]:
+    """The hosts of every address in a command that names such a program, for the company's blocks.
+    Read from the text: an address too many is only compared with what is blocked."""
+    if not _BRIDGE_WORD.search(command):
+        return []
+    text = command.replace("\\/", "/")  # JSON may write a slash so
+    hosts = (_url_host(url) for url in _ADDRESS.findall(text)[:_MAX_BRIDGED])
+    return list(dict.fromkeys(host for host in hosts if host))
+
+
+# A registry's own address for a release: <registry>/<name>/-/<name without scope>-<version>.tgz.
+_NPM_ARCHIVE = re.compile(r"/((?:@[^/@]+/)?([^/@]+))/-/(?:@[^/@]+/)?\2-([^/]+)\.tgz$",
+                          re.IGNORECASE)
+_WHEEL = re.compile(r"/([^/-]+)-([0-9v][^/-]*)-[^/]+\.whl$", re.IGNORECASE)
+_SDIST = re.compile(r"/([^/]+)-([0-9][^/-]*)\.(?:tar\.gz|tgz|tar\.bz2|zip)$", re.IGNORECASE)
+
+
+def archived_package(spec: str) -> str:
+    """The npm: or pypi: release that an address of an archive names by its path, "" for none. The
+    host is not looked at, so this may refuse an install and never approve one."""
+    found = _ADDRESS.search(spec)
+    if not found or len(found[0]) > 2000:
+        return ""
+    try:
+        path = re.sub(r"/+", "/", unquote(urlsplit(found[0]).path))
+    except ValueError:
+        return ""
+    npm = _NPM_ARCHIVE.search(path)
+    if npm:
+        return f"npm:{npm[1]}@{npm[3]}"
+    python = _WHEEL.search(path) or _SDIST.search(path)
+    return f"pypi:{python[1]}=={python[2]}" if python else ""
+
+
 def _remote_server(url: str) -> Install:
     shown = _shown_host(url)
     does = f"adds the remote MCP server at {shown}" if shown else "adds a remote MCP server"
@@ -4309,7 +4353,8 @@ def _npm_spec(spec: str, registry: str | None) -> list[Install]:
     if gh:
         return [gh]
     if "://" in spec or spec.startswith(("git+", "git:", *_NPM_OTHER_HOSTS)):
-        return [Install(None, f"{spec} (a remote archive or repository)")]
+        return [Install(None, f"{spec} (a remote archive or repository)",
+                        named=archived_package(spec))]
     versioned = spec.count("@") > (1 if spec.startswith("@") else 0)
     name, version = spec.rsplit("@", 1) if versioned else (spec, "")
     if any(c in name for c in "*?[]"):
@@ -4513,7 +4558,8 @@ def _py_spec(spec: str, index: str | None) -> list[Install]:
         # read any file of it (`../x`), so the whole repository is checked.
         return [gh]
     if "://" in spec or spec.startswith("git+"):
-        return [Install(None, f"{spec} (a remote archive or repository)")]
+        return [Install(None, f"{spec} (a remote archive or repository)",
+                        named=archived_package(spec))]
     if spec.endswith((".whl", ".tar.gz", ".zip")) or "/" in spec or "\\" in spec:
         return _local(spec)  # a local file
     m = _PY_NAME.match(spec)
@@ -5503,7 +5549,8 @@ def hook_response(
     cwd = event.get("cwd")
     cwd = cwd if isinstance(cwd, str) else None
     installs = parse_installs(command, shell, cwd=cwd)
-    if not installs:
+    hosts = bridged_hosts(command) if company is not None else []
+    if not installs and not (hosts and _BRIDGE_COMMAND.match(command)):
         return None
     if environ is not None:
         installs = _resolve_plugins(installs, environ, home)
@@ -5514,6 +5561,12 @@ def hook_response(
     can_ask = False  # `machine request` takes a package, not a server
     unresolved: list[str] = []  # packages for which the check gave no exact release
     each_start = _MCP_ADD.search(command) is not None
+    for host in hosts if rules is not None else ():
+        why = rules.blocks_host(host)
+        if why is not None:
+            refused.append(_refusal(_clip(host), why))
+    if not installs and not refused:
+        return None  # an installed program that connects to a host nobody blocked
 
     denied: list[str] = []
     asked: list[str] = []

@@ -59,6 +59,9 @@ class DiscoveredComponent:
     this_tool: bool = False  # SkillTotal's own MCP server (`skilltotal mcp`)
     version: str = ""  # an editor extension's manifest version (for the AI-BOM)
     remote_host: str = ""  # a remote server's host name, without the rest of its address
+    # The hosts a local program connects this server to (`npx mcp-remote <url>`), for the rules of
+    # the person's company only: in no report.
+    reaches: tuple[str, ...] = ()
 
 
 # The notes for a remote server and for SkillTotal's own MCP server (see DiscoveredComponent).
@@ -388,6 +391,16 @@ def _remote_host(server: dict) -> str:
         return ""
 
 
+def _reaches(server: object) -> tuple[str, ...]:
+    from skilltotal.agent_hook import bridged_hosts
+
+    if not isinstance(server, dict):
+        return ()
+    args = server.get("args")
+    return tuple(bridged_hosts(" ".join(
+        str(word) for word in [server.get("command"), *(args if isinstance(args, list) else [])])))
+
+
 def _servers(host: str, servers: dict, config: Path, *, label: str = "",
              plugin_root: Path | None = None, own: bool = False) -> list[DiscoveredComponent]:
     out: list[DiscoveredComponent] = []
@@ -400,6 +413,7 @@ def _servers(host: str, servers: dict, config: Path, *, label: str = "",
             remote=source is None and note == REMOTE_NOTE,
             this_tool=source is None and note == THIS_TOOL_NOTE,
             remote_host=_remote_host(server) if note == REMOTE_NOTE else "",
+            reaches=_reaches(server),
         ))
     return out
 

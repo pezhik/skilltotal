@@ -361,11 +361,11 @@ until an administrator removes the machine.
 ### The company's rules
 
 On a machine that joined, the install hooks (the Claude Code plugin and `hook install`), `guard` and
-`guard --installed` apply what the company blocked or allowed.
+`guard --installed` apply what the company blocked or allowed. A block is a guard against mistakes. It
+does not stop an employee who is determined to get around it.
 
 - **A blocked component is refused** with the company's reason: the hook denies the install, and `guard`
-  exits with 2. The hook and `guard` know npm and PyPI packages; the hook also knows remote MCP servers by
-  their host. Plugins, skills and extensions are compared only by `guard --installed`.
+  exits with 2. [What is compared](#what-a-block-compares) is listed below.
 - **When one release is blocked and it is not known which one would install**, the component is
   refused too. That is so for a range (`foo@^1`), a check that failed, and an MCP server configured
   without an exact version. Name an exact release that is not blocked.
@@ -373,7 +373,6 @@ On a machine that joined, the install hooks (the Claude Code plugin and `hook in
   an install script or content that could not be read. An approval is for that exact release. It never
   lifts malicious indicators, your own [minimum release age](cli.md#minimum-release-age), a
   `--known-malware` hit or an update that gained risk (`--state`).
-- **The packages of a lockfile are not compared** with the rules (`npm ci`, `npm install` with no name).
 
 The rules are fetched from the server the machine joined, and from no other, when one of these
 commands checks something and the stored list is over 10 minutes old. The request carries the key and
@@ -381,11 +380,37 @@ says nothing about the install. The list is stored in `.skilltotal/company-rules
 folder; no file in a project can set the server or the rules.
 
 If the server does not answer within 5 seconds or its answer cannot be used, the last stored list
-applies, however old. With no stored list, nothing is blocked by the company and the component is
-checked as on any other machine. In both cases the command says so.
+applies, however old, and the command gives its age; after 7 days it warns. With no stored list, nothing
+is blocked by the company, the component is checked as on any other machine, and the command says so.
+After a failure the server is asked again a minute later at the earliest.
 
-The key and the list belong to the user, who can delete them or install without the hook: the rules
-guide people and agents and do not lock the machine.
+In Cursor and Windsurf the hook also checks calls to MCP servers. A server that passed is not checked
+again for a day, unless the machine gets a new list from the company: then the next call is checked.
+
+#### What a block compares
+
+| What | Hook | `guard <source>` | `guard --installed` |
+|---|---|---|---|
+| An npm or PyPI package named in the command | yes | yes | yes, for MCP servers |
+| The address of a release's archive, such as `https://registry.npmjs.org/foo/-/foo-1.0.0.tgz` or a wheel | yes, by the file's name | yes, by the file's name | no |
+| A remote MCP server, by host | when it is added; in Cursor and Windsurf also when it is called | no | yes |
+| The host given to `mcp-remote`, `supergateway` or `mcp-proxy` | yes | no | yes |
+| A plugin, skill or editor extension | no | no | yes, by name, origin, version and files |
+
+A block does not cover these ways to get the same code:
+
+- a git or GitHub source (`npm i github:acme/foo`, `pip install git+https://...`)
+- a file or folder on disk, and an archive under another file name
+- packages listed in a file: a requirements file, a lockfile or `package.json` (`pip install -r`,
+  `npm ci`, `npm install` with no name)
+- the dependencies of a package that is not blocked itself
+- commands and tools the hook does not watch: a terminal outside the agent, an agent without the hook,
+  a program that downloads by itself (`curl`), and a plugin or server added in an app's own settings
+
+The hook may still check these in its usual way, ask about them or say that it did not check them. They
+are not compared with the company's list.
+
+The key and the list belong to the user, who can delete them.
 
 To ask for a package, run `skilltotal machine request npm:name@1.2.3 --reason "what it is for"`. It sends
 the company the package, its version and your reason.

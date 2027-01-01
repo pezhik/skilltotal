@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
 
+from skilltotal.agent_hook import archived_package
 from skilltotal.collector import npm_package_spec, pypi_package_spec
 from skilltotal.hook_scan import write_atomic
 from skilltotal.machine import (
@@ -36,17 +37,21 @@ from skilltotal.machine import (
     _why,
     http_send,
     load,
+    rules_failure_file,
     rules_file,
 )
 from skilltotal.sbom import purl_from_source
 
 FRESH_S = 600.0  # the server is asked again after this long
+RETRY_S = 60.0  # and after this long when it failed: each call to an MCP server needs the rules
 _WAIT_S = 5.0  # for the whole request: it does not hold an install up for longer
+_OLD_S = 7 * 86400.0  # a stored list older than this is warned about
 _FORMAT = "skilltotal-company-rules"
 _MAX_ANSWER = 4 * 1024 * 1024
 _MAX_RULES = 2000
 _MAX_NUMBER = 2_000_000_000  # the server's own limit
 _MAX_TEXT = 300  # of a field that names a component; the server allows 200, and 253 for a host
+_MAX_HOST = 253
 _TEXTS = ("package", "remote_host", "kind", "name", "version", "origin", "content_sha256")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2060-\u206f\ufeff]+")
 
@@ -62,6 +67,7 @@ class Ruling:
 @dataclass(frozen=True)
 class Rules:
     number: int = -1
+    unread: int = 0  # blocks that name nothing they could be compared with
     # (name, form of the version) -> {local label: reason}
     exact: dict[tuple[str, str], dict[str, str]] = field(default_factory=dict)
     every: dict[str, str] = field(default_factory=dict)  # name -> reason
@@ -107,6 +113,9 @@ class Rules:
         """For a package whose checked release is ``version``, "" when that is not known.
         ``each_start``: a launcher picks the release when it starts, so a source without an exact
         one may run another than the checked one."""
+        archive = archived_package(source)
+        if archive:  # any host can serve a file of that name: it is blocked, never approved
+            return Ruling(self.blocks(archive))
         is_open = self.may_differ(source)
         name = _named(source)[0]
         release = source
@@ -141,7 +150,7 @@ def _host(host: str) -> str:
     """The name a connection goes to: ``EVIL.example.`` and a name in its own alphabet are the same
     address as ``evil.example`` and the ``xn--`` form."""
     host = unquote(host).strip().lower()
-    if len(host) <= 4 * _MAX_TEXT:  # encoding takes longer the longer it is, and DNS has no such
+    if len(host) <= _MAX_HOST:  # encoding takes longer the longer it is, and DNS has no such
         try:
             host = host.encode("idna").decode("ascii")
         except UnicodeError:
@@ -163,7 +172,7 @@ def _named(source: str) -> tuple[str, str]:
 
 def names_package(source: str) -> bool:
     """Whether the rules can say anything of this source of a ``guard``."""
-    return bool(_named(source)[0])
+    return bool(_named(source)[0] or archived_package(source))
 
 
 def _release(purl: str) -> tuple[str, str]:
@@ -257,11 +266,22 @@ def _checked_rule(rule: Any) -> dict[str, Any]:
             "reason": " ".join(_CONTROL.sub(" ", reason).split())[:200], **texts}
 
 
+def _names_something(rule: dict[str, Any]) -> bool:
+    """The server writes hosts in ASCII. Any other is refused before it is encoded: 2,000 long ones
+    would take seconds at every command."""
+    host = rule["remote_host"]
+    if rule["package"] or not host:
+        return bool(rule["package"] or rule["name"])
+    return len(host) <= _MAX_HOST and host.isascii() and bool(_host(host))
+
+
 def parse(document: Any) -> Rules:
     """The rules in a server's answer or in the stored file; ValueError when it is neither."""
     checked = _checked(document)
-    rules = Rules(checked["number"])
-    for rule in checked["rules"]:
+    usable = [rule for rule in checked["rules"] if _names_something(rule)]
+    rules = Rules(checked["number"], sum(
+        rule["verdict"] == "block" and not _names_something(rule) for rule in checked["rules"]))
+    for rule in usable:
         block, reason = rule["verdict"] == "block", rule["reason"]
         every = block and rule["every_version"]
         if rule["package"]:
@@ -277,10 +297,10 @@ def parse(document: Any) -> Rules:
             else:
                 rules.exact.setdefault((name, form[0]), {})[form[1]] = reason
                 rules.some[name] = reason
-        elif host := _host(rule["remote_host"]):
+        elif rule["remote_host"]:
             if block:
-                rules.hosts[host] = reason
-        elif rule["name"]:
+                rules.hosts[_host(rule["remote_host"])] = reason
+        else:
             family = (rule["kind"], rule["name"], rule["origin"])
             if every:
                 rules.every_local[family] = reason
@@ -368,12 +388,64 @@ def current(home: Path | None, send: Send = _ask) -> tuple[Rules | None, str]:
         return None, ""
     kept = _stored(home, joined)
     if kept and 0 <= time.time() - kept[1] < FRESH_S:
-        return kept[0], ""
-    try:
-        return fetch(home, joined, send), ""
-    except Exception as exc:  # noqa: BLE001 - whatever failed here, the install is still scanned
-        why = _CONTROL.sub(" ", str(exc)) if isinstance(exc, MachineError) \
-            else "the server's answer could not be read"
-        if kept:
-            return kept[0], f"Using the company rules stored earlier: {why}."
+        return kept[0], _unread(kept[0])
+    why = _failed_lately(home, joined)
+    if why is None:
+        try:
+            rules = fetch(home, joined, send)
+            return rules, _unread(rules)
+        except Exception as exc:  # noqa: BLE001 - whatever failed, the install is still scanned
+            why = _CONTROL.sub(" ", str(exc)) if isinstance(exc, MachineError) \
+                else "the server's answer could not be read"
+            _remember_failure(home, joined, why)
+    if kept is None:
         return None, f"Company rules not applied: {why}."
+    age = max(0.0, time.time() - kept[1])
+    if age > _OLD_S:
+        note = (f"WARNING: the company rules on this machine are {_ago(age)} old, so newer "
+                f"decisions are missing: {why}. Tell your administrator.")
+    else:
+        note = f"Using the company rules stored {_ago(age)} ago: {why}."
+    return kept[0], f"{note} {_unread(kept[0])}".strip()
+
+
+def _unread(rules: Rules) -> str:
+    if not rules.unread:
+        return ""
+    return (f"Company rules: {rules.unread} block(s) not applied, because the server did not say "
+            "what they block. Tell your administrator.")
+
+
+def _ago(seconds: float) -> str:
+    for size, unit in ((86400, "day"), (3600, "hour"), (60, "minute")):
+        if seconds >= size:
+            count = int(seconds // size)
+            return f"{count} {unit}{'s' if count > 1 else ''}"
+    return "less than a minute"
+
+
+def _failed_lately(home: Path, joined: Joined) -> str | None:
+    """Why the server failed within the last ``RETRY_S``, or None."""
+    try:
+        failed = json.loads(rules_failure_file(home).read_text(encoding="utf-8"))
+        if failed["joined"] == joined.mark and 0 <= time.time() - float(failed["at"]) < RETRY_S:
+            return _CONTROL.sub(" ", str(failed["why"]))[:400]
+    except (OSError, ValueError, KeyError, TypeError, RecursionError, OverflowError):
+        pass
+    return None
+
+
+def _remember_failure(home: Path, joined: Joined, why: str) -> None:
+    try:
+        write_atomic(rules_failure_file(home), json.dumps({
+            "joined": joined.mark, "at": time.time(), "why": why}))
+    except OSError:
+        pass  # the next command asks again
+
+
+def state(home: Path | None) -> str:
+    """Names the list that holds now, "" for none: what was let through under another list is
+    looked at again."""
+    rules, _ = current(home)
+    joined = load(home) if home is not None and rules is not None else None
+    return f"{joined.mark} {rules.number}" if joined and rules else ""
