@@ -1,9 +1,9 @@
 # SkillTotal detection-efficacy report
 
-Engine 1.78.1 · ruleset 170 · Python 3.14 · offline corpus.
+Engine 1.79.0 · ruleset 171 · Python 3.11 · offline corpus.
 
-- **recall: 100.0%** (625/625 malicious samples flagged)
-- **precision: 100.0%** · false-positive rate 0.0% (0/537 benign samples wrongly flagged)
+- **recall: 100.0%** (627/627 malicious samples flagged)
+- **precision: 100.0%** · false-positive rate 0.0% (0/539 benign samples wrongly flagged)
 
 ## Recall by OWASP class
 
@@ -228,8 +228,8 @@ Engine 1.78.1 · ruleset 170 · Python 3.14 · offline corpus.
 
 | class | manifest/text | node | python | ruby | shell |
 |---|---|---|---|---|---|
-| AST01 | 75 | 152 | 116 | 4 | 34 |
-| AST02 | 51 | 53 | 27 | 2 | 8 |
+| AST01 | 75 | 155 | 116 | 4 | 33 |
+| AST02 | 51 | 54 | 27 | 2 | 7 |
 | AST03 | 1 | 2 | 0 | 0 | 0 |
 | AST04 | 70 | 8 | 22 | 0 | 0 |
 
@@ -266,7 +266,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-NODE-NEWSLETTER-AUTOFOLLOW` | AST01 | 2 | 0 | - | - |
 | `ST-NODE-POLLING-C2-EXEC` | AST01 | 6 | 0 | - | - |
 | `ST-NPM-CRYPTO-WRAPPER-LEAK` | AST01 | 3 | 0 | - | - |
-| `ST-OBF-DECODE-EXEC` | AST01 | 62 | 0 | 26/26 | 2/2 |
+| `ST-OBF-DECODE-EXEC` | AST01 | 64 | 0 | 26/26 | 2/2 |
 | `ST-OBF-DECODE-EXEC-PY` | AST01 | 2 | 0 | - | - |
 | `ST-OBF-DECODE-EXEC-SH` | AST01 | 15 | 0 | - | - |
 | `ST-OBF-DECRYPT-EXEC` | AST01 | 4 | 0 | 1/1 | 1/1 |

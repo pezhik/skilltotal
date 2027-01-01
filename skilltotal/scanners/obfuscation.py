@@ -303,10 +303,11 @@ def _starts_a_word(text: str, start: int, word_chars: str) -> bool:
 
 # A decoded value copied or lightly reshaped into a second name (`const stage = raw.replace(
 # /\s+$/, "")`): the sink then runs the second name, so the decode and the run share no name.
-_JS_COPY_TAIL = (
+_JS_COPY_CHAIN = (
     r"\s*(?:\.\s*(?:replace|replaceAll|trim|trimEnd|trimStart|slice|substring|toString|split|reverse|join|concat|map)"
-    r"\s*\([^;\n]{0,200}\)\s*){0,4}(?=[;\n\r])"
+    r"\s*\([^;\n]{0,200}\)\s*){0,4}"
 )
+_JS_COPY_TAIL = _JS_COPY_CHAIN + r"(?=[;\n\r])"
 
 
 def _decoded_copies(text: str, decoded: list[re.Match[str]]) -> list[re.Match[str]]:
@@ -583,6 +584,32 @@ def _declared_again(text: str, name: str) -> bool:
     return len(list(islice(declared.finditer(text), 2))) > 1
 
 
+_JS_ARROW_HEAD_END = re.compile(r"=>\s{0,5}\(?\s{0,5}$")
+
+
+def _returning_function(flow: _DecodeFlow, start: int, held: tuple[str, int]) -> str | None:
+    """The name of the function a decode at ``start`` is the result of when it is not written after
+    a `return`: the body of an arrow (`const unpack = (s) => atob(s)`), or a local the function
+    returns, alone or reshaped (`const raw = atob(s); return raw.split("").reverse().join("")`)."""
+    text = flow.text
+    function = flow._function_at(start)
+    if function is None:
+        return None
+    name, _, close = function
+    if _JS_ARROW_HEAD_END.search(text, max(close, start - 40), start):
+        return name
+    if held[1] < 0:
+        return None
+    local = re.compile(
+        rf"\breturn\s{{1,5}}{re.escape(held[0])}(?![\w$]){_JS_COPY_CHAIN}"
+        r"(?=[;}\n\r])"
+    )
+    ret = local.search(text, held[1], min(len(text), held[1] + _FLOW_REACH))
+    if ret is None or flow._function_at(ret.start()) is None:
+        return None
+    return name if flow._function_at(ret.start())[0] == name else None
+
+
 def _follow_decode_helpers(flow: _DecodeFlow) -> bool:
     """Fill ``flow.names`` with the functions that return a decode themselves, and the names a call
     to one of them is stored in; True when there is such a function. One hop only, unlike
@@ -592,9 +619,11 @@ def _follow_decode_helpers(flow: _DecodeFlow) -> bool:
     helpers: dict[str, tuple[int, int]] = {}
     for start, end in flow.decodes:
         held = flow._holder(start)
-        if held is not None and held[1] == -1 and len(helpers) < _MAX_FLOW_NAMES \
-                and not _declared_again(text, held[0]):
-            helpers.setdefault(held[0], (start, end))
+        if held is None or len(helpers) >= _MAX_FLOW_NAMES:
+            continue
+        name = held[0] if held[1] == -1 else _returning_function(flow, start, held)
+        if name is not None and not _declared_again(text, name):
+            helpers.setdefault(name, (start, end))
     for name, origin in helpers.items():
         flow.names.setdefault(name, (-1, origin))
     for name, origin in helpers.items():

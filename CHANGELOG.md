@@ -4,6 +4,12 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.79.0]
+
+### Added
+- Detection: a decode that a helper function keeps in a local and returns, or an arrow function's
+  body, is followed to the code sink that runs its result (ruleset 171).
+
 ## [1.78.1]
 
 ### Security

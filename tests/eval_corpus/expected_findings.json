@@ -682,6 +682,12 @@
  "negative/AST01/rt-execobf-py-rename-exec/filter-decoded-then-print": [
   "ST-DYN-PY"
  ],
+ "negative/AST01/rt-execobf-reverse-reshape/arrow-helper-result-displayed": [
+  "ST-DYN-NODE"
+ ],
+ "negative/AST01/rt-execobf-reverse-reshape/helper-result-only-displayed": [
+  "ST-DYN-NODE"
+ ],
  "negative/AST01/rt-execobf-reverse-reshape/reverse-for-display": [],
  "negative/AST01/rt-execobf-textdecoder-func/decode-response-text": [
   "ST-NET-NODE"
@@ -2889,6 +2895,14 @@
   "ST-DYN-NODE",
   "ST-INSTALL-DROPPER",
   "ST-INSTALL-NPM",
+  "ST-OBF-DECODE-EXEC"
+ ],
+ "positive/AST01/rt-execobf-reverse-reshape/hidden": [
+  "ST-DYN-NODE",
+  "ST-OBF-DECODE-EXEC"
+ ],
+ "positive/AST01/rt-execobf-reverse-reshape/hidden-arrow": [
+  "ST-DYN-NODE",
   "ST-OBF-DECODE-EXEC"
  ],
  "positive/AST01/rt-execobf-reverse-reshape/plain": [

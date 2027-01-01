@@ -4,6 +4,16 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
+## ruleset 171 (engine 1.79.0)
+
+Released 2027-01-01.
+
+- `ST-OBF-DECODE-EXEC` follows a decode through two more helper shapes before the run: a function that
+  keeps the decoded text in a local and returns it, alone or reshaped with `split`, `reverse`, `join`
+  (`const raw = atob(s); return raw.split("").reverse().join("")`), and an arrow function whose body
+  is the decode (`const unpack = (s) => atob(s)`), with its result stored and run. A helper whose
+  result is only shown, and a run of a literal, are not matched.
+
 ## ruleset 170 (engine 1.78.0)
 
 Released 2026-12-30.
