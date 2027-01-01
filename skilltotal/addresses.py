@@ -21,15 +21,19 @@ _SCHEME = re.compile(r"(?:[^:/\\#]*@ *)?([A-Za-z][A-Za-z0-9+.-]+):(.*)", re.DOTA
 _NETWORK = re.compile(r"(?:git|hg|svn|bzr)\+.*|https?|wss?|ftps?|git|ssh|svn|rsync", re.IGNORECASE)
 # What may stand between `//` and the first slash: a plain user name, a host, and a port or the
 # first part of an scp-style path (`git+ssh://git@github.com:owner/repo`).
-_AUTHORITY = re.compile(r"(?:[\w.~!$&'()*+,;=-]*@)?(?:[\w.-]+|\[[0-9A-Fa-f:.]+\])(?::[\w.~-]*)?",
-                        re.ASCII)
+_NAME = r"[\w.~!$&'()*+,;=-]*"
+_HOST = r"(?:[\w.-]+|\[[0-9A-Fa-f:.]+\])(?::[\w.~-]*)?"
+_AUTHORITY = re.compile(rf"(?:{_NAME}@)?{_HOST}", re.ASCII)
+# Over http(s) a plain `name:password@` is a login to every program; over ssh and git:// the name
+# can be taken for the host.
+_WEB = re.compile(r"(?:git\+)?https?", re.IGNORECASE)
+_WEB_AUTHORITY = re.compile(rf"(?:{_NAME}(?::{_NAME})?@)?{_HOST}", re.ASCII)
 
 
 def disputed(address: str) -> bool:
     """Whether two programs may read different hosts in ``address``, which may have a package name
     and an ``@`` in front. Text with no network address in it (``left-pad``, ``./dir``,
-    ``github:o/r``) is not disputed. A ``name:password@`` login is, as the name can be taken for
-    the host."""
+    ``github:o/r``) is not disputed."""
     found = _SCHEME.match(_DROPPED.sub("", address).strip())
     if found is None:
         return False
@@ -38,7 +42,8 @@ def disputed(address: str) -> bool:
         return False  # a path: no host is read from it
     if not rest.startswith("//"):
         return bool(_NETWORK.fullmatch(scheme))
-    if "\\" in rest or not _AUTHORITY.fullmatch(rest[2:].partition("/")[0]):
+    plain = _WEB_AUTHORITY if _WEB.fullmatch(scheme) else _AUTHORITY
+    if "\\" in rest or not plain.fullmatch(rest[2:].partition("/")[0]):
         return True
     # A dropped character inside the address; after its `#` (`#semver:>=1 <2`) it changes no host.
     written = address.strip().partition("#")[0]

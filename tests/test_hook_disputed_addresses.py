@@ -65,7 +65,9 @@ DISPUTED = [
     "https:\n//evil.invalid/x.tgz",
     "git+ssh:evil.invalid/o/r.git",
     "https://a@evil.invalid@github.com/o/r",
-    "https://evil.invalid:443@github.com/o/r",
+    "https://a:b@evil.invalid:c@github.com/o/r",
+    "https://evil.invalid:a%2Fb@github.com/o/r",
+    "ssh://evil.invalid:x@github.com/o/r",
     "git+ssh://git@evil.invalid:x@other.invalid/o/r.git",
     "git+ssh://git@evil.invalid:x@github.com/o/r.git",
     "git://evil.invalid%2Fx@other.invalid/o/r.git",
@@ -106,6 +108,10 @@ def test_powershell_keeps_a_backslash_without_quotes():
     ("npm i github:x@o/r", "github:x@o/r"),
     ("npm i npm:evil", "npm:evil"),
     ("npm init https:evil.invalid/x", "https:evil.invalid/x"),
+    ("npm i 'a*b@evil/repo'", "a*b@evil/repo"),
+    ("npm i a@npm:evil/repo", "a@npm:evil/repo"),
+    ("npm i 'a@npm:^1.2'", "a@npm:^1.2"),
+    ("npm i a~b@gitlab:evil/repo", "a~b@gitlab:evil/repo"),
 ])
 def test_an_address_is_not_taken_for_a_package_of_the_registry(command, shown):
     assert shown in _asked(command)
@@ -118,9 +124,87 @@ def test_an_address_is_not_taken_for_a_package_of_the_registry(command, shown):
     ("npm i a@NPM:left-pad@1.3.0", "npm:left-pad@1.3.0"),
     ("npm init https://github.com/o/r", "https://github.com/o/create-r"),
     ("npm init x@o/r", "https://github.com/o/create-r"),
+    ("npm i a~b@evil/repo", "https://github.com/evil/repo"),
+    ("npm i @s/a~b@evil/repo", "https://github.com/evil/repo"),
+    ("npm i 'a@npm:left-pad@^1 || 2'", "npm:left-pad"),
+    ("yarn add a@npm:left-pad@1.3.0", "npm:left-pad@1.3.0"),
 ])
 def test_what_npm_installs_is_what_is_checked(command, source):
     assert [i.source for i in parse_installs(command)] == [source]
+
+
+ADDRESS_BEFORE_ALIAS = [
+    "https://evil.invalid/x.tgz?a@npm:lodash", "https://evil.invalid/x.tgz#@npm:lodash",
+    "https://evil.invalid/a@npm:lodash", "https:evil.invalid/x?a@npm:lodash",
+    "evil/repo#a@npm:lodash", "git@evil.invalid:o/r#a@npm:lodash"]
+
+
+@pytest.mark.parametrize("address", ADDRESS_BEFORE_ALIAS)
+@pytest.mark.parametrize("installer", ["npm i", "pnpm add", "yarn add", "bun add", "npx -y",
+                                       "yarn dlx", "npm init", "yarn create"])
+def test_an_address_that_ends_like_an_alias_is_still_an_address(installer, address):
+    """npm's parser takes each of these for the address or the repository, never for lodash."""
+    reason = _asked(f"{installer} '{address}'")
+    assert "a@npm:lodash" in reason or "#@npm:lodash" in reason
+    assert ("evil.invalid" in reason) == ("evil.invalid" in address)
+
+
+@pytest.mark.parametrize(("command", "checked", "asked"), [
+    ("npm i lodash a~b@evil/repo", ["npm:lodash", "https://github.com/evil/repo"], ""),
+    ("npm i a~b@evil/repo lodash", ["https://github.com/evil/repo", "npm:lodash"], ""),
+    ("npm i lodash a~b@https:evil.invalid/x left-pad", ["npm:lodash", "npm:left-pad"],
+     "a~b@https:evil.invalid/x"),
+    ("npm i lodash a~b@evil.invalid:o/r", ["npm:lodash"], "a~b@evil.invalid:o/r"),
+    ("npm i lodash a~b", ["npm:lodash"], "a~b"),
+    ("npm i lodash 'https://evil.invalid/x?a@npm:left-pad'", ["npm:lodash"], "evil.invalid"),
+])
+def test_every_package_of_a_command_is_judged(command, checked, asked):
+    out, sources = _answer(command)
+    assert sources == checked
+    answer = (out or {}).get("hookSpecificOutput", {})
+    assert (answer.get("permissionDecision") == "ask") == bool(asked)
+    assert asked in answer.get("permissionDecisionReason", "")
+
+
+@pytest.mark.parametrize("command", ["yarn add evil@npm:next", "yarn up evil@npm:next",
+                                     "yarn dlx evil@npm:next", "yarn create evil@npm:next"])
+def test_yarn_versions_read_an_alias_without_a_version_differently(command):
+    assert "by the version of Yarn" in _asked(command)
+
+
+def test_npm_reads_an_alias_without_a_version_as_the_package():
+    assert _answer("npm i evil@npm:next")[1] == ["npm:next"]
+
+
+@pytest.mark.parametrize("command", ["pnpm add jsr:@std/path", "yarn add jsr:@std/path",
+                                     "pnpm add path@jsr:@std/path"])
+def test_a_jsr_package_is_called_one(command):
+    assert "a JSR package, which SkillTotal does not check" in _asked(command)
+
+
+@pytest.mark.parametrize("address", ["https://evil.invalid?@github.com/o/r",
+                                     "x@https:evil.invalid/x", "x@https:evil.invalid/o/r"])
+def test_an_initializer_address_is_shown_as_written(address):
+    reason = _asked(f"npm init '{address}'")
+    assert address in reason and "create-" not in reason
+
+
+@pytest.mark.parametrize("command", [
+    "npm i https://me:{}@github.com/o/r", "npm i git+https://me:{}@github.com/o/r.git",
+    "npm i https://{}@github.com/o/r", "pip install git+https://me:{}@github.com/o/r"])
+def test_a_plain_web_login_is_no_question(command):
+    secret = "-".join(("pw", "Zx9Qw7"))
+    out, checked = _answer(command.format(secret))
+    assert checked == ["https://github.com/o/r"]
+    assert "permissionDecision" not in (out or {}).get("hookSpecificOutput", {})
+    assert secret not in json.dumps(out)
+
+
+@pytest.mark.parametrize("installer", ["npm i", "pip install"])
+def test_a_web_login_at_another_host_shows_the_host_and_no_password(installer):
+    secret = "-".join(("pw", "Zx9Qw7"))
+    reason = _asked(f"{installer} git+https://me:{secret}@git.invalid/o/r")
+    assert "git+https://me:…@git.invalid/o/r" in reason and secret not in reason
 
 
 @pytest.mark.parametrize(("command", "source"), [

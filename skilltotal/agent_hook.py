@@ -334,8 +334,10 @@ _NPM_EXACT = re.compile(r"\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?|[A-Za-z][\w.-]*")
 _NPM_RELEASE = re.compile(r"\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?")
 _PY_EXACT = re.compile(r"\s*==\s*([0-9][0-9A-Za-z.+!-]*)\s*$")
 _NPM_NAME = re.compile(r"^(?:@[a-z0-9][\w.-]*/)?[a-z0-9][\w.-]*$", re.IGNORECASE)
-# `alias@npm:real@1.2.3` installs `real` under the name `alias`.
-_NPM_ALIAS = re.compile(r"^(?:@[^/@\s]+/)?[^@\s]+@npm:(\S+)$", re.IGNORECASE)
+# `alias@npm:real@1.2.3` installs `real` under the name `alias`. Both are names and nothing else: in
+# `https://evil.invalid/x.tgz?a@npm:lodash` the address is what installs.
+_NPM_ALIAS = re.compile(r"(?:@[\w.~-]+/)?[\w.~!'()-]+@npm:((?:@[\w.~-]+/)?[\w.~-]+(?:@[^:/\\]*)?)",
+                        re.IGNORECASE)
 # npm's shorthands for repositories on other git hosts, which the hook does not fetch.
 _NPM_OTHER_HOSTS = ("gist:", "bitbucket:", "gitlab:")
 # A word that starts with a scheme (`jsr:x`, `npm:x`); two letters or more, so not a drive.
@@ -3809,7 +3811,7 @@ def _node_manager(head: str, rest: list[str], shell: str, depth: int,
     if sub in ("exec", "x", "dlx"):
         packages = _package_options(rest[:len(rest) - len(args) - 1])  # `npm -p x exec y`
         found = _npx(packages + args, shell, depth, level, registry, fetches=sub == "dlx",
-                     quiet=quiet)
+                     quiet=quiet, yarn=head == "yarn")
         if head == "pnpm" and packages:
             # `pnpm --package=x dlx y`: whether pnpm takes the option in front of `dlx` or
             # fetches y itself, both are checked.
@@ -3817,7 +3819,7 @@ def _node_manager(head: str, rest: list[str], shell: str, depth: int,
                                                     fetches=True, quiet=quiet)))
         return found
     if sub in _SCAFFOLDERS[head]:
-        return _with_npmrc(_scaffold(args, registry), level)
+        return _with_npmrc(_scaffold(args, registry, head == "yarn"), level)
     if sub in _NPM_UPDATE or (head == "yarn" and sub == "upgrade-interactive"):
         # `npm up lodash` updates lodash to its latest release: that one is checked. With no
         # package named, everything package.json lists is updated.
@@ -4136,7 +4138,7 @@ _INIT_VALUE_FLAGS = _NPM_VALUE_FLAGS | {
     "--init-license", "--init-module", "--init-version"}
 
 
-def _scaffold(args: list[str], registry: str | None) -> list[Install]:
+def _scaffold(args: list[str], registry: str | None, yarn: bool = False) -> list[Install]:
     """``npm init x`` / ``npm create x`` / ``yarn create x`` fetch and run the initializer package
     ``create-x``; without one, ``npm init`` writes a package.json and installs nothing."""
     i = 0
@@ -4146,7 +4148,7 @@ def _scaffold(args: list[str], registry: str | None) -> list[Install]:
             i += 2 if ((arg in _INIT_VALUE_FLAGS or _npm_source_flag(arg))
                        and "=" not in arg) else 1
             continue
-        return _npm_spec(_initializer_package(arg), registry)
+        return _npm_spec(_initializer_package(arg), registry, yarn)
     return []
 
 
@@ -4176,7 +4178,7 @@ def _initializer_package(spec: str) -> str:
 
 
 def _npx(args: list[str], shell: str, depth: int, level: _Level, registry: str | None = None,
-         *, fetches: bool = False, quiet: bool = True) -> list[Install]:
+         *, fetches: bool = False, quiet: bool = True, yarn: bool = False) -> list[Install]:
     """``npx [-y] [-p pkg]... pkg args`` (and ``npm exec``, ``bunx``, ``pnpm dlx``, ``yarn dlx``):
     every ``-p`` package, else the first positional; and the program it starts, which runs with
     the rest of the line and can itself install (``npx npm i x``).
@@ -4216,7 +4218,7 @@ def _npx(args: list[str], shell: str, depth: int, level: _Level, registry: str |
     local = (bool(command) and not packages and not fetches and quiet
              and _local_bin(command[0], level))
     for spec in [] if local else packages or command[:1]:
-        found.update(dict.fromkeys(_with_npmrc(_npm_spec(spec, registry), level)))
+        found.update(dict.fromkeys(_with_npmrc(_npm_spec(spec, registry, yarn), level)))
     if command:
         program = command[0] if packages else _npm_bin(command[0])
         found.update(dict.fromkeys(
@@ -4283,7 +4285,8 @@ def _npm_positionals(args: list[str], head: str = "npm") -> list[str]:
 
 def _npm_packages(args: list[str], registry: str | None, head: str = "npm") -> list[Install]:
     """Every package named after the install subcommand, wherever the flags sit."""
-    return [item for spec in _npm_positionals(args, head) for item in _npm_spec(spec, registry)]
+    return [item for spec in _npm_positionals(args, head)
+            for item in _npm_spec(spec, registry, head == "yarn")]
 
 
 def _computed(spec: str) -> list[Install]:
@@ -4292,14 +4295,18 @@ def _computed(spec: str) -> list[Install]:
     return [Install(None, f"{spec} (a name the shell fills in when the command runs)")]
 
 
-def _npm_spec(spec: str, registry: str | None) -> list[Install]:
+def _npm_spec(spec: str, registry: str | None, yarn: bool = False) -> list[Install]:
     """A registry name, a GitHub source, an unscannable remote, or a local path (not checked)."""
     if _COMPUTED.search(spec):
         return _computed(spec)
     if spec.startswith((".", "/", "~", "file:", "link:", "workspace:")) or _DRIVE.match(spec):
         return _local(spec)  # the person's own code on disk
-    alias = _NPM_ALIAS.match(spec)
+    alias = _NPM_ALIAS.fullmatch(spec)
     if alias:
+        if yarn and "@" not in alias.group(1):
+            # Yarn 2 and later read `x@npm:next` as the release of x tagged `next` (NpmTagResolver,
+            # NpmRemapResolver), Yarn 1 as the package `next`: which one runs is not known here.
+            return [Install(None, f"{spec} (a package or a release tag, by the version of Yarn)")]
         spec = alias.group(1)  # what npm fetches; the alias is only the folder it lands in
     if spec.startswith("git@github.com:"):
         spec = f"git+ssh://{spec}"  # as npm reads it
@@ -4308,21 +4315,29 @@ def _npm_spec(spec: str, registry: str | None) -> list[Install]:
         return [gh]
     if "://" in spec or spec.startswith(("git+", "git:", *_NPM_OTHER_HOSTS)):
         return [Install(None, f"{spec} (a remote archive or repository)")]
+    called, _, place = spec[1:].partition("@")
+    called = spec[:1] + called
+    if spec.startswith("jsr:") or place.startswith("jsr:"):
+        return [Install(None, f"{spec} (a JSR package, which SkillTotal does not check)")]
     if _WITH_SCHEME.match(spec):
         return [Install(None, f"{spec} (not a package name)")]
     # `name@<address, repository or path>` installs that one, not the registry's package `name`.
-    called, _, place = spec[1:].partition("@")
-    if (re.search(r"[:/\\]", place) and _NPM_NAME.match(spec[:1] + called)
-            and not _PROJECT_VERSION.match(place)):
+    if re.search(r"[:/\\]", place) and not _PROJECT_VERSION.match(place):
+        if any(c in called for c in "*?[]"):
+            return _computed(spec)
         if place.startswith((".", "/", "~", "file:", "link:", "portal:")) or _DRIVE.match(place):
             return _local(place)
-        return [_github(place) or Install(None, f"{spec} (a remote archive or repository)")]
+        what = ("an npm alias SkillTotal could not read" if place.lower().startswith("npm:")
+                else "a remote archive or repository")
+        return [_github(place) or Install(None, f"{spec} ({what})")]
     versioned = spec.count("@") > (1 if spec.startswith("@") else 0)
     name, version = spec.rsplit("@", 1) if versioned else (spec, "")
     if any(c in name for c in "*?[]"):
         return _computed(spec)  # a glob in the name: the shell puts a file name in its place
     if not _NPM_NAME.match(name):
-        return []
+        # A folder (`lib/x`) is the person's own; any other word is a name npm may still install.
+        folder = not name or (not name.startswith("@") and re.search(r"[/\\]", name))
+        return [] if folder else [Install(None, f"{spec} (a name SkillTotal could not read)")]
     if registry:
         return [Install(None, f"{name} from {registry}", registry=True)]
     # The version the command asks for is the one to check: `npx x@0.1.2` must not be judged by
