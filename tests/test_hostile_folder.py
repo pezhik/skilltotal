@@ -403,7 +403,8 @@ def test_the_folder_cannot_name_a_company_or_bring_its_rules(folder, joined):
 
 @pytest.mark.parametrize("config", [
     'baseline = "//attacker.invalid/s/b.json"\n', ".".join(["a"] * 50_000) + " = 1\n",
-    "#" * 300_000, 'baseline = "deep.json"\n'])
+    "#" * 300_000, 'baseline = "deep.json"\n'],
+    ids=["network-baseline", "deep-key", "too-large", "deep-baseline"])
 def test_a_config_that_cannot_be_honored_stops_the_scan(folder, config):
     (folder.project / ".skilltotal.toml").write_text(config, encoding="utf-8")
     (folder.project / "deep.json").write_text("[" * 100_000, encoding="utf-8")

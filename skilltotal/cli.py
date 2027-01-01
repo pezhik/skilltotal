@@ -90,6 +90,7 @@ from skilltotal.untrusted_path import is_network_or_device
 # the Claude Code hook starts this CLI before every install-like Bash command the agent runs, and
 # loading the whole engine for a command that turns out to install nothing costs most of a second.
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from datetime import date, timedelta
 
     from skilltotal.accept import AcceptList, Applied
@@ -781,6 +782,55 @@ class StagedError(Exception):
     """``--staged`` could not read git's index for the source."""
 
 
+# The first release of each older line that honors GIT_NO_LAZY_FETCH wherever an object is fetched
+# (git's promisor-remote.c at each tag): the security releases of May 2024. 2.45.0 brought the
+# variable with `git --no-lazy-fetch` (its release notes), 2.45.1 the check in the fetch itself.
+_NO_LAZY_FETCH_SINCE = {39: 4, 40: 2, 41: 1, 42: 2, 43: 4, 44: 1, 45: 1}
+
+
+def _honors_no_lazy_fetch(version: str) -> bool:
+    """Whether the git that printed ``version`` (``git version 2.45.1.windows.1``) obeys
+    GIT_NO_LAZY_FETCH. A version that cannot be read does not count as one that does."""
+    found = re.match(r"git version (\d+)\.(\d+)(?:\.(\d+))?", version)
+    if not found:
+        return False
+    major, minor, patch = (int(number or 0) for number in found.groups())
+    if major != 2:
+        return major > 2
+    return minor > max(_NO_LAZY_FETCH_SINCE) or patch >= _NO_LAZY_FETCH_SINCE.get(minor, patch + 1)
+
+
+def _refuse_lazy_fetch(run: Callable[..., bytes], folder: Path) -> None:
+    """Raise StagedError when reading the index could make this git fetch a missing object. The
+    repository's config chooses how that is done, and there are too many ways to name a command in
+    it to switch off one by one (uploadpack, an ssh command, a remote helper, a credential helper):
+    a git that cannot be told not to fetch reads no repository that declares a promisor remote.
+    Only `git config` runs before that, which reads the keys and starts nothing."""
+    version = os.fsdecode(run("version")).strip()
+    if _honors_no_lazy_fetch(version):
+        return
+
+    def keys(*where: str) -> list[str]:
+        listed = os.fsdecode(run("config", *where, "-z", "--name-only", "--list"))
+        return [key.lower() for key in listed.split("\0") if key]
+
+    own = keys("--local")
+    # A linked or sparse work tree can have a config file of its own.
+    extra = folder / os.fsdecode(run("rev-parse", "--git-path", "config.worktree")).rstrip("\r\n")
+    if extra.is_file():
+        own += keys("--file", str(extra))
+    if any(key.startswith(("include.", "includeif.")) for key in own):
+        why = "its config includes other files, so what it makes git run cannot be told"
+    elif any(key == "extensions.partialclone" or key.startswith("remote.")
+             and key.endswith((".promisor", ".partialclonefilter")) for key in [*own, *keys()]):
+        why = "it is a partial clone, and git fetches its missing files the way its config says"
+    else:
+        return
+    raise StagedError(
+        f"nothing was scanned: {version} could run a command from this repository's git config "
+        f"({why}). Update git to 2.45.1 or later and try again")
+
+
 @contextlib.contextmanager
 def _staged_snapshot(source: str, lost: list[str] | None = None):
     """A temporary copy of what the next commit would contain under ``source`` (a folder in a git
@@ -803,13 +853,12 @@ def _staged_snapshot(source: str, lost: list[str] | None = None):
     # Nothing the repository's own configuration names runs while the index is read: no LFS
     # download (its .lfsconfig would pick the host git-lfs fetches from), no fsmonitor hook, no
     # hook from core.hooksPath, no lazy fetch of a missing object (security review, 2026-10-15).
-    # git older than May 2024 does not know GIT_NO_LAZY_FETCH, and the fetch runs a command the
-    # repository's config names (remote.<name>.uploadpack, core.sshCommand): reading the index needs
-    # no transport, so none is allowed, which every git obeys over any config.
+    # A git that does not know GIT_NO_LAZY_FETCH is handled by _refuse_lazy_fetch.
     # The blobs are read raw, so no smudge or process filter from .git/config runs either:
     # `git checkout-index` runs them to write a file out.
     env = {**os.environ, "GIT_LFS_SKIP_SMUDGE": "1", "GIT_TERMINAL_PROMPT": "0",
-           "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "none"}
+           "GIT_NO_LAZY_FETCH": "1"}
+    env.pop("GIT_CONFIG", None)  # `git config` would read that file instead of the repository's
     with tempfile.TemporaryDirectory(prefix="skilltotal-staged-") as tmp:
         no_hooks = Path(tmp) / "hooks"
         no_hooks.mkdir()
@@ -835,6 +884,7 @@ def _staged_snapshot(source: str, lost: list[str] | None = None):
         top = Path(shown).resolve()
         if not here.is_relative_to(top):
             raise elsewhere
+        _refuse_lazy_fetch(run, folder)
         copy = Path(tmp) / "copy" / (top.name or "repo")
         target = copy / here.relative_to(top)
         target.mkdir(parents=True)

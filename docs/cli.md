@@ -24,7 +24,9 @@ exits 1.
 ## Install
 
 Requires **Python 3.10+**. Zero runtime dependencies. `git` is required only for scanning
-remote URLs and for `scan --staged`.
+remote URLs and for `scan --staged`. With a git older than 2.45.1 (or the May 2024 update of an older
+line, 2.39.4 to 2.44.1), `scan --staged` refuses partial clones and repositories whose own git config
+includes other files: that git could run a command from the config. It exits with 1; update git.
 
 For the CLI, [pipx](https://pipx.pypa.io) is recommended. It installs into an isolated environment
 and also works on Debian/Ubuntu and Homebrew Python, where PEP 668 blocks a bare `pip install`:

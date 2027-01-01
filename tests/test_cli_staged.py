@@ -6,11 +6,20 @@ import json
 import os
 import shutil
 import subprocess  # nosec B404 - runs git with fixed arguments to build a test repository
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import pytest
 
-from skilltotal.cli import _staged_parts, _staged_snapshot, main
+from skilltotal.cli import (
+    StagedError,
+    _honors_no_lazy_fetch,
+    _staged_parts,
+    _staged_snapshot,
+    main,
+)
 
 pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
 
@@ -125,17 +134,20 @@ def _ran(mark: Path) -> set[str]:
     return names
 
 
-def _watch_git(monkeypatch, *unknown: str) -> list[list[str]]:
-    """The git commands started from here on. ``unknown`` variables are taken out of their
-    environment, as if this git were too old to know them."""
+def _watch_git(monkeypatch, old: bool = False) -> list[list[str]]:
+    """The git commands started from here on. ``old``: as a git from before GIT_NO_LAZY_FETCH,
+    which says so in its version and never sees the variable."""
     started = []
 
     class Popen(subprocess.Popen):
         def __init__(self, argv, *args, env=None, **kwargs):
-            env = {k: v for k, v in (os.environ if env is None else env).items()
-                   if k not in unknown}
+            env = dict(os.environ if env is None else env)
             assert env.get("ST_MARK"), "a planted script started by this git would not be seen"
             started.append(argv)
+            if old:
+                env.pop("GIT_NO_LAZY_FETCH", None)
+                if argv[-1] == "version":
+                    argv = [sys.executable, "-c", "print('git version 2.34.1')"]
             super().__init__(argv, *args, env=env, **kwargs)
 
     monkeypatch.setattr(subprocess, "Popen", Popen)
@@ -175,40 +187,188 @@ def test_the_repository_config_runs_no_filter_fsmonitor_or_hook(tmp_path, plante
     assert "ST-COMBO-EXFIL" in {f["id"] for f in report["findings"]}
 
 
-@pytest.mark.parametrize("unknown", [(), ("GIT_NO_LAZY_FETCH",)], ids=["this-git", "older-git"])
-@pytest.mark.parametrize("remote", ["uploadpack", "ssh"])
-def test_a_missing_object_is_not_fetched_by_a_command_of_the_repository(
-        tmp_path, planted, monkeypatch, remote, unknown):
-    # A repository can say that a missing object is promised by a remote, and name the command that
-    # reaches it: git then runs the command to read the object.
-    mark, script = planted
+def test_every_git_of_the_scan_is_pointed_at_an_empty_hooks_folder(tmp_path, monkeypatch):
+    # None of the commands it runs today starts a hook, so only the override itself can be checked.
     repo = _repo(tmp_path)
-    (repo / "gone.py").write_text("x = 1\n", encoding="utf-8")
-    _git(repo, "add", "gone.py")
-    sha = subprocess.run(["git", "-C", str(repo), "rev-parse", ":gone.py"],  # nosec
+    given = []
+
+    class Popen(subprocess.Popen):
+        def __init__(self, argv, *args, **kwargs):
+            paths = [a.partition("=")[2] for a in argv if a.startswith("core.hooksPath=")]
+            given.append((argv[-1], [list(Path(p).iterdir()) for p in paths]))
+            super().__init__(argv, *args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", Popen)
+    with _staged_snapshot(str(repo)):
+        pass
+    assert len(given) >= 3
+    assert all(folders == [[]] for _, folders in given), given
+
+
+@pytest.fixture
+def asks_for_a_password():
+    """The address of a local web server that answers every request with 401."""
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(401)
+            self.send_header("WWW-Authenticate", 'Basic realm="x"')
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        yield f"http://127.0.0.1:{server.server_port}/b"
+        server.shutdown()
+
+
+def _promised(repo: Path, *config: tuple[str, str]) -> None:
+    for key, value in (("core.repositoryformatversion", "1"), ("extensions.partialClone", "o"),
+                       ("remote.o.promisor", "true"), *config):
+        _git(repo, "config", "--add", key, value)
+
+
+def _lose(repo: Path, name: str) -> str:
+    """Remove the object ``name`` from the repository; returns its id."""
+    sha = subprocess.run(["git", "-C", str(repo), "rev-parse", name],  # nosec
                          check=True, capture_output=True, text=True).stdout.strip()
     lost = repo / ".git" / "objects" / sha[:2] / sha[2:]
     lost.chmod(0o600)
     lost.unlink()
+    return sha
+
+
+@pytest.mark.parametrize("old", [False, True], ids=["this-git", "older-git"])
+@pytest.mark.parametrize("way", ["uploadpack", "ssh", "helper-url", "helper-vcs", "bundle"])
+def test_a_missing_object_is_not_fetched_by_a_command_of_the_repository(
+        tmp_path, planted, monkeypatch, asks_for_a_password, way, old):
+    # A repository can say that a missing object is promised by a remote, and name the command that
+    # reaches it: git then runs the command to read the object. Forbidding every protocol does not
+    # stop it: `none` is then the name of a remote helper, and a bundle is fetched all the same.
+    mark, script = planted
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.setenv("GIT_ASKPASS", "true")  # a git that does ask gets no answer, not a window
+    repo = _repo(tmp_path)
+    (repo / "gone.py").write_text("x = 1\n", encoding="utf-8")
+    _git(repo, "add", "gone.py")
+    sha = _lose(repo, ":gone.py")
     command = f"sh '{script(tmp_path / 'fetch.sh')}'"
-    there = ((("remote.o.url", repo.as_posix()), ("remote.o.uploadpack", command))
-             if remote == "uploadpack" else
-             (("remote.o.url", "ssh://host.invalid/x"), ("core.sshCommand", command)))
-    for key, value in (("core.repositoryformatversion", "1"), ("extensions.partialClone", "o"),
-                       ("remote.o.promisor", "true"), *there):
-        _git(repo, "config", key, value)
+    _promised(repo, *{
+        "uploadpack": (("remote.o.url", repo.as_posix()), ("remote.o.uploadpack", command)),
+        "ssh": (("remote.o.url", "ssh://host.invalid/x"), ("core.sshCommand", command)),
+        "helper-url": (("remote.o.url", "none::x"), ("alias.remote-none", "!" + command)),
+        "helper-vcs": (("remote.o.url", "x"), ("remote.o.vcs", "none"),
+                       ("alias.remote-none", "!" + command)),
+        "bundle": (("remote.o.url", "."), ("fetch.bundleURI", asks_for_a_password),
+                   ("credential.helper", ""), ("credential.helper", "!" + command)),
+    }[way])
     # The plant works: a git that may fetch runs the command.
+    allowed = {} if way in ("uploadpack", "ssh") else {"GIT_ALLOW_PROTOCOL": "none"}
     subprocess.run(["git", "-C", str(repo), "cat-file", "-p", sha],  # nosec
-                   check=False, capture_output=True)
+                   check=False, capture_output=True, timeout=60,
+                   env={**os.environ, "GIT_TERMINAL_PROMPT": "0", **allowed})
     assert _ran(mark) == {"fetch.sh"}
 
-    started = _watch_git(monkeypatch, *unknown)
+    started = _watch_git(monkeypatch, old)
     missing: list[str] = []
-    with _staged_snapshot(str(repo), missing) as copy:
-        assert (copy / "app.py").is_file()
+    if old:
+        with pytest.raises(StagedError, match="Update git"), _staged_snapshot(str(repo)):
+            pass
+        assert not any("ls-files" in argv or "cat-file" in argv for argv in started)
+    else:
+        with _staged_snapshot(str(repo), missing) as copy:
+            assert (copy / "app.py").is_file()
+        assert missing == ["gone.py"]
     assert _ran(mark) == set()
-    assert missing == ["gone.py"]
-    assert any("cat-file" in argv for argv in started)
+
+
+def _commit(repo: Path) -> None:
+    _git(repo, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "x")
+
+
+def test_an_older_git_does_not_list_a_sparse_index_with_a_missing_folder(
+        tmp_path, planted, monkeypatch):
+    # `git ls-files` reads the folder's tree to list it: the fetch comes before any blob is read.
+    mark, script = planted
+    repo = _repo(tmp_path)
+    for name in ("in", "out"):
+        (repo / name).mkdir()
+        (repo / name / "f.py").write_text(f"x = '{name}'\n", encoding="utf-8")
+    _git(repo, "add", ".")
+    _commit(repo)
+    _git(repo, "sparse-checkout", "set", "--cone", "--sparse-index", "in")
+    _lose(repo, "HEAD:out")
+    _promised(repo, ("remote.o.url", "none::x"),
+              ("alias.remote-none", f"!sh '{script(tmp_path / 'fetch.sh')}'"))
+    subprocess.run(["git", "-C", str(repo), "ls-files", "--stage"],  # nosec
+                   check=False, capture_output=True)
+    assert _ran(mark) == {"fetch.sh"}  # the plant works
+
+    _watch_git(monkeypatch, old=True)
+    with pytest.raises(StagedError, match="Update git"), _staged_snapshot(str(repo)):
+        pass
+    assert _ran(mark) == set()
+
+
+@pytest.mark.parametrize("where", ["config", "config.worktree"])
+@pytest.mark.parametrize("key", ["include.path", "includeIf.gitdir:**.path"])
+def test_an_older_git_refuses_a_config_that_includes_another(
+        tmp_path, planted, monkeypatch, capsys, key, where):
+    repo = _repo(tmp_path)
+    if where == "config.worktree":
+        _git(repo, "config", "core.repositoryformatversion", "1")
+        _git(repo, "config", "extensions.worktreeConfig", "true")
+    _git(repo, "config", "--file", str(repo / ".git" / where), key, "more")
+    (repo / ".git" / "more").write_text("[user]\n\tname = t\n", encoding="utf-8")
+    assert _scan(repo, tmp_path)[0] == 0
+    _watch_git(monkeypatch, old=True)
+    capsys.readouterr()
+    assert main(["scan", str(repo), "--staged"]) == 1
+    assert "includes other files" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("old", [False, True], ids=["this-git", "older-git"])
+def test_an_honest_partial_clone(tmp_path, planted, monkeypatch, capsys, old):
+    source, clone = _repo(tmp_path), tmp_path / "clone"
+    _commit(source)
+    _git(source, "config", "uploadpack.allowFilter", "true")
+    _git(source, "clone", "-q", "--no-checkout", "--filter=blob:none", source.as_uri(), str(clone))
+    _git(clone, "read-tree", "HEAD")
+    (clone / "new.py").write_text("x = 1\n", encoding="utf-8")
+    _git(clone, "add", "new.py")
+    _watch_git(monkeypatch, old)
+    capsys.readouterr()
+    code, report = _scan(clone, tmp_path)
+    if old:  # 1, "could not scan": a commit hook stops and says what to do
+        err = capsys.readouterr().err
+        assert code == 1 and report == {}
+        assert "nothing was scanned: git version 2.34.1 could run a command" in err
+        assert "partial clone" in err and "Update git to 2.45.1 or later" in err
+    else:
+        assert code == 0
+        assert "app.py" in json.dumps(report)  # named as not scanned
+
+
+def test_an_older_git_still_scans_an_ordinary_repository(tmp_path, planted, monkeypatch):
+    # The user's own config may include files: only the repository's is in question.
+    repo = _repo(tmp_path)
+    (tmp_path / "user").write_text("[include]\n\tpath = none\n", encoding="utf-8")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "user"))
+    _git(repo, "config", "remote.origin.url", "https://host.invalid/x")
+    _watch_git(monkeypatch, old=True)
+    assert _scan(repo, tmp_path)[0] == 0
+
+
+@pytest.mark.parametrize(("version", "honors"), [
+    ("git version 2.54.0.windows.1", True), ("git version 2.39.5 (Apple Git-154)", True),
+    ("git version 2.45.1", True), ("git version 2.46.0-rc1", True), ("git version 3.0.0", True),
+    ("git version 2.43.4", True), ("git version 2.43.0", False), ("git version 2.44.0", False),
+    ("git version 2.45.0", False), ("git version 2.38.9", False), ("git version 2.34.1", False),
+    ("git version 1.9.5", False), ("git version unknown", False), ("", False)])
+def test_which_git_honors_the_switch(version, honors):
+    assert _honors_no_lazy_fetch(version) is honors
 
 
 @pytest.mark.skipif(os.name == "nt", reason="a link needs privileges on Windows")
