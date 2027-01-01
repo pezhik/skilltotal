@@ -49,6 +49,7 @@ from skilltotal.file_index import (
     neutralize_hidden,
     walk_files,
 )
+from skilltotal.masked_secrets import mask_password_of, mask_secrets
 from skilltotal.models import Component
 from skilltotal.untrusted_path import path_is_dir
 
@@ -150,7 +151,13 @@ _HF_REF_KINDS = ("tree", "blob", "resolve")
 
 
 class CollectionError(Exception):
-    """Raised when a source cannot be resolved into an analyzable directory."""
+    """Raised when a source cannot be resolved into an analyzable directory.
+
+    The message is printed, logged and answered to agents, and most name the address asked for:
+    a secret in it is overwritten here, once for every message."""
+
+    def __init__(self, message: str = "") -> None:
+        super().__init__(mask_secrets(message))
 
 
 # Every setting a SizeLimitError can name. A hook reads the name back from a file its check
@@ -847,7 +854,8 @@ def _run_git(args: list[str], dest: Path, env: dict, url: str) -> None:
         )
     if proc.returncode != 0:
         raise CollectionError(
-            without_credentials(f"git clone failed for {url}: {(stderr or '').strip()}")
+            without_credentials(f"git clone failed for {url}: "
+                                + mask_password_of(url, (stderr or "").strip()))
         )
 
 
@@ -1004,7 +1012,9 @@ def _is_one_file(paths: list[Path]) -> bool:
 
 
 _URL_USERINFO = re.compile(r"(?i)\b((?:git\+)?https?://)[^/?#\s]*@")
-_SSH_PASSWORD = re.compile(r"(?i)\b((?:git\+)?ssh://[^/?#\s:@]*):[^/?#\s]*@")
+# git decodes an ssh address before it looks for the host: an encoded slash, or a bracket, ends it.
+_SSH_PASSWORD = re.compile(
+    r"(?i)\b((?:git\+)?ssh://[^/?#\s:@]*):(?:(?!%2f|%5b)[^/?#\s\[\]])*@")
 
 
 def without_credentials(text: str) -> str:
@@ -1060,7 +1070,7 @@ def _collect_remote(
     # name it, the repository's own name stands in for that folder name.
     default_name = None if subpath else _repo_name(clone_url)
     component = detect_component(
-        root, source=without_credentials(url), default_name=default_name
+        root, source=mask_secrets(without_credentials(url)), default_name=default_name
     )
     return SourceContext(root=root, component=component, _tempdir=tmp, note=note,
                          lost_files=lost)
@@ -1838,7 +1848,8 @@ def network_failure(exc: BaseException, source: str) -> str | None:
     if category not in ("offline", "timeout"):
         return None
     found = _FETCHED_HOST.search(str(exc))
-    host, source = found[1] if found else "the server", without_credentials(source)
+    host = found[1] if found else "the server"
+    source = mask_secrets(without_credentials(source))
     if category == "offline":
         return (f"could not reach {host}, so {source} was not scanned. Check the network "
                 "connection, and whether a proxy or firewall blocks it.")

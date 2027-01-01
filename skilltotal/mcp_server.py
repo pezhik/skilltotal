@@ -49,6 +49,7 @@ from skilltotal.collector import (
 from skilltotal.diff import diff_reports
 from skilltotal.engine import analyze
 from skilltotal.guard import install_action
+from skilltotal.masked_secrets import mask_secrets
 from skilltotal.models import SKIPPED_FOLDERS, UNANALYZED_TITLES
 from skilltotal.not_analyzed import folders_skipped
 from skilltotal.not_analyzed import lines as not_analyzed_lines
@@ -827,7 +828,8 @@ def _size_limit_message(exc: SizeLimitError, args: dict[str, Any]) -> str:
         f"server."
     )
     if exc.variable in ("SKILLTOTAL_MAX_CLONE_MB", "SKILLTOTAL_MAX_READABLE_MB"):
-        sources = [str(args.get(key, "")).strip() for key in ("source", "old", "new")]
+        sources = [mask_secrets(str(args.get(key, "")).strip())
+                   for key in ("source", "old", "new")]
         repo = next((s for s in sources if classify_source(s) == "git"), "")
         base = repo.rstrip("/").removesuffix(".git") if repo and "/tree/" not in repo else (
             "https://github.com/<owner>/<repo>")

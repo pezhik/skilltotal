@@ -82,6 +82,7 @@ from skilltotal.guard import (
     evaluate_installed,
     with_release_age,
 )
+from skilltotal.masked_secrets import mask_secrets
 from skilltotal.untrusted_path import is_network_or_device
 
 # The engine, the collector and the scanners are imported inside the commands that use them:
@@ -1037,7 +1038,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
                 scan_cache=first, then=add_hidden,
             )
             add_lost_files(report, lost)
-            report.component.source = args.source  # not the snapshot's temporary path
+            report.component.source = mask_secrets(args.source)  # not the snapshot's temporary path
     except StagedError as exc:
         print(f"error: --staged: {_diagnostic(str(exc))}", file=sys.stderr)
         return EXIT_ERROR
@@ -1046,8 +1047,9 @@ def _cmd_scan(args: argparse.Namespace) -> int:
 
         # A repository that does not exist reads as git asking for a password.
         if failure_category(exc) == "repo-not-found":
-            print(f"error: {_one_line(args.source)}: the repository was not found, or it is "
-                  "private (a private repository needs git credentials)", file=sys.stderr)
+            print(f"error: {_one_line(mask_secrets(args.source))}: the repository was not "
+                  "found, or it is private (a private repository needs git credentials)",
+                  file=sys.stderr)
         else:
             print(f"error: {_fetch_error(exc, args.source)}", file=sys.stderr)
         if _joined_by_trailing_backslash(args.source):
@@ -1499,6 +1501,7 @@ def _cmd_guard(args: argparse.Namespace) -> int:
     from skilltotal.accept import source_key
 
     key = source_key(args.source)
+    named = mask_secrets(args.source)
     analyze, seen = _with_dates(analyze, limit)
     try:
         report, version, accepted = _scan_accepting(analyze, args.source, acc.entries, key)
@@ -1516,15 +1519,15 @@ def _cmd_guard(args: argparse.Namespace) -> int:
         decision = with_release_age(decision, age)
     shown = accepted.to_dict() if accepted else None
     if args.json:
-        print(render_guard_json(args.source, report, decision, shown, age))
+        print(render_guard_json(named, report, decision, shown, age))
     else:
-        print(render_guard_text(args.source, report, decision, shown, age))
+        print(render_guard_text(named, report, decision, shown, age))
     _warn_accepted(acc, key if not version else f"{key}@{version}", accepted)
     if acc.entries is not None:
         _warn_stale(acc, acc.entries.stale(key))
     if args.write_accept:
         drafts = [] if found_clean else _drafts(key, version, report)
-        nothing = [] if found_clean or drafts else [args.source]
+        nothing = [] if found_clean or drafts else [named]
         return EXIT_OK if _write_accept(acc, drafts + _age_drafts(key, age),
                                         nothing) else EXIT_ERROR
     return EXIT_OK if decision.allow else EXIT_FAIL_ON_HIGH

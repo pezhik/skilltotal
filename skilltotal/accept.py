@@ -24,6 +24,7 @@ from datetime import date
 from typing import Any
 
 from skilltotal import bounded_json
+from skilltotal.masked_secrets import mask_secrets
 
 ACCEPT_FORMAT = "skilltotal-accept"
 ACCEPT_VERSION = 1
@@ -108,8 +109,8 @@ def _entry(number: int, raw: object) -> Acceptance:
         raise AcceptError(f"{where}: \"rules\" must be a list of rule ids")
     reason = raw.get("reason")
     if not isinstance(reason, str) or not reason.strip():
-        raise AcceptError(f"{where} ({component}): \"reason\" is empty; write why its findings "
-                          "are safe, or why the release cannot wait")
+        raise AcceptError(f"{where} ({mask_secrets(component)}): \"reason\" is empty; write why "
+                          "its findings are safe, or why the release cannot wait")
     accepted_by = raw.get("accepted_by", "")
     if not isinstance(accepted_by, str):
         raise AcceptError(f"{where}: \"accepted_by\" must be a string")
@@ -122,8 +123,9 @@ def _entry(number: int, raw: object) -> Acceptance:
             day = date.fromisoformat(expires)
         except ValueError:
             raise AcceptError(f"{where}: \"expires\" {expires} is not a date") from None
-    return Acceptance(number, component.strip(), version.strip(), frozenset(findings),
-                      reason.strip(), tuple(rules), accepted_by.strip(), day,
+    # A file written when the key still held a password keeps matching.
+    return Acceptance(number, mask_secrets(component.strip()), version.strip(),
+                      frozenset(findings), reason.strip(), tuple(rules), accepted_by.strip(), day,
                       release_age)
 
 
@@ -211,7 +213,7 @@ def applied(entries: list[Acceptance], hits: dict[str, str],
 def source_key(source: str) -> str:
     """The component key of a ``guard <source>``: ``npm:<name>``, ``pypi:<name>``,
     ``vscode:<id>`` or ``openvsx:<id>`` (normalized, without the version), else the source as
-    written."""
+    written, a secret in it overwritten: an accept file is committed."""
     from skilltotal.collector import (
         classify_source,
         extension_spec,
@@ -233,7 +235,7 @@ def source_key(source: str) -> str:
         name, _ = pypi_package_spec(text)
         if name:
             return "pypi:" + re.sub(r"[-_.]+", "-", name).lower()
-    return text
+    return mask_secrets(text)
 
 
 def risk_findings(report: dict[str, Any]) -> tuple[list[str], list[str]]:
