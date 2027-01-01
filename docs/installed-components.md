@@ -351,11 +351,44 @@ Components are listed in this order: malicious ones, critical risk, high risk, o
 attention, and the rest. When not all fit, the last ones are left out. Within each group, the first
 MCP server of every config file comes before the second server of any file.
 
-SkillTotal uses the key only to send this machine's snapshot. Whoever gets hold of the key can send
-one in this machine's name, so treat it as a password.
+SkillTotal uses the key to send this machine's snapshot, to read [the company's
+rules](#the-companys-rules) and to ask for a package to be allowed. Whoever gets hold of the key can
+do the same in this machine's name, so treat it as a password.
 
-`skilltotal machine leave` deletes the key. The company keeps the last snapshot until an
-administrator removes the machine.
+`skilltotal machine leave` deletes the key and the stored rules. The company keeps the last snapshot
+until an administrator removes the machine.
+
+### The company's rules
+
+On a machine that joined, the install hooks (the Claude Code plugin and `hook install`), `guard` and
+`guard --installed` apply what the company blocked or allowed.
+
+- **A blocked component is refused** with the company's reason: the hook denies the install, and `guard`
+  exits with 2. The hook and `guard` know npm and PyPI packages; the hook also knows remote MCP servers by
+  their host. Plugins, skills and extensions are compared only by `guard --installed`.
+- **When one release is blocked and it is not known which one would install**, the component is
+  refused too. That is so for a range (`foo@^1`), a check that failed, and an MCP server configured
+  without an exact version. Name an exact release that is not blocked.
+- **An allowed release is not asked about** for its risk, a name close to a popular package's, or
+  an install script or content that could not be read. An approval is for that exact release. It never
+  lifts malicious indicators, your own [minimum release age](cli.md#minimum-release-age), a
+  `--known-malware` hit or an update that gained risk (`--state`).
+- **The packages of a lockfile are not compared** with the rules (`npm ci`, `npm install` with no name).
+
+The rules are fetched from the server the machine joined, and from no other, when one of these
+commands checks something and the stored list is over 10 minutes old. The request carries the key and
+says nothing about the install. The list is stored in `.skilltotal/company-rules.json` in your home
+folder; no file in a project can set the server or the rules.
+
+If the server does not answer within 5 seconds or its answer cannot be used, the last stored list
+applies, however old. With no stored list, nothing is blocked by the company and the component is
+checked as on any other machine. In both cases the command says so.
+
+The key and the list belong to the user, who can delete them or install without the hook: the rules
+guide people and agents and do not lock the machine.
+
+To ask for a package, run `skilltotal machine request npm:name@1.2.3 --reason "what it is for"`. It sends
+the company the package, its version and your reason.
 
 ### Reporting every day
 

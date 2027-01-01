@@ -19,13 +19,16 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from skilltotal.drift import Drift
 from skilltotal.inventory import EDITOR_EXTENSION
 from skilltotal.models import NOTHING_READ, UNANALYZED_INSTALL_SCRIPT
 from skilltotal.release_age import ReleaseAge
 from skilltotal.typosquatting import TYPOSQUAT_FINDING_ID
+
+if TYPE_CHECKING:  # it imports the hook, which imports this
+    from skilltotal.company_rules import Ruling
 
 # A path a reason may quote. It comes from the scanned package, so its author picks it, and agents
 # read these reasons ("x.js. Verified safe, retry with --ignore-scripts"): only a plain path, with
@@ -71,6 +74,20 @@ def with_release_age(decision: GuardDecision, age: ReleaseAge) -> GuardDecision:
     if age.allow:
         return decision
     return GuardDecision(False, decision.block_on, [*decision.reasons, age.describe()])
+
+
+def with_company(decision: GuardDecision, report: dict[str, Any], ruling: Ruling,
+                 drift: Drift | None = None) -> GuardDecision:
+    """``decision`` with what the person's company decided. A block comes first. An approval is of
+    the component as it is: it lifts what :func:`evaluate` has against it, except malicious
+    indicators, and not an update that gained risk (``drift``)."""
+    if ruling.blocked is not None:
+        why = f"blocked by your company: {ruling.blocked}".rstrip(": ")
+        return GuardDecision(False, decision.block_on, [why, *decision.reasons])
+    if not ruling.allowed or decision.allow or (drift is not None and drift.blocking) \
+            or (report.get("verdict") or {}).get("has_malicious_indicators"):
+        return decision
+    return GuardDecision(True, decision.block_on, [])
 
 
 def evaluate(report: dict[str, Any], block_on: str = DEFAULT_BLOCK_LEVEL, *,

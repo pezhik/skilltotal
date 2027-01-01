@@ -80,6 +80,7 @@ from skilltotal.guard import (
     DEFAULT_BLOCK_LEVEL,
     evaluate,
     evaluate_installed,
+    with_company,
     with_release_age,
 )
 from skilltotal.masked_secrets import mask_secrets
@@ -474,7 +475,15 @@ def build_parser() -> argparse.ArgumentParser:
         "--name", metavar="NAME",
         help="What the company calls this machine (default: the computer's name).",
     )
-    machine_sub.add_parser("leave", help="Delete the key and stop reporting.")
+    machine_sub.add_parser("leave", help="Delete the key and the company's rules; stop reporting.")
+    asking = machine_sub.add_parser(
+        "request",
+        help="Ask your company to allow a package.",
+        description="Sends the package, its version and the reason. The people who run your "
+                    "company's panel decide.",
+    )
+    asking.add_argument("package", help="One exact release: npm:name@1.2.3 or pypi:name==1.2.3.")
+    asking.add_argument("--reason", required=True, help="What it is needed for.")
 
     rules = sub.add_parser("rules", help="Inspect the detection rules.")
     rules_sub = rules.add_subparsers(dest="rules_command", required=True)
@@ -1499,14 +1508,20 @@ def _cmd_guard(args: argparse.Namespace) -> int:
         return EXIT_ERROR
 
     from skilltotal.accept import source_key
+    from skilltotal.company_rules import names_package
 
     key = source_key(args.source)
     named = mask_secrets(args.source)
     analyze, seen = _with_dates(analyze, limit)
+    rules = _guard_company() if names_package(args.source) else None
     try:
         report, version, accepted = _scan_accepting(analyze, args.source, acc.entries, key)
     except CollectionError as exc:
         print(f"error: {_fetch_error(exc, args.source)}", file=sys.stderr)
+        why = rules.of_package(args.source, "").blocked if rules else None
+        if why is not None:
+            print(_one_line(f"Blocked by your company: {why}".rstrip(": ")), file=sys.stderr)
+            return EXIT_FAIL_ON_HIGH
         return EXIT_ERROR
     if classify_source(args.source) in ("vscode", "openvsx"):
         # The same extension is judged the same before and after it is installed.
@@ -1514,6 +1529,10 @@ def _cmd_guard(args: argparse.Namespace) -> int:
     else:
         decision = evaluate(report, args.block_on or DEFAULT_BLOCK_LEVEL)
     found_clean = decision.allow
+    if rules:
+        decision = with_company(decision, report, rules.of_package(args.source, version))
+        if decision.allow and not found_clean:
+            print(f"note: {_one_line(named)}: allowed by your company", file=sys.stderr)
     age = _release_age(limit, seen, acc, key) if limit else None
     if age is not None:
         decision = with_release_age(decision, age)
@@ -1532,6 +1551,36 @@ def _cmd_guard(args: argparse.Namespace) -> int:
         return EXIT_OK if _write_accept(acc, drafts + _age_drafts(key, age),
                                         nothing) else EXIT_ERROR
     return EXIT_OK if decision.allow else EXIT_FAIL_ON_HIGH
+
+
+def _guard_company():
+    """The rules of the company this machine joined, or None; what is wrong with them is said."""
+    rules, note = _hook_company()
+    if note:
+        print(f"note: {_one_line(note)}", file=sys.stderr)
+    return rules
+
+
+def _company_ruling(rules, c, version: str = "", report: dict | None = None):
+    """What the company decided about one installed component, found by what a snapshot calls it."""
+    from skilltotal.company_rules import Ruling
+    from skilltotal.snapshot import content, identity
+
+    if rules is None:
+        return Ruling()
+    who = identity({"kind": c.kind, "name": c.name, "version": version or c.version,
+                    "source": c.source, "remote": c.remote, "this_tool": c.this_tool,
+                    "remote_host": c.remote_host})
+    if c.source and c.source.lower().startswith(("npm:", "pypi:")):
+        ruling = rules.of_package(c.source, version, each_start=True)
+        if who["package"] or ruling.blocked is not None:
+            return ruling
+    if who["remote_host"]:
+        return Ruling(rules.blocks_host(who["remote_host"]))
+    family = who["kind"], who["name"], who["origin"]
+    if not rules.knows_local(*family):
+        return Ruling()
+    return rules.of_local(*family, who["version"], content(c.source, report or {}))
 
 
 def _guard_installed(args: argparse.Namespace, limit: timedelta | None = None) -> int:
@@ -1563,6 +1612,7 @@ def _guard_installed(args: argparse.Namespace, limit: timedelta | None = None) -
     acc = _open_accept(args)
     if acc is None:
         return EXIT_ERROR
+    rules = _guard_company()
     components = _discovered(discover, args)
     items: list[dict] = []
     blocked: list[str] = []
@@ -1580,6 +1630,7 @@ def _guard_installed(args: argparse.Namespace, limit: timedelta | None = None) -
             item["decision"] = ("this scanner" if c.this_tool else "remote" if c.remote
                                 else "risky" if c.risky else "not scanned")
             item["note"] = c.note
+            _block_unscanned(item, _company_ruling(rules, c), blocked)
             items.append(item)
             continue
         key = component_key(c.host, c.kind, c.name, c.version)
@@ -1590,12 +1641,16 @@ def _guard_installed(args: argparse.Namespace, limit: timedelta | None = None) -
         except Exception as exc:  # noqa: BLE001 - one bad item must not abort the sweep
             item["decision"] = "error"
             item["note"] = network_failure(exc, c.source) or str(exc)
+            _block_unscanned(item, _company_ruling(rules, c), blocked)
             items.append(item)
             continue
         item["version"] = version
         drift = _track_drift(state, c, report, item, accepted) if args.state else None
         decision = evaluate_installed(report, c.kind, args.block_on, drift)
         found_clean = decision.allow
+        decision = with_company(decision, report, _company_ruling(rules, c, version, report), drift)
+        if decision.allow and not found_clean:
+            item["company"] = "allowed"
         age = _release_age(limit, seen, acc, key) if limit else None
         on_disk = age is not None and classify_source(c.source) == "local"
         if age is not None:
@@ -1655,6 +1710,8 @@ def _guard_installed(args: argparse.Namespace, limit: timedelta | None = None) -
             lines.extend(f"      - {one_line(str(reason))}" for reason in it.get("reasons", []))
             if it.get("accepted"):
                 lines.append(f"      - {one_line(accepted_text(it['accepted']))}")
+            if it.get("company"):
+                lines.append("      - allowed by your company")
             if it.get("release_age", {}).get("accepted_reason"):
                 lines.append("      - release age ACCEPTED: "
                              f"{one_line(str(it['release_age']['accepted_reason']))}")
@@ -1938,6 +1995,12 @@ def _cmd_machine(args: argparse.Namespace) -> int:
             print("This machine no longer reports. Your company still lists its last snapshot "
                   "until an administrator removes the machine." if left
                   else "This machine had not joined a company.")
+            return EXIT_OK
+        if args.machine_command == "request":
+            from skilltotal.company_rules import request
+
+            request(home, args.package, args.reason)
+            print("Sent. The people who run your company's panel will decide.")
             return EXIT_OK
         machine.server_address(args.server)  # before the person types a code
         code = os.environ.get(machine.CODE_ENV) or _asked_code()
@@ -2805,7 +2868,7 @@ def _hook_decide(event, strict_by: str = "") -> dict | None:
                            allow_unchecked=_hook_allowed_unchecked(os.environ),
                            deny_partial=_hook_strict_partial(os.environ),
                            environ=os.environ, home=_home(), osv=_hook_osv(),
-                           deny_osv_gap=_hook_strict_osv(os.environ))
+                           deny_osv_gap=_hook_strict_osv(os.environ), company=_hook_company)
     note = _hook_settings_note(os.environ, ceiling)
     if config_notes:  # the same for every package of the command
         note = f"{_diagnostic(config_notes[0])}. {note}".strip()
@@ -2823,6 +2886,23 @@ def _hook_osv():
     cache = _hook_cache_path().parent / "osv-cache.json"
     return lambda files, cwd, command: osv_lookup.lookup(
         files, cwd, osv_lookup.post, cache, environ=os.environ, home=_home(), command=command)
+
+
+def _block_unscanned(item: dict, ruling, blocked: list[str]) -> None:
+    """A company's block holds for what could not be scanned too."""
+    if ruling.blocked is not None:
+        item["decision"] = "block"
+        item["reasons"] = [f"blocked by your company: {ruling.blocked}".rstrip(": ")]
+        blocked.append(item["name"])
+
+
+def _hook_company():
+    from skilltotal.company_rules import current
+
+    try:
+        return current(_home())
+    except Exception:  # noqa: BLE001 - without the rules the install is still scanned
+        return None, "Company rules not applied: they could not be read."
 
 
 def _home() -> Path | None:

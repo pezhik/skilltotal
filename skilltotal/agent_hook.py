@@ -50,6 +50,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from skilltotal import bounded_json
 from skilltotal.guard import (
@@ -127,6 +128,11 @@ class Install:
     # that lockfile's path.
     pins: tuple[tuple[str, str, str, int], ...] = ()
     pinned_in: str = ""
+    host: str = ""  # a remote MCP server's, for the company's rules
+    # The command asks for a range (`foo@^1`, `foo>=2`): the installer picks the release, and it
+    # need not be the one that is checked.
+    ranged: bool = False
+    named: str = ""  # the npm:/pypi: name when a configured registry leaves no ``source``
 
     def __post_init__(self) -> None:
         # Both are only ever shown (the hook's answer, a CI log, `inventory`), and quote addresses
@@ -1548,15 +1554,15 @@ def _registry_from_config(found: list[Install], cwd: str | None, environ: Mappin
                     item = Install(None, f"{name} at an npm dist-tag SkillTotal could not read "
                                          f"({tag[1]})")
                 else:
-                    item = Install(f"{source}@{tag[0]}")
+                    item = replace(item, source=f"{source}@{tag[0]}")
         elif source.startswith("pypi:"):
             where = py_where
         if where == _MIRROR:
             # The installer fetches from the mirror the scan reads: checked there.
-            out.append(Install(item.source, item.unverifiable, mirror=True) if item.source
-                       else item)
+            out.append(replace(item, mirror=True) if item.source else item)
             continue
-        out.append(Install(None, f"{name} from {where}", registry=True) if where else item)
+        out.append(replace(item, source=None, unverifiable=f"{name} from {where}", registry=True,
+                           named=source) if where else item)
     return list(dict.fromkeys(out))
 
 
@@ -3540,7 +3546,16 @@ def _mcp_remote_url(args: list[str]) -> str | None:
 def _remote_server(url: str) -> Install:
     shown = _shown_host(url)
     does = f"adds the remote MCP server at {shown}" if shown else "adds a remote MCP server"
-    return Install(None, unchecked=REMOTE, does=does)
+    return Install(None, unchecked=REMOTE, does=does, host=_url_host(url))
+
+
+def _url_host(url: str) -> str:
+    """The host an agent connects to, however the URL is written; "" when there is none."""
+    try:
+        # A URL parser of the web takes a backslash for a slash: what follows it is no host.
+        return urlsplit(url.strip().replace("\\", "/")).hostname or ""
+    except ValueError:
+        return ""
 
 
 def _shown_host(url: str) -> str:
@@ -3813,10 +3828,11 @@ def _node_manager(head: str, rest: list[str], shell: str, depth: int,
         return _with_npmrc(_scaffold(args, registry), level)
     if sub in _NPM_UPDATE or (head == "yarn" and sub == "upgrade-interactive"):
         # `npm up lodash` updates lodash to its latest release: that one is checked. With no
-        # package named, everything package.json lists is updated.
+        # package named, everything package.json lists is updated. The range there decides.
         if not _npm_positionals(args, head):
             return [] if _help(rest, _NODE_HELP) else _updates("package.json")
-        return _with_node_project(head, rest, args, _npm_packages(args, registry, head), level)
+        named = [replace(item, ranged=True) for item in _npm_packages(args, registry, head)]
+        return _with_node_project(head, rest, args, named, level)
     if head == "yarn" and sub in (None, "install"):
         # `yarn`, `yarn install`: what package.json lists (`yarn -v` prints a version).
         return [] if _help(rest, _NODE_HELP) else _lockfile("package.json")
@@ -4300,11 +4316,15 @@ def _npm_spec(spec: str, registry: str | None) -> list[Install]:
         return _computed(spec)  # a glob in the name: the shell puts a file name in its place
     if not _NPM_NAME.match(name):
         return []
-    if registry:
-        return [Install(None, f"{name} from {registry}", registry=True)]
     # The version the command asks for is the one to check: `npx x@0.1.2` must not be judged by
     # the latest release. A range (`^1.2`) is resolved by npm, not here, so it checks latest.
-    return [Install(f"npm:{name}@{version}" if _NPM_EXACT.fullmatch(version) else f"npm:{name}")]
+    exact = _NPM_EXACT.fullmatch(version) is not None
+    source = f"npm:{name}@{version}" if exact else f"npm:{name}"
+    ranged = bool(version) and not exact
+    if registry:
+        return [Install(None, f"{name} from {registry}", registry=True, ranged=ranged,
+                        named=source)]
+    return [Install(source, ranged=ranged)]
 
 
 def _github(spec: str, *, pip: bool = False) -> Install | None:
@@ -4501,11 +4521,15 @@ def _py_spec(spec: str, index: str | None) -> list[Install]:
         return []
     if spec[m.end():m.end() + 1] in ("*", "?"):
         return _computed(spec)  # a glob in the name: the shell puts a file name in its place
-    if index:
-        return [Install(None, f"{m.group(0)} from {index}", registry=True)]
     # `requests==2.31.0` checks 2.31.0; a range or wildcard is resolved by pip, so it checks latest.
-    pin = _PY_EXACT.match(re.sub(r"^\[[^\]]*\]", "", spec[m.end():]))
-    return [Install(f"pypi:{m.group(0)}=={pin.group(1)}" if pin else f"pypi:{m.group(0)}")]
+    asked = re.sub(r"^\[[^\]]*\]", "", spec[m.end():])
+    pin = _PY_EXACT.match(asked)
+    source = f"pypi:{m.group(0)}=={pin.group(1)}" if pin else f"pypi:{m.group(0)}"
+    ranged = pin is None and bool(asked.strip())
+    if index:
+        return [Install(None, f"{m.group(0)} from {index}", registry=True, ranged=ranged,
+                        named=source)]
+    return [Install(source, ranged=ranged)]
 
 
 def _python_module(rest: list[str], shell: str, depth: int, level: _Level,
@@ -5177,8 +5201,9 @@ def _pyproject(head: str, rest: list[str], shell: str, depth: int,
         # `--no-sync` (pdm) and `--outdated` (pipenv) install nothing.
         if specs:
             return _with_py_project(
-                [item for spec in specs for item in _py_spec(spec, index)], args, level,
-                ("Pipfile" if head == "pipenv" else "pyproject.toml",), _UPDATE_NOTHING)
+                [replace(item, ranged=True) for spec in specs for item in _py_spec(spec, index)],
+                args, level, ("Pipfile" if head == "pipenv" else "pyproject.toml",),
+                _UPDATE_NOTHING)
         if _help(args, _PY_HELP) or any(a in _UPDATE_NOTHING for a in args):
             return []
         return _updates("Pipfile" if head == "pipenv" else "pyproject.toml")
@@ -5426,7 +5451,7 @@ def hook_response(
     strict: bool = False, allow_unchecked: frozenset[str] = frozenset(), strict_by: str = "",
     deny_partial: bool = False, environ: Mapping[str, str] | None = None,
     home: Path | None = None, osv: Callable[[list[str], str | None, str], Any] | None = None,
-    deny_osv_gap: bool = False,
+    deny_osv_gap: bool = False, company: Callable[[], tuple[Any, str]] | None = None,
 ) -> dict[str, Any] | None:
     """Claude Code's answer for one PreToolUse event, or None to stay silent.
 
@@ -5463,6 +5488,13 @@ def hook_response(
 
     A report with ``release_age`` (a sentence) is of a release younger than the person's minimum, or
     of one whose age is not known. It is asked about like a package that could not be checked.
+
+    ``company()`` gives the rules of the company this machine joined
+    (``skilltotal.company_rules.current``) and a line about them for the person. What it blocked
+    is denied without a scan. When one release is blocked and which one installs cannot be told (a
+    range, an MCP server that takes the current release at each start, a check that did not end),
+    the install is denied too. A release it allowed passes where the hook would ask about its
+    risk; malicious indicators still deny it.
     """
     shell = _TOOL_SHELLS.get(str(event.get("tool_name")))
     if shell is None:
@@ -5477,6 +5509,11 @@ def hook_response(
         installs = _resolve_plugins(installs, environ, home)
         installs = _registry_from_config(installs, cwd, environ, home, command)
     installs = _settle_pins(installs, environ, home)
+    rules, rules_note = company() if company is not None else (None, "")
+    refused: list[str] = []  # what the company blocked
+    can_ask = False  # `machine request` takes a package, not a server
+    unresolved: list[str] = []  # packages for which the check gave no exact release
+    each_start = _MCP_ADD.search(command) is not None
 
     denied: list[str] = []
     asked: list[str] = []
@@ -5492,6 +5529,22 @@ def hook_response(
     checked = 0
     from_registry = False  # an asked install came from a configured registry or index
     for item in installs:
+        package = item.source or item.named
+        why = None if rules is None else (rules.blocks(package) if package
+                                          else rules.blocks_host(item.host))
+        if why is not None:
+            refused.append(_refusal(_clip(package or item.host), why))
+            can_ask = can_ask or bool(package)
+            continue
+        # The release that is checked here is not surely the one that runs.
+        open_release = item.ranged or each_start
+        if rules is not None and package:
+            why = rules.may_block(package) if open_release or not item.source else None
+            if why is not None:
+                refused.append(_open_refusal(package, why))
+                can_ask = True
+                continue
+            unresolved.append(package)
         if item.unchecked:
             if item.ask and not strict:
                 changed.append(item)
@@ -5569,6 +5622,13 @@ def hook_response(
         modules = report.get("submodules") if item.submodules else None
         # Set by the scan when the person's minimum release age holds this release back.
         held_by_age = report.get("release_age")
+        # Now the release is known; a file from a mirror may be another one under that name.
+        release = _checked_label(source, report)
+        why = None if rules is None else rules.blocks(release)
+        if rules is not None and rules.may_block(release) is None:
+            unresolved.remove(source)
+        allowed = (rules is not None and not item.mirror and rules.allows(release)
+                   and not (open_release and rules.may_differ(source)))
         # The hint names the release that was checked, so `skilltotal scan` reads the same one.
         if verdict.get("has_malicious_indicators"):
             flagged = _flagged_plugins(report) if item.marketplace else []
@@ -5576,6 +5636,9 @@ def hook_response(
                      f"{' and more' if len(flagged) > 5 else ''}: " if flagged else "")
             denied.append(_sentence(f"{shown}: {named}{_malicious_detail(report)}"))
             scanned.append(label)
+        elif why is not None:
+            refused.append(_refusal(shown, why))
+            can_ask = True
         elif isinstance(modules, list) and modules:
             # The skills installer fetches them; the scan read none of them.
             urls = [u for u in modules if isinstance(u, str) and _PLAIN_SUBMODULE.fullmatch(u)]
@@ -5584,13 +5647,15 @@ def hook_response(
             asked.append(f"{shown}: the skills installer also fetches its git submodule{which}, "
                          f"which SkillTotal does not, so what that holds was not checked.")
             scanned.append(label)
-        elif not decision.allow or (_looks_typosquatted(report)
-                                    and not source.startswith(_MARKET_SOURCES)):
+        elif not allowed and (not decision.allow or (_looks_typosquatted(report)
+                              and not source.startswith(_MARKET_SOURCES))):
             asked.append(_sentence(f"{shown}: {_ask_detail(report)}"))
             scanned.append(label)
         else:
             entry = (f"{shown}: risk {report.get('risk_score', 0)}/100 "
                      f"({report.get('risk_level', 'unknown')})")
+            if allowed:
+                entry += ", allowed by your company"
             gaps = _gaps(report)
             if gaps:  # a low score says nothing about what was not read
                 entry += f", partly analyzed ({'; '.join(gaps)})"
@@ -5605,6 +5670,12 @@ def hook_response(
         if held_by_age and not verdict.get("has_malicious_indicators"):
             asked.append(_sentence(f"{label}: {held_by_age}"))
 
+    for source in dict.fromkeys(unresolved):
+        why = rules.may_block(source)
+        if why is not None:
+            refused.append(_open_refusal(source, why))
+            can_ask = True
+
     osv_listed: list[str] = []
     osv_line = ""
     osv_gap = False  # strict mode denies a lookup that covered less than it should have
@@ -5614,6 +5685,7 @@ def hook_response(
         osv_listed = found.hit_lines()
         osv_line = found.line()
         osv_gap = strict and deny_osv_gap and found.incomplete
+    osv_line = _line(osv_line, rules_note)
 
     if changed:
         asked.append(f"This install also {_does(changed)}. SkillTotal did not check that.")
@@ -5649,6 +5721,13 @@ def hook_response(
         reason = f"{reason} {_details(scanned)}"
         if osv_listed:
             reason += f" OSV also lists as malicious: {'; '.join(osv_listed)}."
+        return _answer(permission="deny", reason=reason,
+                       message=_line(reason, _not_checked(unchecked, rest=True), osv_line))
+    if refused:
+        reason = "Your company does not allow this install. " + " ".join(refused)
+        if can_ask:
+            reason += (" A person can ask for it: "
+                       "skilltotal machine request <package> --reason <why>.")
         return _answer(permission="deny", reason=reason,
                        message=_line(reason, _not_checked(unchecked, rest=True), osv_line))
     if strict and (asked or blocked or held or osv_gap):
@@ -5957,6 +6036,18 @@ def _risk_detail(report: dict[str, Any]) -> str:
     top = max(scored, key=lambda f: rank.get(str(f.get("severity")), 0))
     title = str(top.get("title") or top.get("id") or "Risky construct")
     return f"{summary}; top finding: {title}{_evidence_at(top)}"
+
+
+def _refusal(shown: str, why: str) -> str:
+    return _sentence(f"{shown} is blocked: {_clip(why, 200)}" if why else f"{shown} is blocked")
+
+
+def _open_refusal(source: str, why: str) -> str:
+    """One release is blocked, and the command does not settle which one it installs."""
+    lead = (f"{_clip(source)} is blocked: your company blocked one of its releases, and which "
+            f"release this installs is not known")
+    reason = _sentence(f"{lead}. The company's reason: {_clip(why, 200)}" if why else lead)
+    return f"{reason} Name an exact release that is not blocked."
 
 
 def _sentence(text: str) -> str:

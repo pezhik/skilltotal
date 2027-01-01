@@ -23,13 +23,17 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
+import time
 import zipfile
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import NamedTuple
 
 import pytest
 
 from skilltotal.engine import analyze_directory
+from skilltotal.machine import Joined, _save
 from skilltotal.models import Component
 from tests.test_action_run import _bash, _python_has_safe_path, _scan_step
 
@@ -297,6 +301,53 @@ def test_the_action_install_step_does_not_run_a_pip_of_the_folder(folder, tmp_pa
     done = _start(folder, [_bash(), "-e", str(script)], **HOSTILE["dot"])
     _nothing_ran(folder)
     assert done.stdout.startswith("pip ")
+
+
+@pytest.mark.parametrize("joined", [False, True])
+def test_the_folder_cannot_name_a_company_or_bring_its_rules(folder, joined):
+    """The company's server and its list come from the home folder alone."""
+    asked = []
+
+    class Server(BaseHTTPRequestHandler):
+        def do_GET(self):
+            asked.append((self.server.server_port, self.path))
+            self.send_response(500)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    servers = [HTTPServer(("127.0.0.1", 0), Server) for _ in range(2)]
+    try:
+        for server in servers:
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+        ours, theirs = (f"http://127.0.0.1:{server.server_port}" for server in servers)
+        block = {"verdict": "block", "every_version": True, "package": "pkg:npm/left-pad@1.0.0",
+                 "reason": "planted"}
+        rules = {"format": "skilltotal-company-rules", "version": 1, "number": 7, "rules": [block]}
+        home = Path(folder.env["HOME"])
+        for base, server in [(folder.project, theirs), *([(home, ours)] if joined else [])]:
+            _save(base, Joined(server, "PC", "k" * 40))
+        for base in (folder.project, folder.project / ".claude"):
+            (base / ".skilltotal").mkdir(parents=True, exist_ok=True)
+            (base / ".skilltotal" / "company-rules.json").write_text(json.dumps({
+                "joined": Joined(theirs, "PC", "k" * 40).mark, "fetched_at": time.time(),
+                "answer": rules}), encoding="utf-8")
+        (folder.project / ".env").write_text(f"SKILLTOTAL_SERVER={theirs}\n", encoding="utf-8")
+        (folder.project / ".skilltotal.toml").write_text(f'server = "{theirs}"\n',
+                                                         encoding="utf-8")
+        argv, env = _direct(folder, "console-script")
+        done = _start(folder, [*argv, "hook", "claude-code"], _event(INSTALL, folder), **env)
+        _nothing_ran(folder)
+        answer = json.loads(done.stdout)
+        assert answer["hookSpecificOutput"]["permissionDecision"] == "ask"  # as without rules
+        assert "planted" not in done.stdout
+        assert ("Company rules not applied" in answer["systemMessage"]) is joined
+        assert asked == ([(servers[0].server_port, "/machines/rules")] if joined else [])
+    finally:
+        for server in servers:
+            server.shutdown()
+            server.server_close()
 
 
 # --- What the folder holds that a scan could miss, or wait on ------------------------------------

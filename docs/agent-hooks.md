@@ -224,7 +224,7 @@ component on disk is scanned without a network request.
 
 Scanning itself stays offline: `scan` of a local folder, archive or file, `guard` on a file and
 everything `engine.analyze` does on a folder make no network request. The hook does two things that
-do:
+do, and a third on a machine that joined a company:
 
 1. **It fetches the packages a command names**, from the npm registry, PyPI, GitHub or a
    marketplace, to scan them on your machine. Those hosts see an ordinary download. With a
@@ -236,6 +236,9 @@ do:
    Google), and nothing else: no path, project name, file content, hash, account or identifier. OSV
    sees the address the request comes from, as any web server does. To turn it off, set
    `SKILLTOTAL_OSV=0`.
+3. **After `skilltotal machine join`, it fetches the company's rules** from the company's server, at
+   most every 10 minutes while the server answers. It sends the machine's key and nothing about the
+   install. See [the company's rules](installed-components.md#the-companys-rules).
 
 ### The lockfile lookup
 

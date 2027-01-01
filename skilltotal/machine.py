@@ -4,8 +4,12 @@ Nothing here runs by itself. ``skilltotal machine join`` is a person's or an IT 
 and only ``skilltotal inventory --send`` sends anything: the document ``inventory --snapshot``
 prints without its code lines, to the one server the machine joined.
 
-The key the server gives is used for that alone. It is kept in the user's home folder, readable by
-that user only, and is never printed.
+On a machine that joined, the install hook and ``guard`` also ask that server for the company's
+rules (``company_rules``) and tell it nothing about the install.
+
+The key the server gives is used for this alone, and by ``machine request``, which asks for a
+package to be allowed. It is kept in the user's home folder, readable by that user only, and is
+never printed.
 
 Pure library: no printing. Every failure is a :class:`MachineError` with a line for the person.
 """
@@ -13,6 +17,7 @@ Pure library: no printing. Every failure is a :class:`MachineError` with a line 
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import http.client
 import json
 import os
@@ -29,6 +34,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from skilltotal.deadline import within
+from skilltotal.masked_secrets import MARK
 from skilltotal.osv_lookup import _NoRedirects
 
 CODE_ENV = "SKILLTOTAL_JOIN_CODE"
@@ -45,7 +51,7 @@ _LEAST_SEND_S = _TIMEOUT_S / 2 + 5
 _KEY = re.compile(r"[A-Za-z0-9_-]{16,200}")
 _LOOPBACK = {"localhost", "127.0.0.1", "::1"}
 
-Send = Callable[[str, str, bytes, dict[str, str]], tuple[int, bytes]]
+Send = Callable[[str, str, bytes | None, dict[str, str]], tuple[int, bytes]]
 
 
 class MachineError(Exception):
@@ -70,12 +76,23 @@ class Joined:
     name: str
     key: str
 
+    @property
+    def mark(self) -> str:
+        """What a file kept for this membership is tied to. Every join gets a key of its own, so
+        nothing kept under one company passes for another's; the key itself is not in the mark."""
+        return hashlib.sha256(f"{self.server} {self.key}".encode()).hexdigest()
+
     def __repr__(self) -> str:  # a key in a traceback or a log is a leaked key
         return f"Joined(server={self.server!r}, name={self.name!r})"
 
 
 def machine_file(home: Path) -> Path:
     return home / ".skilltotal" / "machine.json"
+
+
+def rules_file(home: Path) -> Path:
+    """The company's rules as last fetched (``company_rules``)."""
+    return home / ".skilltotal" / "company-rules.json"
 
 
 def server_address(raw: str) -> str:
@@ -127,20 +144,27 @@ def _save(home: Path, joined: Joined) -> None:
 
 
 def leave(home: Path) -> bool:
-    """Forget the key. False when the machine had not joined."""
+    """Forget the key and the company's rules. False when the machine had not joined."""
+    joined = _delete(machine_file(home))  # first: without the key the rules do not apply
+    _delete(rules_file(home))
+    return joined
+
+
+def _delete(path: Path) -> bool:
     try:
-        machine_file(home).unlink()
+        path.unlink()
         return True
     except FileNotFoundError:
         return False
     except OSError as exc:
-        raise MachineError(f"cannot delete {machine_file(home)}: {exc.strerror}") from exc
+        raise MachineError(f"cannot delete {path}: {exc.strerror}") from exc
 
 
-def http_send(method: str, url: str, body: bytes, headers: dict[str, str],
-              timeout: float = _TIMEOUT_S) -> tuple[int, bytes]:
-    """One request, for ``timeout`` seconds in all. A redirect is an answer, never followed: the
-    key goes to one server. :class:`Busy` when the server asks to come back later."""
+def http_send(method: str, url: str, body: bytes | None, headers: dict[str, str],
+              timeout: float = _TIMEOUT_S, limit: int = _MAX_ANSWER) -> tuple[int, bytes]:
+    """One request, for ``timeout`` seconds in all; of an answer ``limit`` bytes are read. A
+    redirect is an answer, never followed: the key goes to one server. :class:`Busy` when the
+    server asks to come back later."""
     request = urllib.request.Request(  # noqa: S310 - server_address allowed the scheme
         url, data=body, method=method,
         headers={"Content-Type": "application/json", "User-Agent": "skilltotal", **headers})
@@ -152,7 +176,7 @@ def http_send(method: str, url: str, body: bytes, headers: dict[str, str],
     def exchange() -> tuple[int, bytes]:
         try:
             with opener.open(request, timeout=timeout) as answer:  # nosec B310 - see above
-                return answer.status, answer.read(_MAX_ANSWER)
+                return answer.status, answer.read(limit)
         except urllib.error.HTTPError as exc:
             with exc:
                 retry_after = exc.headers.get("Retry-After")
@@ -163,20 +187,30 @@ def http_send(method: str, url: str, body: bytes, headers: dict[str, str],
     return within(timeout, exchange)
 
 
-def _call(send: Send, method: str, url: str, body: bytes, headers: dict[str, str],
+def _call(send: Send, method: str, url: str, body: bytes | None, headers: dict[str, str],
           ) -> tuple[int, dict[str, Any]]:
     host = urlsplit(url).netloc
+    key = headers.get("Authorization", "").removeprefix("Bearer ")
+
+    def without_key(text: str) -> str:
+        """The server writes these texts, and a hostile one could repeat the key in them."""
+        return text.replace(key, MARK) if key else text
+
     try:
         status, raw = send(method, url, body, headers)
     # URLError and timeouts are OSError; HTTPException is an answer that is not HTTP.
     except (OSError, ValueError, http.client.HTTPException) as exc:
         reason = getattr(exc, "reason", None) or exc
-        raise MachineError(f"no answer from {host}: {str(reason)[:200]}") from exc
+        raise MachineError(f"no answer from {host}: {without_key(str(reason))[:200]}") from exc
     try:
         answer = json.loads(raw) if raw else {}
     except (ValueError, RecursionError):
         answer = {}
-    return status, answer if isinstance(answer, dict) else {}
+    if not isinstance(answer, dict):
+        answer = {}
+    if isinstance(answer.get("detail"), str):
+        answer["detail"] = without_key(answer["detail"])
+    return status, answer
 
 
 def _why(status: int, answer: dict[str, Any]) -> str:

@@ -11,7 +11,7 @@ Every `skilltotal` command and flag, the sources it reads, the exit codes and th
 | [`guard --installed`](#guard) | Allow or block everything installed on this machine |
 | [`inventory`](#inventory) | List and scan what is installed; export an AI-BOM |
 | [`watch`](#watch) | Scan only what changed among the installed components |
-| [`machine`](#machine) | Join the company that collects this machine's reports, or leave it |
+| [`machine`](#machine) | Join the company that collects this machine's reports, leave it, or ask it to allow a package |
 | [`rules list`](#rules-list) | List the detection rules |
 | [`mcp`](#mcp) | Run SkillTotal as an MCP server for your agent |
 | [`hook claude-code`](#hook-claude-code) | The Claude Code plugin's install check |
@@ -414,12 +414,15 @@ Use `guard --installed --known-malware` for that check. See
 
 ```bash
 skilltotal machine join --server https://panel.example.com
+skilltotal machine request npm:name@1.2.3 --reason "what it is for"
 skilltotal machine leave
 ```
 
 For companies that collect reports. `join` asks for the code an administrator gave you and stores the
-key the server answers with; `--name NAME` sets what the company calls this machine. `leave` deletes
-the key. The exit code is 1 when the command fails. Only `inventory --send` sends a snapshot.
+key the server answers with; `--name NAME` sets what the company calls this machine. `request`
+asks the company to allow one exact npm or PyPI release. `leave` deletes the key. The exit code is 1
+when the command fails. Only `inventory --send` sends a snapshot. After joining, `guard` and the
+install hooks apply [the company's rules](installed-components.md#the-companys-rules).
 See [reporting to your company](installed-components.md#reporting-to-your-company).
 
 ## rules list

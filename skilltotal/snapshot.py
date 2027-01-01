@@ -99,6 +99,18 @@ def _malicious(item: dict[str, Any], report: dict[str, Any]) -> bool:
     return bool(verdict.get("has_malicious_indicators") or item.get("known_malware"))
 
 
+def identity(item: dict[str, Any]) -> dict[str, Any]:
+    """What names a component to its company, without the hash of its files."""
+    return {
+        "kind": _text(item.get("kind")),
+        "name": _name(item.get("name")),
+        "version": _name(item.get("version")),
+        "package": _package(item.get("source")),
+        "origin": _origin(item),
+        "remote_host": _host(item.get("remote_host")),
+    }
+
+
 def _component(item: dict[str, Any], report: dict[str, Any] | None,
                code_lines: bool) -> dict[str, Any]:
     source = item.get("source")
@@ -108,13 +120,8 @@ def _component(item: dict[str, Any], report: dict[str, Any] | None,
     secret_lines = _secret_lines(report)
     return {
         "agent": _agent(str(item.get("host") or "")),
-        "kind": _text(item.get("kind")),
-        "name": _name(item.get("name")),
-        "version": _name(item.get("version")),
-        "package": _package(source),
-        "origin": _origin(item),
-        "remote_host": _host(item.get("remote_host")),
-        "content_sha256": _content(source, report),
+        **identity(item),
+        "content_sha256": content(source, report),
         "status": _status(item, report),
         "risk_level": report.get("risk_level"),
         "malicious": _malicious(item, report),
@@ -222,7 +229,7 @@ def _status(item: dict[str, Any], report: dict[str, Any]) -> str:
     return "scan_failed" if item.get("error") else "not_scanned"
 
 
-def _content(source: object, report: dict[str, Any]) -> str | None:
+def content(source: object, report: dict[str, Any]) -> str | None:
     """What names the exact content: the scanned archive's hash, else the folder's."""
     archive = (report.get("component") or {}).get("artifact_sha256")
     if archive:

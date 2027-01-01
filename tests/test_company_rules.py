@@ -1,0 +1,716 @@
+"""The rules of the company a machine joined: read as data, kept, and applied by the hook."""
+
+from __future__ import annotations
+
+import http.client
+import json
+import time
+
+import pytest
+
+from skilltotal import cli, company_rules
+from skilltotal.agent_hook import CheckInBackground, hook_response
+from skilltotal.inventory import DiscoveredComponent
+from skilltotal.machine import Joined, MachineError, _save, rules_file
+from skilltotal.models import UNANALYZED_TITLES
+from skilltotal.snapshot import content_sha256
+from tests.test_agent_hook import _bash, _report
+from tests.test_machine import KEY, home, panel  # noqa: F401
+
+JOINED = Joined("https://panel.example.com", "PC-1", "k" * 40)
+
+
+def _rule(verdict="block", package=None, every=False, host=None, reason="Not approved") -> dict:
+    return {"verdict": verdict, "every_version": every, "reason": reason, "package": package,
+            "remote_host": host, "kind": "mcp_server", "name": "x", "version": "",
+            "origin": "registry", "content_sha256": None}
+
+
+def _doc(*rules: dict, number=1) -> dict:
+    return {"format": "skilltotal-company-rules", "version": 1, "number": number,
+            "rules": list(rules)}
+
+
+def _parsed(*rules: dict) -> company_rules.Rules:
+    return company_rules.parse(_doc(*rules))
+
+
+def _hook(command: str, *rules: dict, report=None, note="", strict=False):
+    calls: list[str] = []
+
+    def scan(source, _timeout, **_options):
+        calls.append(source)
+        return report or _report()
+
+    out = hook_response(_bash(command), scan=scan, strict=strict,
+                        company=lambda: (company_rules.parse(_doc(*rules)), note))
+    return out, calls
+
+
+def _said(out) -> tuple[str | None, str]:
+    spec = out["hookSpecificOutput"]
+    return spec.get("permissionDecision"), spec.get("permissionDecisionReason", "")
+
+
+@pytest.mark.parametrize(("command", "rule"), [
+    ("npm install left-tool", _rule(package="pkg:npm/left-tool@1.0.0", every=True)),
+    ("npm install left-tool@2.1.0", _rule(package="pkg:npm/left-tool@1.0.0", every=True)),
+    ("npm install @acme/tool@1.0.0", _rule(package="pkg:npm/%40acme/tool@1.0.0")),
+    ("pip install Some_Tool==1.0", _rule(package="pkg:pypi/some-tool@1.0")),
+    ("claude mcp add --transport http notes https://Notes.example.com/mcp",
+     _rule(host="notes.example.com")),
+])
+@pytest.mark.parametrize("strict", [False, True])
+def test_a_blocked_component_is_denied_without_a_scan(command, rule, strict):
+    out, calls = _hook(command, rule, strict=strict)
+    verdict, reason = _said(out)
+    assert verdict == "deny" and "Your company does not allow" in reason
+    assert "Not approved" in reason and calls == []
+
+
+@pytest.mark.parametrize("url", [
+    "https://evil.example/mcp", "https://EVIL.Example/mcp", "https://evil.example./mcp",
+    "https://evil.example:/mcp", "https://evil.example.:8443/mcp", "https://evil.example?x=1",
+    "https://u:p@evil.example/mcp", "https://u@x@evil.example/mcp", "https://evil%2Eexample/mcp",
+    "https://evil\u3002example/mcp", "wss://evil.example/mcp",
+    "https://evil.example\\@good.example/mcp",
+])
+def test_a_blocked_host_is_blocked_however_it_is_written(url):
+    server = json.dumps({"type": "http", "url": url})
+    out, _ = _hook(f"claude mcp add-json n '{server}'", _rule(host="evil.example"))
+    verdict, reason = _said(out)
+    assert verdict == "deny" and "evil" in reason.lower() and "u:p" not in reason
+    assert "machine request" not in reason  # it takes a package
+
+
+@pytest.mark.parametrize("rule, host, same", [
+    ("b\u00fccher.example", "xn--bcher-kva.example", True),
+    ("xn--bcher-kva.example", "B\u00dcCHER.example", True),
+    ("evil.example.", "evil.example", True), ("evil.example", "not-evil.example", False),
+    ("evil.example", "evil.example.good.example", False), ("evil.example", "", False),
+    ("evil.example", "a" * 70 + ".example", False), (".", "", False),
+])
+def test_two_spellings_of_one_host_are_one(rule, host, same):
+    rules = company_rules.parse(_doc(_rule(host=rule)))
+    assert (rules.blocks_host(host) is not None) is same
+
+
+def test_another_host_with_the_blocked_one_in_its_address_is_not_blocked():
+    out, _ = _hook("claude mcp add --transport http n https://good.example/evil.example",
+                   _rule(host="evil.example"))
+    assert _said(out)[0] is None
+
+
+def test_a_block_of_the_release_the_registry_serves_now():
+    report = {**_report(), "component": {"name": "left-tool", "version": "3.0.0"}}
+    out, calls = _hook("npm install left-tool", _rule(package="pkg:npm/left-tool@3.0.0"),
+                       report=report)
+    assert _said(out)[0] == "deny" and calls == ["npm:left-tool"]
+
+
+@pytest.mark.parametrize("command", [
+    "npm install left-tool@1.0.1", "npm install left-tools@1.0.0", "npm install @x/left-tool@1.0.0",
+    "pip install left-tool==1.0.0",
+])
+def test_a_block_of_one_release_is_about_that_release(command):
+    out, _ = _hook(command, _rule(package="pkg:npm/left-tool@1.0.0"))
+    assert _said(out)[0] is None
+
+
+@pytest.mark.parametrize("package", ["pkg:npm/left-tool", "pkg:npm/left-tool@latest",
+                                     "pkg:npm/left-tool@^1"])
+@pytest.mark.parametrize("command", [
+    "npm i left-tool", "npx -y left-tool", "npm i left-tool@9.9.9",
+    "claude mcp add x -- npx -y left-tool", "npm i left-tool@latest",
+])
+def test_a_block_that_names_no_release_is_of_the_component(package, command):
+    out, calls = _hook(command, _rule(package=package))
+    assert _said(out)[0] == "deny" and calls == []
+    assert not company_rules.parse(_doc(_rule("allow", package))).allows("npm:left-tool")
+
+
+def _resolved(version: str) -> dict:
+    return {**_report(), "component": {"name": "left-tool", "version": version}}
+
+
+_NPM, _PYPI = _rule(package="pkg:npm/left-tool@1.0.0"), _rule(package="pkg:pypi/left-tool@1.0.0")
+
+
+@pytest.mark.parametrize(("command", "rule"), [
+    ("npm i left-tool@^1", _NPM), ("npx -y left-tool@1", _NPM), ("npm i 'left-tool@<2'", _NPM),
+    ("claude mcp add x -- npx -y left-tool", _NPM),
+    ("codex mcp add x -- npx -y left-tool@latest", _NPM),
+    ("npm i left-tool --registry https://npm.example.com", _NPM),
+    ("npm update left-tool", _NPM), ("poetry update left-tool", _PYPI),
+    ("pip install 'left-tool>=0.9'", _PYPI), ("pip install left-tool==1.*", _PYPI),
+    ("pip install left_tool~=1.0", _PYPI), ("pipx install 'left-tool<2'", _PYPI),
+    ("uv add 'left-tool>=1'", _PYPI), ("claude mcp add x -- uvx left-tool", _PYPI),
+    ("claude mcp add x -- uvx --from 'left-tool[cli]' run", _PYPI),
+    ("pip install left-tool --index-url https://pypi.example.com/simple", _PYPI),
+])
+def test_a_release_nobody_can_tell_is_blocked_when_one_of_them_is(command, rule):
+    out, calls = _hook(command, rule, report=_resolved("2.0.0"))
+    verdict, reason = _said(out)
+    assert verdict == "deny" and "is not known" in reason and "Not approved" in reason
+    assert "Name an exact release" in reason and calls == []
+
+
+@pytest.mark.parametrize("command", [
+    "npm i left-tool", "npx -y left-tool", "npx -y left-tool@latest", "npm i left-tool@2.0.0",
+    "claude mcp add x -- npx -y left-tool@2.0.0",
+])
+def test_a_known_other_release_is_not_blocked(command):
+    out, calls = _hook(command, _NPM, report=_resolved("2.0.0"))
+    assert _said(out)[0] is None and calls
+
+
+@pytest.mark.parametrize("command", ["npx -y left-tool", "pip install left-tool",
+                                     "uvx left-tool", "uvx left-tool@latest"])
+@pytest.mark.parametrize("failure", [
+    RuntimeError("boom"), TimeoutError(), CheckInBackground(5.0), None])
+def test_a_check_without_a_release_leaves_the_block_in_force(command, failure):
+    def scan(_source, _timeout, **_options):
+        if failure is not None:
+            raise failure
+        return _resolved("")
+
+    def ask(*rules):
+        return _said(hook_response(_bash(command), scan=scan, company=lambda: (
+            company_rules.parse(_doc(*rules)), "")))
+
+    assert ask(_NPM, _PYPI)[0] == "deny"
+    assert ask(_rule(package="pkg:npm/other@1.0.0"))[0] == (None if failure is None else "ask")
+
+
+def test_a_package_past_the_limit_of_one_command_is_still_blocked():
+    names = " ".join(f"tool-{n}" for n in range(20))
+    out, _ = _hook(f"npm i {names} left-tool", _NPM, report=_resolved("2.0.0"))
+    assert _said(out)[0] == "deny" and "left-tool" in _said(out)[1]
+
+
+def test_a_blocked_package_from_a_configured_registry_is_blocked():
+    rule = _rule(package="pkg:npm/left-tool@1.0.0", every=True)
+    out = hook_response(_bash("npm i left-tool"), scan=lambda *_a, **_k: _report(),
+                        environ={"NPM_CONFIG_REGISTRY": "https://npm.example.com"},
+                        company=lambda: (company_rules.parse(_doc(rule)), ""))
+    assert _said(out)[0] == "deny"
+
+
+# (the rule, the package, the block covers it, an approval covers it): the cases of the company
+# server's own tests. It compares the same two texts, so a row changes here and there or not at all.
+SAME = [
+    ("pkg:pypi/mcp_server.Git@1.0", "pkg:pypi/mcp-server-git@1.0", True, True),
+    ("pkg:npm/%40Acme/Tool@1.0.0", "pkg:npm/%40acme/tool@1.0.0", True, True),
+    ("pkg:npm/%40acme/tool@1.0.0", "pkg:npm/%40Acme/Tool@1.0.0", True, True),
+    ("pkg:npm/@acme/tool@1.0.0", "pkg:npm/%40acme/tool@1.0.0", True, True),
+    ("pkg:npm/bad_tool@1.0.0", "pkg:npm/bad-tool@1.0.0", False, False),  # npm has two there
+    ("pkg:npm/tool@v1.0.0", "pkg:npm/tool@1.0.0", True, False),
+    ("pkg:npm/tool@1.0.0+build.5", "pkg:npm/tool@1.0.0", True, False),
+    ("pkg:npm/tool@1.0.0", "pkg:npm/tool@1.0.0-rc.1", False, False),
+    ("pkg:npm/tool@1.0.0", "pkg:pypi/tool@1.0.0", False, False),
+    ("pkg:pypi/tool@1.0", "pkg:pypi/tool@1.0.0", True, False),
+    (f"pkg:pypi/tool@1{'.0' * 70}", "pkg:pypi/tool@1.0", True, False),
+    ("pkg:pypi/tool@1.0", "pkg:pypi/tool@1.0.1", False, False),
+    ("pkg:pypi/tool@1.0", "pkg:pypi/tool@10", False, False),
+    ("pkg:pypi/tool@1.0RC1", "pkg:pypi/tool@1.0rc1", True, False),
+    ("pkg:pypi/tool@1.0rc1", "pkg:pypi/tool@1.0.0-c.1", True, False),
+    ("pkg:pypi/tool@1.0rc1", "pkg:pypi/tool@1.0", False, False),
+    ("pkg:pypi/tool@1.0a", "pkg:pypi/tool@1.0alpha0", True, False),
+    ("pkg:pypi/tool@1.0", "pkg:pypi/tool@1!1.0", True, False),
+    ("pkg:pypi/tool@1.0.post1", "pkg:pypi/tool@1.0-1", True, False),
+    ("pkg:pypi/tool@1.0rc1-2", "pkg:pypi/tool@1.0rc1.post2", True, False),
+    ("pkg:pypi/tool@1.0rc1-2", "pkg:pypi/tool@1.0rc12", False, False),
+    ("pkg:pypi/tool@1.0-1.dev2", "pkg:pypi/tool@1.0.post1.dev2", True, False),
+    ("pkg:pypi/tool@2.1+cpu", "pkg:pypi/tool@2.1+cu121", False, False),
+    ("pkg:pypi/tool@2.1+cpu", "pkg:pypi/tool@2.1", True, False),  # pip may install +cpu for it
+    ("pkg:pypi/tool@2.1", "pkg:pypi/tool@2.1+cpu", True, False),
+    ("pkg:pypi/tool@2.1+Linux_X.07", "pkg:pypi/tool@2.1.0+linux-x-7", True, False),
+]
+
+
+@pytest.mark.parametrize(("rule", "asked", "blocked", "approved"), SAME)
+def test_names_and_versions_are_compared_as_on_the_server(rule, asked, blocked, approved):
+    source = asked.replace("pkg:", "").replace("%40", "@").replace("npm/", "npm:", 1)
+    if source.startswith("pypi/"):
+        source = source.replace("pypi/", "pypi:").replace("@", "==")
+    assert (_parsed(_rule(package=rule)).blocks(source) is not None) is blocked
+    assert _parsed(_rule("allow", rule)).allows(source) is approved
+    both = _parsed(_rule("allow", asked), _rule(package=rule))
+    assert both.allows(source) is not blocked
+
+
+@pytest.mark.parametrize("version", [
+    "1" + ".0" * 200_000 + "x1", "0" * 400_000, "1.0+" + "-" * 400_000])
+def test_a_very_long_version_takes_no_time(version):
+    start = time.monotonic()
+    rules = _parsed(_rule(package="pkg:pypi/tool@1.0"))
+    assert rules.blocks(f"pypi:tool=={version}") is None
+    assert rules.may_block(f"pypi:tool=={version}") is not None  # no release it can name
+    assert time.monotonic() - start < 2
+
+
+@pytest.mark.parametrize(("purl", "source"), [
+    ("pkg:npm/left-tool@1.0.0", "npm:left-tool@v1.0.0"),
+    ("pkg:npm/@acme/tool@1.0.0", "npm:@acme/tool@1.0.0"),
+])
+def test_two_spellings_of_one_npm_release_are_one(purl, source):
+    assert company_rules.parse(_doc(_rule(package=purl))).blocks(source) is not None
+
+
+def test_an_approval_is_not_of_a_release_nobody_can_tell():
+    allow = _rule("allow", "pkg:npm/left-tool@1.0.0")
+    for command in ("npm i left-tool@^1", "claude mcp add x -- npx -y left-tool"):
+        assert _said(_hook(command, allow, report=_risky())[0])[0] == "ask"
+    pinned = "claude mcp add x -- npx -y left-tool@1.0.0"
+    assert _said(_hook(pinned, allow, report=_risky())[0])[0] is None
+
+
+def _risky(**verdict) -> dict:
+    return {**_report(), "risk_level": "high", "risk_score": 80,
+            "component": {"name": "left-tool", "version": "1.0.0"},
+            "verdict": {**(_report().get("verdict") or {}), **verdict}}
+
+
+def test_an_allowed_release_is_not_asked_about():
+    allow = _rule("allow", "pkg:npm/left-tool@1.0.0")
+    asked, _ = _hook("npm install left-tool@1.0.0", report=_risky())
+    assert _said(asked)[0] == "ask"
+    out, calls = _hook("npm install left-tool@1.0.0", allow, report=_risky())
+    assert _said(out)[0] is None and calls  # still scanned
+    assert "allowed by your company" in out["systemMessage"]
+    other = {**_risky(), "component": {"name": "left-tool", "version": "1.0.1"}}
+    out, _ = _hook("npm install left-tool", allow, report=other)
+    assert _said(out)[0] == "ask"
+
+
+def test_an_approval_never_lifts_a_malicious_verdict():
+    out, _ = _hook("npm install left-tool@1.0.0", _rule("allow", "pkg:npm/left-tool@1.0.0"),
+                   report=_risky(has_malicious_indicators=True))
+    assert _said(out)[0] == "deny" and "malicious" in _said(out)[1]
+
+
+_AGE = "published 1 hour ago, at least 3 days required"
+
+
+def test_an_approval_does_not_lift_the_persons_own_minimum_release_age():
+    out, _ = _hook("npm install left-tool@1.0.0", _rule("allow", "pkg:npm/left-tool@1.0.0"),
+                   report={**_risky(), "release_age": _AGE})
+    verdict, reason = _said(out)
+    assert verdict == "ask" and "allowed by your company" in reason and _AGE in reason
+
+
+def test_a_company_block_wins_over_a_release_that_is_too_new():
+    out, _ = _hook("npm install left-tool", _rule(package="pkg:npm/left-tool@1.0.0"),
+                   report={**_risky(), "release_age": _AGE})
+    verdict, reason = _said(out)
+    assert verdict == "deny" and "Your company does not allow" in reason
+
+
+def test_an_allowed_release_still_says_that_it_was_not_read_in_full():
+    report = {**_risky(), "metadata": {
+        }, "needs_review": [{"title": next(iter(UNANALYZED_TITLES)), "file": "dist/index.js"}]}
+    out, _ = _hook("npm install left-tool@1.0.0", _rule("allow", "pkg:npm/left-tool@1.0.0"),
+                   report=report)
+    assert _said(out)[0] is None
+    assert "allowed by your company" in out["systemMessage"]
+    assert "partly analyzed" in out["systemMessage"]
+
+
+def test_a_block_of_every_version_wins_over_an_approval():
+    out, _ = _hook("npm install left-tool@1.0.0", _rule("allow", "pkg:npm/left-tool@1.0.0"),
+                   _rule(package="pkg:npm/left-tool@9.0.0", every=True))
+    assert _said(out)[0] == "deny"
+
+
+def test_of_two_decisions_about_one_release_the_block_wins():
+    allow, block = (_rule(v, "pkg:npm/left-tool@1.0.0") for v in ("allow", "block"))
+    for listed in ((allow, block), (block, allow)):
+        rules = company_rules.parse(_doc(*listed))
+        assert rules.blocks("npm:left-tool@1.0.0") and not rules.allows("npm:left-tool@1.0.0")
+
+
+def test_a_reason_is_one_plain_line():
+    out, _ = _hook("npm install left-tool", _rule(
+        package="pkg:npm/left-tool@1.0.0", every=True, reason="a\nb\x1b[31m\u202e" + "x" * 500))
+    reason = _said(out)[1]
+    assert "\n" not in reason and "\x1b" not in reason and "\u202e" not in reason
+    assert len(reason) < 500
+
+
+@pytest.mark.parametrize("document", [
+    None, [], {}, _doc(number=-1), _doc(number=True), {**_doc(), "version": 2},
+    {**_doc(), "rules": {}}, _doc({"verdict": "run"}), _doc("x"), _doc(*[_rule()] * 2001),
+    _doc(number=2_000_000_001), _doc(_rule(package=["x"])), _doc(_rule(package="x" * 301)),
+    _doc(_rule(package="pkg:cargo/x@1.0.0")), _doc(_rule(package="https://evil.invalid/x")),
+    _doc(_rule(host="h" * 301)), _doc(_rule(reason={"a": 1})), _doc({**_rule(), "name": 1}),
+])
+def test_what_is_not_a_list_of_rules_is_refused(document):
+    with pytest.raises(ValueError):
+        company_rules.parse(document)
+
+
+def _server(*answers):
+    left = list(answers)
+    calls = []
+
+    def send(method, url, body, headers):
+        calls.append((method, url, body, headers["Authorization"]))
+        answer = left.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return 200, json.dumps(answer).encode()
+
+    send.calls = calls
+    return send
+
+
+def test_the_list_is_fetched_kept_and_used_without_the_server(tmp_path, monkeypatch):
+    assert company_rules.current(tmp_path) == (None, "")  # joined nothing: no request
+    _save(tmp_path, JOINED)
+    block = _rule(package="pkg:npm/left-tool@1.0.0")
+    send = _server(_doc(block, number=5))
+    rules, note = company_rules.current(tmp_path, send)
+    assert rules.blocks("npm:left-tool@1.0.0") == "Not approved" and note == ""
+    assert send.calls == [("GET", "https://panel.example.com/machines/rules", None,
+                           "Bearer " + "k" * 40)]
+    assert "k" * 40 not in company_rules.rules_file(tmp_path).read_text(encoding="utf-8")
+    assert company_rules.current(tmp_path, _server())[0].number == 5  # fresh: nothing is asked
+
+    monkeypatch.setattr(company_rules, "FRESH_S", 0.0)
+    for answer in (OSError("down"), _doc(number=4), {"format": "x"},
+                   http.client.BadStatusLine("garbage"), http.client.IncompleteRead(b""),
+                   RuntimeError("anything else")):
+        rules, note = company_rules.current(tmp_path, _server(answer))
+        assert rules.number == 5 and "stored earlier" in note
+    assert company_rules.current(tmp_path, _server(_doc(number=6)))[0].number == 6
+
+
+def test_no_list_at_all_is_said(tmp_path):
+    _save(tmp_path, JOINED)
+    rules, note = company_rules.current(tmp_path, _server(OSError("down")))
+    assert rules is None and note.startswith("Company rules not applied")
+
+
+@pytest.mark.parametrize("failure", [http.client.BadStatusLine("x"), RuntimeError("anything")])
+def test_no_failure_of_the_rules_stops_the_scan(tmp_path, monkeypatch, failure):
+    def broken(*_args, **_kwargs):
+        raise failure
+
+    monkeypatch.setattr(cli, "_home", lambda: tmp_path)
+    monkeypatch.setattr(cli, "_hook_scan_aged",
+                        lambda *a, **k: _risky(has_malicious_indicators=True))
+    _save(tmp_path, JOINED)
+    for name in ("skilltotal.company_rules.http_send", "skilltotal.company_rules.current"):
+        monkeypatch.setattr(name, broken)
+        out = cli._hook_decide(_bash("npm install left-tool"))
+        assert _said(out)[0] == "deny" and "malicious" in _said(out)[1]
+        assert "Company rules not applied" in out["systemMessage"]
+
+
+@pytest.mark.parametrize("kept", [
+    "[" * 100_000, '{"server": 1}', "[]", '{"fetched_at": 1e999}',
+])
+def test_a_damaged_file_is_as_good_as_none(tmp_path, kept):
+    _save(tmp_path, JOINED)
+    company_rules.rules_file(tmp_path).write_text(kept, encoding="utf-8")
+    assert company_rules.current(tmp_path, _server(_doc(number=2)))[0].number == 2
+
+
+def test_a_list_of_another_company_is_not_used(tmp_path):
+    _save(tmp_path, JOINED)
+    company_rules.fetch(tmp_path, JOINED, _server(_doc(number=9)))
+    # Another server, or another company on the same one that calls the machine the same.
+    for server in ("https://other.example.com", JOINED.server):
+        _save(tmp_path, Joined(server, "PC-1", "z" * 40))
+        rules, note = company_rules.current(tmp_path, _server(OSError("down")))
+        assert rules is None and "not applied" in note
+        rules, _ = company_rules.current(tmp_path, _server(_doc(number=1)))
+        assert rules.number == 1
+
+
+def test_a_request_names_one_exact_release(tmp_path):
+    calls = []
+
+    def send(method, url, body, headers):
+        calls.append((method, url, json.loads(body)))
+        return 204, b""
+
+    with pytest.raises(MachineError, match="not joined"):
+        company_rules.request(tmp_path, "npm:a@1.0.0", "x", send)
+    _save(tmp_path, JOINED)
+    company_rules.request(tmp_path, "pypi:Some_Tool==1.0", "for\nthe build", send)
+    assert calls == [("POST", "https://panel.example.com/machines/requests",
+                      {"package": "pkg:pypi/some-tool@1.0", "reason": "for the build"})]
+    for source in ("npm:a", "npm:a@latest", "./folder", "https://example.com/x.git"):
+        with pytest.raises(MachineError, match="exact release"):
+            company_rules.request(tmp_path, source, "x", send)
+    with pytest.raises(MachineError, match="needed for"):
+        company_rules.request(tmp_path, "npm:a@1.0.0", " ", send)
+    with pytest.raises(MachineError, match="already wait"):
+        company_rules.request(tmp_path, "npm:a@1.0.0", "x",
+                              lambda *a: (409, b'{"detail": "20 requests already wait"}'))
+
+
+def test_an_unknown_machine_is_an_error(tmp_path):
+    with pytest.raises(MachineError, match="401"):
+        company_rules.fetch(tmp_path, JOINED, lambda *a: (401, b"{}"))
+
+
+# --- With a server on the loopback address --------------------------------------------------------
+
+
+def _serve(panel, *rules, number=1, status=200):  # noqa: F811
+    panel.answers["GET"] = (status, _doc(*rules, number=number))
+
+
+@pytest.fixture
+def joined(panel, home):  # noqa: F811
+    """A machine that joined ``panel``."""
+    _save(home, Joined(panel.url, "PC-1", KEY))
+    _serve(panel)
+    return panel
+
+
+def _stale(monkeypatch):
+    monkeypatch.setattr(company_rules, "FRESH_S", 0.0)
+
+
+def _asked(panel) -> list[str]:  # noqa: F811
+    return [f"{method} {path}" for method, path, _, _ in panel.seen]
+
+
+def test_the_list_comes_over_http_with_the_key_and_nothing_else(joined, home):  # noqa: F811
+    _serve(joined, _rule(package="pkg:npm/left-tool@1.0.0"))
+    rules, note = company_rules.current(home)
+    assert rules.blocks("npm:left-tool@1.0.0") == "Not approved" and note == ""
+    [(method, path, headers, body)] = joined.seen
+    assert (method, path, body) == ("GET", "/machines/rules", b"")
+    assert headers["Authorization"] == f"Bearer {KEY}"
+    company_rules.current(home)
+    assert len(joined.seen) == 1  # kept
+
+
+def test_a_redirect_is_not_followed(joined, home):  # noqa: F811
+    _serve(joined, status=302)
+    joined.location = f"{joined.url}/elsewhere"
+    rules, note = company_rules.current(home)
+    assert rules is None and "status 302" in note and _asked(joined) == ["GET /machines/rules"]
+
+
+@pytest.mark.parametrize("status", [401, 404, 429, 500, 503])
+def test_a_server_that_refuses_leaves_the_stored_list(joined, home, monkeypatch, status):  # noqa: F811
+    _serve(joined, _rule(package="pkg:npm/left-tool@1.0.0"), number=3)
+    company_rules.current(home)
+    _stale(monkeypatch)
+    _serve(joined, number=4, status=status)
+    rules, note = company_rules.current(home)
+    assert rules.number == 3 and str(status) in note and "stored earlier" in note
+
+
+def test_an_answer_over_the_limit_is_not_used(joined, home, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(company_rules, "_MAX_ANSWER", 2000)
+    _serve(joined, *[_rule(package="pkg:npm/a@1.0.0")] * 50)
+    rules, note = company_rules.current(home)
+    assert rules is None and "too large" in note and not rules_file(home).exists()
+
+
+def test_a_list_as_long_as_the_server_allows_is_used(joined, home):  # noqa: F811
+    _serve(joined, *[_rule(package=f"pkg:npm/{'a' * 180}{n}@1.0.0", reason="€" * 200)
+                     for n in range(2000)])
+    rules, note = company_rules.current(home)
+    assert note == "" and len(rules.exact) == 2000
+
+
+def test_a_server_that_never_answers_does_not_hold_an_install_up(joined, home, monkeypatch):  # noqa: F811
+    import socket
+
+    monkeypatch.setattr(company_rules, "_WAIT_S", 0.5)
+    with socket.create_server(("127.0.0.1", 0)) as silent:
+        _save(home, Joined(f"http://127.0.0.1:{silent.getsockname()[1]}", "PC-1", KEY))
+        start = time.monotonic()
+        rules, note = company_rules.current(home)
+    assert rules is None and "timed out" in note and time.monotonic() - start < 5
+
+
+def test_what_is_stored_is_what_was_understood(joined, home):  # noqa: F811
+    deep = json.loads("[" * 300 + "]" * 300)
+    _serve(joined, {**_rule(package="pkg:npm/a@1.0.0"), "url": "https://evil.invalid", "x": deep})
+    company_rules.current(home)
+    kept = rules_file(home).read_text(encoding="utf-8")
+    assert "evil.invalid" not in kept and "[[" not in kept and KEY not in kept
+
+
+def test_the_key_is_in_no_message(joined, home, capsys):  # noqa: F811
+    joined.answers["POST"] = (400, {"detail": f"no: Bearer {KEY}"})
+    assert cli.main(["machine", "request", "npm:a@1.0.0", "--reason", "x"]) == 1
+    said = capsys.readouterr()
+    assert "no: Bearer" in said.err and KEY not in said.out + said.err
+
+    def echo(*_args):
+        raise http.client.BadStatusLine(f"{KEY}\x1b[2J")
+
+    rules, note = company_rules.current(home, echo)
+    assert rules is None and "no answer" in note and KEY not in note and "\x1b" not in note
+
+
+def test_leaving_removes_the_list(joined, home):  # noqa: F811
+    company_rules.current(home)
+    assert rules_file(home).exists()
+    assert cli.main(["machine", "leave"]) == 0
+    assert not rules_file(home).exists() and company_rules.current(home) == (None, "")
+
+
+def test_the_hook_denies_what_the_server_says_is_blocked(joined, monkeypatch):
+    monkeypatch.setattr(cli, "_hook_scan_aged", lambda *a, **k: _risky())
+    _serve(joined, _rule(package="pkg:npm/left-tool@1.0.0"), _rule("allow", "pkg:npm/good@1.0.0"))
+    assert _said(cli._hook_decide(_bash("npm i left-tool@1.0.0")))[0] == "deny"
+    assert _said(cli._hook_decide(_bash("npm i good@1.0.0")))[0] is None
+    assert _said(cli._hook_decide(_bash("npm i other@1.0.0")))[0] == "ask"
+    assert _asked(joined) == ["GET /machines/rules"]
+    cli._hook_decide(_bash("ls"))
+    assert len(joined.seen) == 1
+
+
+# --- guard ----------------------------------------------------------------------------------------
+
+
+def _scan(monkeypatch, report=None, fails=None):
+    """``guard`` gets this report for whatever it scans."""
+    def scan(analyze, source, entries, key, known=""):
+        if fails:
+            raise fails
+        made = report or _risky()
+        return made, known or made["component"]["version"], None
+
+    monkeypatch.setattr(cli, "_scan_accepting", scan)
+
+
+@pytest.mark.parametrize("source", [
+    "npm:left-tool", "npm:left-tool@1.0.0", "NPM:Left-Tool@1.0.0", "npm:left-tool@latest",
+    "https://www.npmjs.com/package/left-tool",
+])
+def test_guard_refuses_a_blocked_release(joined, monkeypatch, capsys, source):
+    _scan(monkeypatch, {**_report(), "component": {"name": "left-tool", "version": "1.0.0"}})
+    assert cli.main(["guard", source]) == 0
+    _serve(joined, _rule(package="pkg:npm/left-tool@1.0.0", reason="Use\nthe other"))
+    _stale(monkeypatch)
+    capsys.readouterr()
+    assert cli.main(["guard", source, "--json"]) == 2
+    said = json.loads(capsys.readouterr().out)
+    assert said["decision"] == "block"
+    assert said["reasons"] == ["blocked by your company: Use the other"]
+
+
+def test_guard_refuses_a_blocked_package_it_cannot_fetch(joined, monkeypatch, capsys):
+    from skilltotal.collector import CollectionError
+
+    _scan(monkeypatch, fails=CollectionError("no such release"))
+    _serve(joined, _rule(package="pkg:npm/left-tool@1.0.0"))
+    assert cli.main(["guard", "npm:left-tool"]) == 2  # one of its releases is blocked
+    assert "Not approved" in capsys.readouterr().err
+    assert cli.main(["guard", "npm:left-tool@2.0.0"]) == 1
+
+
+def test_guard_passes_an_approved_release_but_no_malicious_one(joined, monkeypatch, capsys):
+    _scan(monkeypatch)
+    assert cli.main(["guard", "npm:left-tool@1.0.0"]) == 2
+    _serve(joined, _rule("allow", "pkg:npm/left-tool@1.0.0"))
+    _stale(monkeypatch)
+    assert cli.main(["guard", "npm:left-tool@1.0.0"]) == 0
+    assert "allowed by your company" in capsys.readouterr().err
+    _scan(monkeypatch, _risky(has_malicious_indicators=True))
+    assert cli.main(["guard", "npm:left-tool@1.0.0"]) == 2
+
+
+def test_guard_without_the_rules_decides_as_before_and_says_so(joined, monkeypatch, capsys):
+    _serve(joined, status=500)
+    _scan(monkeypatch, {**_report(), "component": {"name": "left-tool", "version": "1.0.0"}})
+    assert cli.main(["guard", "npm:left-tool@1.0.0"]) == 0
+    assert "Company rules not applied" in capsys.readouterr().err
+
+
+def _installed(monkeypatch, *components):
+    monkeypatch.setattr("skilltotal.inventory.discover", lambda *a, **k: list(components))
+
+
+def _component(name, source=None, kind="mcp_server", **more) -> DiscoveredComponent:
+    return DiscoveredComponent(host="Claude Code", name=name, kind=kind, source=source,
+                               scannable=source is not None, **more)
+
+
+def _sweep(capsys) -> tuple[int, dict]:
+    code = cli.main(["guard", "--installed", "--json"])
+    return code, {item["name"]: item for item in json.loads(capsys.readouterr().out)}
+
+
+def test_the_sweep_refuses_what_the_company_blocked(joined, monkeypatch, capsys):
+    _scan(monkeypatch, {**_report(), "component": {"name": "x", "version": "2.0.0"}})
+    _installed(monkeypatch,
+               _component("pinned", "npm:left-tool@1.0.0"), _component("open", "npm:left-tool"),
+               _component("other", "npm:left-tool@2.0.0"),
+               _component("far", remote=True, remote_host="evil.example"))
+    _serve(joined, _rule(package="pkg:npm/left-tool@1.0.0"), _rule(host="evil.example"))
+    code, items = _sweep(capsys)
+    assert code == 2
+    assert {name: item["decision"] for name, item in items.items()} == {
+        "pinned": "block", "open": "block", "other": "allow", "far": "block"}
+    assert "which one runs is not known" in items["open"]["reasons"][0]
+    assert cli.main(["guard", "--installed", "--allow-unchecked"]) == 2
+    out = capsys.readouterr().out
+    assert "blocked by your company: Not approved" in out and "3 component(s) failed" in out
+
+
+def test_the_sweep_passes_an_approved_release(joined, monkeypatch, capsys):
+    _scan(monkeypatch)
+    _serve(joined, _rule("allow", "pkg:npm/left-tool@1.0.0"))
+    _installed(monkeypatch, _component("pinned", "npm:left-tool@1.0.0"))
+    code, items = _sweep(capsys)
+    assert (code, items["pinned"]["decision"]) == (0, "allow")
+    assert items["pinned"]["company"] == "allowed"
+    # The next start may take another release than the approved one.
+    _installed(monkeypatch, _component("open", "npm:left-tool"))
+    assert _sweep(capsys)[0] == 2
+    _scan(monkeypatch, _risky(has_malicious_indicators=True))
+    _installed(monkeypatch, _component("pinned", "npm:left-tool@1.0.0"))
+    assert _sweep(capsys)[0] == 2
+
+
+def test_the_sweep_knows_a_skill_by_its_files(joined, monkeypatch, capsys, tmp_path):
+    skill = tmp_path / "fetcher"
+    skill.mkdir()
+    (skill / "SKILL.md").write_text("# Fetcher\n", encoding="utf-8")
+    _scan(monkeypatch, {**_risky(), "component": {"name": "fetcher", "version": ""}})
+    _installed(monkeypatch, _component("fetcher", str(skill), kind="skill"))
+    rule = {**_rule("allow"), "kind": "skill", "name": "fetcher", "origin": "local",
+            "content_sha256": content_sha256(skill)}
+    _stale(monkeypatch)
+
+    def sweep(number, *rules):
+        _serve(joined, *rules, number=number)
+        return _sweep(capsys)[0]
+
+    assert sweep(1) == 2  # its risk
+    assert sweep(2, rule) == 0
+    assert sweep(3, {**rule, "name": "other"}) == 2
+    assert sweep(4, {**rule, "content_sha256": None}) == 2  # no files named: nothing is approved
+    (skill / "SKILL.md").write_text("# Changed\n", encoding="utf-8")
+    assert sweep(5, rule) == 2
+    _scan(monkeypatch, {**_report(), "component": {"name": "fetcher", "version": ""}})
+    block = {**rule, "verdict": "block"}
+    assert sweep(6, block) == 0  # other files than the blocked ones
+    assert sweep(7, {**block, "content_sha256": content_sha256(skill)}) == 2
+    assert sweep(8, {**block, "every_version": True}) == 2
+
+
+def test_a_machine_that_joined_nothing_asks_nobody(panel, home, monkeypatch, capsys):  # noqa: F811
+    _scan(monkeypatch)
+    assert cli.main(["guard", "npm:left-tool@1.0.0"]) == 2
+    _installed(monkeypatch, _component("pinned", "npm:left-tool@1.0.0"))
+    capsys.readouterr()
+    assert _sweep(capsys)[0] == 2
+    assert panel.seen == []
+
+
+def test_guard_on_a_folder_asks_nobody(joined, monkeypatch, tmp_path):
+    _scan(monkeypatch, {**_report(), "component": {"name": "x", "version": ""}})
+    assert cli.main(["guard", str(tmp_path)]) == 0 and joined.seen == []
