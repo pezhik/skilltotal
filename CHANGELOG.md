@@ -4,6 +4,32 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.78.1]
+
+### Security
+- A password inside an address is shown as `…`: the one in `https://user:password@host`, and the value
+  of a query parameter named `token`, `access_token`, `private_token`, `key`, `api_key`, `password`,
+  `secret` or `auth`. This applies to `inventory`, `guard`, `scan` and `diff` with their error messages,
+  to the answers of the Claude Code hook and the MCP server, and to the accept file that
+  `guard <source> --write-accept` writes. Before, they could repeat the password from the source you
+  gave or from the command that starts an MCP server. If you shared such output, change the password.
+  Masking leaves the rest of the address as written, so you can still see which host it names.
+- Some secrets are still shown: a token used as the user name (`https://TOKEN@host`), a secret outside
+  an address (`mytool --token=...`), and a password that contains a character such as `/`, `?` or `#`.
+  `guard --installed --write-accept` writes the name of an installed component unchanged, including
+  any secret in it.
+
+### Changed
+- Accept files ignore these values when they compare addresses. Files written by earlier versions keep
+  working, and two addresses that differ only in a password share one entry. See
+  [Accept file](docs/accepting-findings.md#accept-file).
+- When `guard` blocks a source you gave with a password, it reminds you to put the password back in the
+  `scan` command it suggests.
+
+### Fixed
+- Error messages and reports could leave the real host out of an unusual `ssh://` address, one with an
+  encoded slash or square brackets after the password. They now show it.
+
 ## [1.78.0]
 
 ### Added
