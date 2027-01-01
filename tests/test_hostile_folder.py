@@ -567,6 +567,13 @@ def test_git_variables_of_the_caller_reach_no_git_of_the_engine(leak, entry, whi
     argv += [leak.url if arg == "URL" else arg for arg in ENTRIES[entry]]
     before = _bytes_of(leak.victim)
     done = _start(leak.folder, argv, **env, **leak.leaks[which])
+    if (entry, which) == ("staged", "git-dir-only"):
+        # As in a hook of `GIT_DIR=x git commit` over a folder with a .git: whose index is meant
+        # cannot be told, so nothing is scanned and the commit stops.
+        assert done.returncode == 1 and "nothing was scanned: GIT_DIR names" in done.stderr
+        assert _bytes_of(leak.victim) == before
+        _nothing_ran(leak.folder)
+        return
     assert _bytes_of(leak.victim) == before
     _nothing_ran(leak.folder)
     assert "victim.py" not in done.stdout
@@ -629,6 +636,8 @@ def test_every_git_the_engine_starts_gets_the_cleaned_environment(leak, monkeypa
     for command, env in started.items():
         # A deploy key is how the user reaches a private repository: it stays where git fetches.
         may_stay = {"GIT_SSH", "GIT_SSH_COMMAND"} if command in remote else set()
+        if command == "rev-parse":  # --staged asks it which repository the caller's GIT_DIR names
+            may_stay = {"GIT_DIR"}
         passed = {name for name in leaked if env.get(name) == leaked[name]} - may_stay
         assert not passed, command
         assert env["GIT_TERMINAL_PROMPT"] == "0" and env["GIT_LFS_SKIP_SMUDGE"] == "1", command

@@ -116,7 +116,8 @@ def test_what_a_caller_uses_to_reach_or_forbid_a_remote_stays(monkeypatch):
         **kept, **both, **ours, **safe, "GIT_CONFIG_COUNT": "2",
         "GIT_CONFIG_KEY_1": "credential.helper", "GIT_CONFIG_VALUE_1": ""}
     assert variables(False) == {
-        **both, **ours, **safe, "GIT_CONFIG_COUNT": "1", "GIT_NO_LAZY_FETCH": "1"}
+        **both, **ours, **safe, "GIT_CONFIG_COUNT": "1", "GIT_NO_LAZY_FETCH": "1",
+        "GIT_NO_REPLACE_OBJECTS": "1"}
 
 
 @pytest.mark.skipif(shutil.which("git") is None, reason="needs git")

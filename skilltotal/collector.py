@@ -910,8 +910,9 @@ def noninteractive_git_env(*, transport: bool = True) -> dict[str, str]:
     repository it is pointed at and on no other. There is no credential prompt, neither in the
     terminal nor from Git Credential Manager's own window (a private or deleted repository would
     otherwise wait for a login nobody gives), and no LFS download. With ``transport=False``, for a
-    command that only reads a local repository, git also fetches no missing object and gets
-    nothing that is about reaching a remote.
+    command that only reads a local repository, git also fetches no missing object, answers with
+    the object asked for and not with one refs/replace puts in its place, and gets nothing that is
+    about reaching a remote.
     """
     def kept(name: str) -> bool:
         return not name.startswith("GIT_") or name in _GIT_ENV_KEPT or transport and (
@@ -922,7 +923,7 @@ def noninteractive_git_env(*, transport: bool = True) -> dict[str, str]:
         _GIT_CONFIG_KEPT + _GIT_CONFIG_TRANSPORT if transport else _GIT_CONFIG_KEPT)
     env |= {"GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never", "GIT_LFS_SKIP_SMUDGE": "1"}
     if not transport:
-        env["GIT_NO_LAZY_FETCH"] = "1"
+        env |= {"GIT_NO_LAZY_FETCH": "1", "GIT_NO_REPLACE_OBJECTS": "1"}
     return env
 
 

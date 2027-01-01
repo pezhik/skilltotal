@@ -881,6 +881,7 @@ def _staged_snapshot(source: str, lost: list[str] | None = None):
             return done.stdout
 
         here = folder.resolve()
+        _use_the_callers_repository(run, env, here)
         # `core.worktree` in the repository's own config can name any other place, a network
         # share among them: that is judged by its name first.
         shown = os.fsdecode(run("rev-parse", "--show-toplevel")).strip()
@@ -905,19 +906,87 @@ def _staged_snapshot(source: str, lost: list[str] | None = None):
         yield target
 
 
+def _use_the_callers_repository(run, env: dict[str, str], here: Path) -> None:
+    """Point ``env`` at the repository of GIT_DIR / GIT_WORK_TREE when ``here`` is in its work tree
+    and no search from ``here`` finds it: a commit with `git --git-dir=... --work-tree=...`, as
+    for dotfiles. Otherwise git finds the repository of ``here`` itself. Raises StagedError where
+    the two cannot be told apart: a scan of the wrong index would pass the commit."""
+    named, tree = os.environ.get("GIT_DIR"), os.environ.get("GIT_WORK_TREE")
+    if not (named or tree):
+        return
+
+    def line(*argv: str) -> str:
+        return os.fsdecode(run(*argv)).rstrip("\r\n")
+
+    try:
+        own = Path(line("rev-parse", "--absolute-git-dir")).resolve()
+    except StagedError:
+        own = None
+    if named:
+        env["GIT_DIR"] = os.path.abspath(named)
+        theirs = Path(line("rev-parse", "--absolute-git-dir")).resolve()
+    else:
+        theirs = Path(line("-C", os.getcwd(), "rev-parse", "--absolute-git-dir")).resolve()
+        env["GIT_DIR"] = str(theirs)
+    certain = True
+    linked = theirs / "gitdir"  # a linked work tree: names the .git file in it
+    if tree:
+        certain = os.path.isabs(tree)  # git gives a hook ".", true only where the hook started
+        top = Path(os.path.abspath(tree))
+    elif linked.is_file():
+        top = (theirs / os.fsdecode(linked.read_bytes()).strip()).parent
+    elif configured := line("config", "--default", "", "--get", "core.worktree"):
+        top = theirs / configured
+    elif line("rev-parse", "--is-bare-repository") == "true":
+        top = None
+    else:
+        certain, top = False, Path.cwd()
+    if top is None or own == theirs and not tree or (
+            is_network_or_device(str(top)) and not is_network_or_device(str(here))):
+        del env["GIT_DIR"]
+        return
+    top = top.resolve()
+    inside = here.is_relative_to(top)
+    if not certain and own not in (None, theirs) and (inside or top.is_relative_to(here)):
+        raise StagedError(
+            f"nothing was scanned: GIT_DIR names {theirs}, and {here} has a repository of its own "
+            f"({own}). To scan what is staged in the first, set GIT_WORK_TREE to the full path of "
+            "its work tree; to scan the second, unset GIT_DIR and GIT_WORK_TREE")
+    if inside:
+        env["GIT_WORK_TREE"] = str(top)
+        index = _index_of_the_commit(run, top)
+        if index:
+            env["GIT_INDEX_FILE"] = index
+        listing = run("ls-files", "--stage", "-z").split(b"\0")
+        if any(entry and not entry.startswith(b"160000") for entry in listing):
+            return
+        if own in (None, theirs):
+            raise StagedError(f"nothing was scanned: the repository GIT_DIR names ({theirs}) has "
+                              f"no staged file in {here}")
+        # A submodule, or another repository inside that work tree: it has an index of its own.
+    for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
+        env.pop(name, None)
+
+
 def _index_of_the_commit(run, top: Path) -> str | None:
-    """The index GIT_INDEX_FILE names, when it is one of the repository at ``top``, else None (the
-    repository's own index is read). In a hook of `git commit <file>` or `git commit -a` it is a
-    temporary index next to the real one that holds what this commit will contain. In a hook of
-    another repository it is that repository's, and says nothing about this one."""
+    """The index GIT_INDEX_FILE names when it is one of the repository at ``top``: in a hook of
+    `git commit <file>` or `git commit -a`, a temporary index next to the real one that holds what
+    this commit will contain. None when it is another repository's (the hook of a submodule, say):
+    the repository's own index is read. Raises StagedError when it cannot be told whose it is."""
     named = os.environ.get("GIT_INDEX_FILE")
     if not named:
         return None
-    index = top / named  # git reads a relative name from the top of the work tree
     git_dir = Path(os.fsdecode(run("rev-parse", "--absolute-git-dir")).rstrip("\r\n")).resolve()
-    if index.parent.resolve().is_relative_to(git_dir) and index.is_file():
+    # git reads a relative name from the top of the work tree; the caller's may be another one.
+    index = top / named
+    folders = [index.parent.resolve(), Path(named).parent.resolve()]
+    # Directly in the git folder: those of submodules and linked work trees are deeper in it.
+    if folders[0] == git_dir:
         return str(index)
-    print("note: --staged: GIT_INDEX_FILE does not name an index of this repository; its own "
+    if not any((folder / "HEAD").is_file() for folder in folders):
+        raise StagedError(f"nothing was scanned: GIT_INDEX_FILE names {named}, and it cannot be "
+                          "told whether it is an index of this repository")
+    print("note: --staged: GIT_INDEX_FILE names the index of another repository; this one's own "
           "index was read", file=sys.stderr)
     return None
 

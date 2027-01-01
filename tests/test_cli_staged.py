@@ -452,4 +452,189 @@ def test_the_index_of_another_repository_is_not_read(tmp_path, monkeypatch, caps
     monkeypatch.setenv("GIT_INDEX_FILE", str(other / ".git" / "index"))
     code, _ = _scan(repo, tmp_path, "--fail-on", "high")
     assert code == 2
-    assert "GIT_INDEX_FILE does not name an index of this repository" in capsys.readouterr().err
+    assert "GIT_INDEX_FILE names the index of another repository" in capsys.readouterr().err
+
+
+# --- Hooks of layouts where the repository is not simply the one around the folder ---------
+#
+# Real commits in throwaway repositories. The hook records what the scan said; what may never
+# happen is exit 0 with the staged bad.py unread.
+
+WHO = ("-c", "user.name=t", "-c", "user.email=t@example.invalid",
+       "-c", "protocol.file.allow=always")
+
+
+@pytest.fixture
+def no_git_variables(monkeypatch):
+    for name in [name for name in os.environ if name.startswith("GIT_")]:
+        monkeypatch.delenv(name)
+    monkeypatch.setenv("PYTHONPATH", str(Path(__file__).resolve().parents[1]))
+
+
+def _scan_in_hook(git_dir: Path, source: str, before: str = ":") -> None:
+    hook = git_dir / "hooks" / "pre-commit"
+    hook.parent.mkdir(exist_ok=True)
+    out = (git_dir.parent / "said").as_posix()
+    hook.write_text(
+        f'#!/bin/sh\n{before}\n"{Path(sys.executable).as_posix()}" -m skilltotal scan "{source}" '
+        f'--staged --fail-on high > "{out}" 2>&1\necho "exit $?" >> "{out}"\n',
+        encoding="utf-8", newline="\n")
+    hook.chmod(0o755)
+
+
+def _said(git_dir: Path) -> tuple[int, str]:
+    text = (git_dir.parent / "said").read_text(encoding="utf-8", errors="replace")
+    return int(text.rsplit("exit ", 1)[1]), text
+
+
+def _staged_bad(repo: Path) -> Path:
+    """A repository with a commit, and a bad.py that is staged."""
+    _git(repo, *WHO, "commit", "-qm", "one")
+    (repo / "bad.py").write_text(EXFIL, encoding="utf-8")
+    _git(repo, "add", "bad.py")
+    return repo
+
+
+@pytest.mark.parametrize("kind", ["submodule", "linked-tree"])
+def test_a_hook_inside_the_repository_does_not_lend_it_its_index(tmp_path, no_git_variables, kind):
+    # Their git folders, and so their indexes, are inside that of the repository that is scanned.
+    (tmp_path / "library").mkdir()
+    library = _repo(tmp_path / "library")
+    _git(library, *WHO, "commit", "-qm", "one")
+    repo = _repo(tmp_path)
+    if kind == "submodule":
+        _git(repo, *WHO, "submodule", "add", "-q", str(library), "inner")
+        _staged_bad(repo)
+        inner, hooks = repo / "inner", repo / ".git" / "modules" / "inner"
+    else:
+        _staged_bad(repo)
+        inner, hooks = tmp_path / "linked", repo / ".git"
+        _git(repo, "worktree", "add", "-q", str(inner))
+    _scan_in_hook(hooks, repo.as_posix())
+    (inner / "app.py").write_text("print('changed')\n", encoding="utf-8")
+    _git(inner, *WHO, "commit", "-qm", "two", "app.py")
+    code, text = _said(hooks)
+    assert code == 2 and "bad.py" in text, text
+    assert "names the index of another repository" in text
+
+
+def _apart(tmp_path: Path, *config: str) -> tuple[Path, Path, list[str]]:
+    """A git folder away from its work tree, and the switches that name both."""
+    tree, git_dir = tmp_path / "home", tmp_path / "dots" / "repo"
+    (tree / "sub").mkdir(parents=True)
+    git_dir.parent.mkdir()
+    subprocess.run(["git", "init", "-q", "--bare", str(git_dir)], check=True)  # nosec
+    _git(git_dir, "config", "core.bare", "false")
+    for key in config:
+        _git(git_dir, "config", key, str(tree))
+    (tree / "fine.py").write_text("print('hello')\n", encoding="utf-8")
+    (tree / "sub" / "bad.py").write_text(EXFIL, encoding="utf-8")
+    return tree, git_dir, [f"--git-dir={git_dir}", f"--work-tree={tree}"]
+
+
+@pytest.mark.parametrize("source", [".", "sub"])
+@pytest.mark.parametrize("partial", [False, True])
+def test_a_commit_with_git_dir_and_work_tree(tmp_path, no_git_variables, source, partial):
+    tree, git_dir, pair = _apart(tmp_path)
+    _scan_in_hook(git_dir, source)
+    _git(tree, *pair, "add", "fine.py", "sub/bad.py")
+    _git(tree, *WHO, *pair, "commit", "-qm", "one", *(["sub/bad.py"] if partial else []))
+    code, text = _said(git_dir)
+    assert code == 2 and "bad.py" in text, text
+
+
+@pytest.mark.parametrize("config", [(), ("core.worktree",)], ids=["cwd", "core.worktree"])
+def test_a_commit_with_git_dir_alone(tmp_path, no_git_variables, monkeypatch, config):
+    tree, git_dir, pair = _apart(tmp_path, *config)
+    _scan_in_hook(git_dir, ".")
+    _git(tree, *pair, "add", "fine.py", "sub/bad.py")
+    monkeypatch.setenv("GIT_DIR", str(git_dir))
+    _git(tree, *WHO, "commit", "-qm", "one")
+    code, text = _said(git_dir)
+    assert code == 2 and "bad.py" in text, text
+
+
+@pytest.mark.parametrize("how", ["switches", "switches, hook moves", "GIT_DIR", "core.worktree",
+                                 "absolute"])
+def test_the_same_over_a_folder_with_a_git_of_its_own(tmp_path, no_git_variables, monkeypatch, how):
+    config = ("core.worktree",) if how == "core.worktree" else ()
+    tree, git_dir, pair = _apart(tmp_path, *config)
+    _git(tree, "init", "-q")
+    _git(tree, "add", "fine.py")  # its own index knows nothing of bad.py
+    _git(tree, *pair, "add", "fine.py", "sub/bad.py")
+    before, source = ("cd sub", "..") if "moves" in how else (":", ".")
+    if how == "absolute":
+        before = f'export GIT_WORK_TREE="{tree.as_posix()}"'
+    _scan_in_hook(git_dir, source, before)
+    if how in ("GIT_DIR", "core.worktree"):
+        monkeypatch.setenv("GIT_DIR", str(git_dir))
+        pair = []
+    _git(tree, *WHO, *pair, "commit", "-qm", "one")
+    code, text = _said(git_dir)
+    if how in ("core.worktree", "absolute"):  # the work tree is known for certain
+        assert code == 2 and "bad.py" in text, text
+    else:
+        assert code == 1 and "nothing was scanned: GIT_DIR names" in text, text
+
+
+def test_a_work_tree_below_the_one_git_finds(tmp_path, no_git_variables):
+    repo = _repo(tmp_path)
+    (repo / "build").mkdir()
+    (repo / "build" / "bad.py").write_text(EXFIL, encoding="utf-8")
+    _scan_in_hook(repo / ".git", ".")
+    _git(repo, "--work-tree=build", "add", "bad.py")
+    _git(repo, "--work-tree=build", *WHO, "commit", "-qm", "one")
+    code, text = _said(repo / ".git")
+    assert code == 2 and "bad.py" in text, text
+
+
+def test_a_submodule_named_from_a_linked_trees_hook_has_its_own_index(tmp_path, no_git_variables):
+    # GIT_DIR is set there and its work tree holds the submodule, as one entry and no file.
+    (tmp_path / "library").mkdir()
+    library = _repo(tmp_path / "library")
+    _git(library, *WHO, "commit", "-qm", "one")
+    repo, linked = _repo(tmp_path), tmp_path / "linked"
+    _git(repo, *WHO, "submodule", "add", "-q", str(library), "inner")
+    _git(repo, *WHO, "commit", "-qm", "one")
+    _git(repo, "worktree", "add", "-q", str(linked))
+    _git(linked, *WHO, "submodule", "update", "-q", "--init")
+    (linked / "inner" / "bad.py").write_text(EXFIL, encoding="utf-8")
+    _git(linked / "inner", "add", "bad.py")
+    (linked / "app.py").write_text("print('changed')\n", encoding="utf-8")
+    _scan_in_hook(repo / ".git", "inner")
+    _git(linked, *WHO, "commit", "-qm", "two", "app.py")
+    code, text = _said(repo / ".git")
+    assert code == 2 and "bad.py" in text, text
+
+
+def test_a_named_repository_without_a_staged_file_here_is_an_error(
+        tmp_path, no_git_variables, monkeypatch, capsys):
+    tree, git_dir, pair = _apart(tmp_path)
+    _git(tree, *pair, "add", "fine.py")
+    monkeypatch.setenv("GIT_DIR", str(git_dir))
+    monkeypatch.setenv("GIT_WORK_TREE", str(tree))
+    assert main(["scan", str(tree / "sub"), "--staged"]) == 1
+    assert "has no staged file in" in capsys.readouterr().err
+
+
+def test_an_index_of_unknown_origin_is_an_error(tmp_path, no_git_variables, monkeypatch, capsys):
+    repo = _repo(tmp_path)
+    index = tmp_path / "elsewhere"
+    monkeypatch.setenv("GIT_INDEX_FILE", str(index))
+    (repo / "bad.py").write_text(EXFIL, encoding="utf-8")
+    _git(repo, "add", "bad.py")
+    assert main(["scan", str(repo), "--staged"]) == 1
+    assert "nothing was scanned: GIT_INDEX_FILE names" in capsys.readouterr().err
+
+
+def test_a_replaced_object_is_read_as_committed(tmp_path, no_git_variables):
+    # refs/replace is local: what is pushed, and what everybody else gets, is the real blob.
+    repo = _repo(tmp_path)
+    (repo / "bad.py").write_text(EXFIL, encoding="utf-8")
+    _git(repo, "add", "bad.py")
+    _git(repo, "replace", ":bad.py", ":app.py")
+    shown = subprocess.run(["git", "-C", str(repo), "cat-file", "blob", ":bad.py"],  # nosec
+                           capture_output=True, check=True).stdout
+    assert b"hello" in shown  # the control: git itself answers with the replacement
+    code, report = _scan(repo, tmp_path, "--fail-on", "high")
+    assert code == 2 and "ST-COMBO-EXFIL" in {f["id"] for f in report["findings"]}
