@@ -9,6 +9,8 @@ Hosts are `.invalid`; nothing is fetched.
 from __future__ import annotations
 
 import json
+import random
+import re
 import time
 
 import pytest
@@ -112,20 +114,29 @@ def test_powershell_keeps_a_backslash_without_quotes():
     ("npm i a@npm:evil/repo", "a@npm:evil/repo"),
     ("npm i 'a@npm:^1.2'", "a@npm:^1.2"),
     ("npm i a~b@gitlab:evil/repo", "a~b@gitlab:evil/repo"),
+    ("npm i lodash@o/r", "lodash@o/r"),
+    ("npm i lodash@github:o/r#v1", "lodash@github:o/r#v1"),
+    ("npm i git@github.com:o/r.git", "git@github.com:o/r.git"),
+    ("npm i https://github.com/o/r@v1", "https://github.com/o/r@v1"),
+    ("npm i '~a@evil/repo'", "~a@evil/repo"),
+    ("npm i @s/a~b@evil/repo", "@s/a~b@evil/repo"),
+    ("npm i _x/repo", "_x/repo"),
+    ("npm i https://github.com/o/..", "https://github.com/o/.."),
+    ("npm i https://github.com/o/r#/", "https://github.com/o/r#/"),
+    ("npm i lodash@.github", "lodash@.github"),
+    ("npm init x@o/r", "x@o/r"),
+    ("npm init @s/x@o/r", "@s/x@o/r"),
 ])
 def test_an_address_is_not_taken_for_a_package_of_the_registry(command, shown):
     assert shown in _asked(command)
 
 
 @pytest.mark.parametrize(("command", "source"), [
-    ("npm i lodash@o/r", "https://github.com/o/r"),
-    ("npm i lodash@github:o/r#v1", "https://github.com/o/r/tree/v1"),
-    ("npm i git@github.com:o/r.git", "https://github.com/o/r"),
+    ("npm i evil/_repo", "https://github.com/evil/_repo"),
+    ("npm i evil/.github#v1", "https://github.com/evil/.github/tree/v1"),
+    ("npm i github:evil/-x", "https://github.com/evil/-x"),
     ("npm i a@NPM:left-pad@1.3.0", "npm:left-pad@1.3.0"),
     ("npm init https://github.com/o/r", "https://github.com/o/create-r"),
-    ("npm init x@o/r", "https://github.com/o/create-r"),
-    ("npm i a~b@evil/repo", "https://github.com/evil/repo"),
-    ("npm i @s/a~b@evil/repo", "https://github.com/evil/repo"),
     ("npm i 'a@npm:left-pad@^1 || 2'", "npm:left-pad"),
     ("yarn add a@npm:left-pad@1.3.0", "npm:left-pad@1.3.0"),
 ])
@@ -150,8 +161,11 @@ def test_an_address_that_ends_like_an_alias_is_still_an_address(installer, addre
 
 
 @pytest.mark.parametrize(("command", "checked", "asked"), [
-    ("npm i lodash a~b@evil/repo", ["npm:lodash", "https://github.com/evil/repo"], ""),
-    ("npm i a~b@evil/repo lodash", ["https://github.com/evil/repo", "npm:lodash"], ""),
+    ("npm i lodash a~b@evil/repo", ["npm:lodash"], "a~b@evil/repo"),
+    ("npm i a~b@evil/repo lodash", ["npm:lodash"], "a~b@evil/repo"),
+    ("npm i lodash evil/_repo", ["npm:lodash", "https://github.com/evil/_repo"], ""),
+    ("npm i lodash 'evil/_repo#x@facebook/react' left-pad", ["npm:lodash", "npm:left-pad"],
+     "evil/_repo#x@facebook/react"),
     ("npm i lodash a~b@https:evil.invalid/x left-pad", ["npm:lodash", "npm:left-pad"],
      "a~b@https:evil.invalid/x"),
     ("npm i lodash a~b@evil.invalid:o/r", ["npm:lodash"], "a~b@evil.invalid:o/r"),
@@ -164,6 +178,97 @@ def test_every_package_of_a_command_is_judged(command, checked, asked):
     answer = (out or {}).get("hookSpecificOutput", {})
     assert (answer.get("permissionDecision") == "ask") == bool(asked)
     assert asked in answer.get("permissionDecisionReason", "")
+
+
+@pytest.mark.parametrize("address", [
+    "evil/_repo#x@facebook/react", "evil/.github#x@facebook/react", "evil/-r#x@facebook/react",
+    "evil/repo#x@facebook/react", "evil/repo#x@npm:lodash", "github:evil/_repo#x@facebook/react",
+    "evil/_repo@facebook/react", "evil/..#x@facebook/react"])
+@pytest.mark.parametrize("installer", ["npm i", "pnpm add", "yarn add", "bun add", "npx -y",
+                                       "yarn dlx", "pnpm dlx", "bunx"])
+def test_what_follows_a_repository_names_no_other_one(installer, address):
+    assert address in _asked(f"{installer} '{address}'")
+
+
+# --- Against npm's own rules ----------------------------------------------------------------------
+
+def _npm_reads(spec):
+    """What npm installs for ``spec``, by the rules of its npm-package-arg and hosted-git-info (on
+    Windows, where a backslash is a slash): ("npm", name, version), ("github", "owner/repo", ref),
+    or ("other", "", "") for anything the hook has no way to check."""
+    other = ("other", "", "")
+    end = spec.find("@", 1)
+    name = spec[:end] if end > 0 else spec
+    if re.match(r"(git\+)?[a-z]+:", spec, re.I):
+        target = spec
+    elif re.match(r"[^@]+@[^:.]+\.[^:]+:.+$", spec):
+        return other  # an scp address
+    elif not spec.startswith("@") and ("/" in name or B in name):
+        target = spec
+    else:
+        target = spec[end + 1:] if end > 0 else ""
+        if "@" in name[1:] or not re.fullmatch(r"(@[\w.~-]+/)?[\w.~-]+", name):
+            return other
+        if target.lower().startswith("npm:"):
+            inner = _npm_reads(target[4:])
+            return inner if inner[0] == "npm" else other
+        if not (target.startswith(".") or "/" in target or ":" in target or B in target):
+            return "npm", name, target
+    if target.startswith((".", "/", B, "~/")):
+        return other
+    before, _, ref = target.partition("#")
+    web = re.fullmatch(r"(?:git\+)?(?:https|ssh)://(?:\w+@)?github\.com/(.+)", before)
+    if web:
+        before = web[1].removesuffix("/")
+    elif before.startswith("github:"):
+        before = before[len("github:"):].rpartition("@")[2]
+    elif ":" in before or "@" in before or B in before:
+        return other
+    owner, _, repo = before.partition("/")
+    if not owner or not repo or "/" in repo:
+        return other
+    return "github", f"{owner}/{repo.removesuffix('.git')}", ref
+
+
+def _specs(count):
+    pieces = ["evil", "_repo", ".github", "-r", "repo.git", "a~b", "lodash", "@s", "x", "..",
+              "1.2.3", "^1", "next", "facebook/react", "evil/_repo", "npm:", "github:", "gitlab:",
+              "https:", "https://github.com/", "git+ssh://git@github.com/", "https://evil.invalid/",
+              "evil.invalid:", "/", "/", "@", "@", "@", "#", "#", ":", B, "~", "?"]
+    chosen = random.Random(20270101)
+    made = ("".join(chosen.choices(pieces, k=chosen.randint(1, 7))) for _ in range(count))
+    return [spec for spec in made if not spec.startswith("-")]  # those are options
+
+
+def test_what_the_hook_reports_is_what_npm_reads():
+    """Thousands of arguments built at random: what the hook has checked is what npm installs, and
+    an argument with nothing to check is asked about or is a folder of the person's own."""
+    checked = asked = 0
+    installers = ["npm i", "pnpm add", "yarn add", "bun add", "npx -y", "npm i lodash"]
+    for number, spec in enumerate(_specs(6000)):
+        installer = installers[number % len(installers)]
+        found = parse_installs(f"{installer} '{spec}'")
+        if installer.endswith(" lodash"):
+            assert found[0].source == "npm:lodash", spec
+            found = found[1:] or ([found[0]] if re.match(r"lodash(@|$)", spec) else [])
+        assert found, (installer, spec)
+        for item in found:
+            if item.source is None:
+                assert item.unverifiable or item.unchecked == "local", (installer, spec)
+                asked += bool(item.unverifiable)
+                continue
+            checked += 1
+            kind, name, version = _npm_reads(spec)
+            if item.source.startswith("npm:"):
+                said, _, pin = item.source[len("npm:") + 1:].partition("@")
+                assert (kind, name) == ("npm", item.source[4] + said), (spec, item.source)
+                assert pin == version or (
+                    not pin and not re.fullmatch(r"\d+\.\d+\.\d+|[a-z][\w.-]*", version)), spec
+            else:
+                repo, _, ref = item.source.removeprefix("https://github.com/").partition("/tree/")
+                assert (kind, name, version) == ("github", repo.removesuffix(".git"), ref), (
+                    spec, item.source)
+    assert checked > 300 and asked > 3000, (checked, asked)
 
 
 @pytest.mark.parametrize("command", ["yarn add evil@npm:next", "yarn up evil@npm:next",

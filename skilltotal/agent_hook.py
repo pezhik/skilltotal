@@ -336,18 +336,22 @@ _PY_EXACT = re.compile(r"\s*==\s*([0-9][0-9A-Za-z.+!-]*)\s*$")
 _NPM_NAME = re.compile(r"^(?:@[a-z0-9][\w.-]*/)?[a-z0-9][\w.-]*$", re.IGNORECASE)
 # `alias@npm:real@1.2.3` installs `real` under the name `alias`. Both are names and nothing else: in
 # `https://evil.invalid/x.tgz?a@npm:lodash` the address is what installs.
-_NPM_ALIAS = re.compile(r"(?:@[\w.~-]+/)?[\w.~!'()-]+@npm:((?:@[\w.~-]+/)?[\w.~-]+(?:@[^:/\\]*)?)",
-                        re.IGNORECASE)
+_NPM_ALIAS = re.compile(r"(?:@[a-z0-9][\w.-]*/)?[a-z0-9][\w.-]*"
+                        r"@npm:((?:@[a-z0-9][\w.-]*/)?[a-z0-9][\w.-]*(?:@[^:/\\#]*)?)",
+                        re.IGNORECASE | re.ASCII)
 # npm's shorthands for repositories on other git hosts, which the hook does not fetch.
 _NPM_OTHER_HOSTS = ("gist:", "bitbucket:", "gitlab:")
 # A word that starts with a scheme (`jsr:x`, `npm:x`); two letters or more, so not a drive.
 _WITH_SCHEME = re.compile(r"[A-Za-z][A-Za-z0-9+.-]+:")
 # `x@catalog:`, `x@workspace:*`: a version the project's own files hold.
-_PROJECT_VERSION = re.compile(r"(?:catalog|workspace):", re.IGNORECASE)
+_PROJECT_VERSION = re.compile(r"(?:catalog|workspace):[\w.*^~-]*")
+# `owner/repo#ref`, the whole argument: whatever follows the `#` names a ref, never a repository.
 _GH_SHORTHAND = re.compile(
-    r"^(?:github:)?([A-Za-z0-9][\w.-]*)/([A-Za-z0-9][\w.-]*?)(?P<tail>#.*)?$")
+    r"(?:github:)?([A-Za-z0-9][\w.-]*)/(?!\.{0,2}(?:\.git)?(?:#|\Z))([\w.-]+)(?P<tail>#.*)?\Z",
+    re.ASCII | re.DOTALL)
 _GH_URL = re.compile(r"^(?:git\+)?(?:https?|ssh|git)://(?:[^@/]+@)?github\.com[/:]"
-                     r"([\w.-]+)/([\w.-]+?)(?:\.git)?(?P<tail>[@#].*?)?/?$")
+                     r"([\w.-]+)/(?!\.{1,2}(?:[/@#]|$))([\w.-]+?)(?:\.git)?"
+                     r"(?:/|(?P<tail>[@#].*))?$")
 # A branch, tag or commit the scan can check out exactly as the installer will.
 _PLAIN_REF = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 # A URL fragment that is pip metadata (`#egg=name&subdirectory=pkg`), not a git ref.
@@ -4156,6 +4160,8 @@ def _initializer_package(spec: str) -> str:
     """npm's own mapping, version or tag kept: ``x`` -> ``create-x``, ``@scope`` ->
     ``@scope/create``, ``@scope/x`` -> ``@scope/create-x``, ``owner/repo`` (GitHub) ->
     ``owner/create-repo``. Anything else (a path, a URL) is left for ``_npm_spec`` to judge."""
+    if _names_a_place(spec) and not _GH_SHORTHAND.match(spec) and not _GH_URL.match(spec):
+        return spec
     if spec.startswith("@"):
         scope, slash, rest = spec.partition("/")
         if not slash:
@@ -4172,8 +4178,6 @@ def _initializer_package(spec: str) -> str:
     if "://" in spec or spec.startswith((".", "~")) or _WITH_SCHEME.match(spec) or disputed(spec):
         return spec
     name, at, version = spec.partition("@")
-    if _GH_SHORTHAND.match(version):  # `x@owner/repo`
-        return f"{name}@{_initializer_package(version)}"
     return f"create-{name}{at}{version}"
 
 
@@ -4295,11 +4299,18 @@ def _computed(spec: str) -> list[Install]:
     return [Install(None, f"{spec} (a name the shell fills in when the command runs)")]
 
 
+def _names_a_place(spec: str) -> bool:
+    """Whether what follows the name's ``@`` is an address, repository or path, not a version."""
+    place = spec[1:].partition("@")[2]
+    return bool(re.search(r"^\.|[:/\\#]", place)) and not _PROJECT_VERSION.fullmatch(place)
+
+
 def _npm_spec(spec: str, registry: str | None, yarn: bool = False) -> list[Install]:
     """A registry name, a GitHub source, an unscannable remote, or a local path (not checked)."""
     if _COMPUTED.search(spec):
         return _computed(spec)
-    if spec.startswith((".", "/", "~", "file:", "link:", "workspace:")) or _DRIVE.match(spec):
+    if (spec.startswith((".", "/", "~/", "file:", "link:", "workspace:")) or _DRIVE.match(spec)
+            or (spec.startswith("~") and "@" not in spec)):
         return _local(spec)  # the person's own code on disk
     alias = _NPM_ALIAS.fullmatch(spec)
     if alias:
@@ -4308,36 +4319,33 @@ def _npm_spec(spec: str, registry: str | None, yarn: bool = False) -> list[Insta
             # NpmRemapResolver), Yarn 1 as the package `next`: which one runs is not known here.
             return [Install(None, f"{spec} (a package or a release tag, by the version of Yarn)")]
         spec = alias.group(1)  # what npm fetches; the alias is only the folder it lands in
-    if spec.startswith("git@github.com:"):
-        spec = f"git+ssh://{spec}"  # as npm reads it
     gh = _github(spec)
     if gh:
         return [gh]
     if "://" in spec or spec.startswith(("git+", "git:", *_NPM_OTHER_HOSTS)):
         return [Install(None, f"{spec} (a remote archive or repository)")]
-    called, _, place = spec[1:].partition("@")
-    called = spec[:1] + called
+    place = spec[1:].partition("@")[2]
     if spec.startswith("jsr:") or place.startswith("jsr:"):
         return [Install(None, f"{spec} (a JSR package, which SkillTotal does not check)")]
     if _WITH_SCHEME.match(spec):
         return [Install(None, f"{spec} (not a package name)")]
-    # `name@<address, repository or path>` installs that one, not the registry's package `name`.
-    if re.search(r"[:/\\]", place) and not _PROJECT_VERSION.match(place):
-        if any(c in called for c in "*?[]"):
-            return _computed(spec)
-        if place.startswith((".", "/", "~", "file:", "link:", "portal:")) or _DRIVE.match(place):
+    # `name@owner/repo` installs that, not the registry's package `name`. Where the name ends and
+    # what follows it means is for the installer to say: nothing in it is reported as checked.
+    if _names_a_place(spec):
+        if (_NPM_NAME.fullmatch(spec[:-len(place) - 1])
+                and place.startswith(("./", "../", "file:", "link:", "portal:"))):
             return _local(place)
-        what = ("an npm alias SkillTotal could not read" if place.lower().startswith("npm:")
-                else "a remote archive or repository")
-        return [_github(place) or Install(None, f"{spec} ({what})")]
+        return [Install(None, f"{spec} (not a package of the registry, or not only its name)")]
+    if "@" not in spec:
+        path = spec.partition("#")[0]
+        if path.count("/") > 1 or path.endswith("/"):
+            return _local(spec)  # `packages/web/lib`: a folder, where `owner/repo` is GitHub
     versioned = spec.count("@") > (1 if spec.startswith("@") else 0)
     name, version = spec.rsplit("@", 1) if versioned else (spec, "")
     if any(c in name for c in "*?[]"):
         return _computed(spec)  # a glob in the name: the shell puts a file name in its place
-    if not _NPM_NAME.match(name):
-        # A folder (`lib/x`) is the person's own; any other word is a name npm may still install.
-        folder = not name or (not name.startswith("@") and re.search(r"[/\\]", name))
-        return [] if folder else [Install(None, f"{spec} (a name SkillTotal could not read)")]
+    if not _NPM_NAME.fullmatch(name):
+        return [Install(None, f"{spec} (a name SkillTotal could not read)")] if spec else []
     if registry:
         return [Install(None, f"{name} from {registry}", registry=True)]
     # The version the command asks for is the one to check: `npx x@0.1.2` must not be judged by
@@ -4365,8 +4373,10 @@ def _github(spec: str, *, pip: bool = False) -> Install | None:
     m = _GH_URL.match(spec)
     if m:
         tail = m.group("tail") or ""
-        if tail.startswith("@"):  # `@ref`, then (pip) an optional `#egg=...` fragment
-            ref = tail[1:].split("#", 1)[0] if pip else tail[1:]
+        if tail.startswith("@"):  # `@ref`, then an optional `#egg=...` fragment
+            if not pip:  # to npm and git it is a part of the repository's name
+                return Install(None, f"{spec} (a repository name SkillTotal could not read)")
+            ref = tail[1:].split("#", 1)[0]
         elif pip:
             # pip never takes a ref from the fragment: it installs the default branch. Anything
             # there but its own metadata keys is something the scan cannot account for.
