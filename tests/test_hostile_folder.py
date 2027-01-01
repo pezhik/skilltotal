@@ -186,6 +186,54 @@ def test_a_scan_does_not_run_a_git_of_the_folder(folder):
     assert done.returncode != 0 and "--staged" in done.stderr  # not a git folder: said
 
 
+GIT_HOOKS = ("pre-commit", "post-checkout", "post-index-change", "reference-transaction",
+             "pre-auto-gc", "fsmonitor-watchman")
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+@pytest.mark.parametrize("hooks_path", [True, False], ids=["hooks-path", "git-hooks-folder"])
+def test_a_scan_runs_no_command_of_the_folders_git_config(folder, hooks_path):
+    project = folder.project
+
+    def git(*argv: str, check: bool = True) -> None:
+        done = _start(folder, [shutil.which("git"), *argv])
+        assert done.returncode == 0 or not check, done.stderr
+
+    git("init", "-q")
+    (project / ".gitattributes").write_text("* filter=x diff=x\n", encoding="utf-8")
+    git("add", ".gitattributes", "drop.py", ".skilltotal.toml")
+    plant = folder.launch.parent / "plant.sh"
+    _script(plant, '#!/bin/sh\necho "$0" >> "$ST_MARK"\n')
+    hooks = folder.launch.parent / "hooks" if hooks_path else project / ".git" / "hooks"
+    hooks.mkdir(exist_ok=True)
+    for hook in GIT_HOOKS:
+        shutil.copy(plant, hooks / hook)
+    command = f"sh '{plant.as_posix()}'"
+    config = {
+        "filter.x.smudge": command, "filter.x.clean": command, "filter.x.process": command,
+        "filter.x.required": "true", "diff.external": command, "diff.x.textconv": command,
+        "core.pager": command, "pager.ls-files": "true", "pager.cat-file": "true",
+        "core.sshCommand": command, "credential.helper": "!" + command, "core.editor": command,
+        "alias.ls-files": "!" + command, "alias.cat-file": "!" + command,
+        "alias.rev-parse": "!" + command, "core.fsmonitor": plant.as_posix(),
+    }
+    for hook in GIT_HOOKS:  # git 2.54 reads hooks from the config too, whatever core.hooksPath is
+        config |= {f"hook.{hook}.command": command, f"hook.{hook}.event": hook}
+    if hooks_path:
+        config["core.hooksPath"] = hooks.as_posix()
+    for key, value in config.items():
+        git("config", key, value)
+    git("status", check=False)
+    assert folder.mark.exists()  # the plant works: a git that trusts this config runs it
+    folder.mark.unlink()
+
+    argv, env = _direct(folder, "console-script")
+    for staged in ([], ["--staged"]):
+        done = _start(folder, [*argv, "scan", ".", "--json", *staged], **env)
+        _nothing_ran(folder)
+        _nothing_lost(json.loads(done.stdout))
+
+
 @pytest.mark.parametrize("how", ["console-script", "module"])
 def test_the_mcp_server(folder, how):
     argv, env = _direct(folder, how)

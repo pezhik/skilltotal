@@ -97,33 +97,118 @@ def test_a_package_source_is_an_error(capsys):
     assert "is not a folder" in capsys.readouterr().err
 
 
-def test_the_repository_config_runs_no_filter_fsmonitor_or_hook(tmp_path):
+@pytest.fixture
+def planted(tmp_path, monkeypatch):
+    """Makes scripts that note they ran, and returns the file they write their name to.
+
+    Only when started by this test: an editor with the folder open (VS Code's Git extension) runs
+    `git status` in each repository that appears in it, and with that the planted fsmonitor command
+    (2027-01-01: a marker written that way read as a hook run by the scan). What the test starts
+    inherits ST_MARK, and every git of the scan is checked to have been given it."""
+    mark = tmp_path / "ran"
+    monkeypatch.setenv("ST_MARK", mark.as_posix())
+
+    def script(path: Path) -> str:
+        path.parent.mkdir(exist_ok=True)
+        path.write_text('#!/bin/sh\n[ -z "$ST_MARK" ] || echo "${0##*/}" >> "$ST_MARK"\n',
+                        encoding="utf-8", newline="\n")
+        path.chmod(0o755)
+        return path.as_posix()
+
+    return mark, script
+
+
+def _ran(mark: Path) -> set[str]:
+    """The planted scripts that ran since the last call."""
+    names = set(mark.read_text(encoding="utf-8").split()) if mark.exists() else set()
+    mark.unlink(missing_ok=True)
+    return names
+
+
+def _watch_git(monkeypatch, *unknown: str) -> list[list[str]]:
+    """The git commands started from here on. ``unknown`` variables are taken out of their
+    environment, as if this git were too old to know them."""
+    started = []
+
+    class Popen(subprocess.Popen):
+        def __init__(self, argv, *args, env=None, **kwargs):
+            env = {k: v for k, v in (os.environ if env is None else env).items()
+                   if k not in unknown}
+            assert env.get("ST_MARK"), "a planted script started by this git would not be seen"
+            started.append(argv)
+            super().__init__(argv, *args, env=env, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", Popen)
+    return started
+
+
+def test_the_repository_config_runs_no_filter_fsmonitor_or_hook(tmp_path, planted, monkeypatch):
     # The repository's own .git/config is not the committer's to trust (a cloned project can come
     # with one set up): a smudge or process filter, an fsmonitor hook or a hooks path in it must
     # not run while the index is written out.
+    mark, script = planted
     repo = _repo(tmp_path)
     (repo / ".gitattributes").write_text("* filter=x\n", encoding="utf-8")
     (repo / "upload.py").write_text(EXFIL, encoding="utf-8")
     _git(repo, "add", ".gitattributes", "upload.py")
-    marker = tmp_path / "ran"
-    script = tmp_path / "filter.sh"
-    script.write_text(f"#!/bin/sh\necho ran > '{marker.as_posix()}'\ncat\n", encoding="utf-8")
-    script.chmod(0o755)
-    hooks = tmp_path / "hooks"
-    hooks.mkdir()
     for hook in ("post-checkout", "post-index-change", "reference-transaction"):
-        (hooks / hook).write_text(script.read_text(encoding="utf-8"), encoding="utf-8")
-        (hooks / hook).chmod(0o755)
-    command = f"sh '{script.as_posix()}'"
-    for key, value in (("filter.x.smudge", command), ("filter.x.clean", "cat"),
-                       ("filter.x.process", command), ("filter.x.required", "true"),
-                       ("core.fsmonitor", script.as_posix()),
-                       ("core.hooksPath", hooks.as_posix())):
+        script(tmp_path / "hooks" / hook)
+    for key, value in (("filter.x.smudge", f"sh '{script(tmp_path / 'smudge.sh')}'"),
+                       ("filter.x.clean", "cat"),
+                       ("core.fsmonitor", script(tmp_path / "fsmonitor.sh")),
+                       ("core.hooksPath", (tmp_path / "hooks").as_posix())):
         _git(repo, "config", key, value)
+    # The plant works: a git that trusts this config runs all three kinds.
+    (repo / "upload.py").unlink()
+    _git(repo, "checkout-index", "-f", "-u", "-a")
+    _git(repo, "status")
+    assert {"smudge.sh", "fsmonitor.sh", "post-index-change"} <= _ran(mark)
+    for key, value in (("filter.x.process", f"sh '{script(tmp_path / 'process.sh')}'"),
+                       ("filter.x.required", "true")):
+        _git(repo, "config", key, value)
+
+    started = _watch_git(monkeypatch)
     code, report = _scan(repo, tmp_path, "--fail-on", "high")
-    assert not marker.exists()
+    assert _ran(mark) == set()
+    assert started
     assert code == 2  # the staged content itself was read
     assert "ST-COMBO-EXFIL" in {f["id"] for f in report["findings"]}
+
+
+@pytest.mark.parametrize("unknown", [(), ("GIT_NO_LAZY_FETCH",)], ids=["this-git", "older-git"])
+@pytest.mark.parametrize("remote", ["uploadpack", "ssh"])
+def test_a_missing_object_is_not_fetched_by_a_command_of_the_repository(
+        tmp_path, planted, monkeypatch, remote, unknown):
+    # A repository can say that a missing object is promised by a remote, and name the command that
+    # reaches it: git then runs the command to read the object.
+    mark, script = planted
+    repo = _repo(tmp_path)
+    (repo / "gone.py").write_text("x = 1\n", encoding="utf-8")
+    _git(repo, "add", "gone.py")
+    sha = subprocess.run(["git", "-C", str(repo), "rev-parse", ":gone.py"],  # nosec
+                         check=True, capture_output=True, text=True).stdout.strip()
+    lost = repo / ".git" / "objects" / sha[:2] / sha[2:]
+    lost.chmod(0o600)
+    lost.unlink()
+    command = f"sh '{script(tmp_path / 'fetch.sh')}'"
+    there = ((("remote.o.url", repo.as_posix()), ("remote.o.uploadpack", command))
+             if remote == "uploadpack" else
+             (("remote.o.url", "ssh://host.invalid/x"), ("core.sshCommand", command)))
+    for key, value in (("core.repositoryformatversion", "1"), ("extensions.partialClone", "o"),
+                       ("remote.o.promisor", "true"), *there):
+        _git(repo, "config", key, value)
+    # The plant works: a git that may fetch runs the command.
+    subprocess.run(["git", "-C", str(repo), "cat-file", "-p", sha],  # nosec
+                   check=False, capture_output=True)
+    assert _ran(mark) == {"fetch.sh"}
+
+    started = _watch_git(monkeypatch, *unknown)
+    missing: list[str] = []
+    with _staged_snapshot(str(repo), missing) as copy:
+        assert (copy / "app.py").is_file()
+    assert _ran(mark) == set()
+    assert missing == ["gone.py"]
+    assert any("cat-file" in argv for argv in started)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="a link needs privileges on Windows")

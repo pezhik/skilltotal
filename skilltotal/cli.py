@@ -803,10 +803,13 @@ def _staged_snapshot(source: str, lost: list[str] | None = None):
     # Nothing the repository's own configuration names runs while the index is read: no LFS
     # download (its .lfsconfig would pick the host git-lfs fetches from), no fsmonitor hook, no
     # hook from core.hooksPath, no lazy fetch of a missing object (security review, 2026-10-15).
+    # git older than May 2024 does not know GIT_NO_LAZY_FETCH, and the fetch runs a command the
+    # repository's config names (remote.<name>.uploadpack, core.sshCommand): reading the index needs
+    # no transport, so none is allowed, which every git obeys over any config.
     # The blobs are read raw, so no smudge or process filter from .git/config runs either:
     # `git checkout-index` runs them to write a file out.
     env = {**os.environ, "GIT_LFS_SKIP_SMUDGE": "1", "GIT_TERMINAL_PROMPT": "0",
-           "GIT_NO_LAZY_FETCH": "1"}
+           "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "none"}
     with tempfile.TemporaryDirectory(prefix="skilltotal-staged-") as tmp:
         no_hooks = Path(tmp) / "hooks"
         no_hooks.mkdir()

@@ -4,6 +4,15 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [Unreleased]
+
+### Security
+- With a git released before May 2024 (older than 2.45 and without that month's security update, such
+  as 2.39.4 or 2.43.4), `scan --staged` could run a command named in the scanned repository's own
+  `.git/config`: git used it to fetch a staged object the repository lacked. `scan --staged` now
+  lets git fetch nothing. `git clone` does not copy `.git/config`, so this needed a folder that came
+  with its `.git` inside, such as an unpacked archive.
+
 ## [1.79.0]
 
 ### Added
