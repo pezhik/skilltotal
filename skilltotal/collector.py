@@ -49,7 +49,7 @@ from skilltotal.file_index import (
     neutralize_hidden,
     walk_files,
 )
-from skilltotal.masked_secrets import mask_password_of, mask_secrets
+from skilltotal.masked_secrets import mask_password_of, redact_secrets
 from skilltotal.models import Component
 from skilltotal.untrusted_path import path_is_dir
 
@@ -157,7 +157,7 @@ class CollectionError(Exception):
     a secret in it is overwritten here, once for every message."""
 
     def __init__(self, message: str = "") -> None:
-        super().__init__(mask_secrets(message))
+        super().__init__(redact_secrets(message))
 
 
 # Every setting a SizeLimitError can name. A hook reads the name back from a file its check
@@ -1070,7 +1070,7 @@ def _collect_remote(
     # name it, the repository's own name stands in for that folder name.
     default_name = None if subpath else _repo_name(clone_url)
     component = detect_component(
-        root, source=mask_secrets(without_credentials(url)), default_name=default_name
+        root, source=redact_secrets(without_credentials(url)), default_name=default_name
     )
     return SourceContext(root=root, component=component, _tempdir=tmp, note=note,
                          lost_files=lost)
@@ -1849,7 +1849,7 @@ def network_failure(exc: BaseException, source: str) -> str | None:
         return None
     found = _FETCHED_HOST.search(str(exc))
     host = found[1] if found else "the server"
-    source = mask_secrets(without_credentials(source))
+    source = redact_secrets(without_credentials(source))
     if category == "offline":
         return (f"could not reach {host}, so {source} was not scanned. Check the network "
                 "connection, and whether a proxy or firewall blocks it.")

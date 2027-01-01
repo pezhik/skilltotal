@@ -83,7 +83,7 @@ from skilltotal.guard import (
     with_company,
     with_release_age,
 )
-from skilltotal.masked_secrets import mask_secrets
+from skilltotal.masked_secrets import redact_secrets
 from skilltotal.untrusted_path import is_network_or_device
 
 # The engine, the collector and the scanners are imported inside the commands that use them:
@@ -1100,7 +1100,8 @@ def _cmd_scan(args: argparse.Namespace) -> int:
                 scan_cache=first, then=add_hidden,
             )
             add_lost_files(report, lost)
-            report.component.source = mask_secrets(args.source)  # not the snapshot's temporary path
+            # Not the snapshot's temporary path.
+            report.component.source = redact_secrets(args.source)
     except StagedError as exc:
         print(f"error: --staged: {_diagnostic(str(exc))}", file=sys.stderr)
         return EXIT_ERROR
@@ -1109,7 +1110,7 @@ def _cmd_scan(args: argparse.Namespace) -> int:
 
         # A repository that does not exist reads as git asking for a password.
         if failure_category(exc) == "repo-not-found":
-            print(f"error: {_one_line(mask_secrets(args.source))}: the repository was not "
+            print(f"error: {_one_line(redact_secrets(args.source))}: the repository was not "
                   "found, or it is private (a private repository needs git credentials)",
                   file=sys.stderr)
         else:
@@ -1564,7 +1565,7 @@ def _cmd_guard(args: argparse.Namespace) -> int:
     from skilltotal.company_rules import names_package
 
     key = source_key(args.source)
-    named = mask_secrets(args.source)
+    named = redact_secrets(args.source)
     analyze, seen = _with_dates(analyze, limit)
     rules = _guard_company() if names_package(args.source) else None
     try:

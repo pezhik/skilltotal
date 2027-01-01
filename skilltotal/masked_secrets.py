@@ -25,7 +25,7 @@ _SECRET_PARAMETERS = frozenset({
 _TOKEN = re.compile(r"[\w.~%+=!*$-]+", re.ASCII)
 
 
-def mask_secrets(text: str) -> str:
+def redact_secrets(text: str) -> str:
     """``text`` with the password of every ``scheme://name:password@host`` in it, and the value of
     every query parameter named as a secret, overwritten."""
     if "://" not in text:
@@ -64,7 +64,8 @@ def _query(match: re.Match[str]) -> str:
 
 def _parameter(part: str) -> str:
     name, equals, value = part.partition("=")
-    secret = value.rstrip(":;,.)]}")  # punctuation of the sentence around the address
+    # Punctuation of the sentence around the address, and the slash git puts after it in an error.
+    secret = value.rstrip("/:;,.)]}")
     if (not equals or name.lower() not in _SECRET_PARAMETERS or not _TOKEN.fullmatch(secret)
             or _ENDS_HOST.search(secret)):
         return part

@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import itertools
 import json
+import subprocess
+import sys
 import time
 from datetime import date
 from pathlib import Path
@@ -27,7 +29,7 @@ from skilltotal.collector import (
     without_credentials,
 )
 from skilltotal.inventory import discover
-from skilltotal.masked_secrets import MARK, mask_password_of, mask_secrets
+from skilltotal.masked_secrets import MARK, mask_password_of, redact_secrets
 from tests.test_secrets import fake_token
 
 TOKEN = fake_token("ghp_", "aB3dE5gH7jK9mN1pQ3sT5vW7yZ9bC1dF3gH5")
@@ -120,7 +122,7 @@ DISPUTED = [
 
 @pytest.mark.parametrize(("address", "password"), DISPUTED)
 def test_an_address_programs_read_differently_keeps_every_host(address, password):
-    shown = mask_secrets(address)
+    shown = redact_secrets(address)
     expected = address.replace(f":{password}@", f":{MARK}@", 1) if password else address
     assert shown == expected
     for host in ("evil.invalid", "evil.long-host-name.invalid", "github.com", "other.invalid"):
@@ -149,7 +151,8 @@ def _generated() -> list[tuple[str, tuple[str, ...]]]:
     hosts = ("github.com", "[::1]:8", "other.invalid:443", "github.com%2Fx")
     rests = ("", "/o/r", ":o/r.git", "/x?token=WWW&a=b#c", "?token=WWW/x", "/x?API_KEY=WWW",
              "/x?token=WW@evil.invalid", "/x?key=//evil.invalid/", "/@s/x?tokens=WWW",
-             "/x#token=WWW", "/x?a=b&secret=WWW: timed out", "/a:b@1?auth=WWW, then")
+             "/x#token=WWW", "/x?a=b&secret=WWW: timed out", "/a:b@1?auth=WWW, then",
+             "/x?token=WWW/", "/x?a=b&key=WWW//': early EOF")
     made = []
     for parts in itertools.product(schemes, logins, hosts, rests):
         made.append(("".join(parts), ("QQQ%40Q", "QQQ", "WWW")))
@@ -161,7 +164,7 @@ def test_nothing_but_the_secret_changes_in_generated_addresses():
     seen = {0: 0, 1: 0, 2: 0}
     addresses = _generated()
     for address, secrets in addresses:
-        shown = mask_secrets(address)
+        shown = redact_secrets(address)
         pieces = shown.split(MARK)
         seen[len(pieces) - 1] += 1
         restored = pieces[0]
@@ -170,10 +173,10 @@ def test_nothing_but_the_secret_changes_in_generated_addresses():
             secret = next((s for s in secrets if left.startswith(s + piece[:1])), None)
             assert secret, (address, shown)
             # A whole value is overwritten: the password after its colon, the value after its `=`.
-            assert restored[-1] in ":=" and (piece[:1] or "&") in "@&#:,", (address, shown)
+            assert restored[-1] in ":=" and (piece[:1] or "&") in "@&#:,/", (address, shown)
             restored += secret + piece
         assert restored == address, shown
-        assert mask_secrets(shown) == shown
+        assert redact_secrets(shown) == shown
     assert len(addresses) > 1000 and min(seen.values()) > 100, seen
 
 
@@ -188,13 +191,17 @@ def test_nothing_but_the_secret_changes_in_generated_addresses():
     ("https://h.invalid/x?a=1&Token=v1&b=2#f", f"https://h.invalid/x?a=1&Token={MARK}&b=2#f"),
     ("(https://h.invalid/x?key=v1), then", f"(https://h.invalid/x?key={MARK}), then"),
     ("https://h.invalid/x?key=v1: timed out", f"https://h.invalid/x?key={MARK}: timed out"),
+    ("'https://h.invalid/x?key=v1/': early EOF", f"'https://h.invalid/x?key={MARK}/': early EOF"),
+    ("https://h.invalid/x?key=v1/&b=2", f"https://h.invalid/x?key={MARK}/&b=2"),
+    ("https://h.invalid/x?key=/", "https://h.invalid/x?key=/"),
+    ("https://h.invalid/x?key=v1/y", "https://h.invalid/x?key=v1/y"),
     ("https://h.invalid/x?monkey=v1&key=", "https://h.invalid/x?monkey=v1&key="),
     ("https://h.invalid:80 and https://u:p1@b.invalid",
      f"https://h.invalid:80 and https://u:{MARK}@b.invalid"),
     ('["https://h.invalid:80","left-pad@1"]', '["https://h.invalid:80","left-pad@1"]'),
 ])
 def test_an_address_in_a_text(text, shown):
-    assert mask_secrets(text) == shown
+    assert redact_secrets(text) == shown
 
 
 @pytest.mark.parametrize("piece", [
@@ -202,8 +209,8 @@ def test_an_address_in_a_text(text, shown):
     "://a:b@", "@", ":", "a", "?", "%2", " ", "://a/?key=a:"])
 def test_a_long_hostile_text_takes_linear_time(piece):
     started = time.perf_counter()
-    mask_secrets("://a" + piece * 50_000)
-    mask_secrets("://a:" + piece * 50_000)
+    redact_secrets("://a" + piece * 50_000)
+    redact_secrets("://a:" + piece * 50_000)
     assert time.perf_counter() - started < 10  # well under a second on a workstation
 
 
@@ -518,6 +525,27 @@ def test_what_git_itself_says_shows_no_password(command, login, capsys):
     assert main([url if part == "URL" else part for part in command]) == EXIT_ERROR
     printed = capsys.readouterr()
     assert f"me:{MARK}@127.0.0.1:1/o/r" in printed.err
+    _clean(printed.out + printed.err)
+
+
+@pytest.mark.parametrize("command", [
+    ["scan", "URL"], ["scan", "URL", "--json"], ["scan", "URL", "--sarif"], ["guard", "URL"],
+    ["guard", "URL", "--json"], ["diff", "URL", "URL"]], ids=" ".join)
+def test_the_slash_git_adds_to_an_address_hides_no_secret(command, capsys, monkeypatch):
+    """git repeats the address it was given with a `/` behind it. The process is replaced by one
+    that fails with such a message: a connection that fails is told in our own words."""
+    start = subprocess.Popen
+
+    def git(args, **options):
+        (given,) = (arg for arg in args if "://" in arg)
+        said = f"fatal: early EOF '{given}/'"
+        return start([sys.executable, "-c", f"import sys; sys.exit({said!r})"], **options)
+
+    monkeypatch.setattr("skilltotal.collector.subprocess.Popen", git)
+    url = f"https://{HOST}/o/r.git?token={PASSWORD}"
+    assert main([url if part == "URL" else part for part in command]) == EXIT_ERROR
+    printed = capsys.readouterr()
+    assert f"early EOF 'https://{HOST}/o/r.git?token={MARK}/'" in printed.err
     _clean(printed.out + printed.err)
 
 

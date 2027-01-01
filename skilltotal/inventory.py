@@ -25,7 +25,7 @@ from pathlib import Path
 from urllib.parse import parse_qsl, urlsplit
 
 from skilltotal import jsonc
-from skilltotal.masked_secrets import mask_secrets
+from skilltotal.masked_secrets import redact_secrets
 from skilltotal.untrusted_path import (
     inside_by_name,
     is_network_or_device,
@@ -257,7 +257,7 @@ def _derive(server: object, config_dir: Path, plugin_root: Path | None = None, *
     p = _resolve(command, config_dir)
     if p is not None and (path_is_dir(p) or path_is_file(p)):
         return _local_source(p, p if path_is_dir(p) else p.parent)
-    return None, f"unsupported launcher '{mask_secrets(command)}'", False
+    return None, f"unsupported launcher '{redact_secrets(command)}'", False
 
 
 def _local_source(path: Path, folder: Path) -> tuple[str | None, str, bool]:
@@ -356,7 +356,7 @@ def _inline_secrets(server: object, config: Path) -> list[str]:
     entry = IndexedFile(path=config, relpath="mcp-server-entry.conf", text=text,
                         _line_starts=FileIndex._compute_line_starts(text))
     result = SecretsScanner().scan(FileIndex(root=config.parent, files=[entry], stats={}))
-    return [mask_secrets(ev.snippet.strip())
+    return [redact_secrets(ev.snippet.strip())
             for finding in result.findings for ev in finding.evidence]
 
 

@@ -18,7 +18,7 @@ import pytest
 from skilltotal.addresses import disputed
 from skilltotal.agent_hook import _registry_host, _shown_host, hook_response, parse_installs
 from skilltotal.collector import NPM_REGISTRY_ENV
-from skilltotal.masked_secrets import mask_secrets
+from skilltotal.masked_secrets import redact_secrets
 from skilltotal.project_installs import UNREAD_ADDRESS, host_of
 
 B = chr(92)
@@ -89,7 +89,7 @@ INSTALLERS = ["npm i '{}'", "npm install 'x@{}'", "npx -y '{}'", "pnpm add '{}'"
 def test_a_disputed_address_is_asked_about_as_it_is_written(address):
     assert disputed(address)
     # Only a password's own characters are overwritten; every host in it stays.
-    written = mask_secrets(address)
+    written = redact_secrets(address)
     for host in ("evil.invalid", "github.com", "other.invalid"):
         assert written.count(host) == address.count(host)
     for installer in INSTALLERS:

@@ -24,7 +24,7 @@ from datetime import date
 from typing import Any
 
 from skilltotal import bounded_json
-from skilltotal.masked_secrets import mask_secrets
+from skilltotal.masked_secrets import redact_secrets
 
 ACCEPT_FORMAT = "skilltotal-accept"
 ACCEPT_VERSION = 1
@@ -109,7 +109,7 @@ def _entry(number: int, raw: object) -> Acceptance:
         raise AcceptError(f"{where}: \"rules\" must be a list of rule ids")
     reason = raw.get("reason")
     if not isinstance(reason, str) or not reason.strip():
-        raise AcceptError(f"{where} ({mask_secrets(component)}): \"reason\" is empty; write why "
+        raise AcceptError(f"{where} ({redact_secrets(component)}): \"reason\" is empty; write why "
                           "its findings are safe, or why the release cannot wait")
     accepted_by = raw.get("accepted_by", "")
     if not isinstance(accepted_by, str):
@@ -123,7 +123,7 @@ def _entry(number: int, raw: object) -> Acceptance:
             day = date.fromisoformat(expires)
         except ValueError:
             raise AcceptError(f"{where}: \"expires\" {expires} is not a date") from None
-    return Acceptance(number, mask_secrets(component.strip()), version.strip(),
+    return Acceptance(number, redact_secrets(component.strip()), version.strip(),
                       frozenset(findings), reason.strip(), tuple(rules), accepted_by.strip(), day,
                       release_age)
 
@@ -154,7 +154,7 @@ def _same_component(saved: object, key: str) -> bool:
     """Whether an entry's component is ``key``, a secret in either overwritten: a file written when
     the key still held a password keeps matching. Two addresses that differ only in the secret are
     one component."""
-    return isinstance(saved, str) and mask_secrets(saved) == mask_secrets(key)
+    return isinstance(saved, str) and redact_secrets(saved) == redact_secrets(key)
 
 
 class AcceptList:
@@ -243,7 +243,7 @@ def source_key(source: str) -> str:
         name, _ = pypi_package_spec(text)
         if name:
             return "pypi:" + re.sub(r"[-_.]+", "-", name).lower()
-    return mask_secrets(text)
+    return redact_secrets(text)
 
 
 def risk_findings(report: dict[str, Any]) -> tuple[list[str], list[str]]:

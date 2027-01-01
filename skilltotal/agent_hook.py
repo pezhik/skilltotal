@@ -60,7 +60,7 @@ from skilltotal.guard import (
     evaluate,
     unanalyzed_install_scripts,
 )
-from skilltotal.masked_secrets import mask_secrets
+from skilltotal.masked_secrets import redact_secrets
 from skilltotal.models import SKIPPED_FOLDERS, UNANALYZED_TITLES
 from skilltotal.not_analyzed import folders_skipped
 from skilltotal.untrusted_path import is_network_or_device
@@ -143,7 +143,7 @@ class Install:
         for name in ("unverifiable", "does"):
             text = getattr(self, name)
             if text:
-                object.__setattr__(self, name, mask_secrets(text))
+                object.__setattr__(self, name, redact_secrets(text))
 
 
 # Text the hook could not take apart as commands, when it names an installer.
