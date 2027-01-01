@@ -1521,7 +1521,8 @@ def _cmd_guard(args: argparse.Namespace) -> int:
     if args.json:
         print(render_guard_json(named, report, decision, shown, age))
     else:
-        print(render_guard_text(named, report, decision, shown, age))
+        print(render_guard_text(named, report, decision, shown, age,
+                                secret_left_out=named != args.source))
     _warn_accepted(acc, key if not version else f"{key}@{version}", accepted)
     if acc.entries is not None:
         _warn_stale(acc, acc.entries.stale(key))

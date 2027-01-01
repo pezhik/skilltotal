@@ -504,7 +504,10 @@ def accepted_text(accepted: dict) -> str:
 
 
 def render_guard_text(source: str, report: dict, decision: GuardDecision,
-                      accepted: dict | None = None, age: ReleaseAge | None = None) -> str:
+                      accepted: dict | None = None, age: ReleaseAge | None = None, *,
+                      secret_left_out: bool = False) -> str:
+    """``secret_left_out``: a secret in ``source`` is overwritten, so the command suggested at the
+    end does not run as printed."""
     # The name, version and type come from the package's own manifest: a newline in one would
     # print a line of its choosing ("Decision  : ALLOW") above the real decision. Every field is
     # kept on its own line; only the decision line says ALLOW or BLOCK.
@@ -538,6 +541,9 @@ def render_guard_text(source: str, report: dict, decision: GuardDecision,
     if not decision.allow:
         lines.append("")
         lines.append(f"Inspect the full report: skilltotal scan {one_line(source)}")
+        if secret_left_out:
+            lines.append(f"{_INDENT}(… stands for the password or token you gave: put it back "
+                         "before you run this)")
     return _terminal_safe("\n".join(lines) + "\n")
 
 

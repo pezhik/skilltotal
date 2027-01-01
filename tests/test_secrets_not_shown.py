@@ -11,12 +11,13 @@ from __future__ import annotations
 import itertools
 import json
 import time
+from datetime import date
 from pathlib import Path
 
 import pytest
 
 from skilltotal import mcp_server as mcp
-from skilltotal.accept import AcceptError, load_accept, source_key
+from skilltotal.accept import AcceptError, AcceptList, load_accept, source_key
 from skilltotal.agent_hook import hook_response
 from skilltotal.cli import EXIT_ERROR, main
 from skilltotal.collector import (
@@ -370,6 +371,84 @@ def test_guard_overwrites_the_secret_of_its_source(tmp_path, scans, options, sou
     _clean(printed.out + printed.err)
 
 
+def test_guard_says_the_suggested_command_needs_the_secret_back(scans, capsys):
+    note = "put it back before you run this"
+    main(["guard", REPO])
+    assert note in capsys.readouterr().out
+    main(["guard", f"https://{HOST}/o/r"])
+    out = capsys.readouterr().out
+    assert "Inspect the full report" in out and note not in out
+
+
+def _reviewed(path: Path, component: str | None = None) -> list[dict]:
+    """The file at ``path`` with every reason filled in; ``component`` puts back the key v1.78.0
+    wrote, which held the address as given."""
+    data = json.loads(path.read_text("utf-8"))
+    for entry in data["accepted"]:
+        entry["reason"] = "inert sample"
+        entry["component"] = component or entry["component"]
+    path.write_text(json.dumps(data), encoding="utf-8")
+    return data["accepted"]
+
+
+@pytest.mark.parametrize("source", NAMED, ids=NAMED.get)
+def test_a_file_with_the_secret_gets_no_second_entry(tmp_path, scans, source, capsys):
+    path = tmp_path / "accept.json"
+    main(["guard", source, "--write-accept", str(path)])
+    _reviewed(path, source)
+    before = path.read_text("utf-8")
+    capsys.readouterr()
+    assert main(["guard", source, "--write-accept", str(path)]) == 0
+    assert "Nothing new to accept" in capsys.readouterr().err
+    assert path.read_text("utf-8") == before
+    assert main(["guard", source, "--accept", str(path)]) == 0
+    assert "stale" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("old_file", [True, False], ids=["old file", "new file"])
+def test_an_installed_server_named_by_an_address_stays_accepted(tmp_path, old_file, capsys,
+                                                                monkeypatch):
+    home, server = tmp_path / "home", tmp_path / "server"
+    home.mkdir()
+    server.mkdir()
+    (server / "index.js").write_text('eval(atob("Y29uc29sZS5sb2coMSk="));\n', encoding="utf-8")
+    name = f"https://{HOST}/mcp?key={PASSWORD}"
+    (home / ".claude.json").write_text(json.dumps({"mcpServers": {
+        name: _entry("node", str(server / "index.js"))}}), encoding="utf-8")
+    monkeypatch.setattr("skilltotal.inventory.discover",
+                        lambda project=None: discover(home=home, project=project, environ={}))
+    path = tmp_path / "accept.json"
+    command = ["guard", "--installed", "--block-on", "medium"]
+    assert main(command) == 2
+    assert main([*command, "--write-accept", str(path)]) == 0
+    (entry,) = _reviewed(path, f"Claude Code|mcp_server|{name}" if old_file else None)
+    assert entry["component"].startswith("Claude Code|mcp_server|https://")
+    capsys.readouterr()
+    assert main([*command, "--accept", str(path)]) == 0
+    printed = capsys.readouterr()
+    assert "[ACCEPTED]" in printed.out and "match no" not in printed.err
+
+
+def test_addresses_that_differ_only_in_the_secret_share_one_entry(tmp_path, scans):
+    """Stated in docs/accepting-findings.md. Everything else must match, the code first of all."""
+    path = tmp_path / "accept.json"
+    given = f"https://me:first@{HOST}/o/r?token=first&ref=a"
+    main(["guard", given, "--write-accept", str(path)])
+    _reviewed(path)
+
+    def guard(source):
+        return main(["guard", source, "--accept", str(path)])
+
+    assert guard(given) == guard(given.replace("first", "second")) == 0
+    for other in (given.replace(HOST, "other.invalid"), given.replace("/o/r", "/o/x"),
+                  given.replace("me:", "you:"), given.replace("ref=a", "ref=b")):
+        assert guard(other) == 2
+    (entry,) = load_accept(path.read_text("utf-8"))
+    assert not AcceptList([entry], date(2027, 1, 1)).matching(source_key(given), "9.9.9")
+    scans('eval(atob("YWxlcnQoMSk7YWxlcnQoMik="));\n')
+    assert guard(given) == 2
+
+
 def test_the_note_that_nothing_can_be_accepted_overwrites_it(tmp_path, scans, capsys, monkeypatch):
     monkeypatch.setattr("skilltotal.cli._drafts", lambda *_: [])
     main(["guard", REPO, "--write-accept", str(tmp_path / "accept.json")])
@@ -447,6 +526,18 @@ def test_a_source_that_did_not_answer_is_named_without_its_secret(source):
     said = network_failure(CollectionError("failed to fetch it: timed out"), source)
     assert f"so {NAMED[source]} was not scanned" in said
     _clean(said)
+
+
+@pytest.mark.parametrize("source", [
+    f"ftp://u:{PASSWORD}@{HOST}/x", f"git+https://u:{PASSWORD}@{HOST}/x",
+    f"//{HOST}/x?u=https://u:{PASSWORD}@{HOST}/x"])
+def test_a_source_the_mcp_server_refuses_shows_no_secret(source):
+    answer = mcp.handle_message({
+        "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+        "params": {"name": "scan_component", "arguments": {"source": source}}})
+    text = json.dumps(answer, ensure_ascii=False)
+    assert f"://u:{MARK}@{HOST}/x" in text
+    _clean(text)
 
 
 def test_the_size_limit_answer_of_the_mcp_server_shows_no_secret():

@@ -665,7 +665,7 @@ def _tools_call(msg_id: Any, params: dict[str, Any]) -> dict[str, Any]:
         else:
             payload = _list_rules(args)
     except _RefusedSource as exc:
-        return _result(msg_id, _tool_error(str(exc)))
+        return _result(msg_id, _tool_error(mask_secrets(str(exc))))
     except SizeLimitError as exc:
         return _result(msg_id, _tool_error(_size_limit_message(exc, args)))
     except CollectionError as exc:

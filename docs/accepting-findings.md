@@ -122,7 +122,7 @@ entry accepts the findings it lists for one component at one exact version:
 
 | Key | Required | Meaning |
 |---|---|---|
-| `component` | yes | For an installed component, `host|kind|name` as the inventory prints them, without an editor extension's `@version`. For `guard <source>`, the source: `npm:<name>` or `pypi:<name>` without its version and in lower case (for PyPI, runs of `-`, `_` and `.` read as one `-`), anything else as written |
+| `component` | yes | For an installed component, `host|kind|name` as the inventory prints them, without an editor extension's `@version`. For `guard <source>`, the source: `npm:<name>` or `pypi:<name>` without its version and in lower case (for PyPI, runs of `-`, `_` and `.` read as one `-`), anything else as written, with a password or token in it as `…` |
 | `version` | yes | The exact version scanned; `""` for a component that has none, such as a skill folder |
 | `findings` | yes, unless `release_age` is `true` | Fingerprints (16 lowercase hex characters) of the accepted evidence, the same fingerprints a baseline uses |
 | `reason` | yes | Why the findings are safe, or why the release cannot wait. An empty reason makes the whole file invalid |
@@ -143,6 +143,10 @@ How it applies:
 - Every run warns on stderr when an accepted finding is a malicious indicator, names expired
   entries (which no longer apply), and lists stale entries, which matched no component scanned
   at their version.
+- A password in an address (`https://user:password@host`) and the value of a query parameter such
+  as `token` or `key` are written as `…` and not compared. Two addresses that differ only in such a
+  value share one entry. The host, the path, the user name, the version and the fingerprints must
+  still match, so changed code still blocks.
 - Combination findings follow their inputs, as with a baseline. A finding lists at most 25
   locations, so more of them can appear once the listed ones are accepted; accept those the same
   way.

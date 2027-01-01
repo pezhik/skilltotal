@@ -123,7 +123,6 @@ def _entry(number: int, raw: object) -> Acceptance:
             day = date.fromisoformat(expires)
         except ValueError:
             raise AcceptError(f"{where}: \"expires\" {expires} is not a date") from None
-    # A file written when the key still held a password keeps matching.
     return Acceptance(number, mask_secrets(component.strip()), version.strip(),
                       frozenset(findings), reason.strip(), tuple(rules), accepted_by.strip(), day,
                       release_age)
@@ -151,6 +150,13 @@ def load_accept(text: str) -> list[Acceptance]:
     return [_entry(n, raw) for n, raw in enumerate(_document(text), start=1)]
 
 
+def _same_component(saved: object, key: str) -> bool:
+    """Whether an entry's component is ``key``, a secret in either overwritten: a file written when
+    the key still held a password keeps matching. Two addresses that differ only in the secret are
+    one component."""
+    return isinstance(saved, str) and mask_secrets(saved) == mask_secrets(key)
+
+
 class AcceptList:
     """The entries of one accept file, as they apply on ``today``."""
 
@@ -164,7 +170,7 @@ class AcceptList:
         when it is not known before the scan."""
         out: set[str] = set()
         for e in self.active:
-            if e.component == key and (version is None or e.version == version):
+            if _same_component(e.component, key) and (version is None or e.version == version):
                 out |= e.findings
         return out
 
@@ -172,7 +178,8 @@ class AcceptList:
         """The entries for ``key`` at exactly ``version`` that accept findings. Every entry at that
         version counts as used, one for the release age too: it is not stale while no limit is
         set."""
-        found = [e for e in self.active if e.component == key and e.version == version]
+        found = [e for e in self.active
+                 if e.version == version and _same_component(e.component, key)]
         self._used.update(e.number for e in found)
         return [e for e in found if e.findings]
 
@@ -180,7 +187,8 @@ class AcceptList:
         """Why ``key`` at exactly ``version`` may be younger than the limit, None when no entry
         says so. ``version`` is the registry's, not the one the package gives itself."""
         found = [e for e in self.active
-                 if e.release_age and version and e.component == key and e.version == version]
+                 if e.release_age and version and e.version == version
+                 and _same_component(e.component, key)]
         self._used.update(e.number for e in found)
         return "; ".join(dict.fromkeys(e.reason for e in found)) or None
 
@@ -188,7 +196,7 @@ class AcceptList:
         """Entries that matched no scanned component at their version (only those for ``key``
         when given)."""
         return [e for e in self.active if e.number not in self._used
-                and (key is None or e.component == key)]
+                and (key is None or _same_component(e.component, key))]
 
 
 def applied(entries: list[Acceptance], hits: dict[str, str],
@@ -269,7 +277,7 @@ def dump_with(existing: str | None, drafts: list[dict[str, Any]]) -> tuple[str, 
     added = 0
     for draft in drafts:
         covered = any(
-            isinstance(e, dict) and e.get("component") == draft["component"]
+            isinstance(e, dict) and _same_component(e.get("component"), draft["component"])
             and e.get("version") == draft["version"]
             and (e.get("release_age") is True if draft.get("release_age")
                  else isinstance(e.get("findings"), list)
