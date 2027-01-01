@@ -321,6 +321,11 @@ def test_a_pull_request_that_changes_the_config_gets_a_warning(tmp_path):
     assert warning not in _run(ws, tmp_path, pr)[1]  # the same config as the base branch
     (ws / ".skilltotal.toml").write_text('fail_on = "critical"\n', encoding="utf-8")
     assert warning in _after_resume(_run(ws, tmp_path, pr)[1])
+    # An earlier step named another repository in the job's environment: not the one compared.
+    other = tmp_path / "other"
+    other.mkdir()
+    _git(other, "init", "-q")
+    assert warning in _run(ws, tmp_path, {**pr, "GIT_DIR": str(other / ".git")})[1]
     assert warning not in _run(ws, tmp_path)[1]  # not a pull request
     # A base branch that was not fetched: nothing to compare, nothing said.
     log = _run(ws, tmp_path, {**pr, "GITHUB_BASE_REF": "release"})[1]

@@ -446,7 +446,10 @@ runs:
 
         # A pull request that changes the config the scan applied changes the gate it is judged
         # by: say so. Only when the base branch is already fetched (a full checkout); nothing is
-        # fetched for it, and a ref or path git cannot compare is skipped without a word.
+        # fetched for it, and a ref or path git cannot compare is skipped without a word. git reads
+        # the repository here, not one an earlier step named in the job's environment.
+        unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_COMMON_DIR \
+          GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_NAMESPACE GIT_CONFIG_PARAMETERS GIT_EXEC_PATH
         CONFIG_PATH="$(python -I -c 'import json, sys
         try:
             with open(sys.argv[1], encoding="utf-8") as f:

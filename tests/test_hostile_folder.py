@@ -32,6 +32,7 @@ from typing import NamedTuple
 
 import pytest
 
+from skilltotal.cli import main
 from skilltotal.engine import analyze_directory
 from skilltotal.machine import Joined, _save
 from skilltotal.models import Component
@@ -448,3 +449,186 @@ def test_settings_that_change_the_install_check_are_noted(tmp_path, name, settin
         assert notes == []
     else:
         assert named in notes[0].reason and notes[0].line
+
+
+# --- Started where git's variables name another repository --------------------------
+#
+# A git hook, or a CI step, hands SkillTotal variables that locate a repository or name programs.
+# Here they name a throwaway one, the victim. Nothing may happen to it, nothing of it may be read,
+# and no program they name may run, whichever entry starts git.
+
+needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+REMOTE = "https://gitlab.com/o/r"  # never contacted: the git config below points it at a folder
+
+
+class Leak(NamedTuple):
+    folder: Folder
+    victim: Path
+    url: str  # one commit's subfolder: clone, sparse-checkout, fetch, checkout and ls-tree
+    env: dict[str, str]  # what the caller is entitled to set
+    leaks: dict[str, dict[str, str]]
+
+
+def _git(repo: Path, *argv: str) -> str:
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env |= {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    done = subprocess.run(  # noqa: S603
+        ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+         "-c", "core.autocrlf=false", *argv], env=env, capture_output=True, text=True, check=True)
+    return done.stdout.strip()
+
+
+def _commit_all(repo: Path) -> str:
+    _git(repo, "init", "-q")
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "one")
+    return _git(repo, "rev-parse", "HEAD")
+
+
+def _bytes_of(root: Path) -> dict[str, bytes]:
+    """Every file of the repository with its content: HEAD, refs, index, objects, work tree."""
+    return {p.relative_to(root).as_posix(): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+
+@pytest.fixture
+def leak(folder: Folder, tmp_path: Path) -> Leak:
+    victim, origin = tmp_path / "victim", tmp_path / "origin"
+    (victim / "skills" / "x").mkdir(parents=True)
+    (victim / "skills" / "x" / "victim.py").write_text(DROPPER, encoding="utf-8")
+    _commit_all(victim)
+    (origin / "skills" / "x").mkdir(parents=True)
+    (origin / "skills" / "x" / "remote.py").write_text(DROPPER, encoding="utf-8")
+    sha = _commit_all(origin)
+    (origin / "later.py").write_text("x = 1\n", encoding="utf-8")
+    _commit_all(origin)  # so that the named commit is not what the clone checks out
+    bare = tmp_path / "origin.git"
+    _git(tmp_path, "clone", "-q", "--bare", str(origin), str(bare))
+    _git(bare, "config", "uploadpack.allowFilter", "true")
+    _git(bare, "config", "uploadpack.allowAnySHA1InWant", "true")
+    _commit_all(folder.project)
+
+    # A planted program writes only for a git that SkillTotal started (ST_MARK is in its
+    # environment, not in that of an editor watching the folder), and says which process ran it.
+    program = tmp_path / "program.sh"
+    _script(program, '#!/bin/sh\n[ -n "$ST_MARK" ] && echo "$0 $* parent=$PPID" >> "$ST_MARK"\n')
+    hooks = tmp_path / "template" / "hooks"
+    hooks.mkdir(parents=True)
+    for hook in ("post-checkout", "post-index-change", "reference-transaction"):
+        shutil.copy(program, hooks / hook)
+    config = tmp_path / "gitconfig"
+    config.write_text(f'[url "{bare.as_uri()}"]\n\tinsteadOf = {REMOTE}.git\n', encoding="utf-8")
+    command = f"sh '{program.as_posix()}'"
+    pairs = {"core.fsmonitor": program.as_posix(), "core.hooksPath": hooks.as_posix(),
+             "alias.ls-files": "!" + command, "core.worktree": str(victim)}
+    count = {"GIT_CONFIG_COUNT": str(len(pairs))}
+    for number, (key, value) in enumerate(pairs.items()):
+        count |= {f"GIT_CONFIG_KEY_{number}": key, f"GIT_CONFIG_VALUE_{number}": value}
+    leaks = {
+        "repository": {"GIT_DIR": str(victim / ".git"), "GIT_WORK_TREE": str(victim),
+                       "GIT_PREFIX": "skills/"},
+        "git-dir-only": {"GIT_DIR": str(victim / ".git")},
+        "index": {"GIT_INDEX_FILE": str(victim / ".git" / "index")},
+        "objects": {"GIT_OBJECT_DIRECTORY": str(victim / ".git" / "objects"),
+                    "GIT_COMMON_DIR": str(victim / ".git"), "GIT_NAMESPACE": "other"},
+        "config": count,
+        "config-parameters": {"GIT_CONFIG_PARAMETERS": f"'core.hooksPath'='{hooks.as_posix()}'"},
+        "programs": {"GIT_SSH_COMMAND": command, "GIT_SSH": program.as_posix(),
+                     "GIT_EXTERNAL_DIFF": command, "GIT_PAGER": command, "GIT_EDITOR": command,
+                     "GIT_TEMPLATE_DIR": str(hooks.parent), "GIT_EXEC_PATH": str(tmp_path),
+                     "GIT_TRACE": str(folder.mark), "GIT_TRACE2_EVENT": str(folder.mark)},
+    }
+    # Only local folders can be fetched from, so a test that goes wrong contacts nobody.
+    env = {k: v for k, v in folder.env.items() if not k.startswith("GIT_")}
+    env |= {"GIT_CONFIG_GLOBAL": str(config), "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_ALLOW_PROTOCOL": "file"}
+    return Leak(folder._replace(env=env), victim, f"{REMOTE}/-/tree/{sha}/skills/x", env, leaks)
+
+
+ENTRIES = {
+    "scan": ["scan", ".", "--json"],
+    "staged": ["scan", ".", "--staged", "--json"],
+    "guard": ["guard", "."],
+    "scan-url": ["scan", "URL", "--json"],
+    "provenance-url": ["scan", "URL", "--json", "--provenance"],
+    "guard-url": ["guard", "URL"],
+    "diff-url": ["diff", ".", "URL"],
+}
+LEAKS = ("git-dir-only", "index", "objects", "config", "config-parameters", "programs")
+# Every entry once; every other group of variables through the two that start all the git commands.
+CASES = [*((entry, "repository") for entry in ENTRIES),
+         *((entry, which) for entry in ("staged", "scan-url") for which in LEAKS)]
+
+
+@needs_git
+@needs_sh
+@pytest.mark.parametrize(("entry", "which"), CASES)
+def test_git_variables_of_the_caller_reach_no_git_of_the_engine(leak, entry, which):
+    argv, env = _direct(leak.folder, "console-script")
+    argv += [leak.url if arg == "URL" else arg for arg in ENTRIES[entry]]
+    before = _bytes_of(leak.victim)
+    done = _start(leak.folder, argv, **env, **leak.leaks[which])
+    assert _bytes_of(leak.victim) == before
+    _nothing_ran(leak.folder)
+    assert "victim.py" not in done.stdout
+    assert ("remote.py" if "url" in entry else "drop.py") in done.stdout, done.stderr
+    assert done.returncode != 1, done.stderr  # 1: the scan could not run
+
+
+@needs_git
+@needs_sh
+def test_the_planted_git_variables_do_work(leak, tmp_path):
+    """The control: a git that inherits them acts on the victim and runs the planted programs."""
+    project = str(leak.folder.project)
+
+    def git(which: str, *argv: str) -> str:
+        return subprocess.run(["git", *argv], env={**leak.env, **leak.leaks[which]}, check=True,  # noqa: S603
+                              capture_output=True, text=True, cwd=project).stdout
+
+    assert "victim.py" in git("git-dir-only", "-C", project, "ls-tree", "-r", "HEAD")
+    assert "victim.py" in git("index", "-C", project, "ls-files")
+    git("programs", "version")
+    assert leak.folder.mark.read_text(encoding="utf-8")  # the trace
+    for which in ("config", "config-parameters"):
+        leak.folder.mark.unlink()
+        git(which, "-C", str(leak.victim), "checkout", "-q", "--detach")
+        assert "parent=" in leak.folder.mark.read_text(encoding="utf-8")
+
+
+@needs_git
+@needs_sh
+def test_every_git_the_engine_starts_gets_the_cleaned_environment(leak, monkeypatch, capsys):
+    """Call by call: a new or changed one that passes the caller's environment on fails here."""
+    started: dict[str, dict[str, str]] = {}
+
+    class Spy(subprocess.Popen):
+        def __init__(self, args, **options):
+            words = [str(arg) for arg in args]
+            if Path(words[0]).stem.lower() == "git":
+                at = 1
+                while words[at] in ("-c", "-C"):
+                    at += 2
+                started.setdefault(words[at], {}).update(options.get("env") or os.environ)
+            super().__init__(args, **options)
+
+    leaked = {name: value for group in leak.leaks.values() for name, value in group.items()}
+    for name in [name for name in os.environ if name.startswith("GIT_")]:
+        monkeypatch.delenv(name)
+    for name, value in {**leak.env, **leaked}.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.chdir(leak.folder.project)
+    monkeypatch.setattr(subprocess, "Popen", Spy)
+    before = _bytes_of(leak.victim)
+    main(["scan", leak.url, "--json"])
+    main(["scan", ".", "--staged", "--json"])
+    capsys.readouterr()
+
+    assert _bytes_of(leak.victim) == before
+    assert set(started) >= {"clone", "sparse-checkout", "fetch", "checkout", "ls-tree",
+                            "rev-parse", "ls-files", "cat-file"}
+    remote = {"clone", "sparse-checkout", "fetch", "checkout"}
+    for command, env in started.items():
+        # A deploy key is how the user reaches a private repository: it stays where git fetches.
+        may_stay = {"GIT_SSH", "GIT_SSH_COMMAND"} if command in remote else set()
+        passed = {name for name in leaked if env.get(name) == leaked[name]} - may_stay
+        assert not passed, command
+        assert env["GIT_TERMINAL_PROMPT"] == "0" and env["GIT_LFS_SKIP_SMUDGE"] == "1", command

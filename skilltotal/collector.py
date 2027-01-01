@@ -881,12 +881,73 @@ def _git(dest: Path, args: list[str], env: dict, *, timeout: int) -> None:
         raise subprocess.CalledProcessError(done.returncode, argv, done.stdout, done.stderr)
 
 
-def noninteractive_git_env() -> dict[str, str]:
-    """The environment for every git command run on a scanned URL: no credential prompt, neither
-    in the terminal nor from Git Credential Manager's own window (a private or deleted repository
-    would otherwise wait for a login nobody gives), and no LFS download."""
-    return {**os.environ, "GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never",
-            "GIT_LFS_SKIP_SMUDGE": "1"}
+# The GIT_* variables of the caller that our git commands see. Every other one is dropped: git
+# exports GIT_DIR, GIT_INDEX_FILE, GIT_PREFIX and more to a hook, and a command on another
+# repository that inherits them works on the hook's repository instead (githooks(5) says to clear
+# them). A list of what stays, not of what goes, so a variable a later git adds is dropped too.
+# What stays narrows what git may read or do, or says where the user's own configuration is.
+_GIT_ENV_KEPT = frozenset({
+    "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM", "GIT_ATTR_NOSYSTEM",
+    "GIT_CEILING_DIRECTORIES", "GIT_DISCOVERY_ACROSS_FILESYSTEM", "GIT_NO_REPLACE_OBJECTS",
+    "GIT_OPTIONAL_LOCKS",
+})
+# And for a command that talks to a remote: how the user reaches it (a deploy key, a proxy, a
+# certificate), or what a caller forbids it (GIT_ALLOW_PROTOCOL, GIT_ASKPASS=true). git exports
+# none of these to a hook by itself.
+_GIT_ENV_TRANSPORT = frozenset({"GIT_ALLOW_PROTOCOL", "GIT_PROTOCOL_FROM_USER", "GIT_ASKPASS"})
+_GIT_ENV_TRANSPORT_PREFIXES = ("GIT_SSH", "GIT_SSL_", "GIT_PROXY_", "GIT_HTTP_")
+# The same choice for configuration given as GIT_CONFIG_COUNT / _KEY_n / _VALUE_n. A caller that
+# must not clone with the user's login passes an empty credential.helper this way.
+_GIT_CONFIG_KEPT = ("safe.", "core.longpaths")
+_GIT_CONFIG_TRANSPORT = ("credential.", "http.", "url.", "ssh.", "protocol.", "core.sshcommand",
+                         "core.askpass", "core.gitproxy")
+
+
+def noninteractive_git_env(*, transport: bool = True) -> dict[str, str]:
+    """The environment of every git command the engine runs; nothing else builds one.
+
+    The caller's GIT_* variables are left out but for the lists above, so git works on the
+    repository it is pointed at and on no other. There is no credential prompt, neither in the
+    terminal nor from Git Credential Manager's own window (a private or deleted repository would
+    otherwise wait for a login nobody gives), and no LFS download. With ``transport=False``, for a
+    command that only reads a local repository, git also fetches no missing object and gets
+    nothing that is about reaching a remote.
+    """
+    def kept(name: str) -> bool:
+        return not name.startswith("GIT_") or name in _GIT_ENV_KEPT or transport and (
+            name in _GIT_ENV_TRANSPORT or name.startswith(_GIT_ENV_TRANSPORT_PREFIXES))
+
+    env = {name: value for name, value in os.environ.items() if kept(name)}
+    env |= _git_config_pairs(
+        _GIT_CONFIG_KEPT + _GIT_CONFIG_TRANSPORT if transport else _GIT_CONFIG_KEPT)
+    env |= {"GIT_TERMINAL_PROMPT": "0", "GCM_INTERACTIVE": "never", "GIT_LFS_SKIP_SMUDGE": "1"}
+    if not transport:
+        env["GIT_NO_LAZY_FETCH"] = "1"
+    return env
+
+
+def _git_config_pairs(allowed: tuple[str, ...]) -> dict[str, str]:
+    """The caller's GIT_CONFIG_COUNT pairs whose key starts with one of ``allowed``, renumbered.
+    git refuses to run when the count is no number or a pair is incomplete, and it still does: the
+    pair that got lost may be the one that kept the user's login out of the clone."""
+    count = os.environ.get("GIT_CONFIG_COUNT")
+    if count is None:
+        return {}
+    if not re.fullmatch(r"[0-9]{1,9}", count):
+        return {"GIT_CONFIG_COUNT": count}
+    env: dict[str, str] = {}
+    number = 0
+    for index in range(int(count)):
+        key = os.environ.get(f"GIT_CONFIG_KEY_{index}")
+        value = os.environ.get(f"GIT_CONFIG_VALUE_{index}")
+        if key is None or value is None:
+            number += 1  # counted without its pair: git stops with "missing config key"
+            break
+        if key.lower().startswith(allowed):
+            env[f"GIT_CONFIG_KEY_{number}"] = key
+            env[f"GIT_CONFIG_VALUE_{number}"] = value
+            number += 1
+    return {**env, "GIT_CONFIG_COUNT": str(number)}
 
 
 # How long the output of a killed program is still read. Git for Windows' git.exe is a launcher:
@@ -964,7 +1025,7 @@ def _colliding_files(dest: Path, subpath: str | None, env: dict) -> tuple[str, .
     try:
         done = subprocess.run(  # nosec B603 - fixed git arguments, no shell
             argv, capture_output=True, timeout=60, check=False, creationflags=_NO_WINDOW,
-            env={**env, "GIT_NO_LAZY_FETCH": "1"})
+            env=env)
     except subprocess.TimeoutExpired:
         raise CollectionError("could not list the files of the repository") from None
     if done.returncode != 0:
@@ -1046,7 +1107,7 @@ def _collect_remote(
     # repository's own .lfsconfig points, and the scan reads source, not large binaries.
     try:
         _clone(clone_url, ref, subpath, dest, noninteractive_git_env(), url)
-        lost = _colliding_files(dest, subpath, noninteractive_git_env())
+        lost = _colliding_files(dest, subpath, noninteractive_git_env(transport=False))
     except CollectionError:
         tmp.cleanup()
         raise

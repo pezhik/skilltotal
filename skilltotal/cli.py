@@ -849,7 +849,7 @@ def _staged_snapshot(source: str, lost: list[str] | None = None):
     import subprocess  # nosec B404 - runs git with fixed arguments, never a shell
     import tempfile
 
-    from skilltotal.collector import find_program
+    from skilltotal.collector import find_program, noninteractive_git_env
 
     folder = Path(source).expanduser()
     if not folder.is_dir():
@@ -865,9 +865,7 @@ def _staged_snapshot(source: str, lost: list[str] | None = None):
     # A git that does not know GIT_NO_LAZY_FETCH is handled by _refuse_lazy_fetch.
     # The blobs are read raw, so no smudge or process filter from .git/config runs either:
     # `git checkout-index` runs them to write a file out.
-    env = {**os.environ, "GIT_LFS_SKIP_SMUDGE": "1", "GIT_TERMINAL_PROMPT": "0",
-           "GIT_NO_LAZY_FETCH": "1"}
-    env.pop("GIT_CONFIG", None)  # `git config` would read that file instead of the repository's
+    env = noninteractive_git_env(transport=False)
     with tempfile.TemporaryDirectory(prefix="skilltotal-staged-") as tmp:
         no_hooks = Path(tmp) / "hooks"
         no_hooks.mkdir()
@@ -897,11 +895,31 @@ def _staged_snapshot(source: str, lost: list[str] | None = None):
         copy = Path(tmp) / "copy" / (top.name or "repo")
         target = copy / here.relative_to(top)
         target.mkdir(parents=True)
+        index = _index_of_the_commit(run, top)
+        if index:
+            env["GIT_INDEX_FILE"] = index
         # Run inside `source`, ls-files lists only what is staged under it, relative to it.
         missing = _write_blobs(base, env, run("ls-files", "--stage", "-z"), target)
         if lost is not None:
             lost.extend(missing)
         yield target
+
+
+def _index_of_the_commit(run, top: Path) -> str | None:
+    """The index GIT_INDEX_FILE names, when it is one of the repository at ``top``, else None (the
+    repository's own index is read). In a hook of `git commit <file>` or `git commit -a` it is a
+    temporary index next to the real one that holds what this commit will contain. In a hook of
+    another repository it is that repository's, and says nothing about this one."""
+    named = os.environ.get("GIT_INDEX_FILE")
+    if not named:
+        return None
+    index = top / named  # git reads a relative name from the top of the work tree
+    git_dir = Path(os.fsdecode(run("rev-parse", "--absolute-git-dir")).rstrip("\r\n")).resolve()
+    if index.parent.resolve().is_relative_to(git_dir) and index.is_file():
+        return str(index)
+    print("note: --staged: GIT_INDEX_FILE does not name an index of this repository; its own "
+          "index was read", file=sys.stderr)
+    return None
 
 
 # What a staged path may not hold on Windows: a device name (`CON`, `aux.txt`) opens the device,

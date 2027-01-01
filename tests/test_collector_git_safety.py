@@ -84,3 +84,49 @@ def test_a_folder_named_like_an_option_is_checked_out(tmp_path):
                      "https://example.test/o/r/tree/main/-x")
     assert (dest / "-x" / "SKILL.md").is_file()
     assert not (dest / "other" / "y.txt").exists()
+
+
+def _git_variables(monkeypatch, **variables: str) -> None:
+    for name in [name for name in os.environ if name.startswith("GIT_")]:
+        monkeypatch.delenv(name)
+    for name, value in variables.items():
+        monkeypatch.setenv(name, value)
+
+
+def test_what_a_caller_uses_to_reach_or_forbid_a_remote_stays(monkeypatch):
+    # The hosted scanner and a registry run keep the machine's login out of a clone this way; a CI
+    # job names its deploy key. A command that only reads a local repository gets none of it.
+    kept = {"GIT_ASKPASS": "true", "GIT_ALLOW_PROTOCOL": "https", "GIT_SSH_COMMAND": "ssh -i key",
+            "GIT_SSL_CAINFO": "ca.pem", "GIT_HTTP_LOW_SPEED_TIME": "9"}
+    both = {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+    _git_variables(
+        monkeypatch, **kept, **both, GIT_A_LATER_ONE="x", GIT_TRACE="/x", GIT_CONFIG_COUNT="4",
+        GIT_CONFIG_KEY_0="core.fsmonitor", GIT_CONFIG_VALUE_0="run-me",
+        GIT_CONFIG_KEY_1="Safe.Directory", GIT_CONFIG_VALUE_1="*",
+        GIT_CONFIG_KEY_2="alias.x", GIT_CONFIG_VALUE_2="!run-me",
+        GIT_CONFIG_KEY_3="credential.helper", GIT_CONFIG_VALUE_3="")
+    ours = {"GIT_TERMINAL_PROMPT": "0", "GIT_LFS_SKIP_SMUDGE": "1"}
+    safe = {"GIT_CONFIG_KEY_0": "Safe.Directory", "GIT_CONFIG_VALUE_0": "*"}
+
+    def variables(transport: bool) -> dict[str, str]:
+        env = collector.noninteractive_git_env(transport=transport)
+        return {name: value for name, value in env.items() if name.startswith("GIT_")}
+
+    assert variables(True) == {
+        **kept, **both, **ours, **safe, "GIT_CONFIG_COUNT": "2",
+        "GIT_CONFIG_KEY_1": "credential.helper", "GIT_CONFIG_VALUE_1": ""}
+    assert variables(False) == {
+        **both, **ours, **safe, "GIT_CONFIG_COUNT": "1", "GIT_NO_LAZY_FETCH": "1"}
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs git")
+@pytest.mark.parametrize("variables", [
+    {"GIT_CONFIG_COUNT": "junk"},
+    {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "credential.helper"},
+    {"GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_0": "safe.directory", "GIT_CONFIG_VALUE_0": "*"}])
+def test_a_broken_list_of_settings_still_stops_git(monkeypatch, tmp_path, variables):
+    # The setting that got lost may be the one that kept the machine's login out of the clone.
+    _git_variables(monkeypatch, **variables)
+    done = collector.run_bounded(["git", "-C", str(tmp_path), "config", "--list"],
+                                 env=collector.noninteractive_git_env(), timeout=60)
+    assert done.returncode != 0 and "GIT_CONFIG" in done.stderr

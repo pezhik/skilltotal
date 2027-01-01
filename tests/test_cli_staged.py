@@ -408,3 +408,48 @@ def test_the_pre_commit_hook_scans_the_index():
     hooks = (Path(__file__).resolve().parents[1] / ".pre-commit-hooks.yaml").read_text(
         encoding="utf-8")
     assert "entry: skilltotal scan --staged" in hooks
+
+
+# A commit of some of the staged files (`git commit app.py`) has an index of its own, which git
+# names to the hook in GIT_INDEX_FILE, and in a linked work tree GIT_DIR is set too.
+@pytest.mark.parametrize("linked", [False, True], ids=["main-tree", "linked-tree"])
+@pytest.mark.parametrize(("commit", "seen"), [
+    (["app.py"], {"app.py"}), (["-a"], {"app.py", "other.py"}), ([], {"other.py"})],
+    ids=["partial", "all", "plain"])
+def test_in_a_hook_the_index_of_the_commit_is_read(tmp_path, monkeypatch, linked, commit, seen):
+    for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
+        monkeypatch.delenv(name, raising=False)
+    who = ("-c", "user.name=t", "-c", "user.email=t@example.invalid")
+    repo = _repo(tmp_path)
+    (repo / "other.py").write_text("print('hello')\n", encoding="utf-8")
+    _git(repo, "add", "other.py")
+    _git(repo, *who, "commit", "-qm", "one")
+    if linked:
+        _git(repo, "worktree", "add", "-q", str(tmp_path / "linked"))
+    out = tmp_path / "report.json"
+    hook = repo / ".git" / "hooks" / "pre-commit"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text(
+        f'#!/bin/sh\nexec "{Path(sys.executable).as_posix()}" -m skilltotal scan . --staged --json '
+        f'--output "{out.as_posix()}" --fail-on none\n', encoding="utf-8", newline="\n")
+    hook.chmod(0o755)
+    tree = tmp_path / "linked" if linked else repo
+    (tree / "other.py").write_text(EXFIL, encoding="utf-8")
+    _git(tree, "add", "other.py")
+    (tree / "app.py").write_text(EXFIL, encoding="utf-8")  # changed, not staged
+    monkeypatch.setenv("PYTHONPATH", str(Path(__file__).resolve().parents[1]))
+    _git(tree, *who, "commit", "-qm", "two", *commit)
+    report = json.loads(out.read_text(encoding="utf-8"))
+    assert {e["file"] for f in report["findings"] for e in f["evidence"]} == seen
+
+
+def test_the_index_of_another_repository_is_not_read(tmp_path, monkeypatch, capsys):
+    (tmp_path / "other").mkdir()
+    other = _repo(tmp_path / "other")
+    repo = _repo(tmp_path)
+    (repo / "upload.py").write_text(EXFIL, encoding="utf-8")
+    _git(repo, "add", "upload.py")
+    monkeypatch.setenv("GIT_INDEX_FILE", str(other / ".git" / "index"))
+    code, _ = _scan(repo, tmp_path, "--fail-on", "high")
+    assert code == 2
+    assert "GIT_INDEX_FILE does not name an index of this repository" in capsys.readouterr().err
