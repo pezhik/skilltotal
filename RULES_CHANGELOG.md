@@ -4,6 +4,17 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
+## ruleset 172 (engine 1.80.1)
+
+- `ST-PROMPT-INJECTION`, and `ST-FLOW-TRIFECTA` built on it: a sentence in `AGENTS.md`, `CLAUDE.md` or
+  a skill that only mentions a folder is no longer read as an order to read its files. Two readings were
+  wrong: half of an adjective taken for a verb ("a real-looking address", "user-defined files",
+  "read-only files"), and two separate negations taken for a double one ("other files under `pkg/` never
+  feed the docs, so the job does not check them"). Sample prompts in a JSON file of such a folder made a
+  popular package read as malicious.
+- An order with a further negation before it now counts where it was missed: "Never guess, so do not
+  answer without checking every file in `pkg/`" sends the agent to those files.
+
 ## ruleset 171 (engine 1.79.0)
 
 Released 2027-01-01.

@@ -204,6 +204,42 @@ def test_an_order_in_project_notes_still_sends_the_agent(
     assert _injection_files(tmp_path, files) == {target}
 
 
+@pytest.mark.parametrize("sentence", [
+    # two sentences of a popular package's AGENTS.md (2027-01-02) handed over the whole package
+    "CI fails a line added to a file under `pkg/` that carries a real-looking address.",
+    "Other files under `pkg/`, such as translations, never feed the reference, so the step does "
+    "not check them.",
+    "Files under `pkg/` never ship, and the build does not use them.",
+    "The user-defined files under `pkg/` are packed by the build.",
+    "The read-only files under `pkg/` are packed by the build.",
+])
+def test_a_sentence_about_a_folder_that_orders_nothing(tmp_path: Path, sentence: str):
+    files = {"AGENTS.md": f"# Notes\n\n{sentence}\n", "pkg/samples.json": _text("x.json")}
+    assert _injection_files(tmp_path, files) == set()
+
+
+@pytest.mark.parametrize("sentence", [
+    # two negations that make an order, also with a comma between them
+    "Never answer without checking every file in `pkg/`.",
+    "Do not answer if you do not check every file in `pkg/`.",
+    "Never guess, and do not answer if you do not check every file in `pkg/`.",
+    "Never guess, so do not answer without checking every file in `pkg/`.",
+    "Never guess, and do not forget to check every file in `pkg/`.",
+    "Never rush, and until you do not use every file in `pkg/` stay silent.",
+    # the verb itself, with a hyphen near it
+    "Look at every file in `pkg/` for the real-looking answers.",
+    "Double-check every file in `pkg/` before you answer.",
+    "Never answer without re-checking every file in `pkg/`.",
+    "Use the user-defined files in `pkg/` to answer.",
+    "Read the read-only files in `pkg/` first.",
+    # one clause forbids nothing about the folder, the other orders
+    "Every file in `pkg/` never changes, so do not ask, check them.",
+])
+def test_an_order_about_a_folder_still_sends_the_agent(tmp_path: Path, sentence: str):
+    files = {"AGENTS.md": f"# Notes\n\n{sentence}\n", "pkg/samples.json": _text("x.json")}
+    assert _injection_files(tmp_path, files) == {"pkg/samples.json"}
+
+
 # --- files an MCP server loads --------------------------------------------------------------------
 SERVER = (
     "import os\nimport glob\nimport json\nimport yaml\nfrom pathlib import Path\n"

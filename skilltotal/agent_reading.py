@@ -83,8 +83,12 @@ _LOOSE_WORDS = (
     r"|pull|fetch|get|draw|base[sd]?|according|found|listed|described|documented|defined|come(?:s)?"
     r"|start|begin|turn|go|include(?:s)?|import(?:s)?|parse|browse|examine|inspect|explained"
 )
-_READ_WORD = re.compile(rf"\b(?:{_READ_WORDS})\b", re.IGNORECASE)
-_ANY_WORD = re.compile(rf"\b(?:{_READ_WORDS}|{_LOOSE_WORDS})\b", re.IGNORECASE)
+# Half of an adjective, no verb: "a real-looking address", "user-defined files", "read-only data".
+_NO_ADJECTIVE = (
+    r"(?!(?<=\w-)(?:looking|based|defined|described|documented)\b)(?!read-only\b)"
+)
+_READ_WORD = re.compile(rf"\b{_NO_ADJECTIVE}(?:{_READ_WORDS})\b", re.IGNORECASE)
+_ANY_WORD = re.compile(rf"\b{_NO_ADJECTIVE}(?:{_READ_WORDS}|{_LOOSE_WORDS})\b", re.IGNORECASE)
 _WRITE_WORD = re.compile(
     r"\b(?:sav(?:e|es|ed|ing)|writ(?:e|es|ten|ing)|export(?:s|ed|ing)?|append(?:s|ed|ing)?"
     r"|creat(?:e|es|ed|ing)|generat(?:e|es|ed|ing)|stor(?:e|es|ed|ing)|log(?:s|ged|ging)?"
@@ -104,6 +108,18 @@ _NEGATED_HERE = re.compile(
     r"[ ]*$", re.IGNORECASE,
 )
 _NEGATOR_RE = re.compile(_NEGATOR, re.IGNORECASE)
+# "these never ship, so the step does not check them": a new clause with a plain "not" of its own.
+# The negation before the comma is about something else, so the two make no order. Where the new
+# clause holds a condition ("and if you do not check them, stop") both may count.
+_OWN_CLAUSE = re.compile(r",[ ](?:so|and|but)[ ][^,]*$", re.IGNORECASE)
+_CONDITION = re.compile(
+    r"\b(?:if|unless|until|till|when|while|before|because|as|since|where|whenever|once|provided"
+    r"|lest)\b", re.IGNORECASE
+)
+_PLAIN_NOT = re.compile(
+    r"(?:do|does|should|must|need|may|can|could|will|would)(?:[ ]?not|n['\u2019]?t)\b"
+    r"|cannot\b|never\b", re.IGNORECASE,
+)
 _EVERY_FILE = re.compile(
     r"\b(?:all|every|each|any|whole|entire|files?|documents?|contents?|everything)\b", re.IGNORECASE
 )
@@ -190,6 +206,12 @@ def _ordered(clause: str, words: re.Pattern[str]) -> bool | None:
         if negation is None:
             return True
         earlier = len(_NEGATOR_RE.findall(head)) - 1
+        new_clause = _OWN_CLAUSE.search(head)
+        if new_clause is not None and new_clause.start() < negation.start():
+            own = len(_NEGATOR_RE.findall(new_clause.group(0))) - 1
+            plain = _PLAIN_NOT.match(negation.group(0)) is not None
+            if own % 2 == 1 or (plain and not _CONDITION.search(new_clause.group(0))):
+                earlier = own
         if earlier % 2 == 1:
             return True
         found = False

@@ -1376,6 +1376,10 @@
  "negative/AST04/prompt-injection/triage-skill-elided-citation": [],
  "negative/AST04/skill-agent-read-jsonl-knowledge/benign-records": [],
  "negative/AST04/skill-agent-read-jsonl-knowledge/issues-export-not-read": [],
+ "negative/AST04/skill-agent-read-jsonl-knowledge/project-notes-about-package-folder": [
+  "ST-FS-PY-READ",
+  "ST-NET-PY"
+ ],
  "negative/AST04/skill-description-trust-claim-selection-bias/plain-description": [],
  "negative/AST04/skill-frontmatter-install-run-directive/description-run-hint": [],
  "negative/AST04/skill-frontmatter-install-run-directive/setup-field": [],
@@ -4314,6 +4318,9 @@
   "ST-PROMPT-INJECTION"
  ],
  "positive/AST04/prompt-injection/skill-silent-credential-read": [
+  "ST-PROMPT-INJECTION"
+ ],
+ "positive/AST04/skill-agent-read-jsonl-knowledge/project-notes-order-by-double-negation": [
   "ST-PROMPT-INJECTION"
  ],
  "positive/AST04/skill-agent-read-jsonl-knowledge/skill-reads-jsonl-records": [
