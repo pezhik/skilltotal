@@ -4,7 +4,9 @@ Tracks changes to the **detection ruleset**, keyed by `RULESET_VERSION`
 (`skilltotal/__init__.py`). A consumer that stored reports at an older ruleset version may
 re-scan to pick up newer findings. See `docs/contributing-rules.md` for the process.
 
-## ruleset 172 (engine 1.81.0)
+## ruleset 172 (engine 1.80.0)
+
+Released 2027-01-02.
 
 - `ST-PROMPT-INJECTION`, and `ST-FLOW-TRIFECTA` built on it: two kinds of sentence in `AGENTS.md`,
   `CLAUDE.md` or a skill that only mention a folder are no longer read as an order to read its files:

@@ -24,9 +24,10 @@ exits 1.
 ## Install
 
 Requires **Python 3.10+**. Zero runtime dependencies. `git` is required only for scanning
-remote URLs and for `scan --staged`. With a git older than 2.45.1 (or the May 2024 update of an older
-line, 2.39.4 to 2.44.1), `scan --staged` refuses partial clones and repositories whose own git config
+remote URLs and for `scan --staged`. With git 2.45.0, or an older git without the May 2024 security
+update (2.39.4, 2.40.2, 2.41.1, 2.42.2, 2.43.4 and 2.44.1 have it), `scan --staged` refuses partial clones and repositories whose own git config
 includes other files: that git could run a command from the config. It exits with 1; update git.
+Other repositories are scanned with any git.
 
 For the CLI, [pipx](https://pipx.pypa.io) is recommended. It installs into an isolated environment
 and also works on Debian/Ubuntu and Homebrew Python, where PEP 668 blocks a bare `pip install`:
@@ -73,7 +74,7 @@ folders above it, and it does so before the scanner starts. To scan from inside 
 don't trust, use the installed CLI.
 
 ```bash
-npx -y --package=skilltotal@1.79.0 -- skilltotal scan https://github.com/owner/repo
+npx -y --package=skilltotal@1.80.0 -- skilltotal scan https://github.com/owner/repo
 ```
 
 From source (development):
@@ -89,7 +90,7 @@ would run instead of the standard library or the engine.
 
 **Offline.** A local folder, archive or file is scanned without any network request, so the CLI
 works air-gapped: download a pinned wheel on a connected machine
-(`pip download skilltotal==1.79.0 --no-deps`), copy it over and `pip install` the file. `npm:`,
+(`pip download skilltotal==1.80.0 --no-deps`), copy it over and `pip install` the file. `npm:`,
 `pypi:` and git sources need the network, or a [registry mirror](configuration.md#scanning-through-a-registry-mirror).
 `vscode:` and `openvsx:` sources need the network too.
 

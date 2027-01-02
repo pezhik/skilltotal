@@ -1,9 +1,9 @@
 # SkillTotal detection-efficacy report
 
-Engine 1.79.0 · ruleset 171 · Python 3.11 · offline corpus.
+Engine 1.80.0 · ruleset 172 · Python 3.14 · offline corpus.
 
-- **recall: 100.0%** (627/627 malicious samples flagged)
-- **precision: 100.0%** · false-positive rate 0.0% (0/539 benign samples wrongly flagged)
+- **recall: 100.0%** (630/630 malicious samples flagged)
+- **precision: 100.0%** · false-positive rate 0.0% (0/540 benign samples wrongly flagged)
 
 ## Recall by OWASP class
 
@@ -228,10 +228,10 @@ Engine 1.79.0 · ruleset 171 · Python 3.11 · offline corpus.
 
 | class | manifest/text | node | python | ruby | shell |
 |---|---|---|---|---|---|
-| AST01 | 75 | 155 | 116 | 4 | 33 |
-| AST02 | 51 | 54 | 27 | 2 | 7 |
+| AST01 | 75 | 154 | 116 | 4 | 34 |
+| AST02 | 51 | 53 | 27 | 2 | 8 |
 | AST03 | 1 | 2 | 0 | 0 | 0 |
-| AST04 | 70 | 8 | 22 | 0 | 0 |
+| AST04 | 71 | 8 | 24 | 0 | 0 |
 
 > Languages with no semantic exec/network/deserialization detection (Go, Rust, Java, Ruby, PHP) are a documented gap — see `docs/language-scope.md`.
 
@@ -254,7 +254,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-CONVERGENCE` | AST01 | 33 | 0 | 1/1 | 1/1 |
 | `ST-EMAIL-BCC-EXFIL` | AST01 | 1 | 0 | 1/1 | 1/1 |
 | `ST-ENCRYPTED-ARCHIVE` | AST01 | 0 | 0 | - | - |
-| `ST-FLOW-TRIFECTA` | AST01 | 1 | 0 | 1/1 | 1/1 |
+| `ST-FLOW-TRIFECTA` | AST01 | 3 | 0 | 1/1 | 1/1 |
 | `ST-HTML-FILE-URL-EXFIL` | AST01 | 1 | 0 | - | - |
 | `ST-JS-COMMENT-SUBSTITUTION-SHELL` | AST01 | 1 | 0 | - | - |
 | `ST-JS-SECRET-ENV-FILTER-SEND` | AST01 | 2 | 0 | - | - |
@@ -450,7 +450,7 @@ Each rule mapped to an OWASP class or with samples of its own, with the corpus s
 | `ST-MCP-SAMPLING-INJECTION` | AST04 | 1 | 0 | - | - |
 | `ST-MCP-TOOL-POISONING` | AST04 | 38 | 0 | 1/1 | 1/1 |
 | `ST-MCP-TOOL-SHADOWING` | AST04 | 0 | 0 | - | - |
-| `ST-PROMPT-INJECTION` | AST04 | 54 | 0 | 2/2 | 1/1 |
+| `ST-PROMPT-INJECTION` | AST04 | 57 | 0 | 2/2 | 1/1 |
 | `ST-PROMPT-WEAK` | AST04 | 0 | 0 | - | - |
 | `ST-SCANNER-REFUSAL-BAIT` | AST04 | 1 | 0 | - | - |
 | `ST-SKILL-AUDIT-OVERRIDE` | AST04 | 2 | 0 | - | - |
