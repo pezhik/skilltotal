@@ -378,14 +378,23 @@ def fetch(home: Path, joined: Joined, send: Send = _ask) -> Rules:
         raise MachineError("the server sent an older list of company rules than the stored one")
 
     path = rules_file(home)
+
+    def store() -> Rules:
+        other = newer()
+        if other is None:
+            write_atomic(path, json.dumps({"joined": joined.mark, "fetched_at": time.time(),
+                                           "answer": _checked(answer)}))
+        return other or rules
+
     try:
-        # One at a time: a slower process must not put an older list over a newer one.
-        with file_lock(path.with_suffix(".lock"), wait_s=1.0):
-            other = newer()
-            if other is None:
-                write_atomic(path, json.dumps({"joined": joined.mark, "fetched_at": time.time(),
-                                               "answer": _checked(answer)}))
-            return other or rules
+        try:
+            # One at a time: a slower process must not put an older list over a newer one.
+            with file_lock(path.with_suffix(".lock"), wait_s=1.0):
+                return store()
+        except TimeoutError:
+            # No lock: some network homes have none, or its holder is stuck. An older list may now
+            # win a close race, which the next fetch repairs; with no list nothing is blocked.
+            return store()
     except OSError:  # it holds for this command all the same, and the next one asks again
         return newer() or rules
 

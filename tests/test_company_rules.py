@@ -1240,6 +1240,36 @@ def test_a_held_lock_does_not_hold_a_check_up(joined, home):  # noqa: F811
         assert rules.number == 2 and time.monotonic() - start < 5
 
 
+@pytest.mark.parametrize("held", [True, False], ids=["held", "not-supported"])
+@pytest.mark.parametrize("later", [429, None], ids=["busy", "unreachable"])
+def test_without_the_lock_the_list_is_stored_all_the_same(
+        joined, home, monkeypatch, capsys, held, later):  # noqa: F811
+    from skilltotal import hook_scan
+
+    def no_lock(_fd):
+        raise OSError("no locks available")
+
+    _serve(joined, NPM_BLOCK, number=2)
+    if held:
+        with hook_scan.file_lock(rules_file(home).with_suffix(".lock")):
+            assert cli.main(["machine", "refresh"]) == 0
+    else:
+        monkeypatch.setattr(hook_scan, "_lock", no_lock)
+        assert cli.main(["machine", "refresh"]) == 0
+        _serve(joined, number=1)  # an older list is refused without the lock too
+        assert cli.main(["machine", "refresh"]) == 1
+        assert "older list" in capsys.readouterr().err
+        company_rules.rules_failure_file(home).unlink()
+    _stale(monkeypatch)
+    if later:
+        _serve(joined, status=later)
+        rules, note = company_rules.current(home)
+    else:
+        rules, note = company_rules.current(home, _server(ConnectionRefusedError()))
+    assert rules.number == 2 and rules.blocks("npm:left-tool@1.0.0") is not None
+    assert "stored less than a minute ago" in note
+
+
 @pytest.mark.parametrize("stored", [True, False])
 def test_a_list_that_cannot_be_written_is_not_called_up_to_date(
         joined, home, monkeypatch, capsys, stored):  # noqa: F811
