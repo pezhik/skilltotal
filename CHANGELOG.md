@@ -4,6 +4,34 @@ All notable changes to the SkillTotal engine. Format loosely follows
 [Keep a Changelog](https://keepachangelog.com); the project uses
 [SemVer](https://semver.org). See `RULES_CHANGELOG.md` for detection-rule changes.
 
+## [1.80.1]
+
+### Security
+- Git variables set by the caller, such as `GIT_DIR`, no longer redirect SkillTotal's own git commands.
+  git sets them for its hooks, and a CI step can set them too. Scanning a repository URL there could check
+  out files in the wrong repository, move its HEAD, and scan that repository's files instead of the ones
+  you named. Variables and passed-in settings that make git run a program or write a trace file are left
+  out as well. What you use to reach a remote still works: `GIT_SSH_COMMAND`, `GIT_ASKPASS`, proxy and
+  certificate variables.
+- `scan --staged` reads each staged file as it will be committed. A replacement set with `git replace`
+  could hide the real content from the scan.
+
+### Fixed
+- `scan --staged` could pass a commit without reading what it contains. In a hook of a linked work tree
+  or a submodule, it used that one's index for the other repository it was told to scan. It now reads
+  the index of the repository it scans.
+- When `GIT_INDEX_FILE` names a file that is missing, or one that cannot be matched to the repository,
+  `scan --staged` exits with 1. It used to read that as "nothing is staged". It also exits with 1 when
+  the repository `GIT_DIR` names has no staged file in the scanned folder.
+
+### Changed
+- `scan --staged` in a hook of `git --git-dir=... --work-tree=... commit`, as used for dotfiles, scans
+  nothing and exits with 1 when the folder also has a `.git` of its own and it cannot tell which
+  repository is meant. The message says what to set in the hook. Without that second `.git` it works as
+  before.
+- Settings given to a commit as `git -c name=value commit` no longer reach the scan in its hook. If you
+  passed `safe.directory` that way, set it in your global git config.
+
 ## [1.80.0]
 
 ### Added
