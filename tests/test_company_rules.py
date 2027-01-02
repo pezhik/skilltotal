@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import http.client
 import json
+import os
 import time
 from pathlib import Path
 
@@ -241,7 +242,8 @@ def test_names_and_versions_are_compared_as_on_the_server(rule, asked, blocked, 
 
 
 @pytest.mark.parametrize("version", [
-    "1" + ".0" * 200_000 + "x1", "0" * 400_000, "1.0+" + "-" * 400_000])
+    "1" + ".0" * 200_000 + "x1", "0" * 400_000, "1.0+" + "-" * 400_000],
+    ids=["zeros-then-letter", "zeros", "dashes-in-label"])
 def test_a_very_long_version_takes_no_time(version):
     start = time.monotonic()
     rules = _parsed(_rule(package="pkg:pypi/tool@1.0"))
@@ -410,7 +412,7 @@ def test_no_failure_of_the_rules_stops_the_scan(tmp_path, monkeypatch, failure):
 
 @pytest.mark.parametrize("kept", [
     "[" * 100_000, '{"server": 1}', "[]", '{"fetched_at": 1e999}',
-])
+], ids=["deep", "no-list", "empty", "endless-time"])
 def test_a_damaged_file_is_as_good_as_none(tmp_path, kept):
     _save(tmp_path, JOINED)
     company_rules.rules_file(tmp_path).write_text(kept, encoding="utf-8")
@@ -475,6 +477,7 @@ def joined(panel, home):  # noqa: F811
 
 def _stale(monkeypatch):
     monkeypatch.setattr(company_rules, "FRESH_S", 0.0)
+    monkeypatch.setattr(company_rules, "COMMAND_FRESH_S", 0.0)
     monkeypatch.setattr(company_rules, "RETRY_S", 0.0)
 
 
@@ -620,10 +623,15 @@ def test_guard_refuses_a_blocked_release(joined, monkeypatch, capsys, source):
 def test_guard_refuses_a_blocked_package_it_cannot_fetch(joined, monkeypatch, capsys):
     from skilltotal.collector import CollectionError
 
-    _scan(monkeypatch, fails=CollectionError("no such release"))
+    _scan(monkeypatch, fails=CollectionError(
+        "failed to fetch https://registry.npmjs.org/left-tool: <urlopen error [WinError 10061] "
+        "the words of a Windows in another language>"))
     _serve(joined, _rule(package="pkg:npm/left-tool@1.0.0"))
     assert cli.main(["guard", "npm:left-tool"]) == 2  # one of its releases is blocked
-    assert "Not approved" in capsys.readouterr().err
+    first, second = capsys.readouterr().err.splitlines()
+    assert first.startswith("BLOCK: npm:left-tool is blocked by your company:")
+    assert first.endswith("Not approved")
+    assert second.startswith("note: could not reach registry.npmjs.org") and "WinE" not in second
     assert cli.main(["guard", "npm:left-tool@2.0.0"]) == 1
 
 
@@ -727,9 +735,63 @@ def test_a_machine_that_joined_nothing_asks_nobody(panel, home, monkeypatch, cap
     assert panel.seen == []
 
 
-def test_guard_on_a_folder_asks_nobody(joined, monkeypatch, tmp_path):
+@pytest.mark.parametrize("source", ["folder", "https://h.invalid/a/b.git", "vscode:acme.tool"])
+def test_guard_says_that_a_source_is_not_compared(joined, monkeypatch, capsys, tmp_path, source):
+    if source == "folder":
+        source = str(tmp_path)
     _scan(monkeypatch, {**_report(), "component": {"name": "x", "version": ""}})
-    assert cli.main(["guard", str(tmp_path)]) == 0 and joined.seen == []
+    assert cli.main(["guard", source]) == 0 and joined.seen == []
+    said = capsys.readouterr()
+    assert "Decision  : ALLOW" in said.out
+    assert "blocks were not applied" in said.err and "guard --installed" in said.err
+    assert cli.main(["machine", "leave"]) == 0
+    _scan(monkeypatch, {**_report(), "component": {"name": "x", "version": ""}})
+    capsys.readouterr()
+    assert cli.main(["guard", source]) == 0 and capsys.readouterr().err == ""
+
+
+def _skill(home, where=".claude/skills"):  # noqa: F811
+    skill = home / where / "left-tool"
+    skill.mkdir(parents=True)
+    (skill / "SKILL.md").write_text("# Left tool\n", encoding="utf-8")
+    return skill
+
+
+def test_guard_on_an_installed_folder_says_what_the_sweep_says(
+        joined, home, monkeypatch, capsys):  # noqa: F811
+    monkeypatch.setattr("skilltotal.inventory.discover", lambda *a, **k: _discover(home))
+    _scan(monkeypatch, {**_report(), "component": {"name": "left-tool", "version": ""}})
+    skill, copy = _skill(home), _skill(home, "downloads")
+    what = {"kind": "skill", "name": "left-tool", "origin": "local"}
+    _serve(joined, {**_rule(every=True), **what})
+    for source in (str(skill), f"{skill}{os.sep}", str(skill / ".." / "left-tool"),
+                   "~/.claude/skills/left-tool"):
+        assert cli.main(["guard", source]) == 2, source
+        said = capsys.readouterr()
+        assert "blocked by your company: Not approved" in said.out and said.err == "", source
+    assert _sweep(capsys)[0] == 2
+    # Its name is all that a copy shares with the blocked skill.
+    assert cli.main(["guard", str(copy)]) == 0
+    assert "blocks were not applied" in capsys.readouterr().err
+
+    _stale(monkeypatch)
+    # Its risk; an approval names the files.
+    _scan(monkeypatch, {**_risky(), "component": {"name": "left-tool", "version": ""}})
+    allowed = {**_rule("allow"), **what, "content_sha256": content_sha256(skill)}
+    _serve(joined, allowed, number=2)
+    assert cli.main(["guard", str(skill)]) == 0 and cli.main(["guard", str(copy)]) == 2
+    (skill / "SKILL.md").write_text("# Changed\n", encoding="utf-8")
+    assert cli.main(["guard", str(skill)]) == 2
+
+
+def test_an_unreadable_inventory_does_not_stop_guard(joined, monkeypatch, capsys, tmp_path):
+    def broken(*_args, **_kwargs):
+        raise OSError("no")
+
+    monkeypatch.setattr("skilltotal.inventory.discover", broken)
+    _scan(monkeypatch, {**_report(), "component": {"name": "x", "version": ""}})
+    assert cli.main(["guard", str(tmp_path)]) == 0
+    assert "blocks were not applied" in capsys.readouterr().err
 
 
 # --- Ways around a block that the hook closes -----------------------------------------------------
@@ -880,7 +942,7 @@ def test_the_note_gives_the_age_of_the_stored_list(
 @pytest.mark.parametrize("rule", [
     {**_rule(), "name": ""}, _rule(host="."), _rule(host="h" * 254),
     _rule(host="b\u00fccher.example"),
-])
+], ids=["no-name", "dot", "long-host", "not-ascii"])
 def test_a_block_that_names_nothing_is_said_and_the_rest_applies(joined, home, rule):  # noqa: F811
     _serve(joined, rule, _rule(package="pkg:npm/left-tool@1.0.0"))
     for _ in range(2):  # fetched, and from the stored list
@@ -889,7 +951,8 @@ def test_a_block_that_names_nothing_is_said_and_the_rest_applies(joined, home, r
         assert rules.blocks("npm:left-tool@1.0.0") is not None
 
 
-@pytest.mark.parametrize("host", ["\u4e2d" * 300, ".".join(["\u4e2d\u4e8c" * 10] * 12)])
+@pytest.mark.parametrize("host", ["\u4e2d" * 300, ".".join(["\u4e2d\u4e8c" * 10] * 12)],
+                         ids=["one-label", "many-labels"])
 def test_a_list_of_hosts_that_take_long_to_encode_is_read_at_once(host):
     start = time.monotonic()
     assert _parsed(*[_rule(host=host)] * 2000).unread == 2000
@@ -909,7 +972,7 @@ TABLE = {
     "A wheel or source archive": ("only with", "only with", "no"),
     "A remote MCP server": ("when it is added", "no", "yes"),
     "The host given to": ("in part", "no", "yes"),
-    "A plugin, skill": ("no", "no", "yes"),
+    "A plugin, skill": ("no", "only", "yes"),
 }
 
 
@@ -1063,7 +1126,8 @@ def test_what_the_docs_say_a_block_does_not_cover(command):
     assert _hook_says(command, NPM_BLOCK, PYPI_BLOCK) == _hook_says(command) != "deny"
 
 
-def test_a_new_block_arrives_after_ten_minutes(joined, home):  # noqa: F811
+@pytest.mark.parametrize(("command", "before", "after"), [(False, 50, 61), (True, 10, 16)])
+def test_a_new_block_arrives_by_itself(joined, home, command, before, after):  # noqa: F811
     company_rules.current(home)
     _serve(joined, NPM_BLOCK, number=2)
 
@@ -1071,9 +1135,77 @@ def test_a_new_block_arrives_after_ten_minutes(joined, home):  # noqa: F811
         kept = json.loads(rules_file(home).read_text(encoding="utf-8"))
         kept["fetched_at"] = time.time() - seconds
         rules_file(home).write_text(json.dumps(kept), encoding="utf-8")
-        return company_rules.current(home)[0].number
+        return company_rules.current(home, command=command)[0].number
 
-    assert at(590) == 1 and at(601) == 2
+    assert at(before) == 1 and at(after) == 2
+
+
+# --- Getting the list now -------------------------------------------------------------------------
+
+
+def test_refresh_brings_a_block_at_once(joined, home, monkeypatch, capsys):  # noqa: F811
+    _scan(monkeypatch, {**_report(), "component": {"name": "left-tool", "version": "1.0.0"}})
+    assert cli.main(["guard", "npm:left-tool@1.0.0"]) == 0
+    _serve(joined, NPM_BLOCK, number=2)
+    assert cli.main(["guard", "npm:left-tool@1.0.0"]) == 0  # the list of a moment ago
+    assert cli.main(["machine", "refresh"]) == 0
+    assert "list number 2" in capsys.readouterr().out
+    assert cli.main(["guard", "npm:left-tool@1.0.0"]) == 2
+    assert _said(cli._hook_decide(_bash("npm i left-tool@1.0.0")))[0] == "deny"
+
+
+def test_refresh_keeps_the_stored_list_when_the_server_gives_no_newer(
+        joined, home, capsys):  # noqa: F811
+    _serve(joined, NPM_BLOCK, number=5)
+    assert cli.main(["machine", "refresh"]) == 0
+    _serve(joined, number=4)
+    assert cli.main(["machine", "refresh"]) == 1
+    assert "older list" in capsys.readouterr().err
+    _serve(joined, status=500)
+    assert cli.main(["machine", "refresh"]) == 1
+    rules, _ = company_rules.current(home)
+    assert rules.number == 5 and rules.blocks("npm:left-tool@1.0.0") is not None
+
+
+def test_refresh_needs_a_joined_machine(panel, home, capsys):  # noqa: F811
+    assert cli.main(["machine", "refresh"]) == 1
+    assert "has not joined" in capsys.readouterr().err and panel.seen == []
+
+
+def test_a_failure_before_the_list_came_is_over(joined, home, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(company_rules, "COMMAND_FRESH_S", 0.0)
+    _serve(joined, status=500)
+    assert "500" in company_rules.current(home)[1]
+    _serve(joined, number=2)
+    assert cli.main(["machine", "refresh"]) == 0
+    assert company_rules.current(home, command=True)[1] == ""
+
+
+def test_sending_the_inventory_fetches_the_list_and_names_it(joined, home, capsys):  # noqa: F811
+    company_rules.current(home)
+    _serve(joined, NPM_BLOCK, number=7)
+    assert cli.main(["inventory", "--send"]) == 0
+    assert _asked(joined)[-2:] == ["GET /machines/rules", "PUT /machines/snapshot"]
+    assert json.loads(joined.seen[-1][3])["rules_number"] == 7
+    assert "list number 7" in capsys.readouterr().out
+    assert company_rules.current(home)[0].number == 7
+
+
+def test_the_inventory_names_the_list_the_machine_really_has(joined, home, capsys):  # noqa: F811
+    _serve(joined, status=500)
+    assert cli.main(["inventory", "--send"]) == 0  # the report arrived
+    assert "rules_number" not in json.loads(joined.seen[-1][3])
+    assert "nothing is blocked" in capsys.readouterr().err
+    _serve(joined, number=3)
+    company_rules.current(home)
+    company_rules.rules_failure_file(home).unlink()
+    company_rules.current(home)
+    for answer in ({"status": 500}, {"number": 2}):
+        _serve(joined, **answer)
+        assert cli.main(["inventory", "--send"]) == 0
+        assert json.loads(joined.seen[-1][3])["rules_number"] == 3
+        said = capsys.readouterr()
+        assert "stored list applies" in said.err and "up to date" not in said.out
 
 
 # --- An address that programs read differently (skilltotal.addresses) -----------------------------

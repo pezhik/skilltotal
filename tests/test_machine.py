@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import errno
 import http.client
 import io
 import json
 import os
+import socket
 import stat
 import threading
 import time
+import urllib.error
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from types import SimpleNamespace
@@ -27,7 +30,9 @@ class Panel:
 
     def __init__(self) -> None:
         self.seen: list[tuple[str, str, dict, bytes]] = []
-        self.answers = {"POST": (201, {"id": "1", "name": "PC-1", "key": KEY}), "PUT": (204, None)}
+        self.answers = {"POST": (201, {"id": "1", "name": "PC-1", "key": KEY}), "PUT": (204, None),
+                        "GET": (200, {"format": "skilltotal-company-rules", "version": 1,
+                                      "number": 0, "rules": []})}
         self.location = ""
         self.retry_after = "0"
         panel = self
@@ -83,6 +88,7 @@ def test_join_keeps_the_key_and_never_prints_it(panel, home, capsys):
     assert _join(panel) == 0
     out = capsys.readouterr()
     assert "PC-1" in out.out and KEY not in out.out + out.err
+    assert "rules apply from now on" in out.out and "skilltotal machine refresh" in out.out
     method, path, _headers, body = panel.seen[0]
     assert (method, path) == ("POST", "/machines/enroll")
     assert json.loads(body) == {"code": "ste_code", "name": "PC-1"}
@@ -102,7 +108,7 @@ def test_send_sends_what_the_snapshot_prints(panel, home, capsys):
     method, path, headers, body = panel.seen[-1]
     assert (method, path, headers["Authorization"]) == ("PUT", "/machines/snapshot",
                                                         f"Bearer {KEY}")
-    assert json.loads(body) == json.loads(printed[printed.index("{"):])
+    assert json.loads(body) == {**json.loads(printed[printed.index("{"):]), "rules_number": 0}
     out = capsys.readouterr()
     assert "Sent" in out.out and KEY not in out.out + out.err
 
@@ -130,7 +136,7 @@ def test_an_unusable_answer_is_one_plain_error(panel, home, capsys, monkeypatch,
     (None, 20), ("", 20), ("-5", 20), ("soon", 20), ("1e9", 20), ("1.5", 20), ("+3", 20),
     ("nan", 20), ("inf", 20), ("Wed, 21 Oct 2026 07:28:00 GMT", 20), ("60", 20), ("3600", 20),
     ("9" * 5000, 20), ("\u0667", 20),
-])
+], ids=lambda value: str(value)[:12])
 def test_the_servers_wait_is_limited(asked, least):
     waits = []
     answers = [machine.Busy(asked), (204, b"")]
@@ -157,7 +163,7 @@ def test_a_busy_server_is_asked_again_three_times(panel, home, capsys, monkeypat
     panel.retry_after = "9" * 400
     monkeypatch.setattr("skilltotal.cli.time.sleep", waits.append)
     assert cli.main(["inventory", "--send"]) == cli.EXIT_ERROR
-    assert [method for method, *_ in panel.seen[before:]] == ["PUT"] * 4
+    assert [method for method, *_ in panel.seen[before:]] == ["GET", *["PUT"] * 4]
     # Past the minute the server counts by, within the limit for all, and not all alike.
     assert len(waits) == 3 and all(21 <= w < 28 for w in waits) and len(set(waits)) > 1
     err = capsys.readouterr().err
@@ -186,7 +192,7 @@ def test_any_other_answer_is_not_asked_for_again(panel, home, monkeypatch, statu
     panel.location = f"{panel.url}/elsewhere"
     assert cli.main(["inventory", "--send"]) == cli.EXIT_ERROR
     assert [(method, path) for method, path, *_ in panel.seen[before:]] == [
-        ("PUT", "/machines/snapshot")]
+        ("GET", "/machines/rules"), ("PUT", "/machines/snapshot")]
 
 
 def _send_by_a_clock(monkeypatch, refused_after, slept=0.0):
@@ -289,7 +295,7 @@ def test_a_server_on_this_machine_is_reached_without_the_proxy(panel, home, monk
     for name in ("HTTP_PROXY", "http_proxy"):
         monkeypatch.setenv(name, "http://127.0.0.1:9")  # nothing listens there
     assert _join(panel) == 0 and cli.main(["inventory", "--send"]) == 0
-    assert [seen[0] for seen in panel.seen] == ["POST", "PUT"]
+    assert [seen[0] for seen in panel.seen] == ["POST", "GET", "PUT"]
 
 
 def test_a_busy_server_does_not_hold_up_joining(panel, home, monkeypatch, capsys):
@@ -470,6 +476,26 @@ def test_a_hostile_name_still_makes_a_snapshot_a_server_can_store(name):
     for text in (sent["components"][0]["name"], sent["components"][0]["version"]):
         assert not text.startswith(("~", "/", "\\"))
         assert not any(ord(c) < 32 or "\ud800" <= c <= "\udfff" for c in text)
+
+
+@pytest.mark.parametrize(("failure", "says"), [
+    (ConnectionRefusedError(10061, "the system's words"), "refused the connection"),
+    (TimeoutError("timed out"), "timed out"),
+    (socket.gaierror(11001, "the system's words"), "address could not be found"),
+    (http.client.RemoteDisconnected("the system's words"), "closed without an answer"),
+    (OSError(errno.EHOSTUNREACH, "the system's words"), "cannot be reached"),
+    (OSError("[WinError 7] something else"), "something else"),
+], ids=["refused", "timeout", "no-address", "closed", "no-route", "other"])
+def test_why_there_was_no_answer_is_said_in_words(failure, says):
+    def send(*_args):
+        raise urllib.error.URLError(failure)
+
+    joined = machine.Joined("https://panel.example.com", "PC-1", KEY)
+    with pytest.raises(machine.MachineError) as raised:
+        machine.send_snapshot(joined, build_snapshot([], {}), send)
+    said = str(raised.value)
+    assert said.startswith("no answer from panel.example.com: ") and says in said
+    assert "system's words" not in said and "Error" not in said
 
 
 def test_the_module_prints_nothing():

@@ -55,6 +55,7 @@ inventory --send = tests/test_machine.py::test_send_sends_what_the_snapshot_prin
 machine join = tests/test_machine.py::test_join_keeps_the_key_and_never_prints_it
 machine join --server = tests/test_machine.py::test_join_keeps_the_key_and_never_prints_it
 machine join --name = tests/test_machine.py::test_join_keeps_the_key_and_never_prints_it
+machine refresh = tests/test_company_rules.py::test_refresh_brings_a_block_at_once
 machine request = tests/test_company_rules.py::test_a_person_asks_the_company_for_a_release
 machine request --reason = tests/test_company_rules.py::test_a_person_asks_the_company_for_a_release
 machine leave = tests/test_machine.py::test_a_machine_joins_once

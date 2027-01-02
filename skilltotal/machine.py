@@ -2,7 +2,8 @@
 
 Nothing here runs by itself. ``skilltotal machine join`` is a person's or an IT team's decision,
 and only ``skilltotal inventory --send`` sends anything: the document ``inventory --snapshot``
-prints without its code lines, to the one server the machine joined.
+prints without its code lines, and the number of the company's list of rules this machine has, to
+the one server the machine joined.
 
 On a machine that joined, the install hook and ``guard`` also ask that server for the company's
 rules (``company_rules``) and tell it nothing about the install.
@@ -17,12 +18,14 @@ Pure library: no printing. Every failure is a :class:`MachineError` with a line 
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import http.client
 import json
 import os
 import re
 import secrets
+import socket
 import tempfile
 import time
 import urllib.error
@@ -50,6 +53,7 @@ _TOTAL_S = 150.0  # for all requests and waits of one snapshot
 _LEAST_SEND_S = _TIMEOUT_S / 2 + 5
 _KEY = re.compile(r"[A-Za-z0-9_-]{16,200}")
 _LOOPBACK = {"localhost", "127.0.0.1", "::1"}
+_NO_NETWORK = {errno.ENETDOWN, errno.ENETUNREACH, errno.EHOSTDOWN, errno.EHOSTUNREACH}
 
 Send = Callable[[str, str, bytes | None, dict[str, str]], tuple[int, bytes]]
 
@@ -206,8 +210,8 @@ def _call(send: Send, method: str, url: str, body: bytes | None, headers: dict[s
         status, raw = send(method, url, body, headers)
     # URLError and timeouts are OSError; HTTPException is an answer that is not HTTP.
     except (OSError, ValueError, http.client.HTTPException) as exc:
-        reason = getattr(exc, "reason", None) or exc
-        raise MachineError(f"no answer from {host}: {without_key(str(reason))[:200]}") from exc
+        reason = _in_words(getattr(exc, "reason", None) or exc)
+        raise MachineError(f"no answer from {host}: {without_key(reason)[:200]}") from exc
     try:
         answer = json.loads(raw) if raw else {}
     except (ValueError, RecursionError):
@@ -217,6 +221,22 @@ def _call(send: Send, method: str, url: str, body: bytes | None, headers: dict[s
     if isinstance(answer.get("detail"), str):
         answer["detail"] = without_key(answer["detail"])
     return status, answer
+
+
+def _in_words(reason: object) -> str:
+    """Why there was no answer, for a person. The system's own text ("[WinError 10061] ...
+    actively refused it", in the language of the system) is kept only for what is not known here."""
+    if isinstance(reason, ConnectionRefusedError):
+        return "it refused the connection, so the server may be down"
+    if isinstance(reason, TimeoutError):
+        return "the request timed out"
+    if isinstance(reason, socket.gaierror):
+        return "its address could not be found"
+    if isinstance(reason, ConnectionError):
+        return "the connection was closed without an answer"
+    if isinstance(reason, OSError) and reason.errno in _NO_NETWORK:
+        return "it cannot be reached over this network"
+    return re.sub(r"^\[(?:WinError|Errno) -?\d+\] ", "", str(reason))
 
 
 def _why(status: int, answer: dict[str, Any]) -> str:

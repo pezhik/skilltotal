@@ -411,7 +411,8 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help=(
             "Send that snapshot to the company this machine joined with `skilltotal machine "
-            "join`, without code lines. See it first with --snapshot --no-code-lines."
+            "join`, without code lines, and fetch the company's rules. See the snapshot first "
+            "with --snapshot --no-code-lines."
         ),
     )
     inv.add_argument(
@@ -460,8 +461,9 @@ def build_parser() -> argparse.ArgumentParser:
         "machine",
         help="Let this machine report its AI components to your company, or stop.",
         description="Joining sends the code and this machine's name and stores the key it gets "
-                    "back. Only `skilltotal inventory --send` sends a snapshot, the one that "
-                    "`skilltotal inventory --snapshot --no-code-lines` prints.",
+                    "back. Only `skilltotal inventory --send` sends a snapshot: the one that "
+                    "`skilltotal inventory --snapshot --no-code-lines` prints, and the number of "
+                    "the company's list of rules this machine has.",
     )
     machine_sub = machine.add_subparsers(dest="machine_command", required=True)
     joining = machine_sub.add_parser(
@@ -477,6 +479,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="What the company calls this machine (default: the computer's name).",
     )
     machine_sub.add_parser("leave", help="Delete the key and the company's rules; stop reporting.")
+    machine_sub.add_parser(
+        "refresh",
+        help="Fetch the company's rules now.",
+        description="A new decision reaches the install hooks within a minute by itself. This "
+                    "fetches it at once and says whether the server answered.",
+    )
     asking = machine_sub.add_parser(
         "request",
         help="Ask your company to allow a package.",
@@ -1534,7 +1542,7 @@ def _age_drafts(key: str, age: ReleaseAge | None) -> list[dict]:
 
 
 def _cmd_guard(args: argparse.Namespace) -> int:
-    from skilltotal.collector import CollectionError, classify_source
+    from skilltotal.collector import CollectionError, classify_source, network_failure
     from skilltotal.config import ConfigError, user_min_age
     from skilltotal.engine import analyze
     from skilltotal.inventory import EDITOR_EXTENSION
@@ -1562,20 +1570,21 @@ def _cmd_guard(args: argparse.Namespace) -> int:
         return EXIT_ERROR
 
     from skilltotal.accept import source_key
-    from skilltotal.company_rules import names_package
 
     key = source_key(args.source)
     named = redact_secrets(args.source)
     analyze, seen = _with_dates(analyze, limit)
-    rules = _guard_company() if names_package(args.source) else None
+    ruling, not_compared = _company_of_source(args.source)
     try:
         report, version, accepted = _scan_accepting(analyze, args.source, acc.entries, key)
     except CollectionError as exc:
-        print(f"error: {_fetch_error(exc, args.source)}", file=sys.stderr)
-        why = rules.of_package(args.source, "").blocked if rules else None
-        if why is not None:
-            print(_one_line(f"Blocked by your company: {why}".rstrip(": ")), file=sys.stderr)
+        why = ruling().blocked
+        if why is not None:  # the answer comes first: the failed scan is not why it is refused
+            print(_one_line(f"BLOCK: {named} is blocked by your company: {why}".rstrip(": ")),
+                  file=sys.stderr)
+            print(_one_line(f"note: {network_failure(exc, args.source) or exc}"), file=sys.stderr)
             return EXIT_FAIL_ON_HIGH
+        print(f"error: {_fetch_error(exc, args.source)}", file=sys.stderr)
         return EXIT_ERROR
     if classify_source(args.source) in ("vscode", "openvsx"):
         # The same extension is judged the same before and after it is installed.
@@ -1583,10 +1592,9 @@ def _cmd_guard(args: argparse.Namespace) -> int:
     else:
         decision = evaluate(report, args.block_on or DEFAULT_BLOCK_LEVEL)
     found_clean = decision.allow
-    if rules:
-        decision = with_company(decision, report, rules.of_package(args.source, version))
-        if decision.allow and not found_clean:
-            print(f"note: {_one_line(named)}: allowed by your company", file=sys.stderr)
+    decision = with_company(decision, report, ruling(version, report))
+    if decision.allow and not found_clean:
+        print(f"note: {_one_line(named)}: allowed by your company", file=sys.stderr)
     age = _release_age(limit, seen, acc, key) if limit else None
     if age is not None:
         decision = with_release_age(decision, age)
@@ -1596,6 +1604,10 @@ def _cmd_guard(args: argparse.Namespace) -> int:
     else:
         print(render_guard_text(named, report, decision, shown, age,
                                 secret_left_out=named != args.source))
+    if not_compared and decision.allow:
+        print("note: your company's blocks were not applied to this source. They cover npm and "
+              "PyPI packages, and components installed on this machine: run `skilltotal guard "
+              "--installed` to check those.", file=sys.stderr)
     _warn_accepted(acc, key if not version else f"{key}@{version}", accepted)
     if acc.entries is not None:
         _warn_stale(acc, acc.entries.stale(key))
@@ -1607,9 +1619,52 @@ def _cmd_guard(args: argparse.Namespace) -> int:
     return EXIT_OK if decision.allow else EXIT_FAIL_ON_HIGH
 
 
+def _company_of_source(source: str) -> tuple:
+    """A function that gives the company's ruling on this source of a ``guard``, from the version
+    and report of its scan, and whether the source is one the rules say nothing about.
+
+    A folder is compared when it is the folder of an installed component, as ``guard --installed``
+    compares that component. Any other folder has only the name its author gave it, which is no
+    proof that it is, or is not, the blocked component."""
+    from skilltotal.company_rules import Ruling, names_package
+
+    if names_package(source):
+        rules = _guard_company()
+        return (lambda version="", report=None: rules.of_package(source, version) if rules
+                else Ruling()), False
+    found = _installed_at(source) if _joined_any() else []
+    if not found:
+        return (lambda version="", report=None: Ruling()), _joined_any()
+    rules = _guard_company()
+
+    def ruling(version: str = "", report: dict | None = None):
+        rulings = [_company_ruling(rules, c, version, report) for c in found]
+        return next((r for r in rulings if r.blocked is not None), rulings[0])
+
+    return ruling, False
+
+
+def _installed_at(source: str) -> list:
+    """The installed components whose own folder this source of a ``guard`` is."""
+    from skilltotal.collector import classify_source
+    from skilltotal.inventory import discover
+
+    def place(path: str) -> str:
+        return os.path.normcase(os.path.realpath(Path(path).expanduser()))
+
+    if classify_source(source) != "local":
+        return []
+    try:
+        wanted = place(source)
+        return [c for c in discover() if c.scannable and c.source
+                and classify_source(c.source) == "local" and place(c.source) == wanted]
+    except Exception:  # noqa: BLE001 - the source is still scanned, and said not to be compared
+        return []
+
+
 def _guard_company():
     """The rules of the company this machine joined, or None; what is wrong with them is said."""
-    rules, note = _hook_company()
+    rules, note = _hook_company(command=True)
     if note:
         print(f"note: {_one_line(note)}", file=sys.stderr)
     return rules
@@ -2021,8 +2076,18 @@ def _wait_for_server(seconds: float) -> None:
 
 
 def _send_snapshot(joined, snapshot: dict) -> bool:
+    from skilltotal import company_rules
     from skilltotal.machine import MachineError, send_snapshot
 
+    home = _home()
+    rules, why = None, ""
+    try:  # before the snapshot, which names the list this machine has
+        rules = company_rules.refresh(home, joined)
+    except MachineError as exc:
+        why = str(exc)
+    number = company_rules.stored_number(home, joined)
+    if number is not None:
+        snapshot = {**snapshot, "rules_number": number}
     try:
         sent = send_snapshot(joined, snapshot, wait=_wait_for_server)
     except MachineError as exc:
@@ -2036,7 +2101,24 @@ def _send_snapshot(joined, snapshot: dict) -> bool:
         left_out.append("findings, except their number")
     if left_out:
         print(f"Left out to fit the size limit: {'; '.join(left_out)}.")
+    if rules is not None:
+        _say_rules(rules)
+    else:
+        print(_one_line(f"note: your company's rules were not updated: {why}. " + (
+            "The stored list applies." if number is not None else
+            "There is no stored list, so nothing is blocked by your company yet.")),
+            file=sys.stderr)
     return True
+
+
+def _say_rules(rules) -> None:
+    """After the company's list was fetched."""
+    from skilltotal.company_rules import unread_note
+
+    print(f"Company rules are up to date (list number {rules.number}). `guard` and the install "
+          "hooks set up on this machine apply them from now on.")
+    if unread_note(rules):
+        print(f"note: {unread_note(rules)}", file=sys.stderr)
 
 
 def _cmd_machine(args: argparse.Namespace) -> int:
@@ -2052,6 +2134,14 @@ def _cmd_machine(args: argparse.Namespace) -> int:
             print("This machine no longer reports. Your company still lists its last snapshot "
                   "until an administrator removes the machine." if left
                   else "This machine had not joined a company.")
+            return EXIT_OK
+        if args.machine_command == "refresh":
+            from skilltotal.company_rules import refresh
+
+            joined = _joined_company()
+            if joined is None:
+                return EXIT_ERROR
+            _say_rules(refresh(home, joined))
             return EXIT_OK
         if args.machine_command == "request":
             from skilltotal.company_rules import request
@@ -2072,6 +2162,10 @@ def _cmd_machine(args: argparse.Namespace) -> int:
         print(f"error: {_one_line(str(exc))}", file=sys.stderr)
         return EXIT_ERROR
     print(_one_line(f"Joined {joined.server} as {joined.name}."))
+    print("Your company's rules apply from now on in `guard` and in the install hooks set up on "
+          "this machine.")
+    print("A new decision reaches the hooks within a minute. To get it at once: skilltotal machine "
+          "refresh")
     print("No snapshot has been sent yet.")
     print("See what will be sent: skilltotal inventory --snapshot --no-code-lines")
     print("Send it:               skilltotal inventory --send")
@@ -2969,13 +3063,13 @@ def _joined_any() -> bool:
     return home is not None and os.path.lexists(machine_file(home))
 
 
-def _hook_company():
+def _hook_company(*, command: bool = False):
     if not _joined_any():
         return None, ""
     from skilltotal.company_rules import current
 
     try:
-        return current(_home())
+        return current(_home(), command=command)
     except Exception:  # noqa: BLE001 - without the rules the install is still scanned
         return None, "Company rules not applied: they could not be read."
 

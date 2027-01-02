@@ -44,10 +44,12 @@ SkillTotal is built to be pointed at code you do not trust. What it does and doe
   installed npm and PyPI components only with `--known-malware`.
   `machine join` sends the join code and the machine's name to the server you name.
   `inventory --send` uses the key from joining and sends that server the snapshot that
-  `inventory --snapshot --no-code-lines` prints, which has no code lines from findings. If findings
-  were left out for size, the snapshot says so.
-  On a machine that joined, the agent hooks and `guard` fetch the company's list of blocked and allowed
-  components from that server with the key, and send nothing about the install. `machine request`
+  `inventory --snapshot --no-code-lines` prints, which has no code lines from findings, and the
+  number of the company's list this machine has. If findings were left out for size, the snapshot
+  says so.
+  On a machine that joined, the agent hooks, `guard`, `inventory --send` and `machine refresh` fetch
+  the company's list of blocked and allowed components from that server with the key, and send
+  nothing about an install. `machine request`
   sends it a package, its version and your reason.
   Scanning sends none of your code anywhere. There is no telemetry.
 - **Limits.** Each file over 2 MiB is not read (the verdict says "Partially analyzed" and the

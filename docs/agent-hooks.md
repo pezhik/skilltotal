@@ -237,8 +237,7 @@ do, and a third on a machine that joined a company:
    sees the address the request comes from, as any web server does. To turn it off, set
    `SKILLTOTAL_OSV=0`.
 3. **After `skilltotal machine join`, it fetches the company's rules** from the company's server, at
-   most every 10 minutes while the server answers. It sends the machine's key and nothing about the
-   install. See [the company's rules](installed-components.md#the-companys-rules).
+   most once a minute. It sends the machine's key and nothing about the install. See [the company's rules](installed-components.md#the-companys-rules).
 
 ### The lockfile lookup
 

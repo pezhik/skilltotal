@@ -338,15 +338,19 @@ history. The command sends the server the code and the machine's name (`--name`,
 computer's name). The server answers with a key, which is stored in `.skilltotal/machine.json` in
 your home folder.
 
-Only `inventory --send` sends a snapshot, and only to the server the machine joined. The address
+Only `inventory --send` sends a snapshot, and only to the server the machine joined. It fetches [the
+company's rules](#the-companys-rules) in the same run and prints whether they are up to date. The address
 must be `https://` (`http://` works only for a server on the same machine), and redirects are not
 followed. Code lines are never sent, because nobody reads a scheduled report before it leaves. A
 finding is sent with its rule, file and line.
 
 If the snapshot is over 2 MiB, the lists of findings are left out and only their number is sent. If
 it is still too large, components are left out as well. The command then says so, and the snapshot
-has one more field, `left_out`. `components_total` still counts all components. Otherwise the command
-sends what `--snapshot --no-code-lines` prints.
+has one more field, `left_out`. `components_total` still counts all components.
+
+The command also adds `rules_number`, the number of the list of company rules stored on this machine. The
+company can see from it which computers do not have its newest decisions yet. The field is missing when no
+list is stored. Otherwise the command sends what `--snapshot --no-code-lines` prints.
 
 Components are listed in this order: malicious ones, critical risk, high risk, others that need
 attention, and the rest. When not all fit, the last ones are left out. Within each group, the first
@@ -375,16 +379,23 @@ does not stop an employee who is determined to get around it.
   lifts malicious indicators, your own [minimum release age](cli.md#minimum-release-age), a
   `--known-malware` hit or an update that gained risk (`--state`).
 
-The rules are fetched from the server the machine joined, and from no other, when one of these
-commands checks something and the stored list is over 10 minutes old. So a new block can take up to 10
-minutes to reach a machine, and longer while the server cannot be reached. The request carries the key
-and says nothing about the install. The list is stored in `.skilltotal/company-rules.json` in your home
-folder; no file in a project can set the server or the rules.
+The rules are fetched from the server the machine joined, and from no other:
+
+- by the install hooks, when they check something and the stored list is over a minute old
+- by `guard` and `guard --installed`, when it is over 15 seconds old
+- by `inventory --send`, every time
+- by `skilltotal machine refresh`, every time. Run it to apply a decision the company has just made. It
+  exits with 1 when the server gave no list that can be used.
+
+So a new block reaches a machine at its next check, at most a minute late, and later while the server
+cannot be reached. It does not remove what is already installed: `guard --installed` finds that. The
+request carries the key and says nothing about the install. The list is stored in
+`.skilltotal/company-rules.json` in your home folder; no file in a project can set the server or the rules.
 
 If the server does not answer within 5 seconds or its answer cannot be used, the last stored list
 applies, however old, and the command gives its age; after 7 days it warns. With no stored list, nothing
 is blocked by the company, the component is checked as on any other machine, and the command says so.
-After a failure the server is asked again a minute later at the earliest.
+After a failure the hooks and `guard` ask the server again a minute later at the earliest.
 
 In Cursor and Windsurf the hook also checks calls to MCP servers. A server that passed is not checked
 again for a day, unless the machine gets a new list from the company: then the next call is checked.
@@ -398,7 +409,14 @@ again for a day, unless the machine gets a new list from the company: then the n
 | A wheel or source archive at any other address, such as `https://<any host>/foo-1.0.0.tar.gz` | only with blocked PyPI packages | only with blocked PyPI packages | no |
 | A remote MCP server, by host | when it is added; in Cursor and Windsurf also when it is called | no | yes |
 | The host given to `mcp-remote`, `supergateway` or `mcp-proxy` | in part, see below | no | yes |
-| A plugin, skill or editor extension | no | no | yes, by name, origin, version and files |
+| A plugin, skill or editor extension | no | only its installed folder | yes, by name, origin, version and files |
+
+**Folders.** `guard <folder>` compares a folder with the company's list when it is the folder of a component
+installed for your user, such as `~/.claude/skills/notes`. The answer is then the one `guard --installed`
+gives for that component. A copy elsewhere, a skill you downloaded but did not install, or one in a
+project's own `.claude/skills` is not compared, because the name of a folder does not prove what is in it.
+When `guard` allows a source that was not compared, it prints a note. To check the components of a
+project, run `guard --installed --project DIR`.
 
 **Archives.** Outside an npm registry's address, an archive is read as a PyPI release by its file name:
 `foo-1.0.0` with the ending `.tar.gz`, `.tgz`, `.tar.bz2` or `.zip`, or a wheel. A block of the PyPI
@@ -434,7 +452,7 @@ configuration: it does not see a server added with `claude mcp add`.
 - a git or GitHub source (`npm i github:acme/foo`, `npm i foo@acme/foo`, `pip install git+https://...`)
 - an address whose path does not name the release, or that programs read differently in a way that
   hides the path (`https:host/...`, a `?` before the path): the hook asks about it
-- a file or folder on disk
+- a file or folder on disk, unless it is the folder of an installed component and is given to `guard`
 - packages listed in a file: a requirements file, a lockfile or `package.json` (`pip install -r`,
   `npm ci`, `npm install` with no name)
 - the dependencies of a package that is not blocked itself

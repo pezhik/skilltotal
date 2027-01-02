@@ -1809,8 +1809,8 @@ _OFFLINE_MARKERS = (
     "getaddrinfo failed", "Name or service not known", "nodename nor servname",
     "Temporary failure in name resolution", "No address associated with hostname",
     "Network is unreachable", "Connection refused", "No route to host", "actively refused",
-    "[WinError 10051]", "[WinError 10060]", "[WinError 10065]", "Could not resolve host",
-    "Could not resolve proxy", "Failed to connect to",
+    "[WinError 10051]", "[WinError 10060]", "[WinError 10061]", "[WinError 10065]",
+    "Could not resolve host", "Could not resolve proxy", "Failed to connect to",
 )
 _REGISTRY_ERROR = re.compile(r"HTTP Error (?:5\d\d|429)")
 _FETCHED_HOST = re.compile(r"https?://(?:[^/\s@]*@)?([^/\s:?#]+)")

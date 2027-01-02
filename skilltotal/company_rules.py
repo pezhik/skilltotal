@@ -42,7 +42,10 @@ from skilltotal.machine import (
 )
 from skilltotal.sbom import purl_from_source
 
-FRESH_S = 600.0  # the server is asked again after this long
+FRESH_S = 60.0  # a hook asks the server again after this long: some run at every call of a tool
+# A command a person waits for asks sooner. Not at every run: the server takes a few requests a
+# minute from one machine, and a script may check many packages.
+COMMAND_FRESH_S = 15.0
 RETRY_S = 60.0  # and after this long when it failed: each call to an MCP server needs the rules
 _WAIT_S = 5.0  # for the whole request: it does not hold an install up for longer
 _OLD_S = 7 * 86400.0  # a stored list older than this is warned about
@@ -375,9 +378,37 @@ def fetch(home: Path, joined: Joined, send: Send = _ask) -> Rules:
     return rules
 
 
-def current(home: Path | None, send: Send = _ask) -> tuple[Rules | None, str]:
+def _fetched(home: Path, joined: Joined, send: Send) -> tuple[Rules | None, str]:
+    """:func:`fetch`, or None and why not, which is also remembered."""
+    try:
+        return fetch(home, joined, send), ""
+    except Exception as exc:  # noqa: BLE001 - whatever failed, the install is still scanned
+        why = _CONTROL.sub(" ", str(exc)) if isinstance(exc, MachineError) \
+            else "the server's answer could not be read"
+        _remember_failure(home, joined, why)
+        return None, why
+
+
+def refresh(home: Path, joined: Joined, send: Send = _ask) -> Rules:
+    """Ask the server now, however new the stored list is. MachineError when it gave no list that
+    can be used; the stored one stays."""
+    rules, why = _fetched(home, joined, send)
+    if rules is None:
+        raise MachineError(why)
+    return rules
+
+
+def stored_number(home: Path, joined: Joined) -> int | None:
+    """The number of the list this machine has, or None when it has none."""
+    kept = _stored(home, joined)
+    return kept[0].number if kept else None
+
+
+def current(home: Path | None, send: Send = _ask, *,
+            command: bool = False) -> tuple[Rules | None, str]:
     """The rules that hold now and, when they could not be had or brought up to date, a line for
-    the person. ``(None, "")`` on a machine that joined no company."""
+    the person. ``(None, "")`` on a machine that joined no company. ``command``: for a command a
+    person runs, not a hook."""
     if home is None:
         return None, ""
     try:
@@ -387,17 +418,13 @@ def current(home: Path | None, send: Send = _ask) -> tuple[Rules | None, str]:
     if joined is None:
         return None, ""
     kept = _stored(home, joined)
-    if kept and 0 <= time.time() - kept[1] < FRESH_S:
-        return kept[0], _unread(kept[0])
-    why = _failed_lately(home, joined)
+    if kept and 0 <= time.time() - kept[1] < (COMMAND_FRESH_S if command else FRESH_S):
+        return kept[0], unread_note(kept[0])
+    why = _failed_lately(home, joined, kept[1] if kept else 0.0)
     if why is None:
-        try:
-            rules = fetch(home, joined, send)
-            return rules, _unread(rules)
-        except Exception as exc:  # noqa: BLE001 - whatever failed, the install is still scanned
-            why = _CONTROL.sub(" ", str(exc)) if isinstance(exc, MachineError) \
-                else "the server's answer could not be read"
-            _remember_failure(home, joined, why)
+        rules, why = _fetched(home, joined, send)
+        if rules is not None:
+            return rules, unread_note(rules)
     if kept is None:
         return None, f"Company rules not applied: {why}."
     age = max(0.0, time.time() - kept[1])
@@ -406,10 +433,11 @@ def current(home: Path | None, send: Send = _ask) -> tuple[Rules | None, str]:
                 f"decisions are missing: {why}. Tell your administrator.")
     else:
         note = f"Using the company rules stored {_ago(age)} ago: {why}."
-    return kept[0], f"{note} {_unread(kept[0])}".strip()
+    return kept[0], f"{note} {unread_note(kept[0])}".strip()
 
 
-def _unread(rules: Rules) -> str:
+def unread_note(rules: Rules) -> str:
+    """A line about blocks that could not be applied, "" when there are none."""
     if not rules.unread:
         return ""
     return (f"Company rules: {rules.unread} block(s) not applied, because the server did not say "
@@ -424,11 +452,13 @@ def _ago(seconds: float) -> str:
     return "less than a minute"
 
 
-def _failed_lately(home: Path, joined: Joined) -> str | None:
-    """Why the server failed within the last ``RETRY_S``, or None."""
+def _failed_lately(home: Path, joined: Joined, fetched_at: float) -> str | None:
+    """Why the server failed within the last ``RETRY_S``, or None. A failure from before
+    ``fetched_at``, when it last gave the list, is over."""
     try:
         failed = json.loads(rules_failure_file(home).read_text(encoding="utf-8"))
-        if failed["joined"] == joined.mark and 0 <= time.time() - float(failed["at"]) < RETRY_S:
+        at = float(failed["at"])
+        if failed["joined"] == joined.mark and at >= fetched_at and 0 <= time.time() - at < RETRY_S:
             return _CONTROL.sub(" ", str(failed["why"]))[:400]
     except (OSError, ValueError, KeyError, TypeError, RecursionError, OverflowError):
         pass
