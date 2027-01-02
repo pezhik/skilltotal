@@ -951,12 +951,14 @@ def _use_the_callers_repository(run, env: dict[str, str], here: Path) -> None:
         raise StagedError(
             f"nothing was scanned: GIT_DIR names {theirs}, and {here} has a repository of its own "
             f"({own}). To scan what is staged in the first, set GIT_WORK_TREE to the full path of "
-            "its work tree; to scan the second, unset GIT_DIR and GIT_WORK_TREE")
+            "its work tree inside the hook, before this command (git replaces a value set for the "
+            "commit); to scan the second, unset GIT_DIR and GIT_WORK_TREE there")
     if inside:
         env["GIT_WORK_TREE"] = str(top)
         index = _index_of_the_commit(run, top)
         if index:
             env["GIT_INDEX_FILE"] = index
+        _refuse_lazy_fetch(run, here)  # of the named repository, before its index is listed
         listing = run("ls-files", "--stage", "-z").split(b"\0")
         if any(entry and not entry.startswith(b"160000") for entry in listing):
             return
@@ -982,6 +984,11 @@ def _index_of_the_commit(run, top: Path) -> str | None:
     folders = [index.parent.resolve(), Path(named).parent.resolve()]
     # Directly in the git folder: those of submodules and linked work trees are deeper in it.
     if folders[0] == git_dir:
+        # git takes a missing index for an empty one. Only a repository where nothing was ever
+        # staged has none, and that is its own, named "index".
+        if index.name != "index" and not index.is_file():
+            raise StagedError(f"nothing was scanned: GIT_INDEX_FILE names {named}, and there is no "
+                              "such file. Unset it to scan this repository's own index")
         return str(index)
     if not any((folder / "HEAD").is_file() for folder in folders):
         raise StagedError(f"nothing was scanned: GIT_INDEX_FILE names {named}, and it cannot be "

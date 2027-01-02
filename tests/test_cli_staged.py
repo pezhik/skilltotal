@@ -575,6 +575,7 @@ def test_the_same_over_a_folder_with_a_git_of_its_own(tmp_path, no_git_variables
         assert code == 2 and "bad.py" in text, text
     else:
         assert code == 1 and "nothing was scanned: GIT_DIR names" in text, text
+        assert "inside the hook" in text  # "absolute" above: that is where it works
 
 
 def test_a_work_tree_below_the_one_git_finds(tmp_path, no_git_variables):
@@ -625,6 +626,46 @@ def test_an_index_of_unknown_origin_is_an_error(tmp_path, no_git_variables, monk
     _git(repo, "add", "bad.py")
     assert main(["scan", str(repo), "--staged"]) == 1
     assert "nothing was scanned: GIT_INDEX_FILE names" in capsys.readouterr().err
+
+
+def test_an_index_that_is_not_there_is_an_error(tmp_path, no_git_variables, monkeypatch, capsys):
+    # git reads a missing index as an empty one: the scan would find nothing in it.
+    repo = _repo(tmp_path)
+    (repo / "bad.py").write_text(EXFIL, encoding="utf-8")
+    _git(repo, "add", "bad.py")
+    monkeypatch.setenv("GIT_INDEX_FILE", str(repo / ".git" / "next-index-1.lock"))
+    assert main(["scan", str(repo), "--staged"]) == 1
+    assert "there is no such file" in capsys.readouterr().err
+
+
+def test_the_named_repository_is_refused_before_its_index_is_listed(
+        tmp_path, planted, no_git_variables, monkeypatch):
+    # As test_an_older_git_does_not_list_a_sparse_index_with_a_missing_folder, for a repository
+    # that only GIT_DIR and GIT_WORK_TREE name: no search from the folder finds its config.
+    mark, script = planted
+    repo = _repo(tmp_path)
+    for name in ("in", "out"):
+        (repo / name).mkdir()
+        (repo / name / "f.py").write_text(f"x = '{name}'\n", encoding="utf-8")
+    _git(repo, "add", ".")
+    _commit(repo)
+    _git(repo, "sparse-checkout", "set", "--cone", "--sparse-index", "in")
+    _lose(repo, "HEAD:out")
+    _promised(repo, ("remote.o.url", "none::x"),
+              ("alias.remote-none", f"!sh '{script(tmp_path / 'fetch.sh')}'"))
+    git_dir = tmp_path / "apart.git"
+    (repo / ".git").rename(git_dir)
+    monkeypatch.setenv("GIT_DIR", str(git_dir))
+    monkeypatch.setenv("GIT_WORK_TREE", str(repo))
+    subprocess.run(["git", "-C", str(repo), "ls-files", "--stage"],  # nosec
+                   check=False, capture_output=True)
+    assert _ran(mark) == {"fetch.sh"}  # the plant works
+
+    started = _watch_git(monkeypatch, old=True)
+    with pytest.raises(StagedError, match="Update git"), _staged_snapshot(str(repo)):
+        pass
+    assert not any("ls-files" in argv for argv in started)
+    assert _ran(mark) == set()
 
 
 def test_a_replaced_object_is_read_as_committed(tmp_path, no_git_variables):

@@ -583,6 +583,33 @@ def test_git_variables_of_the_caller_reach_no_git_of_the_engine(leak, entry, whi
 
 @needs_git
 @needs_sh
+@pytest.mark.parametrize("which", ["repository", "programs"])
+@pytest.mark.parametrize("entry", ["mcp", "hook"])
+def test_they_reach_no_git_of_a_server_or_a_hook(leak, entry, which):
+    """The two that an agent starts for it: both scan an address in a process of their own."""
+    argv, env = _direct(leak.folder, "console-script")
+    if entry == "mcp":
+        argv.append("mcp")
+        say = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {
+            "name": "scan_component", "arguments": {"source": leak.url}}}) + "\n"
+    else:
+        argv += ["hook", "claude-code"]  # what the plugin's script starts
+        env["PYTHONPATH"] = str(ROOT)  # for the processes of the check: `python -P -m skilltotal`
+        github = "https://github.com/o/r"  # the one git host the hook reads; redirected as well
+        config = Path(leak.env["GIT_CONFIG_GLOBAL"])
+        config.write_text(config.read_text(encoding="utf-8") + f"\tinsteadOf = {github}.git\n"
+                          f"\tinsteadOf = {github}\n", encoding="utf-8")
+        say = _event(f"npm install git+{github}.git", leak.folder)
+    before = _bytes_of(leak.victim)
+    done = _start(leak.folder, argv, say, **env, **leak.leaks[which])
+    assert _bytes_of(leak.victim) == before
+    _nothing_ran(leak.folder)
+    assert "victim.py" not in done.stdout
+    assert ("ST-OBF-DECODE-EXEC" if entry == "mcp" else "remote.py") in done.stdout, done
+
+
+@needs_git
+@needs_sh
 def test_the_planted_git_variables_do_work(leak, tmp_path):
     """The control: a git that inherits them acts on the victim and runs the planted programs."""
     project = str(leak.folder.project)
