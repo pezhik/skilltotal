@@ -422,8 +422,8 @@ skilltotal machine leave
 ```
 
 For companies that collect reports. `join` asks for the code an administrator gave you and stores the
-key the server answers with; `--name NAME` sets what the company calls this machine. `refresh`
-fetches the company's rules now; without it a new decision reaches the install hooks within a minute.
+key the server answers with, then fetches the company's rules; `--name NAME` sets what the company calls this machine. `refresh`
+fetches the company's rules now; without it a new decision reaches `guard` and the install hooks within a minute.
 `request` asks the company to allow one exact npm or PyPI release. `leave` deletes the key. The exit
 code is 1 when the command fails. Only `inventory --send` sends a snapshot. After joining, `guard` and the
 install hooks apply [the company's rules](installed-components.md#the-companys-rules).

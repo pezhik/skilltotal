@@ -28,7 +28,7 @@ from urllib.parse import unquote
 
 from skilltotal.agent_hook import archived_package
 from skilltotal.collector import npm_package_spec, pypi_package_spec
-from skilltotal.hook_scan import write_atomic
+from skilltotal.hook_scan import file_lock, write_atomic
 from skilltotal.machine import (
     Joined,
     MachineError,
@@ -42,10 +42,9 @@ from skilltotal.machine import (
 )
 from skilltotal.sbom import purl_from_source
 
-FRESH_S = 60.0  # a hook asks the server again after this long: some run at every call of a tool
-# A command a person waits for asks sooner. Not at every run: the server takes a few requests a
-# minute from one machine, and a script may check many packages.
-COMMAND_FRESH_S = 15.0
+# The server is asked again after this long. Not at every check: a hook may run at every call of a
+# tool, and the server limits the requests of a machine and of an address, which an office shares.
+FRESH_S = 60.0
 RETRY_S = 60.0  # and after this long when it failed: each call to an MCP server needs the rules
 _WAIT_S = 5.0  # for the whole request: it does not hold an install up for longer
 _OLD_S = 7 * 86400.0  # a stored list older than this is warned about
@@ -356,6 +355,7 @@ def _ask(method: str, url: str, body: bytes | None, headers: dict[str, str]) -> 
 
 def fetch(home: Path, joined: Joined, send: Send = _ask) -> Rules:
     """Ask the server and keep its answer. MachineError when there is no usable, newer one."""
+    asked_at = time.time()
     status, answer = _call(send, "GET", f"{joined.server}/machines/rules", None,
                            {"Authorization": f"Bearer {joined.key}"})
     if status == 401:
@@ -367,15 +367,27 @@ def fetch(home: Path, joined: Joined, send: Send = _ask) -> Rules:
         rules = parse(answer)
     except ValueError as exc:
         raise MachineError("the server's answer is not a list of company rules") from exc
-    kept = _stored(home, joined)
-    if kept and rules.number < kept[0].number:
+
+    def newer() -> Rules | None:
+        """The stored list, when another process stored a newer one since the server was asked."""
+        kept = _stored(home, joined)
+        if kept is None or rules.number >= kept[0].number:
+            return None
+        if asked_at <= kept[1] <= time.time():
+            return kept[0]
         raise MachineError("the server sent an older list of company rules than the stored one")
+
+    path = rules_file(home)
     try:
-        write_atomic(rules_file(home), json.dumps({
-            "joined": joined.mark, "fetched_at": time.time(), "answer": _checked(answer)}))
-    except OSError:
-        pass  # it holds all the same, and the next command asks again
-    return rules
+        # One at a time: a slower process must not put an older list over a newer one.
+        with file_lock(path.with_suffix(".lock"), wait_s=1.0):
+            other = newer()
+            if other is None:
+                write_atomic(path, json.dumps({"joined": joined.mark, "fetched_at": time.time(),
+                                               "answer": _checked(answer)}))
+            return other or rules
+    except OSError:  # it holds for this command all the same, and the next one asks again
+        return newer() or rules
 
 
 def _fetched(home: Path, joined: Joined, send: Send) -> tuple[Rules | None, str]:
@@ -391,10 +403,14 @@ def _fetched(home: Path, joined: Joined, send: Send) -> tuple[Rules | None, str]
 
 def refresh(home: Path, joined: Joined, send: Send = _ask) -> Rules:
     """Ask the server now, however new the stored list is. MachineError when it gave no list that
-    can be used; the stored one stays."""
+    can be used or the list could not be stored; the stored one stays."""
     rules, why = _fetched(home, joined, send)
     if rules is None:
         raise MachineError(why)
+    stored = stored_number(home, joined)
+    if stored is None or stored < rules.number:
+        raise MachineError(f"list number {rules.number} came, but it could not be written to "
+                           f"{rules_file(home)}")
     return rules
 
 
@@ -404,11 +420,9 @@ def stored_number(home: Path, joined: Joined) -> int | None:
     return kept[0].number if kept else None
 
 
-def current(home: Path | None, send: Send = _ask, *,
-            command: bool = False) -> tuple[Rules | None, str]:
+def current(home: Path | None, send: Send = _ask) -> tuple[Rules | None, str]:
     """The rules that hold now and, when they could not be had or brought up to date, a line for
-    the person. ``(None, "")`` on a machine that joined no company. ``command``: for a command a
-    person runs, not a hook."""
+    the person. ``(None, "")`` on a machine that joined no company."""
     if home is None:
         return None, ""
     try:
@@ -418,9 +432,9 @@ def current(home: Path | None, send: Send = _ask, *,
     if joined is None:
         return None, ""
     kept = _stored(home, joined)
-    if kept and 0 <= time.time() - kept[1] < (COMMAND_FRESH_S if command else FRESH_S):
+    if kept and 0 <= time.time() - kept[1] < FRESH_S:
         return kept[0], unread_note(kept[0])
-    why = _failed_lately(home, joined, kept[1] if kept else 0.0)
+    why = _failed_lately(home, joined)
     if why is None:
         rules, why = _fetched(home, joined, send)
         if rules is not None:
@@ -452,13 +466,11 @@ def _ago(seconds: float) -> str:
     return "less than a minute"
 
 
-def _failed_lately(home: Path, joined: Joined, fetched_at: float) -> str | None:
-    """Why the server failed within the last ``RETRY_S``, or None. A failure from before
-    ``fetched_at``, when it last gave the list, is over."""
+def _failed_lately(home: Path, joined: Joined) -> str | None:
+    """Why the server failed within the last ``RETRY_S``, or None."""
     try:
         failed = json.loads(rules_failure_file(home).read_text(encoding="utf-8"))
-        at = float(failed["at"])
-        if failed["joined"] == joined.mark and at >= fetched_at and 0 <= time.time() - at < RETRY_S:
+        if failed["joined"] == joined.mark and 0 <= time.time() - float(failed["at"]) < RETRY_S:
             return _CONTROL.sub(" ", str(failed["why"]))[:400]
     except (OSError, ValueError, KeyError, TypeError, RecursionError, OverflowError):
         pass

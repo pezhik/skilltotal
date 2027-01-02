@@ -5,6 +5,7 @@ from __future__ import annotations
 import http.client
 import json
 import os
+import threading
 import time
 from pathlib import Path
 
@@ -477,7 +478,6 @@ def joined(panel, home):  # noqa: F811
 
 def _stale(monkeypatch):
     monkeypatch.setattr(company_rules, "FRESH_S", 0.0)
-    monkeypatch.setattr(company_rules, "COMMAND_FRESH_S", 0.0)
     monkeypatch.setattr(company_rules, "RETRY_S", 0.0)
 
 
@@ -764,8 +764,14 @@ def test_guard_on_an_installed_folder_says_what_the_sweep_says(
     skill, copy = _skill(home), _skill(home, "downloads")
     what = {"kind": "skill", "name": "left-tool", "origin": "local"}
     _serve(joined, {**_rule(every=True), **what})
-    for source in (str(skill), f"{skill}{os.sep}", str(skill / ".." / "left-tool"),
-                   "~/.claude/skills/left-tool"):
+    spellings = [str(skill), f"{skill}{os.sep}", str(skill / ".." / "left-tool"),
+                 "~/.claude/skills/left-tool"]
+    if os.name == "nt":
+        spellings += [str(skill).upper(), f"\\\\?\\{skill}"]
+        share = f"\\\\localhost\\{skill.drive[0]}$" + str(skill)[2:]
+        if os.path.isdir(share):  # an administrator's view of the disk; not on every machine
+            spellings.append(share)
+    for source in spellings:
         assert cli.main(["guard", source]) == 2, source
         said = capsys.readouterr()
         assert "blocked by your company: Not approved" in said.out and said.err == "", source
@@ -1126,8 +1132,7 @@ def test_what_the_docs_say_a_block_does_not_cover(command):
     assert _hook_says(command, NPM_BLOCK, PYPI_BLOCK) == _hook_says(command) != "deny"
 
 
-@pytest.mark.parametrize(("command", "before", "after"), [(False, 50, 61), (True, 10, 16)])
-def test_a_new_block_arrives_by_itself(joined, home, command, before, after):  # noqa: F811
+def test_a_new_block_arrives_after_a_minute(joined, home):  # noqa: F811
     company_rules.current(home)
     _serve(joined, NPM_BLOCK, number=2)
 
@@ -1135,9 +1140,9 @@ def test_a_new_block_arrives_by_itself(joined, home, command, before, after):  #
         kept = json.loads(rules_file(home).read_text(encoding="utf-8"))
         kept["fetched_at"] = time.time() - seconds
         rules_file(home).write_text(json.dumps(kept), encoding="utf-8")
-        return company_rules.current(home, command=command)[0].number
+        return company_rules.current(home)[0].number
 
-    assert at(before) == 1 and at(after) == 2
+    assert at(50) == 1 and at(61) == 2
 
 
 # --- Getting the list now -------------------------------------------------------------------------
@@ -1172,13 +1177,87 @@ def test_refresh_needs_a_joined_machine(panel, home, capsys):  # noqa: F811
     assert "has not joined" in capsys.readouterr().err and panel.seen == []
 
 
-def test_a_failure_before_the_list_came_is_over(joined, home, monkeypatch):  # noqa: F811
-    monkeypatch.setattr(company_rules, "COMMAND_FRESH_S", 0.0)
+def test_a_failure_before_the_list_came_is_over(joined, home):  # noqa: F811
     _serve(joined, status=500)
     assert "500" in company_rules.current(home)[1]
     _serve(joined, number=2)
     assert cli.main(["machine", "refresh"]) == 0
-    assert company_rules.current(home, command=True)[1] == ""
+    assert company_rules.current(home)[1] == ""
+
+
+def test_a_clock_that_was_set_back_does_not_end_the_pause(joined, home):  # noqa: F811
+    company_rules.current(home)
+    kept = json.loads(rules_file(home).read_text(encoding="utf-8"))
+    kept["fetched_at"] += 3600
+    rules_file(home).write_text(json.dumps(kept), encoding="utf-8")
+    _serve(joined, status=500)
+    before = len(joined.seen)
+    for _ in range(3):
+        assert "status 500" in company_rules.current(home)[1]
+    assert len(joined.seen) == before + 1
+
+
+def test_a_slower_process_does_not_put_an_older_list_over_a_newer(tmp_path):
+    _save(tmp_path, JOINED)
+    company_rules.fetch(tmp_path, JOINED, _server(_doc(number=1)))
+
+    def slow(*_request):  # the answer was made before the block, and arrives after the newer one
+        company_rules.fetch(tmp_path, JOINED, _server(_doc(NPM_BLOCK, number=3)))
+        return 200, json.dumps(_doc(number=2)).encode()
+
+    rules = company_rules.fetch(tmp_path, JOINED, slow)
+    assert rules.number == 3 and rules.blocks("npm:left-tool@1.0.0") is not None
+    assert company_rules.stored_number(tmp_path, JOINED) == 3
+
+
+def test_two_lists_at_one_moment_are_stored_one_after_the_other(tmp_path, monkeypatch):
+    """The newer list comes while the older one, already compared, is being written."""
+    _save(tmp_path, JOINED)
+    company_rules.fetch(tmp_path, JOINED, _server(_doc(number=1)))
+    write, others = company_rules.write_atomic, []
+
+    def write_slowly(path, text):
+        if not others:
+            others.append(threading.Thread(target=company_rules.fetch, args=(
+                tmp_path, JOINED, _server(_doc(number=3)))))
+            others[0].start()
+            others[0].join(0.3)
+        write(path, text)
+
+    monkeypatch.setattr(company_rules, "write_atomic", write_slowly)
+    company_rules.fetch(tmp_path, JOINED, _server(_doc(number=2)))
+    others[0].join(10)
+    assert company_rules.stored_number(tmp_path, JOINED) == 3
+
+
+def test_a_held_lock_does_not_hold_a_check_up(joined, home):  # noqa: F811
+    from skilltotal.hook_scan import file_lock
+
+    _serve(joined, NPM_BLOCK, number=2)
+    with file_lock(rules_file(home).with_suffix(".lock")):
+        start = time.monotonic()
+        rules, _ = company_rules.current(home)
+        assert rules.number == 2 and time.monotonic() - start < 5
+
+
+@pytest.mark.parametrize("stored", [True, False])
+def test_a_list_that_cannot_be_written_is_not_called_up_to_date(
+        joined, home, monkeypatch, capsys, stored):  # noqa: F811
+    if stored:
+        assert cli.main(["machine", "refresh"]) == 0
+    capsys.readouterr()
+
+    def read_only(*_args):
+        raise OSError("read-only")
+
+    monkeypatch.setattr(company_rules, "write_atomic", read_only)
+    _serve(joined, NPM_BLOCK, number=8)
+    assert cli.main(["machine", "refresh"]) == 1
+    said = capsys.readouterr()
+    assert "up to date" not in said.out and "could not be written" in said.err
+    assert ("list (number 1) applies" if stored else "no stored list") in said.err
+    assert cli.main(["inventory", "--send"]) == 0
+    assert json.loads(joined.seen[-1][3]).get("rules_number") == (1 if stored else None)
 
 
 def test_sending_the_inventory_fetches_the_list_and_names_it(joined, home, capsys):  # noqa: F811
@@ -1205,7 +1284,7 @@ def test_the_inventory_names_the_list_the_machine_really_has(joined, home, capsy
         assert cli.main(["inventory", "--send"]) == 0
         assert json.loads(joined.seen[-1][3])["rules_number"] == 3
         said = capsys.readouterr()
-        assert "stored list applies" in said.err and "up to date" not in said.out
+        assert "stored list (number 3) applies" in said.err and "up to date" not in said.out
 
 
 # --- An address that programs read differently (skilltotal.addresses) -----------------------------

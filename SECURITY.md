@@ -47,8 +47,8 @@ SkillTotal is built to be pointed at code you do not trust. What it does and doe
   `inventory --snapshot --no-code-lines` prints, which has no code lines from findings, and the
   number of the company's list this machine has. If findings were left out for size, the snapshot
   says so.
-  On a machine that joined, the agent hooks, `guard`, `inventory --send` and `machine refresh` fetch
-  the company's list of blocked and allowed components from that server with the key, and send
+  `machine join`, `machine refresh`, `inventory --send` and, on a machine that joined, the agent hooks
+  and `guard` fetch the company's list of blocked and allowed components from that server with the key, and send
   nothing about an install. `machine request`
   sends it a package, its version and your reason.
   Scanning sends none of your code anywhere. There is no telemetry.

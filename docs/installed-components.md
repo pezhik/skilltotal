@@ -336,7 +336,8 @@ skilltotal inventory --send
 `SKILLTOTAL_JOIN_CODE`. There is no command-line option for it, which helps keep it out of the shell
 history. The command sends the server the code and the machine's name (`--name`, by default the
 computer's name). The server answers with a key, which is stored in `.skilltotal/machine.json` in
-your home folder.
+your home folder. The command then fetches [the company's rules](#the-companys-rules) and says whether it
+got them. If not, the machine has still joined, and the rules are asked for again later.
 
 Only `inventory --send` sends a snapshot, and only to the server the machine joined. It fetches [the
 company's rules](#the-companys-rules) in the same run and prints whether they are up to date. The address
@@ -381,11 +382,11 @@ does not stop an employee who is determined to get around it.
 
 The rules are fetched from the server the machine joined, and from no other:
 
-- by the install hooks, when they check something and the stored list is over a minute old
-- by `guard` and `guard --installed`, when it is over 15 seconds old
-- by `inventory --send`, every time
+- by the install hooks, `guard` and `guard --installed`, when they check something and the stored list is
+  over a minute old
+- by `machine join` and `inventory --send`, every time
 - by `skilltotal machine refresh`, every time. Run it to apply a decision the company has just made. It
-  exits with 1 when the server gave no list that can be used.
+  exits with 1 when the server gave no list that can be used or the list could not be stored.
 
 So a new block reaches a machine at its next check, at most a minute late, and later while the server
 cannot be reached. It does not remove what is already installed: `guard --installed` finds that. The
@@ -412,8 +413,9 @@ again for a day, unless the machine gets a new list from the company: then the n
 | A plugin, skill or editor extension | no | only its installed folder | yes, by name, origin, version and files |
 
 **Folders.** `guard <folder>` compares a folder with the company's list when it is the folder of a component
-installed for your user, such as `~/.claude/skills/notes`. The answer is then the one `guard --installed`
-gives for that component. A copy elsewhere, a skill you downloaded but did not install, or one in a
+installed for your user, such as `~/.claude/skills/notes`. The company's decision then applies as in
+`guard --installed`. The rest of the check is that of any folder, so the two can still differ: `guard` blocks
+the folder of an editor extension for high risk, and `guard --installed` by default does not. A copy elsewhere, a skill you downloaded but did not install, or one in a
 project's own `.claude/skills` is not compared, because the name of a folder does not prove what is in it.
 When `guard` allows a source that was not compared, it prints a note. To check the components of a
 project, run `guard --installed --project DIR`.

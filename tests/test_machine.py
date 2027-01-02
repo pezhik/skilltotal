@@ -88,16 +88,27 @@ def test_join_keeps_the_key_and_never_prints_it(panel, home, capsys):
     assert _join(panel) == 0
     out = capsys.readouterr()
     assert "PC-1" in out.out and KEY not in out.out + out.err
-    assert "rules apply from now on" in out.out and "skilltotal machine refresh" in out.out
+    assert "up to date (list number 0)" in out.out and "skilltotal machine refresh" in out.out
+    assert [seen[:2] for seen in panel.seen[1:]] == [("GET", "/machines/rules")]
     method, path, _headers, body = panel.seen[0]
     assert (method, path) == ("POST", "/machines/enroll")
     assert json.loads(body) == {"code": "ste_code", "name": "PC-1"}
     kept = machine.machine_file(home)
     assert json.loads(kept.read_text(encoding="utf-8"))["key"] == KEY
-    assert [p.name for p in kept.parent.iterdir()] == ["machine.json"]
+    assert sorted(p.name for p in kept.parent.iterdir()) == [
+        "company-rules.json", "company-rules.lock", "machine.json"]
     if os.name == "posix":
         assert stat.S_IMODE(kept.stat().st_mode) == 0o600
     assert KEY not in repr(machine.load(home))
+
+
+def test_joining_does_not_promise_rules_it_could_not_fetch(panel, home, capsys):
+    panel.answers["GET"] = (500, None)
+    assert _join(panel) == 0  # it joined all the same
+    said = capsys.readouterr()
+    assert "up to date" not in said.out and "from now on" not in said.out
+    assert "status 500" in said.err and "nothing is blocked by your company yet" in said.err
+    assert "ask for them again" in said.out
 
 
 def test_send_sends_what_the_snapshot_prints(panel, home, capsys):
@@ -295,7 +306,7 @@ def test_a_server_on_this_machine_is_reached_without_the_proxy(panel, home, monk
     for name in ("HTTP_PROXY", "http_proxy"):
         monkeypatch.setenv(name, "http://127.0.0.1:9")  # nothing listens there
     assert _join(panel) == 0 and cli.main(["inventory", "--send"]) == 0
-    assert [seen[0] for seen in panel.seen] == ["POST", "GET", "PUT"]
+    assert [seen[0] for seen in panel.seen] == ["POST", "GET", "GET", "PUT"]
 
 
 def test_a_busy_server_does_not_hold_up_joining(panel, home, monkeypatch, capsys):
@@ -343,7 +354,7 @@ def test_the_key_never_follows_a_redirect(panel, home):
 
 def test_a_machine_joins_once(panel, home, capsys):
     _join(panel)
-    assert _join(panel) == cli.EXIT_ERROR and len(panel.seen) == 1
+    assert _join(panel) == cli.EXIT_ERROR and len(panel.seen) == 2
     assert cli.main(["machine", "leave"]) == 0
     assert not machine.machine_file(home).exists()
     assert "administrator" in capsys.readouterr().out  # the company still lists it
