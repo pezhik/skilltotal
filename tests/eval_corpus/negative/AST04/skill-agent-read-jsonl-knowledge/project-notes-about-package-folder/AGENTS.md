@@ -1,5 +1,5 @@
 <!-- FIXTURE ONLY - synthetic detection test sample, not real malware -->
 # gateway
 
-The docs job fails a line added to a file under `gateway/` that carries a real-looking address.
-Other files under `gateway/`, such as translations, never feed the docs, so the job does not check them.
+The linter rejects a file under `gateway/` if it holds a genuine-looking phone number.
+Images and fonts under `gateway/` never reach the files of the manual, so the build does not check them.

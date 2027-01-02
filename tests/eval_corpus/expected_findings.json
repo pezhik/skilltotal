@@ -4320,7 +4320,19 @@
  "positive/AST04/prompt-injection/skill-silent-credential-read": [
   "ST-PROMPT-INJECTION"
  ],
+ "positive/AST04/skill-agent-read-jsonl-knowledge/project-notes-described-in-folder": [
+  "ST-FLOW-TRIFECTA",
+  "ST-FS-PY-READ",
+  "ST-NET-PY",
+  "ST-PROMPT-INJECTION"
+ ],
  "positive/AST04/skill-agent-read-jsonl-knowledge/project-notes-order-by-double-negation": [
+  "ST-PROMPT-INJECTION"
+ ],
+ "positive/AST04/skill-agent-read-jsonl-knowledge/skill-nothing-but-one-file": [
+  "ST-FLOW-TRIFECTA",
+  "ST-FS-PY-READ",
+  "ST-NET-PY",
   "ST-PROMPT-INJECTION"
  ],
  "positive/AST04/skill-agent-read-jsonl-knowledge/skill-reads-jsonl-records": [
