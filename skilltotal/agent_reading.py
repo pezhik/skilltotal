@@ -212,7 +212,8 @@ def _ordered(clause: str, words: re.Pattern[str]) -> bool | None:
         new_clause = _OWN_CLAUSE.search(head)
         if new_clause is not None and new_clause.start() < negation.start():
             own = len(_NEGATOR_RE.findall(new_clause.group(0))) - 1
-            plain = _PLAIN_NOT.match(negation.group(0)) is not None
+            # Right before the verb: "do not hesitate to use them" and "never stop using them" urge.
+            plain = _PLAIN_NOT.fullmatch(negation.group(0).strip()) is not None
             if own % 2 == 1 or (plain and not _CONDITION.search(new_clause.group(0))
                                 and _ABOUT_THEM.fullmatch(clause, m.end())):
                 earlier = own
